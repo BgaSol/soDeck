@@ -96,7 +96,8 @@ try{
     if(!scenario.startsWith('restore'))assert.deepEqual(await page.evaluate(()=>window.resizes),[],scenario+' startup requires no corrective resize');
     if(scenario==='restore-latest-size'){
       await page.waitForFunction(()=>window.resizes.length>0);
-      assert.equal((await page.evaluate(()=>window.resizes.at(-1))).cols,result.cols);
+      const fitted=await child().evaluate(()=>testTerminal.cols);
+      assert.equal((await page.evaluate(()=>window.resizes.at(-1))).cols,fitted);
     }
     if(scenario==='lost-receipt')assert(await page.evaluate(()=>window.reads>0));
     assert.deepEqual(errors,[]);releaseFont();await page.close();
