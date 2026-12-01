@@ -429,4 +429,3 @@ filter 为 `{topics:[...] ,producer?,key?}`，需要 1–8 个明确主题。快
 read 不修改宿主 metadata、不触发宿主整体刷新；允许已挂载的只读候选 Surface，仍核对 window/Surface/View/实例及 Context，登记在途调用，View 封闭后拒绝新查询。回复返回时再次核对原挂载和 View 身份，过期结果不得作用到新挂载。页面每 Surface 最多两个并发查询，核心 View 在途上限 16。真正的业务意图继续使用 event 和原输入权检查；不引入插件授权流程。
 
 ui.views[].entry 可选，使用与 ui.entry 相同的包内相对资源验证；声明时该视图使用自己的入口，省略则沿用 ui.entry。持久安装清单保留此字段，注册投影只输出一个解析后的 entry。旧插件不受影响，新插件通过可选挂载能力检测提示升级；不增加 initialize 字段或历史数据通路。
-
