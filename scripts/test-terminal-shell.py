@@ -1,5 +1,10 @@
 """Exercise the shipped startup scripts in real Linux Bash/Zsh PTYs."""
+import argparse
+import base64
 import errno
+import faulthandler
+import fcntl
+import json
 import os
 from pathlib import Path
 import pty
@@ -7,6 +12,9 @@ import re
 import select
 import shlex
 import signal
+import struct
+import subprocess
+import sys
 import tempfile
 import termios
 import time
@@ -25,16 +33,19 @@ def launch(shell):
 
 
 class Shell:
-    def __init__(self, shell, home):
+    def __init__(self, shell, home, cols=80):
+        startup = launch(shell)
+        environment = dict(os.environ, HOME=str(home), SHELL=shell, TERM="xterm-256color", TRACE_FILE=str(home / "trace"))
+        environment.pop("ZDOTDIR", None)
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
+            fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", 24, cols, 0, 0))
             os.chdir(home)
-            os.environ.update(HOME=str(home), SHELL=shell, TERM="xterm-256color", TRACE_FILE=str(home / "trace"))
-            os.environ.pop("ZDOTDIR", None)
-            os.execv("/bin/sh", ["sh", "-c", launch(shell)])
+            os.execve("/bin/sh", ["sh", "-c", startup], environment)
         attrs = termios.tcgetattr(self.fd)
         attrs[3] &= ~termios.ECHO
         termios.tcsetattr(self.fd, termios.TCSANOW, attrs)
+        os.set_blocking(self.fd, False)
         self.buffer = b""
 
     def read(self, predicate, timeout=5):
@@ -47,6 +58,8 @@ class Shell:
                 except OSError as error:
                     if error.errno == errno.EIO:
                         break
+                    if error.errno in (errno.EAGAIN, errno.EWOULDBLOCK):
+                        continue
                     raise
             if predicate(result):
                 self.buffer += result
@@ -62,7 +75,7 @@ class Shell:
         return self.ready()
 
     def close(self):
-        os.write(self.fd, b"exit\n")
+        os.write(self.fd, b"exit\r")
         until = time.monotonic() + 3
         while time.monotonic() < until:
             pid, status = os.waitpid(self.pid, os.WNOHANG)
@@ -70,17 +83,58 @@ class Shell:
                 os.close(self.fd)
                 assert os.waitstatus_to_exitcode(status) == 0, status
                 return
+            if select.select([self.fd], [], [], 0)[0]:
+                try:
+                    self.buffer += os.read(self.fd, 65536)
+                except OSError as error:
+                    if error.errno not in (errno.EIO, errno.EAGAIN, errno.EWOULDBLOCK):
+                        raise
             time.sleep(0.03)
         os.kill(self.pid, signal.SIGKILL)
-        os.waitpid(self.pid, 0)
         os.close(self.fd)
-        raise AssertionError("shell did not exit")
+        until = time.monotonic() + 2
+        while time.monotonic() < until:
+            if os.waitpid(self.pid, os.WNOHANG)[0]:
+                break
+            time.sleep(0.03)
+        raise AssertionError("shell did not exit: " + repr(self.buffer[-2048:]))
 
 
 def path_of(output):
     report = [v for v in REPORT.findall(output) if v.startswith(b"ready;")][-1].split(b";")
     return bytes.fromhex(report[1].decode()).decode(), Path(bytes.fromhex(report[2].decode()).decode())
 
+
+parser = argparse.ArgumentParser()
+parser.add_argument("--capture-startup")
+args = parser.parse_args()
+if args.capture_startup:
+    samples = []
+    for cols in [60, 80, 120]:
+        print(f"Capturing system Zsh at {cols} columns", flush=True)
+        faulthandler.dump_traceback_later(15, exit=True)
+        with tempfile.TemporaryDirectory(prefix="sodeck-zsh-startup-") as folder:
+            home = Path(folder)
+            (home / ".zshenv").write_text("skip_global_compinit=1\n")
+            (home / ".zshrc").write_text("PS1='custom> '\n")
+            session = Shell("/bin/zsh", home, cols)
+            print(f"PTY child {session.pid} started", flush=True)
+            try:
+                first = session.read(lambda b: b";reading;1;input;1\x07" in b)
+                print(f"Captured {len(first)} startup bytes", flush=True)
+                samples.append({"cols":cols,"rows":24,"dataBase64":base64.b64encode(first).decode()})
+                actual, witness = path_of(first)
+                assert actual == str(home.resolve()), (actual, home)
+            finally:
+                session.close()
+                faulthandler.cancel_dump_traceback_later()
+            assert not witness.exists()
+    destination = Path(args.capture_startup)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    version = subprocess.run(["/bin/zsh", "--version"], check=True, capture_output=True, text=True, timeout=5).stdout.strip()
+    destination.write_text(json.dumps({"system":os.uname().sysname,"zsh":version,"samples":samples}))
+    print(f"Captured actual Zsh first prompts at 60/80/120 columns: {destination}")
+    sys.exit(0)
 
 for shell, array in [("/bin/bash", False), ("/bin/bash", True), ("/bin/zsh", False)]:
     with tempfile.TemporaryDirectory(prefix="sodeck-shell-test-") as folder:

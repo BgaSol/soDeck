@@ -45,7 +45,7 @@ npm run terminal:input:test
 npm run terminal:history:test
 ```
 
-`ui:test` 包含服务器、工作区、连接界面、正式前端产物、桌面一致性和组件设置回归。`terminal:input:test` 验证实际 xterm 输入与剪贴板桥，无需 OpenSSH。
+`ui:test` 包含服务器、工作区、连接界面、正式前端产物、桌面一致性和组件设置回归。`terminal:input:test` 验证启动字体/尺寸、隐藏/候选、回执丢失与实际 xterm 输入和剪贴板桥，无需 OpenSSH。macOS 原生源码任务另采集系统 zsh 在 60/80/120 列 PTY 的首屏字节，验证对应尺寸渲染和旧尺寸错配的负例，并用隔离 OpenSSH 执行终端完整业务；测试期间临时选择 runner 的 zsh 登录 shell，完成后恢复。
 
 日志与消息的聚焦回归 `scripts/test-logs-messages-ui.mjs` 已接入 `ui:test`，加载实际页面控制器，在受控核心边界验证单在途、迟到回包、暂停、IME composition、筛选、已读队列、去重、淘汰、来源回退及三主题内容区。正式产物回归另用真实核心进程验证原入口。核心实际包烟测包含日志/字段/暂停、消息阅读与已读、三主题及返回筛选，并要求独立 `logsMessagesNative` 回执；它不证明真实 IME、读屏或鼠标输入。
 

@@ -25,7 +25,7 @@ async fn openssh_terminal_plugin() {
     let view = state["workspaces"][&context.workspace_id]["editor"]
         .as_str()
         .unwrap();
-    let mounted = f.core.ui_attach("main", view).unwrap();
+    let mounted = start_terminal_surface(&f.core, f.core.ui_attach("main", view).unwrap());
     let token = mounted["surfaceId"].as_str().unwrap();
     let id = mounted["data"]["streamId"].as_str().unwrap();
     f.core.ui_surface_ready("main", token).unwrap();
@@ -61,7 +61,7 @@ async fn openssh_terminal_plugin() {
     let opened=f.core.command_host_request("main",&json!({"context":context,"requestId":"command-test","op":"submit","name":"terminal.open.v1","actionKey":"sodeck.terminal:new-terminal","payload":params})).unwrap();
     let opened=wait_terminal_action(&f.core,"main",&context,"command-test",opened).await;
     assert_eq!(opened["status"],"completed");
-    let mounted=f.core.ui_attach("main",opened["viewId"].as_str().unwrap()).unwrap();
+    let mounted=start_terminal_surface(&f.core,f.core.ui_attach("main",opened["viewId"].as_str().unwrap()).unwrap());
     assert_eq!(mounted["data"]["createParams"],params);
     assert_eq!(mounted["data"]["integration"]["mode"],"off");
     let token=mounted["surfaceId"].as_str().unwrap();let id=mounted["data"]["streamId"].as_str().unwrap();
@@ -79,7 +79,7 @@ async fn openssh_terminal_plugin() {
     while reopened["status"]=="pending" {assert!(std::time::Instant::now()<end);tokio::time::sleep(Duration::from_millis(25)).await;reopened=f.core.ui_event("main",token,json!({"action":"terminalCommandStatus"})).unwrap();}
     assert_eq!(reopened["status"],"completed","{reopened}");
     assert_ne!(reopened["viewId"],opened["viewId"]);
-    let next=f.core.ui_attach("main",reopened["viewId"].as_str().unwrap()).unwrap();assert_eq!(next["data"]["createParams"],params);assert_ne!(next["data"]["streamId"],mounted["data"]["streamId"]);
+    let next=start_terminal_surface(&f.core,f.core.ui_attach("main",reopened["viewId"].as_str().unwrap()).unwrap());assert_eq!(next["data"]["createParams"],params);assert_ne!(next["data"]["streamId"],mounted["data"]["streamId"]);
     close_terminal_views(&f);
     f.core.disconnect_connection("main", &context).unwrap();
     f.core.shutdown().unwrap();
@@ -217,6 +217,7 @@ async fn real_pty_keeps_one_shell_across_views_and_rejects_old_surface_input() {
     );
     let context = connected(&f, &server).await.context.unwrap();
     let (view, token, id) = terminal_fixture(&f);
+    assert_eq!(f.core.ui_event("main", &token, json!({"rpc":"terminal.open"})).unwrap()["id"], id);
     let mut output = subscribe(&f.core, "main", &token, &id).await;
     let (_, offset) = data_until(&f.core, "main", &token, &id, &mut output, "shell-1>").await;
     assert_eq!(target.state.shells.load(Ordering::Relaxed), 1);
@@ -326,6 +327,7 @@ async fn real_pty_keeps_one_shell_across_views_and_rejects_old_surface_input() {
             break;
         }
     }
+    assert_eq!(f.core.ui_event("terminal-target", next, json!({"rpc":"terminal.open"})).unwrap()["id"], id, "confirmation after exit must preserve the original resource");
     close_terminal_views(&f);
     assert!(td(
         &f.core,
@@ -342,4 +344,16 @@ async fn wait_terminal_action(core:&AppCore,window:&str,context:&sodeck::workspa
     let deadline=std::time::Instant::now()+Duration::from_secs(10);
     while receipt["status"]=="pending" {assert!(std::time::Instant::now()<deadline);tokio::time::sleep(Duration::from_millis(25)).await;receipt=core.command_host_request(window,&json!({"op":"get","context":context,"requestId":request})).unwrap();}
     receipt
+}
+
+fn start_terminal_surface(core:&AppCore,mut mounted:Value)->Value {
+    let token=mounted["surfaceId"].as_str().unwrap();
+    core.ui_surface_ready("main",token).unwrap();
+    let data=core.ui_event("main",token,json!({"action":"startTerminal","cols":61,"rows":27})).unwrap();
+    assert_eq!(data["startup"]["state"],"opened");
+    let repeat=core.ui_event("main",token,json!({"action":"startTerminal","cols":120,"rows":40})).unwrap();
+    assert_eq!(repeat["streamId"],data["streamId"]);
+    assert_eq!(repeat["initialSize"],json!({"cols":61,"rows":27}));
+    mounted["data"]=data;
+    mounted
 }

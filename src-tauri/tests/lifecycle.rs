@@ -236,6 +236,53 @@ fn local_semver_versions_are_registered_and_loaded_unchanged() {
         core.shutdown().unwrap();
     }
 }
+
+#[test]
+fn fixture_shutdown_consumes_out_of_order_initial_replies() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::{Command, Stdio};
+    let f = Fixture::new("");
+    let data = f.root.join("fixture-data");
+    fs::create_dir_all(&data).unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_plugin-fixture"))
+        .current_dir(&f.plugin)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let output = child.stdout.take().unwrap();
+    thread::spawn(move || {
+        for line in BufReader::new(output).lines() {
+            if tx
+                .send(serde_json::from_str::<serde_json::Value>(&line.unwrap()).unwrap())
+                .is_err()
+            {
+                break;
+            }
+        }
+    });
+    let mut send = |frame: serde_json::Value| {
+        writeln!(input, "{frame}").unwrap();
+        input.flush().unwrap();
+    };
+    let receive = || rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    send(json!({"id":"initialize","method":"initialize","params":{"dataDirectory":data}}));
+    for id in [json!("initialize"), json!(1), json!(2)] {
+        assert_eq!(receive()["id"], id);
+    }
+    send(json!({"id":"shutdown","method":"shutdown","params":{}}));
+    assert_eq!(receive()["id"], 3);
+    send(json!({"id":3,"result":{}}));
+    // This callback proves the process keeps reading after the shutdown log reply.
+    send(json!({"id":"barrier","method":"settings.changed","params":{}}));
+    assert_eq!(receive()["id"], "barrier");
+    send(json!({"id":2,"result":{}}));
+    send(json!({"id":1,"result":{}}));
+    assert_eq!(receive()["id"], "shutdown");
+    assert!(child.wait().unwrap().success());
+}
 #[test]
 fn timeout_and_ignored_shutdown_are_bounded() {
     for mode in ["timeout", "no-read", "ignore-stop"] {

@@ -92,7 +92,19 @@ try {
   const viewType = { terminal: "terminal", files: "files", "network-proxy": "manager", "system-status": "overview", docker: "browser",mcp:"status" }[plugin];
   const view = { viewId: "package-view", viewType, context };
   await peer.request("ui.createView", view);
-  await peer.request("ui.getView", view);
+  const mounted = await peer.request("ui.getView", view);
+  if(plugin==='terminal'){
+    assert.equal(mounted.data.startup.state,'waitingSize');
+    assert.equal(resources.size,0,'Logical initialization must not start the PTY');
+    const started=await peer.request('ui.event',{...view,data:{action:'startTerminal',cols:61,rows:27}});
+    assert.equal(started.data.startup.state,'opened');
+    assert.deepEqual(started.data.initialSize,{cols:61,rows:27});
+    assert.equal(started.data.streamId,'fixture');
+    const repeated=await peer.request('ui.event',{...view,data:{action:'startTerminal',cols:120,rows:40}});
+    assert.deepEqual(repeated.data,started.data);
+    assert.equal(calls.filter(method=>method==='terminal.open').length,1);
+    report.terminalStartup={initialSize:started.data.initialSize,singleResource:true};
+  }
   if(plugin==='mcp'){
     const token=fs.readFileSync(path.join(dataDirectory,'access-token'),'utf8');
     let response;for(let i=0;i<50;i++){try{response=await fetch(mcpUrl,{method:'POST',headers:{Authorization:'Bearer '+token,Accept:'application/json, text/event-stream','Content-Type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'initialize',params:{protocolVersion:'2025-11-25',capabilities:{},clientInfo:{name:'package-check',version:'1'}}})});break;}catch{await new Promise(r=>setTimeout(r,50));}}

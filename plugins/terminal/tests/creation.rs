@@ -50,6 +50,18 @@ impl Plugin {
         );
         plugin
     }
+    fn start(&mut self, id: &str, view: &str, cols: u32, rows: u32) {
+        let mut p = mount(view, Value::Null);
+        p["data"] = json!({"action":"startTerminal","cols":cols,"rows":rows});
+        self.request(id, "ui.event", p);
+    }
+    fn create(&mut self, view: &str) {
+        self.request("create", "ui.createView", mount(view, config()));
+        assert_eq!(
+            self.next()["result"]["data"]["startup"]["state"],
+            "waitingSize"
+        );
+    }
     fn send(&mut self, frame: Value) {
         writeln!(self.input, "{frame}").unwrap();
         self.input.flush().unwrap();
@@ -108,6 +120,11 @@ fn shell_probes_use_plain_task_ids_and_increasing_sequences() {
         assert_eq!(release["params"]["taskId"], task);
         p.reply(&release, json!({"released":true}));
     }
+    assert_eq!(
+        p.next()["result"]["data"]["startup"]["state"],
+        "waitingSize"
+    );
+    p.start("start", "probe", 61, 27);
     let open = p.next();
     assert_eq!(open["method"], "terminal.open");
     assert!(open["params"]["command"]
@@ -198,7 +215,8 @@ fn action_and_reopen_create_pages_before_pty_and_preserve_config() {
     p.request("uncreated", "ui.getView", mount("v", config()));
     assert!(p.next().get("error").is_some());
     assert!(p.frames.recv_timeout(Duration::from_millis(100)).is_err());
-    p.request("create", "ui.createView", mount("v", config()));
+    p.create("v");
+    p.start("start", "v", 60, 26);
     let launch = p.next();
     assert_eq!(launch["method"], "terminal.open");
     assert_eq!(launch["params"]["command"], config()["launch"]["command"]);
@@ -220,32 +238,41 @@ fn action_and_reopen_create_pages_before_pty_and_preserve_config() {
     assert_eq!(p.next()["result"]["data"]["viewId"], "v2");
 }
 #[test]
-fn concurrent_creates_share_one_initialization_and_reads_do_not_create() {
+fn concurrent_starts_share_one_resource_and_reads_do_not_start() {
     let mut p = Plugin::new();
-    p.request("first", "ui.createView", mount("one", config()));
-    let first = p.next();
-    assert_eq!(first["method"], "terminal.open");
+    p.create("one");
+    p.request("read", "ui.getView", mount("one", Value::Null));
+    assert_eq!(
+        p.next()["result"]["data"]["startup"]["state"],
+        "waitingSize"
+    );
+    p.start("first", "one", 61, 27);
+    let open = p.next();
+    assert_eq!(open["params"]["cols"], 61);
+    assert_eq!(open["params"]["rows"], 27);
+    p.start("same", "one", 120, 40);
+    assert_eq!(p.next()["result"]["data"]["startup"]["state"], "opening");
     p.request("candidate", "ui.getView", mount("one", Value::Null));
-    let candidate = p.next();
-    assert_eq!(candidate["id"], "candidate");
-    assert!(candidate.get("error").is_some());
-    p.request("same", "ui.createView", mount("one", config()));
-    p.request("different", "ui.createView", mount("two", config()));
+    assert_eq!(p.next()["result"]["data"]["startup"]["confirm"], false);
+    p.create("two");
+    p.start("second", "two", 100, 30);
     let second = p.next();
-    assert_eq!(second["method"], "terminal.open");
     assert_eq!(second["params"]["viewId"], "two");
     p.reply(&second, json!({"id":"pty-two"}));
-    assert_eq!(p.next()["id"], "different");
-    p.reply(&first, json!({"id":"pty-one"}));
-    for _ in 0..2 {
-        assert_eq!(p.next()["result"]["data"]["streamId"], "pty-one");
-    }
+    assert_eq!(p.next()["id"], "second");
+    p.reply(&open, json!({"id":"pty-one"}));
+    let opened = p.next()["result"]["data"].clone();
+    assert_eq!(opened["streamId"], "pty-one");
+    assert_eq!(opened["initialSize"], json!({"cols":61,"rows":27}));
+    p.start("repeat", "one", 80, 24);
+    assert_eq!(p.next()["result"]["data"], opened);
     assert!(p.frames.recv_timeout(Duration::from_millis(100)).is_err());
 }
 #[test]
-fn disposal_during_initialization_closes_late_pty_and_failure_is_cached() {
+fn disposal_closes_late_resource_and_confirmed_failure_is_cached() {
     let mut p = Plugin::new();
-    p.request("create", "ui.createView", mount("closing", config()));
+    p.create("closing");
+    p.start("start", "closing", 60, 26);
     let launch = p.next();
     p.request("dispose", "ui.disposeView", json!({"viewId":"closing"}));
     assert_eq!(p.next()["id"], "dispose");
@@ -255,16 +282,47 @@ fn disposal_during_initialization_closes_late_pty_and_failure_is_cached() {
     assert_eq!(close["params"]["id"], "late-pty");
     p.reply(&close, json!({}));
     assert!(p.next().get("error").is_some());
-    p.request("failure", "ui.createView", mount("failed", config()));
+    p.create("failed");
+    p.start("failure", "failed", 60, 26);
     let launch = p.next();
     p.send(
         json!({"jsonrpc":"2.0","id":launch["id"],"error":{"code":-32000,"message":"PTY failure"}}),
     );
+    assert_eq!(p.next()["result"]["data"]["startup"]["state"], "failed");
+    p.start("repeat", "failed", 60, 26);
+    assert_eq!(p.next()["result"]["data"]["startup"]["state"], "failed");
+    assert!(p.frames.recv_timeout(Duration::from_millis(100)).is_err());
+}
+#[test]
+fn unknown_start_confirmation_preserves_exact_request_and_read_is_pure() {
+    let mut p = Plugin::new();
+    p.create("one");
+    p.start("first", "one", 61, 27);
+    let first = p.next();
+    p.send(json!({"jsonrpc":"2.0","id":first["id"],"error":{"code":-32003,"message":"lost","data":{"dispatch":"unknown"}}}));
+    assert_eq!(p.next()["result"]["data"]["startup"]["confirm"], true);
+    p.request("read", "ui.getView", mount("one", Value::Null));
+    assert_eq!(p.next()["result"]["data"]["startup"]["state"], "opening");
+    p.start("confirm", "one", 120, 40);
+    let confirm = p.next();
+    assert_eq!(confirm["params"], first["params"]);
+    p.reply(&confirm, json!({"id":"original-pty"}));
+    assert_eq!(p.next()["result"]["data"]["streamId"], "original-pty");
+}
+#[test]
+fn invalid_dimensions_and_stale_context_never_start() {
+    let mut p = Plugin::new();
+    p.create("one");
+    for (cols, rows) in [(1, 24), (80, 0), (1001, 24), (80, 501)] {
+        p.start("bad", "one", cols, rows);
+        assert!(p.next().get("error").is_some());
+    }
+    let mut stale = mount("one", Value::Null);
+    stale["context"]["generation"] = json!(2);
+    stale["data"] = json!({"action":"startTerminal","cols":80,"rows":24});
+    p.request("stale", "ui.event", stale);
     assert!(p.next().get("error").is_some());
-    p.request("repeat", "ui.createView", mount("failed", config()));
-    let repeated = p.next();
-    assert_eq!(repeated["id"], "repeat");
-    assert!(repeated.get("error").is_some());
+    assert!(p.frames.recv_timeout(Duration::from_millis(100)).is_err());
 }
 #[test]
 fn explicit_off_opens_a_plain_shell_when_reading_integration_is_manual() {
@@ -283,6 +341,11 @@ fn explicit_off_opens_a_plain_shell_when_reading_integration_is_manual() {
     let settings = p.next();
     assert_eq!(settings["method"], "settings.get");
     p.reply(&settings, json!({"values":{"readingMode":"manual"}}));
+    assert_eq!(
+        p.next()["result"]["data"]["startup"]["state"],
+        "waitingSize"
+    );
+    p.start("start", "host", 80, 24);
     let launch = p.next();
     assert_eq!(launch["method"], "terminal.open");
     assert!(launch["params"].get("command").is_none());

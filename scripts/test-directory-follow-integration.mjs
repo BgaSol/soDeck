@@ -25,10 +25,16 @@ try{
   const selected=()=>files.getByRole('textbox',{name:'远端路径'}).inputValue(),expectPath=target=>wait(async()=>await selected()===target,'directory '+target);
   await terminal.locator('.xterm-helper-textarea').focus();await page.keyboard.type('cd /srv/sodeck-terminal');await page.keyboard.press('Enter');await expectPath('/srv/sodeck-terminal');
   const group=docker.locator('[data-tree-key="group:container:sodeck-test"]');await group.waitFor();
-  const follow=async()=>{await group.click({button:'right'});await docker.getByRole('menuitem',{name:'跟随',exact:true}).click();await expectPath('/srv/sodeck-compose');};
+  const follow=async(keyboard=false)=>{
+    await group.scrollIntoViewIfNeeded();
+    if(keyboard){await group.focus();await group.press('Shift+F10');}else await group.click({button:'right'});
+    const action=docker.getByRole('menuitem',{name:'跟随',exact:true});
+    if(keyboard){await action.focus();await action.press('Enter');}else await action.click();
+    await expectPath('/srv/sodeck-compose');
+  };
   await follow();
   await files.getByRole('textbox',{name:'远端路径'}).fill('/srv/sodeck-manual');await files.getByRole('textbox',{name:'远端路径'}).press('Enter');await expectPath('/srv/sodeck-manual');
-  await follow(); // A repeated same-path user publication must be new.
+  await follow(true); // Repeated same-path publication also works through the keyboard menu.
   await terminal.locator('.xterm-screen').click({position:{x:15,y:15}});await expectPath('/srv/sodeck-terminal');
   assert.deepEqual(errors,[]);fs.mkdirSync('artifacts/directory-follow',{recursive:true});await page.screenshot({path:'artifacts/directory-follow/compose-terminal.png'});
   fs.writeFileSync('artifacts/directory-follow/result.json',JSON.stringify({passed:true,actualCore:true,actualIndependentPlugins:Object.keys(packages),ssh:true,sftp:true,engine:'isolated',composeLabelDirectory:true,terminalAutomaticDirectory:true,repeatedSameDirectory:true,userReactivation:true},null,2)+'\n');
