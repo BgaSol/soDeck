@@ -298,25 +298,28 @@ fn main() {
                     serde_json::from_value(args["expected"].clone()).unwrap(),
                 )
                 .map(|_| Value::Null),
-            "check_update" => tauri::async_runtime::block_on(updates.check(
-                app.handle(),
-                Some(args["id"].as_str().unwrap().into()),
-                false,
-            ))
+            "check_update" => tauri::async_runtime::block_on(
+                updates.request_check(app.handle(), Some(args["id"].as_str().unwrap().into())),
+            )
             .map(|_| Value::Null),
             "check_updates" => {
-                tauri::async_runtime::block_on(updates.check(app.handle(), None, false))
+                tauri::async_runtime::block_on(updates.request_check(app.handle(), None))
                     .map(|_| Value::Null)
+            }
+            "retry_updates" => tauri::async_runtime::block_on(
+                updates.request_retry(app.handle(), args["id"].as_str().map(str::to_owned)),
+            )
+            .map(|_| Value::Null),
+            "pause_update_downloads" => core
+                .pause_update_downloads(args["paused"].as_bool().unwrap())
+                .map(|_| Value::Null),
+            "acknowledge_update_explanation" => {
+                core.acknowledge_update_explanation().map(|_| Value::Null)
             }
             "start_automatic_updates" => {
                 updates.start(app.handle().clone());
                 Ok(Value::Null)
             }
-            "download_updates" => tauri::async_runtime::block_on(updates.download(
-                app.handle(),
-                serde_json::from_value(args["ids"].clone()).unwrap(),
-            ))
-            .map(|_| Value::Null),
             "set_theme" => core
                 .set_theme(args["theme"].as_str().unwrap())
                 .map(|_| Value::Null),

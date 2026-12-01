@@ -6,7 +6,8 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { checkTag, generate, pluginConfig } from "./release-metadata.mjs";
+import { currentPluginApi } from "./plugin-api-version.mjs";
+import { checkTag, generate, pluginConfig, coreConfig } from "./release-metadata.mjs";
 
 test("plugin build and release commands require an explicit plugin selection", () => {
   const env = { ...process.env };
@@ -73,3 +74,5 @@ test("Linux core updates select AppImage signatures alongside DEB and legacy sig
     assert.match(manifest.platforms["aarch64-unknown-linux-gnu"].url, /SoDeck.AppImage$/);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
+
+test("core update API metadata uses the canonical protocol version",()=>{ assert.equal(coreConfig().apiVersion,currentPluginApi()); });

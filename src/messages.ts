@@ -22,7 +22,7 @@ export class MessagesPage {
   private pane:'list'|'detail'='list';
   private listKey='';
   private scroll={list:0,detail:0};
-  constructor(private locatePlugin:(id:string)=>void, private changed:()=>void, private api={messages:core.messages,markRead:core.markRead}){}
+  constructor(private locatePlugin:(id:string)=>void, private changed:()=>void, private api={messages:core.messages,markRead:core.markRead}, private openUpdates:()=>void=()=>{}){}
   mount(host:HTMLElement|null){
     if(this.host===(host??undefined))return;
     if(this.host)this.scroll={list:this.host.querySelector('.message-list')!.scrollTop,detail:this.host.querySelector('.message-detail')!.scrollTop};
@@ -76,6 +76,7 @@ export class MessagesPage {
     if(!message.read)this.queueRead(id);
   }
   private action(action:string,id?:string){
+    if(action==='updates'){this.openUpdates();return;}
     if(action==='select'&&id){this.select(id);return;}
     if(action==='all'||action==='unread'){this.state.unread=action==='unread';this.render();return;}
     if(action==='read-all'){this.queueRead(null);return;}

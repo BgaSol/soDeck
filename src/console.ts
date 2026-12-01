@@ -9,7 +9,7 @@ import { Workspaces } from "./workspaces";
 import type { DragEvent } from "./workbench-drag";
 import { core, type Snapshot, type Message } from "./core";
 import * as views from "./views";
-import { selectedUpdates, updateNotice } from "./update-model";
+import { updateNotice } from "./update-model";
 import { networkAction, networkInput } from "./update-network";
 import { button as b, escape as e, icon } from "./ui";
 import { updateDOM } from "./dom-update";
@@ -53,7 +53,6 @@ const state: views.ViewState = {
   busy: new Set(),
   updates: {},
   updateOverview: { checking: false, busy: false, lastCheckedAt: 0, nextCheckAt: 0 },
-  excludedUpdates: new Set(),
   pluginTab: null,
   sourceDrafts: {},
 };
@@ -62,7 +61,7 @@ const hostDrafts = new HostDrafts(() => snapshot, state, renderPage);
 const logsPage = new LogsPage();
 const messagesPage = new MessagesPage(id => {
   state.plugin=id;state.pluginTab='installed';shell.navigate('plugins');
-},scheduleRefresh);
+},scheduleRefresh,undefined,()=>shell.navigate("updates"));
 
 
 function renderTop() {
@@ -73,7 +72,7 @@ function renderTop() {
   notice.title = label;
   root.querySelector("#update-notice-label")!.textContent = label;
   const updatesBadge = root.querySelector<HTMLElement>('#console-update-count')!;
-  updatesBadge.textContent = count ? String(count) : pending ? '待重启' : '';
+  updatesBadge.textContent = label;
   updatesBadge.hidden = !count && !pending;
   const messagesBadge = root.querySelector<HTMLElement>('#console-message-count')!;
   messagesBadge.textContent = snapshot?.unreadCount ? snapshot.unreadCount > 99 ? '99+' : String(snapshot.unreadCount) : '';
@@ -163,7 +162,8 @@ function toast(text: string, message?: Message, error = false) {
   node.textContent = text;
   if (message)
     node.addEventListener("click", () => {
-      messagesPage.open(message.id);shell.navigate('messages');
+      if(message.action === "openUpdates") shell.navigate("updates");
+      else { messagesPage.open(message.id);shell.navigate('messages'); }
       remove();
     });
   const remove=()=>{if(!node.isConnected)return;const before=captureMotion(holder);exitMotion(node);node.remove();settleMotion(holder,before);};
@@ -268,7 +268,7 @@ async function loadOfficialPlugins(force = false) {
     if (["settings","plugins","updates"].includes(currentPage)) renderPage();
   }
 }
-const restartFromUpdate = () => restart(state.updates["sodeck.core"]?.phase === "ready");
+const restartFromUpdate = () => workspaces.restartUpdates();
 const copy = (text: string) =>
   navigator.clipboard.writeText(text).then(() => toast("已复制"));
 
@@ -403,14 +403,18 @@ root.addEventListener("click", (event) => {
       case "check-update":
         await pluginAction(`update:${id}`, () => core.checkUpdate(id));
         break;
-      case "download-update":
-        await pluginAction(`update:${id}`, () => core.downloadUpdates([id]));
-        break;
       case "check-all-updates":
         await pluginAction("updates", () => core.checkUpdates());
         break;
-      case "download-all-updates":
-        if (snapshot) await pluginAction("downloads", () => core.downloadUpdates(selectedUpdates(snapshot!, state)));
+      case "retry-update":
+        await pluginAction("updates", () => core.retryUpdates(id || undefined));
+        break;
+      case "pause-updates":
+      case "continue-updates":
+        await pluginAction("update-control", () => core.pauseDownloads(name === "pause-updates"));
+        break;
+      case "acknowledge-updates":
+        await pluginAction("update-control", () => core.acknowledgeUpdates());
         break;
       case "open-update-release":
         await invoke("open_update_release");
@@ -492,7 +496,6 @@ root.addEventListener("change", (event) => {
   const input = event.target as HTMLInputElement;
   if (input.id === "status-errors") { statusView.onlyErrors = input.checked; renderPage(); return; }
   if (snapshot && networkInput(input, snapshot, state)) { renderPage(); return; }
-  if (input.dataset.updateSelect) { input.checked ? state.excludedUpdates.delete(input.dataset.updateSelect) : state.excludedUpdates.add(input.dataset.updateSelect); renderPage(); return; }
   if (input.id === "automatic-updates") { void action(() => core.automaticUpdates(input.checked)); return; }
   if(input.id==='login-startup'){void action(()=>generalSettings.setLoginStartup(input.checked));return;}
   if(input.id==='close-behavior'){void action(()=>generalSettings.setCloseBehavior(input.value));return;}

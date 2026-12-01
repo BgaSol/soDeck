@@ -17,13 +17,16 @@ pub use service::UpdateService;
 #[derive(Default)]
 pub struct CoreUpdater {
     update: Mutex<Option<Update>>,
-    prepared: Mutex<Option<PathBuf>>,
+    prepared: Arc<Mutex<Option<(Update, PathBuf)>>>,
+    frozen: Mutex<Option<(Update, PathBuf)>>,
 }
 #[derive(Deserialize, Serialize)]
 struct CachedCore {
     target: String,
     current_version: String,
     raw_json: serde_json::Value,
+    #[serde(default)]
+    package: Option<String>,
 }
 
 impl CoreUpdater {
@@ -37,7 +40,11 @@ impl CoreUpdater {
             core.update_phase(CORE_ID, "unsupported", None);
             return Ok(());
         }
-        self.restore_cache(handle, core)
+        let result = self.restore_cache(handle, core);
+        if result.is_ok() {
+            self.cleanup_cache(core);
+        }
+        result
     }
 
     fn restore_cache<R: tauri::Runtime>(
@@ -83,7 +90,14 @@ impl CoreUpdater {
             if update.download_url.scheme() != "https" {
                 return Err("核心缓存的下载地址无效，请重新检查更新".into());
             }
-            let path = root.join("package.bin");
+            let relative = cached.package.as_deref().unwrap_or("package.bin");
+            if std::path::Path::new(relative)
+                .components()
+                .any(|p| !matches!(p, std::path::Component::Normal(_)))
+            {
+                return Err("核心缓存路径无效".into());
+            }
+            let path = root.join(relative);
             core.updates.lock().unwrap().items.insert(
                 CORE_ID.into(),
                 UpdateView {
@@ -96,7 +110,36 @@ impl CoreUpdater {
             );
             *self.update.lock().unwrap() = Some(update.clone());
             if !path.exists() {
+                let mut raw = update.raw_json.clone();
+                raw["id"] = serde_json::json!(CORE_ID);
+                raw["manifestUrl"] = serde_json::json!(format!(
+                    "https://github.com/{REPOSITORY}/releases/download/v{}/core-update.json",
+                    update.version
+                ));
+                let mut candidate: UpdateManifest =
+                    serde_json::from_value(raw).map_err(|e| e.to_string())?;
+                candidate.source = Some(UpdateSource {
+                    repository: REPOSITORY.into(),
+                    tag_prefix: "v".into(),
+                });
+                {
+                    let mut state = core.updates.lock().unwrap();
+                    state
+                        .candidates
+                        .entry(CORE_ID.into())
+                        .or_insert(candidate.clone());
+                    state
+                        .control
+                        .downloads
+                        .entry(CORE_ID.into())
+                        .or_insert(DownloadIntent {
+                            manifest: candidate,
+                            retry_at: 0,
+                            retries_left: 1,
+                        });
+                }
                 core.update_phase(CORE_ID, "available", None);
+                core.persist_update_cache();
                 return Ok(());
             }
             let bytes = read_package(&path)?;
@@ -104,8 +147,16 @@ impl CoreUpdater {
                 .verify(&bytes)
                 .map_err(|e| format!("缓存包校验失败，请重新下载：{e}"))?;
             core.update_progress(CORE_ID, bytes.len() as u64, Some(bytes.len() as u64));
-            *self.prepared.lock().unwrap() = Some(path);
+            *self.prepared.lock().unwrap() = Some((update.clone(), path));
             core.update_phase(CORE_ID, "ready", None);
+            if let Some(view) = core.updates.lock().unwrap().items.get_mut(CORE_ID) {
+                view.ready_version = Some(update.version.clone());
+                view.ready_api = update
+                    .raw_json
+                    .get("apiVersion")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_owned);
+            }
             Ok(())
         })();
         if let Err(error) = &result {
@@ -113,6 +164,32 @@ impl CoreUpdater {
         }
         core.changed();
         result
+    }
+    fn cleanup_cache(&self, core: &AppCore) {
+        let root = core.snapshot().data_directory.join("updates/core");
+        let prepared = self
+            .prepared
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|(_, path)| path.clone());
+        if let Ok(entries) = fs::read_dir(&root) {
+            for entry in entries.flatten() {
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                if name.strip_prefix("prepared-").is_some_and(|id| {
+                    !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit() || b == b'-')
+                }) && entry
+                    .file_type()
+                    .is_ok_and(|kind| kind.is_dir() && !kind.is_symlink())
+                    && prepared
+                        .as_ref()
+                        .is_none_or(|path| path.parent() != Some(entry.path().as_path()))
+                {
+                    let _ = fs::remove_dir_all(entry.path());
+                }
+            }
+        }
     }
     fn clear_cache(&self, root: &std::path::Path) {
         for name in ["metadata.json", "package.bin", "package.part"] {
@@ -135,11 +212,10 @@ impl CoreUpdater {
     ) -> Result<(), String> {
         let client = Arc::new(client.for_component(core, CORE_ID));
         let _operation = core.update_operation(CORE_ID)?;
-        if self.ready() {
-            return Ok(());
-        }
         core.update_phase(CORE_ID, "checking", None);
+        let failure = client.network.clone();
         let result = self.discover(handle, core, client).await;
+        core.network_failure(CORE_ID, failure.retryable_failure());
         if let Err(error) = &result {
             core.update_phase(CORE_ID, "error", Some(error.clone()));
         }
@@ -156,7 +232,13 @@ impl CoreUpdater {
             core.update_phase(CORE_ID, "unsupported", None);
             return Ok(());
         }
-        let current = core.snapshot().version;
+        let current = self
+            .prepared
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|(update, _)| update.version.clone())
+            .unwrap_or_else(|| core.snapshot().version);
         let candidate = tauri::async_runtime::spawn_blocking(move || {
             client.discover(
                 &UpdateSource {
@@ -173,11 +255,24 @@ impl CoreUpdater {
             return Err("应用正在退出或重启".into());
         }
         let Some(candidate) = candidate else {
-            *self.update.lock().unwrap() = None;
-            self.clear_cache(&core.snapshot().data_directory.join("updates/core"));
-            core.update_phase(CORE_ID, "current", None);
+            {
+                let mut state = core.updates.lock().unwrap();
+                state.candidates.remove(CORE_ID);
+                state.control.downloads.remove(CORE_ID);
+            }
+            if let Some((update, _)) = self.prepared.lock().unwrap().as_ref() {
+                core.update_phase(CORE_ID, "ready", None);
+                if let Some(view) = core.updates.lock().unwrap().items.get_mut(CORE_ID) {
+                    view.version = Some(update.version.clone());
+                    view.ready_version = Some(update.version.clone());
+                }
+            } else {
+                *self.update.lock().unwrap() = None;
+                core.update_phase(CORE_ID, "current", None);
+            }
             return Ok(());
         };
+        core.validate_update_candidate(&candidate)?;
         let update = handle
             .updater_builder()
             .target(TARGET)
@@ -195,31 +290,36 @@ impl CoreUpdater {
             return Err("核心更新信息不一致或未使用 HTTPS".into());
         }
         *self.update.lock().unwrap() = Some(update);
-        let root = core.snapshot().data_directory.join("updates/core");
-        self.clear_cache(&root);
-        fs::create_dir_all(&root).map_err(|e| e.to_string())?;
-        let raw_json = self
-            .update
+        core.updates
             .lock()
             .unwrap()
-            .as_ref()
-            .unwrap()
-            .raw_json
-            .clone();
-        storage::write_json(
-            &root.join("metadata.json"),
-            &CachedCore {
-                target: TARGET.into(),
-                current_version: core.snapshot().version,
-                raw_json,
-            },
-        )?;
+            .candidates
+            .insert(CORE_ID.into(), candidate.clone());
         core.updates.lock().unwrap().items.insert(
             CORE_ID.into(),
             UpdateView {
                 id: CORE_ID.into(),
                 phase: "available".into(),
                 version: Some(candidate.version),
+                required_api: (!candidate.api_version.is_empty()).then_some(candidate.api_version),
+                ready_version: self
+                    .prepared
+                    .lock()
+                    .unwrap()
+                    .as_ref()
+                    .map(|(update, _)| update.version.clone()),
+                ready_api: self
+                    .prepared
+                    .lock()
+                    .unwrap()
+                    .as_ref()
+                    .and_then(|(update, _)| {
+                        update
+                            .raw_json
+                            .get("apiVersion")
+                            .and_then(|v| v.as_str())
+                            .map(str::to_owned)
+                    }),
                 notes: candidate.notes,
                 checked_at: Some(crate::core::now()),
                 ..Default::default()
@@ -234,76 +334,126 @@ impl CoreUpdater {
         self.download_reserved_with_client(core, operation, client)
             .await
     }
+    pub fn select_candidate<R: tauri::Runtime>(
+        &self,
+        handle: &tauri::AppHandle<R>,
+        candidate: &UpdateManifest,
+    ) -> Result<(), String> {
+        let update = handle
+            .updater_builder()
+            .target(TARGET)
+            .endpoints(vec![candidate
+                .manifest_url
+                .parse()
+                .map_err(|_| "核心更新地址无效")?])
+            .map_err(|e| e.to_string())?
+            .build()
+            .map_err(|e| e.to_string())?
+            .restore_update(serde_json::to_value(candidate).map_err(|e| e.to_string())?)
+            .map_err(|e| e.to_string())?
+            .ok_or("核心候选已失效，请重新检查")?;
+        if update.version != candidate.version {
+            return Err("核心更新版本不一致".into());
+        }
+        *self.update.lock().unwrap() = Some(update);
+        Ok(())
+    }
     pub async fn download_reserved_with_client(
         &self,
         core: &Arc<AppCore>,
         _operation: Operation,
         client: Arc<ReleaseClient>,
     ) -> Result<(), String> {
-        if self.ready() {
-            return Ok(());
-        }
         let update = self
             .update
             .lock()
             .unwrap()
             .clone()
             .ok_or("请先检查核心更新")?;
+        if self
+            .prepared
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|(ready, _)| ready.version == update.version)
+        {
+            core.update_phase(CORE_ID, "ready", None);
+            return Ok(());
+        }
         let client = client.for_component(core, CORE_ID);
+        let failure = client.network.clone();
         core.update_phase(CORE_ID, "downloading", None);
         let copy = core.clone();
+        let candidate = update.clone();
+        let prepared = self.prepared.clone();
         let result = tauri::async_runtime::spawn_blocking(move || -> Result<PathBuf, String> {
             let root = copy.snapshot().data_directory.join("updates/core");
-            fs::create_dir_all(&root).map_err(|e| e.to_string())?;
-            let temporary = root.join("package.part");
-            if temporary.exists() {
-                fs::remove_file(&temporary).map_err(|e| e.to_string())?;
+            let name = format!("prepared-{}", copy.next_id());
+            let directory = root.join(&name);
+            fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
+            let temporary = directory.join("package.part");
+            let result = (|| {
+                client.download_core(
+                    &candidate,
+                    &temporary,
+                    |count, total| {
+                        if count == 0 {
+                            copy.update_phase(CORE_ID, "downloading", None);
+                        }
+                        copy.update_progress(CORE_ID, count, total)
+                    },
+                    || copy.update_phase(CORE_ID, "preparing", None),
+                )?;
+                copy.update_phase(CORE_ID, "preparing", None);
+                let _mutation = copy.mutations.lock().unwrap();
+                let _admission = copy.updates.lock().unwrap();
+                if copy.is_closing() {
+                    return Err("应用正在退出或重启".into());
+                }
+                let path = directory.join("package.bin");
+                fs::rename(&temporary, &path).map_err(|e| e.to_string())?;
+                storage::write_json(
+                    &root.join("metadata.json"),
+                    &CachedCore {
+                        target: TARGET.into(),
+                        current_version: copy.version().into(),
+                        raw_json: candidate.raw_json.clone(),
+                        package: Some(format!("{name}/package.bin")),
+                    },
+                )?;
+                *prepared.lock().unwrap() = Some((candidate.clone(), path.clone()));
+                Ok(path)
+            })();
+            if result.is_err() {
+                let _ = fs::remove_dir_all(&directory);
             }
-            client.download_core(&update, &temporary, |count, total| {
-                copy.update_progress(CORE_ID, count, total)
-            })?;
-            if copy.is_closing() {
-                let _ = fs::remove_file(&temporary);
-                return Err("应用正在退出或重启".into());
-            }
-            copy.update_phase(CORE_ID, "preparing", None);
-            let cached = CachedCore {
-                target: TARGET.into(),
-                current_version: copy.snapshot().version,
-                raw_json: update.raw_json.clone(),
-            };
-            let path = root.join("package.bin");
-            fs::rename(&temporary, &path).map_err(|e| e.to_string())?;
-            if let Err(error) = storage::write_json(&root.join("metadata.json"), &cached) {
-                let _ = fs::remove_file(&path);
-                return Err(error);
-            }
-            Ok(path)
+            result
         })
         .await
         .map_err(|e| e.to_string())?;
-        let result = match result {
-            Ok(path) if !core.is_closing() => {
-                *self.prepared.lock().unwrap() = Some(path);
+        core.network_failure(CORE_ID, failure.retryable_failure());
+        match result {
+            Ok(path) => {
+                let _ = path;
                 core.update_phase(CORE_ID, "ready", None);
+                if let Some(view) = core.updates.lock().unwrap().items.get_mut(CORE_ID) {
+                    view.ready_api = update
+                        .raw_json
+                        .get("apiVersion")
+                        .and_then(|v| v.as_str())
+                        .map(str::to_owned);
+                    view.ready_version = Some(update.version);
+                }
                 Ok(())
             }
-            Ok(_) => Err("应用正在退出或重启".into()),
-            Err(error) => Err(error),
-        };
-        if let Err(error) = &result {
-            core.update_phase(CORE_ID, "error", Some(error.clone()));
+            Err(error) => {
+                core.update_phase(CORE_ID, "error", Some(error.clone()));
+                Err(error)
+            }
         }
-        result
     }
     pub fn verify_ready(&self) -> Result<(), String> {
-        let update = self
-            .update
-            .lock()
-            .unwrap()
-            .clone()
-            .ok_or("请先检查核心更新")?;
-        let path = self
+        let (update, path) = self
             .prepared
             .lock()
             .unwrap()
@@ -314,32 +464,52 @@ impl CoreUpdater {
             .map_err(|e| format!("缓存包校验失败，请重新下载：{e}"))
     }
     pub fn verify_for_close(&self, core: &AppCore) -> Result<(), String> {
-        let result = self.verify_ready();
+        let guard = self.prepared.lock().unwrap();
+        let prepared = guard.clone().ok_or("请先下载核心更新")?;
+        *self.frozen.lock().unwrap() = Some(prepared.clone());
+        drop(guard);
+        let result = read_package(&prepared.1).and_then(|bytes| {
+            prepared
+                .0
+                .verify(&bytes)
+                .map_err(|e| format!("缓存包校验失败，请重新下载：{e}"))
+        });
         if let Err(error) = &result {
-            self.discard_prepared();
+            self.unfreeze();
+            let mut current = self.prepared.lock().unwrap();
+            if current
+                .as_ref()
+                .is_some_and(|(_, path)| *path == prepared.1)
+            {
+                *current = None;
+            }
+            let remaining = current.as_ref().map(|(update, _)| update.version.clone());
+            drop(current);
             core.fail_update(CORE_ID, error.clone());
+            if let Some(view) = core.updates.lock().unwrap().items.get_mut(CORE_ID) {
+                view.ready_version = remaining;
+            }
+        } else {
+            *self.frozen.lock().unwrap() = Some(prepared);
         }
         result
     }
-    /// Called only after the existing normal shutdown checks and plugin cleanup.
+    pub fn unfreeze(&self) {
+        *self.frozen.lock().unwrap() = None;
+    }
     pub fn install(&self) -> Result<(), String> {
-        let update = self
-            .update
+        let prepared = self
+            .frozen
             .lock()
             .unwrap()
             .clone()
-            .ok_or("请先检查核心更新")?;
-        let path = self
-            .prepared
-            .lock()
-            .unwrap()
-            .clone()
+            .or_else(|| self.prepared.lock().unwrap().clone())
             .ok_or("请先下载核心更新")?;
-        update
-            .install(read_package(&path)?)
+        prepared
+            .0
+            .install(read_package(&prepared.1)?)
             .map_err(|e| e.to_string())?;
         *self.prepared.lock().unwrap() = None;
-        // Keep the disk cache until the next launch confirms the running version changed.
         Ok(())
     }
     pub fn ready(&self) -> bool {
@@ -428,9 +598,11 @@ mod tests {
         let updater = CoreUpdater::default();
         *updater.update.lock().unwrap() = Some(update);
         let operation = core.update_operation(CORE_ID).unwrap();
-        tauri::async_runtime::block_on(
-            updater.download_reserved_with_client(&core, operation, client),
-        )
+        tauri::async_runtime::block_on(updater.download_reserved_with_client(
+            &core,
+            operation,
+            client.clone(),
+        ))
         .unwrap();
         updater.verify_ready().unwrap();
         assert_eq!(core.update_views()[CORE_ID].phase, "ready");
@@ -534,14 +706,16 @@ mod tests {
             Arc::new(Default::default()),
         ));
         let operation = core.update_operation(CORE_ID).unwrap();
-        tauri::async_runtime::block_on(
-            updater.download_reserved_with_client(&core, operation, client),
-        )
+        tauri::async_runtime::block_on(updater.download_reserved_with_client(
+            &core,
+            operation,
+            client.clone(),
+        ))
         .unwrap();
         updater.verify_ready().unwrap();
         assert_eq!(core.update_views()[CORE_ID].phase, "ready");
         assert_eq!(
-            fs::read(root.join("updates/core/package.bin")).unwrap(),
+            fs::read(updater.prepared.lock().unwrap().as_ref().unwrap().1.clone()).unwrap(),
             b"test"
         );
         assert!(!root.join("updates/core/package.part").exists());
@@ -552,10 +726,76 @@ mod tests {
             cached.raw_json["platforms"][TARGET]["url"],
             raw["platforms"][TARGET]["url"]
         );
+        let before = fs::read(root.join("updates/core/metadata.json")).unwrap();
+        updater.verify_for_close(&core).unwrap();
+        let frozen = updater.frozen.lock().unwrap().as_ref().unwrap().1.clone();
+        let mut changed = raw.clone();
+        changed["version"] = json!("3.0.0");
+        let next = app
+            .handle()
+            .updater_builder()
+            .target(TARGET)
+            .endpoints(vec![format!("{base}/core-update.json").parse().unwrap()])
+            .unwrap()
+            .build()
+            .unwrap()
+            .restore_update(changed)
+            .unwrap()
+            .unwrap();
+        *updater.update.lock().unwrap() = Some(next);
+        let operation = core.update_operation(CORE_ID).unwrap();
+        assert!(
+            tauri::async_runtime::block_on(updater.download_reserved_with_client(
+                &core,
+                operation,
+                client.clone()
+            ))
+            .is_err()
+        );
+        assert!(updater.ready());
+        updater.verify_ready().unwrap();
+        assert_eq!(
+            fs::read(root.join("updates/core/metadata.json")).unwrap(),
+            before
+        );
+        assert_eq!(updater.frozen.lock().unwrap().as_ref().unwrap().1, frozen);
         stopped.store(true, Ordering::Release);
         for worker in workers {
             worker.join().unwrap();
         }
+        drop(core);
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn metadata_only_legacy_core_cache_restores_unfinished_intent_without_a_daily_check() {
+        let root = std::env::temp_dir().join(format!(
+            "sodeck-core-metadata-{}-{}",
+            std::process::id(),
+            SEQUENCE.fetch_add(1, Ordering::Relaxed)
+        ));
+        let core = AppCore::open(root.clone(), "0.2.0".into()).unwrap();
+        core.set_automatic_updates(false).unwrap();
+        let cache = root.join("updates/core");
+        fs::create_dir_all(&cache).unwrap();
+        storage::write_json(&cache.join("metadata.json"), &CachedCore {
+            target: TARGET.into(), current_version: "0.2.0".into(), package: None,
+            raw_json: json!({"version":"2.0.0","platforms":{TARGET:{"url":"https://example.invalid/package","signature":SIGNATURE}}}),
+        }).unwrap();
+        let app = app();
+        let updater = CoreUpdater::default();
+        updater.restore_cache(app.handle(), &core).unwrap();
+        assert_eq!(core.update_views()[CORE_ID].phase, "available");
+        assert!(!updater.ready());
+        assert!(!core.snapshot().preferences.automatic_updates);
+        assert_eq!(
+            core.updates.lock().unwrap().control.downloads[CORE_ID]
+                .manifest
+                .version,
+            "2.0.0"
+        );
+        drop(core);
+        let core = AppCore::open(root.clone(), "0.2.0".into()).unwrap();
+        assert_eq!(core.pending_downloads().len(), 1);
         drop(core);
         fs::remove_dir_all(root).unwrap();
     }
@@ -577,6 +817,7 @@ mod tests {
             let metadata = CachedCore {
                 target: TARGET.into(),
                 current_version: "0.2.0".into(),
+                package: None,
                 raw_json: json!({"version":version,"notes":"cached notes","platforms":{TARGET:{"url":"https://example.invalid/package","signature":SIGNATURE}}}),
             };
             storage::write_json(&cache.join("metadata.json"), &metadata).unwrap();

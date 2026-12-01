@@ -210,6 +210,8 @@ impl State {
 #[derive(Debug)]
 pub enum Error {
     Remote(String, Duration),
+    Integrity(String),
+    Exhausted(String, bool),
     Http {
         status: u16,
         origin: bool,
@@ -224,9 +226,18 @@ impl Error {
     pub fn remote(message: impl Into<String>) -> Self {
         Self::Remote(message.into(), Duration::from_secs(300))
     }
+    pub fn integrity(message: impl Into<String>) -> Self {
+        Self::Integrity(message.into())
+    }
+    fn retryable(&self) -> bool {
+        matches!(self, Self::Remote(..) | Self::Exhausted(_, true))
+            || matches!(self, Self::Http { status, .. } if *status == 429 || *status >= 500)
+    }
     pub fn message(&self) -> String {
         match self {
-            Self::Remote(message, _)
+            Self::Integrity(message)
+            | Self::Exhausted(message, _)
+            | Self::Remote(message, _)
             | Self::Http { message, .. }
             | Self::Local(message)
             | Self::Rejected(message) => message.clone(),
@@ -236,6 +247,7 @@ impl Error {
     fn cooldown(&self) -> Option<Duration> {
         match self {
             Self::Remote(_, cooldown) | Self::Http { cooldown, .. } => Some(*cooldown),
+            Self::Integrity(_) => Some(Duration::from_secs(300)),
             _ => None,
         }
     }
@@ -253,6 +265,8 @@ pub struct Transport {
     selected: Option<Route>,
     observer: Observer,
     cancelled: Cancelled,
+    retryable: Arc<Mutex<bool>>,
+    stopped: Arc<std::sync::atomic::AtomicBool>,
     test_http: bool,
     #[cfg(feature = "test-fixtures")]
     test_routes: Option<Vec<(String, bool)>>,
@@ -387,6 +401,8 @@ impl Transport {
             selected: None,
             observer: Arc::new(|_| {}),
             cancelled: Arc::new(|| false),
+            retryable: Arc::new(Mutex::new(false)),
+            stopped: Arc::default(),
             test_http: false,
             #[cfg(feature = "test-fixtures")]
             test_routes: None,
@@ -397,8 +413,43 @@ impl Transport {
 
     pub fn observed(mut self, observer: Observer, cancelled: Cancelled) -> Self {
         self.observer = observer;
-        self.cancelled = cancelled;
+        let previous = self.cancelled.clone();
+        self.cancelled = Arc::new(move || previous() || cancelled());
         self
+    }
+
+    pub(crate) fn for_attempt(mut self) -> Self {
+        self.retryable = Arc::new(Mutex::new(false));
+        self
+    }
+    pub(crate) fn stopped_attempt(&self) -> bool {
+        self.stopped.load(Ordering::Acquire)
+    }
+    pub(crate) fn with_attempt_stop(mut self) -> Self {
+        self.stopped = Arc::default();
+        self
+    }
+    pub(crate) fn retryable_failure(&self) -> bool {
+        *self.retryable.lock().unwrap()
+    }
+    fn failure_message(&self, error: Error) -> String {
+        if matches!(error, Error::Cancelled) {
+            self.stopped.store(true, Ordering::Release);
+        }
+        *self.retryable.lock().unwrap() = error.retryable();
+        error.message()
+    }
+    async fn stopped(&self) {
+        while !(self.cancelled)() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+    async fn chunk(&self, response: &mut reqwest::Response) -> Result<Option<Vec<u8>>, Error> {
+        tokio::select! {
+            biased;
+            _ = self.stopped() => Err(Error::Cancelled),
+            result = response.chunk() => result.map(|chunk| chunk.map(|bytes| bytes.to_vec())).map_err(|e| Error::remote(format!("读取中断：{e}"))),
+        }
     }
 
     pub fn only_endpoint(mut self, prefix: Option<&str>) -> Result<Self, String> {
@@ -631,10 +682,13 @@ impl Transport {
             };
             #[cfg(feature = "test-fixtures")]
             let request = self.authorize(request, route, &url);
-            let response = tokio::time::timeout(remaining.min(HEADER_TIMEOUT), request.send())
-                .await
-                .map_err(|_| Error::remote("连接或响应首包超时"))?
-                .map_err(|e| Error::remote(format!("无法连接：{e}")))?;
+            let response = tokio::select! {
+                biased;
+                _ = self.stopped() => return Err(Error::Cancelled),
+                result = tokio::time::timeout(remaining.min(HEADER_TIMEOUT), request.send()) => result
+                    .map_err(|_| Error::remote("连接或响应首包超时"))?
+                    .map_err(|e| Error::remote(format!("无法连接：{e}")))?,
+            };
             if response.status().is_redirection() {
                 let location = response
                     .headers()
@@ -708,7 +762,7 @@ impl Transport {
     ) -> Result<T, String> {
         self.read(original, kind, accept, |bytes| {
             serde_json::from_slice(bytes)
-                .map_err(|e| Error::remote(format!("发行信息格式错误：{e}")))
+                .map_err(|e| Error::integrity(format!("发行信息格式错误：{e}")))
         })
     }
 
@@ -731,7 +785,7 @@ impl Transport {
     ) -> Result<Option<T>, String> {
         self.read_inner(original, kind, accept, true, |bytes| {
             serde_json::from_slice(bytes)
-                .map_err(|e| Error::remote(format!("发行信息格式错误：{e}")))
+                .map_err(|e| Error::integrity(format!("发行信息格式错误：{e}")))
         })
     }
 
@@ -747,6 +801,7 @@ impl Transport {
             let original = self.validate_url(original).map_err(Error::Rejected)?;
             let deadline = Instant::now() + METADATA_BUDGET;
             let mut failures = Vec::new();
+            let mut retryable = true;
             for (index, route) in self.routes(&original, kind).into_iter().enumerate() {
                 self.check_cancelled()?;
                 if Instant::now() >= deadline {
@@ -769,11 +824,7 @@ impl Transport {
                         )
                         .await?;
                     let mut bytes = Vec::new();
-                    while let Some(chunk) = response
-                        .chunk()
-                        .await
-                        .map_err(|e| Error::remote(format!("读取中断：{e}")))?
-                    {
+                    while let Some(chunk) = self.chunk(&mut response).await? {
                         self.check_cancelled()?;
                         if bytes.len() + chunk.len() > MAX_METADATA {
                             return Err(Error::Rejected("发行信息过大".into()));
@@ -800,22 +851,26 @@ impl Transport {
                         return Ok(None);
                     }
                     Err(error) if error.cooldown().is_some() => {
+                        retryable &= error.retryable();
                         self.failure(&route, kind, index + 1, &error);
                         failures.push(format!("{}：{}", route.endpoint(), error.message()));
                     }
                     Err(error) => return Err(error),
                 }
             }
-            Err(Error::Rejected(format!(
-                "无法读取更新资源，已尝试 {} 个地址：{}",
-                failures
-                    .iter()
-                    .filter(|m| m.as_str() != "达到请求时限")
-                    .count(),
-                failures.join("；")
-            )))
+            Err(Error::Exhausted(
+                format!(
+                    "无法读取更新资源，已尝试 {} 个地址：{}",
+                    failures
+                        .iter()
+                        .filter(|m| m.as_str() != "达到请求时限")
+                        .count(),
+                    failures.join("；")
+                ),
+                retryable,
+            ))
         })
-        .map_err(|e| e.message())
+        .map_err(|e| self.failure_message(e))
     }
 
     pub fn download(
@@ -828,6 +883,7 @@ impl Transport {
         tauri::async_runtime::block_on(async {
             let original = self.validate_url(original).map_err(Error::Rejected)?;
             let mut failures = Vec::new();
+            let mut retryable = true;
             for (index, route) in self
                 .routes(&original, RequestKind::File)
                 .into_iter()
@@ -864,11 +920,7 @@ impl Transport {
                     let mut count = 0;
                     let mut hash = Sha256::new();
                     let mut last = Instant::now();
-                    while let Some(chunk) = response
-                        .chunk()
-                        .await
-                        .map_err(|e| Error::remote(format!("下载中断：{e}")))?
-                    {
+                    while let Some(chunk) = self.chunk(&mut response).await? {
                         self.check_cancelled()?;
                         count += chunk.len() as u64;
                         if count > MAX_PACKAGE {
@@ -911,6 +963,7 @@ impl Transport {
                                 .map_err(|e| Error::Local(format!("无法清理未完成下载：{e}")))?;
                         }
                         if error.cooldown().is_some() {
+                            retryable &= error.retryable();
                             self.failure(&route, RequestKind::File, index + 1, &error);
                             failures.push(format!("{}：{}", route.endpoint(), error.message()));
                         } else {
@@ -919,13 +972,16 @@ impl Transport {
                     }
                 }
             }
-            Err(Error::Rejected(format!(
-                "下载失败，已尝试 {} 个地址：{}",
-                failures.len(),
-                failures.join("；")
-            )))
+            Err(Error::Exhausted(
+                format!(
+                    "下载失败，已尝试 {} 个地址：{}",
+                    failures.len(),
+                    failures.join("；")
+                ),
+                retryable,
+            ))
         })
-        .map_err(|e| e.message())
+        .map_err(|e| self.failure_message(e))
     }
 
     pub fn sample_package(&self, original: &str) -> Result<(), String> {
@@ -947,11 +1003,7 @@ impl Transport {
             let mut bytes = Vec::new();
             while bytes.len() < 65536 {
                 self.check_cancelled()?;
-                let Some(chunk) = response
-                    .chunk()
-                    .await
-                    .map_err(|e| Error::remote(format!("读取首段失败：{e}")))?
-                else {
+                let Some(chunk) = self.chunk(&mut response).await? else {
                     break;
                 };
                 bytes.extend_from_slice(&chunk[..chunk.len().min(65536 - bytes.len())]);
@@ -962,6 +1014,6 @@ impl Transport {
             }
             Ok(())
         })
-        .map_err(|e| e.message())
+        .map_err(|e| self.failure_message(e))
     }
 }
