@@ -2,6 +2,7 @@
 import argparse
 import base64
 import errno
+import faulthandler
 import fcntl
 import json
 import os
@@ -33,13 +34,14 @@ def launch(shell):
 
 class Shell:
     def __init__(self, shell, home, cols=80):
+        startup = launch(shell)
+        environment = dict(os.environ, HOME=str(home), SHELL=shell, TERM="xterm-256color", TRACE_FILE=str(home / "trace"))
+        environment.pop("ZDOTDIR", None)
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
             fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", 24, cols, 0, 0))
             os.chdir(home)
-            os.environ.update(HOME=str(home), SHELL=shell, TERM="xterm-256color", TRACE_FILE=str(home / "trace"))
-            os.environ.pop("ZDOTDIR", None)
-            os.execv("/bin/sh", ["sh", "-c", launch(shell)])
+            os.execve("/bin/sh", ["sh", "-c", startup], environment)
         attrs = termios.tcgetattr(self.fd)
         attrs[3] &= ~termios.ECHO
         termios.tcsetattr(self.fd, termios.TCSANOW, attrs)
@@ -100,18 +102,22 @@ if args.capture_startup:
     samples = []
     for cols in [60, 80, 120]:
         print(f"Capturing system Zsh at {cols} columns", flush=True)
+        faulthandler.dump_traceback_later(15, exit=True)
         with tempfile.TemporaryDirectory(prefix="sodeck-zsh-startup-") as folder:
             home = Path(folder)
             (home / ".zshenv").write_text("skip_global_compinit=1\n")
             (home / ".zshrc").write_text("PS1='custom> '\n")
             session = Shell("/bin/zsh", home, cols)
+            print(f"PTY child {session.pid} started", flush=True)
             try:
                 first = session.read(lambda b: b";reading;1;input;1\x07" in b)
+                print(f"Captured {len(first)} startup bytes", flush=True)
                 samples.append({"cols":cols,"rows":24,"dataBase64":base64.b64encode(first).decode()})
                 actual, witness = path_of(first)
                 assert actual == str(home.resolve()), (actual, home)
             finally:
                 session.close()
+                faulthandler.cancel_dump_traceback_later()
             assert not witness.exists()
     destination = Path(args.capture_startup)
     destination.parent.mkdir(parents=True, exist_ok=True)
