@@ -1,0 +1,493 @@
+{
+  "component": "core",
+  "version": "2.12.2",
+  "source": "b37e0e56fcdf56063a82fc415c8a66ac75022bfe",
+  "packageRun": {
+    "id": 46572947282,
+    "url": "https://github.com/BgaSol/soDeck/actions/runs/46572947282",
+    "source": "b37e0e56fcdf56063a82fc415c8a66ac75022bfe",
+    "attempt": 2,
+    "conclusion": "success",
+    "jobs": [
+      {
+        "name": "preflight",
+        "conclusion": "success"
+      },
+      {
+        "name": "verify-macos-aarch64",
+        "conclusion": "success"
+      },
+      {
+        "name": "windows-x86_64",
+        "conclusion": "success"
+      },
+      {
+        "name": "linux-x86_64",
+        "conclusion": "success"
+      },
+      {
+        "name": "windows-aarch64",
+        "conclusion": "success"
+      },
+      {
+        "name": "linux-aarch64",
+        "conclusion": "success"
+      },
+      {
+        "name": "verify-windows-aarch64",
+        "conclusion": "success"
+      },
+      {
+        "name": "verify-windows-x86_64",
+        "conclusion": "success"
+      },
+      {
+        "name": "verify-linux-aarch64",
+        "conclusion": "success"
+      },
+      {
+        "name": "verify-linux-x86_64",
+        "conclusion": "success"
+      },
+      {
+        "name": "macos-aarch64",
+        "conclusion": "success"
+      },
+      {
+        "name": "metadata",
+        "conclusion": "success"
+      }
+    ]
+  },
+  "checks": [
+    {
+      "id": 46572941524,
+      "url": "https://github.com/BgaSol/soDeck/actions/runs/46572941524",
+      "source": "b37e0e56fcdf56063a82fc415c8a66ac75022bfe",
+      "attempt": 3,
+      "conclusion": "success",
+      "jobs": [
+        {
+          "name": "integration-business-linux-x86_64",
+          "conclusion": "success"
+        },
+        {
+          "name": "native-linux-x86_64",
+          "conclusion": "success"
+        },
+        {
+          "name": "select",
+          "conclusion": "success"
+        },
+        {
+          "name": "integration-network-linux-aarch64",
+          "conclusion": "success"
+        },
+        {
+          "name": "netem",
+          "conclusion": "skipped"
+        },
+        {
+          "name": "native-linux-aarch64",
+          "conclusion": "success"
+        },
+        {
+          "name": "native-windows-x86_64",
+          "conclusion": "success"
+        },
+        {
+          "name": "native-windows-aarch64",
+          "conclusion": "success"
+        },
+        {
+          "name": "native-macos-aarch64",
+          "conclusion": "success"
+        },
+        {
+          "name": "integration-network-linux-x86_64",
+          "conclusion": "success"
+        },
+        {
+          "name": "desktop",
+          "conclusion": "success"
+        },
+        {
+          "name": "checks",
+          "conclusion": "success"
+        },
+        {
+          "name": "browser",
+          "conclusion": "success"
+        },
+        {
+          "name": "format",
+          "conclusion": "success"
+        }
+      ]
+    }
+  ],
+  "verification": [
+    {
+      "id": "sodeck.core",
+      "version": "2.12.2",
+      "target": "x86_64-pc-windows-msvc",
+      "commit": "b37e0e56fcdf56063a82fc415c8a66ac75022bfe",
+      "files": [
+        {
+          "name": "SoDeck_2.12.2_x64-setup.exe",
+          "size": 8116893,
+          "sha256": "1cc6bb6d662549a723c6d2a6fb9258d65f629384a545d263d635e502ca1c3725"
+        },
+        {
+          "name": "SoDeck_2.12.2_x64-setup.exe.sig",
+          "size": 436,
+          "sha256": "b7867986fc97a491386813b3c4aab2dff3bf37d93f8f2b9faf468f76856856a7"
+        }
+      ],
+      "toolCommit": "b37e0e56fcdf56063a82fc415c8a66ac75022bfe",
+      "passed": true,
+      "windowsInstallModes": [
+        {
+          "mode": "CurrentUser",
+          "hive": "HKCU",
+          "install": "C:\\Users\\runneradmin\\AppData\\Local\\Programs\\SoDeck",
+          "passed": true
+        },
+        {
+          "mode": "AllUsers",
+          "hive": "HKLM",
+          "install": "C:\\Program Files\\SoDeck",
+          "passed": true
+        }
+      ],
+      "pluginIconsNative": true,
+      "logsMessagesNative": true,
+      "serverSharingNative": true,
+      "desktopShellNative": true,
+      "desktopStartupNative": true,
+      "loginRegistrationIoNative": true,
+      "loginRestartNative": true
+    },
+    {
+      "id": "sodeck.core",
+      "version": "2.12.2",
+      "target": "aarch64-pc-windows-msvc",
+      "commit": "b37e0e56fcdf56063a82fc415c8a66ac75022bfe",
+      "files": [
+        {
+          "name": "SoDeck_2.12.2_arm64-setup.exe",
+          "size": 7061783,
+          "sha256": "f6d6fce9c32cbde02a4347f5631198f4704e8a2e057c44cdd49b1b600b755214"
+        },
+        {
+          "name": "SoDeck_2.12.2_arm64-setup.exe.sig",
+          "size": 440,
+          "sha256": "52af0819faec5c26b2cb40e56c453ea22938b1f88e2b71b2ae6b72cb77a6d065"
+        }
+      ],
+      "toolCommit": "b37e0e56fcdf56063a82fc415c8a66ac75022bfe",
+      "passed": true,
+      "windowsInstallModes": [
+        {
+          "mode": "CurrentUser",
+          "hive": "HKCU",
+          "install": "C:\\Users\\runneradmin\\AppData\\Local\\Programs\\SoDeck",
+          "passed": true
+        },
+        {
+          "mode": "AllUsers",
+          "hive": "HKLM",
+          "install": "C:\\Program Files\\SoDeck",
+          "passed": true
+        }
+      ],
+      "pluginIconsNative": true,
+      "logsMessagesNative": true,
+      "serverSharingNative": true,
+      "desktopShellNative": true,
+      "desktopStartupNative": true,
+      "loginRegistrationIoNative": true,
+      "loginRestartNative": true
+    },
+    {
+      "id": "sodeck.core",
+      "version": "2.12.2",
+      "target": "x86_64-unknown-linux-gnu",
+      "commit": "b37e0e56fcdf56063a82fc415c8a66ac75022bfe",
+      "files": [
+        {
+          "name": "SoDeck_2.12.2_amd64.deb",
+          "size": 11845782,
+          "sha256": "b4c267c690d9a5a2cf9fc6f0b523694ec7a38ab116ad3d52525e22aa31f12b6b"
+        },
+        {
+          "name": "SoDeck_2.12.2_amd64.deb.sig",
+          "size": 432,
+          "sha256": "05b443df80495c310839dfca0d547af52ff7b741addb16d77adea5a8fb70003c"
+        },
+        {
+          "name": "SoDeck_2.12.2_amd64.AppImage",
+          "size": 89401848,
+          "sha256": "54686b9035fae8f5a5e87a296ea3de6166cf6b7c9d928506ac6918fbfba93372"
+        },
+        {
+          "name": "SoDeck_2.12.2_amd64.AppImage.sig",
+          "size": 440,
+          "sha256": "9e814415fef422ce351b0820e945eda7534f09392f1ff0f5488f2dcde2d299d1"
+        }
+      ],
+      "toolCommit": "b37e0e56fcdf56063a82fc415c8a66ac75022bfe",
+      "passed": true,
+      "pluginIconsNative": true,
+      "logsMessagesNative": true,
+      "serverSharingNative": true,
+      "desktopShellNative": true,
+      "desktopStartupNative": true,
+      "loginRegistrationIoNative": true,
+      "loginRestartNative": true
+    },
+    {
+      "id": "sodeck.core",
+      "version": "2.12.2",
+      "target": "aarch64-unknown-linux-gnu",
+      "commit": "b37e0e56fcdf56063a82fc415c8a66ac75022bfe",
+      "files": [
+        {
+          "name": "SoDeck_2.12.2_arm64.deb",
+          "size": 11026252,
+          "sha256": "032f3a48adcb3e236964b511b7b758666cbacebdba4e237aeea68936a179fa70"
+        },
+        {
+          "name": "SoDeck_2.12.2_arm64.deb.sig",
+          "size": 432,
+          "sha256": "c46ad71bc32a22d72352218ff5b971cc7e102a7ddfb9f76476e8158f9fb41f5d"
+        },
+        {
+          "name": "SoDeck_2.12.2_aarch64.AppImage",
+          "size": 86686216,
+          "sha256": "fa3c047259233d6aafdd1c089d53454dbc689d6b8c46c1f1c4c07f7256a6193d"
+        },
+        {
+          "name": "SoDeck_2.12.2_aarch64.AppImage.sig",
+          "size": 440,
+          "sha256": "b78a6c43dba1c892572fbd6536e017f7e76d7e28048c26020c86e6bff9dd4acd"
+        }
+      ],
+      "toolCommit": "b37e0e56fcdf56063a82fc415c8a66ac75022bfe",
+      "passed": true,
+      "pluginIconsNative": true,
+      "logsMessagesNative": true,
+      "serverSharingNative": true,
+      "desktopShellNative": true,
+      "desktopStartupNative": true,
+      "loginRegistrationIoNative": true,
+      "loginRestartNative": true
+    },
+    {
+      "id": "sodeck.core",
+      "version": "2.12.2",
+      "target": "aarch64-apple-darwin",
+      "commit": "b37e0e56fcdf56063a82fc415c8a66ac75022bfe",
+      "files": [
+        {
+          "name": "SoDeck_2.12.2_aarch64.dmg",
+          "size": 10597364,
+          "sha256": "e9d86ba4da993baf9b188eac8cd3d4928838dfa03488744a3ea54bee29aee228"
+        },
+        {
+          "name": "SoDeck_2.12.2_aarch64.app.tar.gz",
+          "size": 10881026,
+          "sha256": "8d2620d74d84bc64fc0912bac68ea9838b752daacb913ae59f4b7a1345732934"
+        },
+        {
+          "name": "SoDeck_2.12.2_aarch64.app.tar.gz.sig",
+          "size": 424,
+          "sha256": "cb241af1f0fba3b590b6ffb59c3190c019d596c75fb4e0d67c93d3022205550f"
+        }
+      ],
+      "toolCommit": "b37e0e56fcdf56063a82fc415c8a66ac75022bfe",
+      "passed": true,
+      "macosLoginServiceNative": true,
+      "macosBundleIdentityNative": true,
+      "pluginIconsNative": true,
+      "logsMessagesNative": true,
+      "serverSharingNative": true,
+      "desktopShellNative": true,
+      "desktopStartupNative": true,
+      "loginRegistrationIoNative": true,
+      "loginRestartNative": true,
+      "macosApplicationPolicyNative": true
+    }
+  ],
+  "release": {
+    "id": 464274745,
+    "tag": "v2.12.2",
+    "url": "https://github.com/BgaSol/soDeck/releases/tag/v2.12.2",
+    "draft": false,
+    "publishedAt": "2026-12-01T04:33:27Z",
+    "latest": "v2.12.2"
+  },
+  "assets": [
+    {
+      "id": 815779002,
+      "name": "core-update.json",
+      "size": 4706,
+      "sha256": "e07fc602612498ed37e7e5c0d462660deff2622dbfa9f34848b06c8679ac1ddd",
+      "url": "https://github.com/BgaSol/soDeck/releases/download/v2.12.2/core-update.json",
+      "anonymousDownloadVerified": true
+    },
+    {
+      "id": 815737885,
+      "name": "SoDeck_2.12.2_aarch64.app.tar.gz",
+      "size": 10881026,
+      "sha256": "8d2620d74d84bc64fc0912bac68ea9838b752daacb913ae59f4b7a1345732934",
+      "url": "https://github.com/BgaSol/soDeck/releases/download/v2.12.2/SoDeck_2.12.2_aarch64.app.tar.gz",
+      "anonymousDownloadVerified": true
+    },
+    {
+      "id": 815737949,
+      "name": "SoDeck_2.12.2_aarch64.app.tar.gz.sig",
+      "size": 424,
+      "sha256": "cb241af1f0fba3b590b6ffb59c3190c019d596c75fb4e0d67c93d3022205550f",
+      "url": "https://github.com/BgaSol/soDeck/releases/download/v2.12.2/SoDeck_2.12.2_aarch64.app.tar.gz.sig",
+      "anonymousDownloadVerified": true
+    },
+    {
+      "id": 815738151,
+      "name": "SoDeck_2.12.2_aarch64.AppImage",
+      "size": 86686216,
+      "sha256": "fa3c047259233d6aafdd1c089d53454dbc689d6b8c46c1f1c4c07f7256a6193d",
+      "url": "https://github.com/BgaSol/soDeck/releases/download/v2.12.2/SoDeck_2.12.2_aarch64.AppImage",
+      "anonymousDownloadVerified": true
+    },
+    {
+      "id": 815738301,
+      "name": "SoDeck_2.12.2_aarch64.AppImage.sig",
+      "size": 440,
+      "sha256": "b78a6c43dba1c892572fbd6536e017f7e76d7e28048c26020c86e6bff9dd4acd",
+      "url": "https://github.com/BgaSol/soDeck/releases/download/v2.12.2/SoDeck_2.12.2_aarch64.AppImage.sig",
+      "anonymousDownloadVerified": true
+    },
+    {
+      "id": 815737847,
+      "name": "SoDeck_2.12.2_aarch64.dmg",
+      "size": 10597364,
+      "sha256": "e9d86ba4da993baf9b188eac8cd3d4928838dfa03488744a3ea54bee29aee228",
+      "url": "https://github.com/BgaSol/soDeck/releases/download/v2.12.2/SoDeck_2.12.2_aarch64.dmg",
+      "anonymousDownloadVerified": true
+    },
+    {
+      "id": 815738552,
+      "name": "SoDeck_2.12.2_amd64.AppImage",
+      "size": 89401848,
+      "sha256": "54686b9035fae8f5a5e87a296ea3de6166cf6b7c9d928506ac6918fbfba93372",
+      "url": "https://github.com/BgaSol/soDeck/releases/download/v2.12.2/SoDeck_2.12.2_amd64.AppImage",
+      "anonymousDownloadVerified": true
+    },
+    {
+      "id": 815738734,
+      "name": "SoDeck_2.12.2_amd64.AppImage.sig",
+      "size": 440,
+      "sha256": "9e814415fef422ce351b0820e945eda7534f09392f1ff0f5488f2dcde2d299d1",
+      "url": "https://github.com/BgaSol/soDeck/releases/download/v2.12.2/SoDeck_2.12.2_amd64.AppImage.sig",
+      "anonymousDownloadVerified": true
+    },
+    {
+      "id": 815738432,
+      "name": "SoDeck_2.12.2_amd64.deb",
+      "size": 11845782,
+      "sha256": "b4c267c690d9a5a2cf9fc6f0b523694ec7a38ab116ad3d52525e22aa31f12b6b",
+      "url": "https://github.com/BgaSol/soDeck/releases/download/v2.12.2/SoDeck_2.12.2_amd64.deb",
+      "anonymousDownloadVerified": true
+    },
+    {
+      "id": 815738484,
+      "name": "SoDeck_2.12.2_amd64.deb.sig",
+      "size": 432,
+      "sha256": "05b443df80495c310839dfca0d547af52ff7b741addb16d77adea5a8fb70003c",
+      "url": "https://github.com/BgaSol/soDeck/releases/download/v2.12.2/SoDeck_2.12.2_amd64.deb.sig",
+      "anonymousDownloadVerified": true
+    },
+    {
+      "id": 815737974,
+      "name": "SoDeck_2.12.2_arm64-setup.exe",
+      "size": 7061783,
+      "sha256": "f6d6fce9c32cbde02a4347f5631198f4704e8a2e057c44cdd49b1b600b755214",
+      "url": "https://github.com/BgaSol/soDeck/releases/download/v2.12.2/SoDeck_2.12.2_arm64-setup.exe",
+      "anonymousDownloadVerified": true
+    },
+    {
+      "id": 815738012,
+      "name": "SoDeck_2.12.2_arm64-setup.exe.sig",
+      "size": 440,
+      "sha256": "52af0819faec5c26b2cb40e56c453ea22938b1f88e2b71b2ae6b72cb77a6d065",
+      "url": "https://github.com/BgaSol/soDeck/releases/download/v2.12.2/SoDeck_2.12.2_arm64-setup.exe.sig",
+      "anonymousDownloadVerified": true
+    },
+    {
+      "id": 815738044,
+      "name": "SoDeck_2.12.2_arm64.deb",
+      "size": 11026252,
+      "sha256": "032f3a48adcb3e236964b511b7b758666cbacebdba4e237aeea68936a179fa70",
+      "url": "https://github.com/BgaSol/soDeck/releases/download/v2.12.2/SoDeck_2.12.2_arm64.deb",
+      "anonymousDownloadVerified": true
+    },
+    {
+      "id": 815738094,
+      "name": "SoDeck_2.12.2_arm64.deb.sig",
+      "size": 432,
+      "sha256": "c46ad71bc32a22d72352218ff5b971cc7e102a7ddfb9f76476e8158f9fb41f5d",
+      "url": "https://github.com/BgaSol/soDeck/releases/download/v2.12.2/SoDeck_2.12.2_arm64.deb.sig",
+      "anonymousDownloadVerified": true
+    },
+    {
+      "id": 815738327,
+      "name": "SoDeck_2.12.2_x64-setup.exe",
+      "size": 8116893,
+      "sha256": "1cc6bb6d662549a723c6d2a6fb9258d65f629384a545d263d635e502ca1c3725",
+      "url": "https://github.com/BgaSol/soDeck/releases/download/v2.12.2/SoDeck_2.12.2_x64-setup.exe",
+      "anonymousDownloadVerified": true
+    },
+    {
+      "id": 815738384,
+      "name": "SoDeck_2.12.2_x64-setup.exe.sig",
+      "size": 436,
+      "sha256": "b7867986fc97a491386813b3c4aab2dff3bf37d93f8f2b9faf468f76856856a7",
+      "url": "https://github.com/BgaSol/soDeck/releases/download/v2.12.2/SoDeck_2.12.2_x64-setup.exe.sig",
+      "anonymousDownloadVerified": true
+    }
+  ],
+  "manifest": {
+    "id": "sodeck.core",
+    "version": "2.12.2",
+    "notes": "## 更新\n\n- 升级 SFTP 4.0，可靠清理远端目录游标和文件句柄，补齐分页、取消、超时、断流及保存失败时的资源释放。\n- 修复 Linux 登录启动对 desktop 文件分组、禁用状态和重复字段的读取；Windows 统一注册表适配并严格读回登记结果。\n- 更新 Tauri 2.12.7、russh 0.65.4、zip 9.8.2 与 Vite 8.4.0，保持核心 API 2.2 和现有插件兼容。\n\n核心安装包不包含业务插件。系统状态 0.7.2 与 Agent MCP 0.14.2 独立更新，已启用插件更新后重启生效。\n\n## 验证与来源\n\n源码 [b37e0e5](https://github.com/BgaSol/soDeck/commit/b37e0e56fcdf56063a82fc415c8a66ac75022bfe)；[完整源码与业务检查](https://github.com/BgaSol/soDeck/actions/runs/46572941524)、[原始打包及实际包验收](https://github.com/BgaSol/soDeck/actions/runs/46572947282)、[实际包远程组合](https://github.com/BgaSol/soDeck/actions/runs/46574889621)通过。\n\nWindows x86_64/ARM64、Linux x86_64/ARM64、macOS ARM64 均使用原生产物，完成签名/资源、安装或解包启动、资料重开与退出；远程组合覆盖真实 SSH/PTY、SFTP、TCP 转发及工作区移窗/重开。失败仅重跑相应验收，发行程序沿用首次构建的原包。\n\n未执行 netem、正式旧版升级、真实注销登录、物理 IME/DPI/读屏和全部远端系统组合。既有 GLib 0.18.5 中危告警 [GHSA-wrw7-89jp-8q8g](https://github.com/advisories/GHSA-wrw7-89jp-8q8g)仍在。\n\n完整记录见 [核心 2.12.2](https://github.com/BgaSol/soDeck/blob/main/docs/releases/v2.12.2.md)。\n",
+    "platforms": {
+      "x86_64-pc-windows-msvc": {
+        "url": "https://github.com/BgaSol/soDeck/releases/download/v2.12.2/SoDeck_2.12.2_x64-setup.exe",
+        "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTT0JaaTJOWDdGall3eFZJaXNtUHVMeHhZU29ZeWVBV01tTGw2eG5GWGhqZkZuOE54eDhma1h5QythMWFyMm9VZXY5aTJhREFHbm84NU1WcWlEYzZuTEgvZFllWnFYMEF3PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MDk4MjQ3CWZpbGU6U29EZWNrXzIuMTIuMl94NjQtc2V0dXAuZXhlCXZlcnNpb246Mi4xMi4yCjR0NFdacWlPVXorNWUvZVVtelBDVnhJcTFVVWNRMi8xSDFlV2ZyL2toZ3FOeXIzSi9uV2EzOHdRVG14SkY3VXc5RnRkekgzdTVSZm9iRVc3ZXB1Y0NRPT0K"
+      },
+      "aarch64-pc-windows-msvc": {
+        "url": "https://github.com/BgaSol/soDeck/releases/download/v2.12.2/SoDeck_2.12.2_arm64-setup.exe",
+        "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTT0JaaTJOWDdGalo1SURVNW1GRUhwQkJqTmo2bG1BUEpTVlVEcEl2OURRaGpaZXJ5dm5uYjRWMXFkeSs4VE5GOStNaVJlYmVCa3B6Nno0TFA0OEFmOHNIVWg5OTdZdkE0PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MDk4MjkyCWZpbGU6U29EZWNrXzIuMTIuMl9hcm02NC1zZXR1cC5leGUJdmVyc2lvbjoyLjEyLjIKU09KdWhpdVNaSGk5aVZrSHFzL2krdys2c2NBVHg3OG5oSGExaXlMYTB1SnY4eFpxZDhJZTVyU0hvOGdzczg1N2kxZ2hJK0xGUXphTzVJMkFhdVZYQWc9PQo="
+      },
+      "x86_64-unknown-linux-gnu": {
+        "url": "https://github.com/BgaSol/soDeck/releases/download/v2.12.2/SoDeck_2.12.2_amd64.AppImage",
+        "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTT0JaaTJOWDdGalM0V0JpRWNZTEVJMlRHcWNnQ3pXU0JVemlQTnloWWNTcjJLeDE1OVVpKzA4QjU4aS81YUF1VUZzcmpOeXNVY28wVUQrcFozUXJkVHNCenRaZ1Y4Snd3PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MDk4MTUxCWZpbGU6U29EZWNrXzIuMTIuMl9hbWQ2NC5BcHBJbWFnZQl2ZXJzaW9uOjIuMTIuMgpJNnB3REh2T0NCVDNZdjk5NjMzamtRU0ZtdGdrQzBoa1FGQ3o1RSswMjVybXVIalJqVHJnQzJUSnZCdUpxYnV2Z3ZkU3U3dUxwOU1ObU1yZ25NNlRBdz09Cg=="
+      },
+      "aarch64-unknown-linux-gnu": {
+        "url": "https://github.com/BgaSol/soDeck/releases/download/v2.12.2/SoDeck_2.12.2_aarch64.AppImage",
+        "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTT0JaaTJOWDdGalo1QmJiLy9mSGVBdG9LVUg3WTBpWG9tWkh1MlVWanNHVVEvbjZxYm5ybWFGQ1puSmJhRkd0NVAzK1MzU3MwdUJYd2o2b0pTN0YwRmp6MnI4SFJ0WEFVPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MDk4MjA3CWZpbGU6U29EZWNrXzIuMTIuMl9hYXJjaDY0LkFwcEltYWdlCXZlcnNpb246Mi4xMi4yCnd3VFZtOTlYejVld0NkSUhwM0dkelhXQzlXYkgrR2RCOXgzT1FXY0ROOWFFaWo1NW1DV2g3Tmp3U2J0OWZnUWM2NWNkZXA5ZVVYVFJvUUU1Vzl3QkFBPT0K"
+      },
+      "aarch64-apple-darwin": {
+        "url": "https://github.com/BgaSol/soDeck/releases/download/v2.12.2/SoDeck_2.12.2_aarch64.app.tar.gz",
+        "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTT0JaaTJOWDdGalh4eVB0dDBzWGYrTGxnS1VVZWp6ME01cHg2M3BXMmxkZDZvODMwMmFEcVArMW1udTFqTGRiODU0RExXYnNHTkhWZGlQTHNZSGhVeTFxcGI1R3Q3SHdzPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MDk4MzQxCWZpbGU6U29EZWNrLmFwcC50YXIuZ3oJdmVyc2lvbjoyLjEyLjIKY1Y1U3NMYmI2R212YVBuenZubXJDTFkrTlVORDkyeWlOYXVBNVp5OG4zaE1TSytNZElreWVTNklLWXNEQ2NKeS9jZzRVU3NrbkJHZmJhMDkvWUdGQkE9PQo="
+      }
+    }
+  },
+  "publicDownload": {
+    "checkedAt": "2026-12-01T04:34:38.209Z",
+    "anonymous": true,
+    "allAssetSizesAndSha256Matched": true,
+    "manifestPlatformsMatched": true
+  }
+}
