@@ -65,7 +65,7 @@
 
 Touch Bar 使用系统公开的 AppKit 接口，保留系统 Control Strip 和 Esc，由原生响应链决定具体呈现；输入框或系统面板可能显示自身控件。没有 Touch Bar 的 Mac、Windows 和 Linux 继续使用屏幕及键盘入口，无新增设置或提示。
 
-当前为源码实现，尚未正式发行。原生对象/包内检查与实体触控、IME、VoiceOver 是不同验证范围；未完成的设备验收见[Touch Bar 验收计划](../plans/touchbar.md)。
+此功能随核心 2.13.0 交付，发行状态与实际验证范围见[版本记录](../releases/v2.13.0.md)。原生对象/包内检查与实体触控、IME、VoiceOver 是不同验证范围；未完成的设备验收见[Touch Bar 验收计划](../plans/touchbar.md)。
 
 ## 工具停靠与尺寸
 
