@@ -5,7 +5,13 @@
 
 核心 API 保持 2.2，未新增生产依赖；建议先更新核心 2.13.0，插件更新后重启生效。
 
-准备独立发行；需要本次来源提交的相关检查与五平台原生实际包验收，保持非 Latest。
+包来源 [869a9ca](https://github.com/BgaSol/soDeck/commit/869a9cae6b3f716ecbee250269ffee6cfccf20c7)；[原始独立打包与实际包验收](https://github.com/BgaSol/soDeck/actions/runs/46638426113)的 Windows x86_64/ARM64、Linux x86_64/ARM64、macOS ARM64 原生构建、架构/资源、包内生命周期与启动/退出全部通过。[同源完整源码与业务 Check](https://github.com/BgaSol/soDeck/actions/runs/46638382951)通过，范围与重试见[核心记录](../../docs/releases/v2.13.0.md)。
+
+正式发行 [docker 0.13.3](https://github.com/BgaSol/soDeck/releases/tag/plugin-docker-v0.13.3)直接发布同一份草稿的五个原生归档及更新清单；发布前仅同步 notes，保持非 Latest。六个公开附件均匿名下载验证大小/SHA-256，五平台清单与归档一致，仓库 Latest 保持核心 2.13.0。[永久附件与原生报告](release-evidence/v0.13.3-assets.json)。
+
+源码实际业务与独立包验收分别记录，核心/终端/文件/网络的远程组合不计为本插件深度实际包远程验收。
+
+本轮不执行 netem、正式旧版升级、真实注销登录、物理 IME/DPI/读屏或全部远端系统组合。
 
 # 0.13.2
 
