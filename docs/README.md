@@ -84,4 +84,6 @@
 
 - [核心 2.13.0](releases/v2.13.0.md)：自动准备更新、代理 DNS 修复、Touch Bar 导航及剪贴板生命周期修复；发行状态见记录。
 
+- [核心 2.13.1](releases/v2.13.1.md)：修复应用与数据页 Logo，并随核心包携带 LICENSE/NOTICE；发行状态见记录。
+
 返回[项目首页](../README.md)。

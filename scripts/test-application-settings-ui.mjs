@@ -31,6 +31,12 @@ const count=command=>page.evaluate(command=>calls.filter(x=>x.command===command)
 const release=()=>page.evaluate(()=>{pending();pending=null;});
 try{
  await page.goto(url);await page.waitForFunction(()=>window.ready);const toggle=page.getByRole('switch',{name:'开机启动并驻留托盘'}),close=page.locator('#close-behavior');
+ await page.evaluate(()=>showSection('about'));const logo=page.locator('.about-brand img');
+ assert.equal(await logo.count(),1,'Application information uses the packaged SoDeck logo');
+ await logo.evaluate(node=>node.decode());
+ const logoResponse=await page.request.get(await logo.evaluate(node=>node.currentSrc));
+ assert.equal(logoResponse.status(),200);assert.deepEqual(await logoResponse.body(),fs.readFileSync('src-tauri/icons/icon.png'),'Application and installer share the same brand asset');
+ await page.evaluate(()=>showSection('general'));
  await page.waitForFunction(()=>!document.querySelector('#login-startup').disabled);assert.equal(await toggle.isChecked(),false);
  await toggle.check();assert.equal(await toggle.isDisabled(),true);await release();await page.getByText('已开启，下次登录系统时生效。').waitFor();assert.equal(await toggle.isChecked(),true);
  await page.evaluate(()=>fail=true);await toggle.uncheck();await release();await page.getByText(/系统拒绝修改/).waitFor();assert.equal(await toggle.isChecked(),true,'Failed write reads back OS state');
@@ -75,10 +81,14 @@ try{
   await close.scrollIntoViewIfNeeded();await close.focus();assert.equal(await close.evaluate(n=>n===document.activeElement),true);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   await page.screenshot({path:'artifacts/application-settings/'+theme+'-'+width+'.png'});
   await page.locator('.settings-page').evaluate(node=>node.scrollTop=0);await page.screenshot({path:'artifacts/application-settings/'+theme+'-'+width+'-top.png'});
+  await page.evaluate(()=>showSection('about'));await logo.evaluate(node=>node.decode());
+  assert.deepEqual(await logo.evaluate(node=>({width:node.clientWidth,height:node.clientHeight,transform:getComputedStyle(node).transform,border:getComputedStyle(node).borderWidth})),{width:48,height:48,transform:'none',border:'0px'},'The original logo is displayed without placeholder decoration');
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+  await page.screenshot({path:'artifacts/application-settings/about-'+theme+'-'+width+'.png'});await page.evaluate(()=>showSection('general'));
  }
  await page.emulateMedia({reducedMotion:'reduce'});await page.evaluate(()=>showSection('about'));assert.equal(await page.locator('#login-startup,#close-behavior,[data-action="theme"]').count(),0);await page.evaluate(()=>showSection('general'));
  await page.waitForFunction(()=>!document.querySelector('#login-startup').disabled);await page.evaluate(()=>{holdReads=true;void settings.refresh();});await page.waitForFunction(()=>reads.length===1);
  await page.evaluate(()=>{settings.dispose();window.beforePaints=paints;window.beforeCalls=calls.length;reads.shift()();window.dispatchEvent(new Event('focus'));});
  await page.evaluate(()=>Promise.resolve());assert.equal(await page.evaluate(()=>paints),await page.evaluate(()=>beforePaints));assert.equal(await page.evaluate(()=>calls.length),await page.evaluate(()=>beforeCalls));assert.deepEqual(errors,[]);
- console.log('General settings: independent pending/errors, real DOM refresh, OS readback, stale migration, route/window lifetime, queued reads, dispose, three themes and two sizes passed.');
+ console.log('Application settings: shared brand asset, independent pending/errors, real DOM refresh, OS readback, stale migration, route/window lifetime, queued reads, dispose, three themes and two sizes passed.');
 }catch(error){console.error(await page.evaluate(()=>({calls,state,settings:settings.state,html:document.querySelector('#layer-content').innerHTML})));throw error;}finally{await browser.close();await server.close();}

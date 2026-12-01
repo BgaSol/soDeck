@@ -2,6 +2,7 @@ import { themes } from './theme';
 import type { Snapshot } from './core';
 import type { GeneralSettingsState } from './general-settings';
 import { button as b, escape as e, icon } from './ui';
+import appIcon from '../src-tauri/icons/icon.png';
 
 const builtinSections = [
   { id: 'general', title: '通用', icon: 'settings' },
@@ -42,5 +43,5 @@ function general(s: Snapshot, { theme, close, startup }: GeneralSettingsState) {
 }
 const pair = (name: string, value: unknown) => `<div class="pair"><dt>${name}</dt><dd>${e(value)}</dd></div>`;
 function about(s: Snapshot) {
-  return `<div class="section-heading"><div><h2>应用与数据</h2><p>应用信息和本地数据位置。</p></div></div><div class="about-brand"><div class="brand-mark">S</div><div><h3>SoDeck</h3><p>面向运维的远程服务器工作台</p></div></div><dl>${pair('应用版本', s.version)}${pair('构建目标', s.target)}${pair('数据目录', s.dataDirectory)}${pair('日志目录', s.logDirectory)}</dl><div class="actions">${b('usage-help', '使用帮助', 'info')}${b('copy-data', '复制数据路径', 'copy')}${b('copy-logs', '复制日志路径', 'copy', 'quiet')}</div><p class="hint">插件文件保留在你选择的外部目录。卸载或覆盖安装核心不会主动清理这些数据。</p>`;
+  return `<div class="section-heading"><div><h2>应用与数据</h2><p>应用信息和本地数据位置。</p></div></div><div class="about-brand"><img class="about-brand-icon" src="${appIcon}" alt="" width="48" height="48"><div><h3>SoDeck</h3><p>面向运维的远程服务器工作台</p></div></div><dl>${pair('应用版本', s.version)}${pair('构建目标', s.target)}${pair('数据目录', s.dataDirectory)}${pair('日志目录', s.logDirectory)}</dl><div class="actions">${b('usage-help', '使用帮助', 'info')}${b('copy-data', '复制数据路径', 'copy')}${b('copy-logs', '复制日志路径', 'copy', 'quiet')}</div><p class="hint">插件文件保留在你选择的外部目录。卸载或覆盖安装核心不会主动清理这些数据。</p>`;
 }

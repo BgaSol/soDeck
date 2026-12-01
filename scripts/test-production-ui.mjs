@@ -481,6 +481,9 @@ try {
   await page.getByRole('status').filter({hasText:'正在从官方仓库获取插件'}).waitFor();
   await page.locator('#settings-button').click();await page.locator('[data-action="section"][data-id="about"]').click();
   assert.equal(await page.getByRole('heading',{name:'应用与数据',exact:true}).count(),1,'A pending catalog request does not block settings navigation');
+  const appLogo=page.locator('.about-brand img');await appLogo.evaluate(node=>node.decode());
+  const appLogoResponse=await page.request.get(await appLogo.evaluate(node=>node.currentSrc));
+  assert.equal(appLogoResponse.status(),200);assert.deepEqual(await appLogoResponse.body(),fs.readFileSync('src-tauri/icons/icon.png'),'Production application information loads the packaged SoDeck logo');
   assert.equal(await page.locator('#login-startup,#close-behavior,[data-action="theme"]').count(),0,'Application information contains no general preferences');
   const readsOutsideGeneral=startupReads;
   await page.evaluate(()=>{window.dispatchEvent(new Event('focus'));emitTestEvent('login-startup-changed');});
