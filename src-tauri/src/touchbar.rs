@@ -220,7 +220,7 @@ pub fn touchbar_publish(
 }
 
 #[cfg(any(target_os = "macos", test))]
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 enum ControlAction {
     Host(Action),
     Toggle,

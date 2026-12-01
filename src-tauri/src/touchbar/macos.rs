@@ -94,32 +94,36 @@ impl BarView {
             display.controls(&projection, width)
         };
         let mut bindings = self.ivars().buttons.borrow_mut();
-        while bindings.len() > controls.len() {
-            let old = bindings.pop().unwrap();
+        let mut previous = std::mem::take(&mut *bindings);
+        for control in &controls {
+            if let Some(index) = previous.iter().position(|b| b.action == control.action) {
+                bindings.push(previous.remove(index));
+            } else {
+                // A tracked native button never changes its logical target during a refresh.
+                let button = unsafe {
+                    NSButton::buttonWithTitle_target_action(
+                        &NSString::new(),
+                        Some(self),
+                        Some(sel!(pressed:)),
+                        self.mtm(),
+                    )
+                };
+                unsafe {
+                    self.addSubview(&button);
+                }
+                bindings.push(Binding {
+                    button,
+                    action: control.action.clone(),
+                    generation: document.generation,
+                    revision: document.revision,
+                });
+            }
+        }
+        for old in previous {
             unsafe {
                 old.button.setTarget(None);
             }
             old.button.removeFromSuperview();
-        }
-        while bindings.len() < controls.len() {
-            // The view owns each button and outlives its non-retained target reference.
-            let button = unsafe {
-                NSButton::buttonWithTitle_target_action(
-                    &NSString::new(),
-                    Some(self),
-                    Some(sel!(pressed:)),
-                    self.mtm(),
-                )
-            };
-            unsafe {
-                self.addSubview(&button);
-            }
-            bindings.push(Binding {
-                button,
-                action: ControlAction::None,
-                generation: document.generation,
-                revision: document.revision,
-            });
         }
         let requested = controls.iter().map(|c| c.width).sum::<f64>()
             + (controls.len().saturating_sub(1) as f64) * 6.0;
