@@ -1,6 +1,6 @@
 //! Bounded commands and environment probes on the common remote runner.
 use crate::{
-    execution_output::{MemoryOutput, OutputTarget},
+    execution_output::MemoryOutput,
     remote_execution::{self, Execution, ExecutionIo, Launch, Options},
     resource_owner::Owner,
     resource_tasks::Tasks,
@@ -449,18 +449,17 @@ async fn run_commands(
             started: task.started,
             deadline: Some(task.started + Duration::from_millis(task.request.timeout_ms)),
         };
-        remote_execution::run(
+        let completion = remote_execution::collect(
             core.clone(),
             execution.clone(),
             rx,
             session.clone(),
             options,
-            OutputTarget::Memory(output.clone()),
+            output.clone(),
             guard,
         )
         .await;
-        let native = execution.snapshot();
-        if !native["error"].is_null() {
+        if completion.error.is_some() {
             break;
         }
         let Some(keys) = &task.request.environment_keys else {
@@ -468,8 +467,8 @@ async fn run_commands(
         };
         let mut output = output.lock().unwrap();
         if output.stderr.is_empty() {
-            if let Some(code) = native["exitCode"].as_u64() {
-                match crate::remote_program::parse_environment(&output.stdout, keys, code as u32) {
+            if let Some(code) = completion.exit_code {
+                match crate::remote_program::parse_environment(&output.stdout, keys, code) {
                     Ok(value) => {
                         output.stdout = serde_json::to_vec(&value).unwrap();
                         output.stderr.clear();
@@ -485,7 +484,7 @@ async fn run_commands(
                 }
             }
         }
-        if !native["exitSignal"].is_null() {
+        if completion.exit_signal.is_some() {
             *task.domain_error.lock().unwrap() =
                 json!({"code":"unsupportedEnvironment","message":"环境探测异常退出"});
             return;

@@ -38,6 +38,20 @@
 
 ## 状态、检查与边界
 
+### 域名解析与终端稳定性
+
+数字 IPv4/IPv6 目标直接连接，不做 DNS 查询或环境探测。域名使用最终服务器的系统解析器，Linux 需要 `getent`，macOS 使用 `dscacheutil`，Windows 使用 PowerShell 与系统 DNS API；服务器还需允许启动短命令。无需安装远端程序，也不修改服务器 DNS。
+
+解析在独立子进程中限时执行，通常在两秒内取得地址或返回失败，包含强制回收的解析阶段最多等待约三秒。浏览器附带的后台域名请求即使解析失败，也不会在 SSH 主循环中等待 DNS，终端、文件操作和其他 IP 转发可以继续。每个请求分别成功或失败，不因一个域名失败关闭代理监听或共享服务器连接。
+
+不支持上述解析环境时，域名请求明确失败，仍可使用 IP。解析繁忙时立即失败，稍后可重新请求；没有本机 DNS 回退、无限排队或域名结果缓存。修复服务器环境后重连可重新探测。更完整的额度和错误字段见[通用网络流](../plugin-api.md#通用网络流)。
+
+远端 SSH 最终接收数字目标，因此仅以域名配置的 `PermitOpen` 可能不再匹配，需要管理员允许实际 IP。HTTPS 证书校验由浏览器执行，SOCKS5 不会解决证书不受信任；`ping` 使用 ICMP，不经过本代理。浏览器关闭连接的事件未被核心观察到时，原建连期限仍会结束请求；TCP 半关闭继续保留，不据此丢弃已发送的数据。
+
+取消回执和远端资源退出分开确认。迟到的通道只做关闭，不重新报告成功；服务器不回复开通或缺少进程退出证据时，规则可释放监听端口，但继续显示清理未确认并占用原名额。远端回复后自动完成收尾；必要时由用户断开原服务器连接，不自动断开共享终端。
+
+### 运行状态与检查
+
 显示实际绑定入口、连接数、约三秒速率和本次运行累计有效载荷。查询失败显示“状态待确认”，保留原监听、最后观测时间和累计量，速率标为过期；禁用启动、删除和检查，允许停止原启动或继续查询。停止回执只说明接受取消，必须等核心确认监听、流、转发和探测任务全部退出后才能重新启动或删除。客户端连接错误与整条规则监听失败分开；普通连接错误写日志，重要中断按服务器去重，不因日志级别自动弹消息。
 
 本机绑定成功显示“本机入口已监听”；目标检查单独展示未检查、正在检查、TCP 可达或检查失败，以及检查时间和实际目标。错误说明、检查建议和默认收起的诊断详情使用核心结构化事实，不解析英文错误。SSH 策略拒绝提示检查转发设置；通道 ConnectFailed 不等同明确端口拒绝。
@@ -49,7 +63,7 @@
 ## 实现与回归入口
 
 - 插件：[service.rs](../../plugins/network-proxy/src/service.rs)、[runtime.rs](../../plugins/network-proxy/src/runtime.rs)、[rules.rs](../../plugins/network-proxy/src/rules.rs)、[socks5.rs](../../plugins/network-proxy/src/socks5.rs)、[checks.rs](../../plugins/network-proxy/src/checks.rs)、[view.js](../../plugins/network-proxy/ui/view.js)。
-- 核心：[network](../../src-tauri/src/network/mod.rs)、[relay.rs](../../src-tauri/src/network/relay.rs)、[resource_owner.rs](../../src-tauri/src/resource_owner.rs)、[network_metrics.rs](../../src-tauri/src/network_metrics.rs)。
+- 核心：[network](../../src-tauri/src/network/mod.rs)、[目标连接](../../src-tauri/src/network/connect.rs)、[远端解析](../../src-tauri/src/network/resolve.rs)、[解析程序](../../src-tauri/src/remote_program/resolve.rs)、[relay.rs](../../src-tauri/src/network/relay.rs)、[resource_owner.rs](../../src-tauri/src/resource_owner.rs)、[network_metrics.rs](../../src-tauri/src/network_metrics.rs)。
 - 回归：[真实网络夹具](../../src-tauri/tests/fixtures/network_flow.rs)、[原生进程与延迟端口回收](../../scripts/test-network-process.mjs)、[网络 UI](../../scripts/test-network-ui.mjs)、[OpenSSH](../../scripts/test-openssh.mjs)、[netem 专项](../../scripts/test-network-netem.mjs)。实际字节、取消、端口回收和重连隔离需集成验证。
 - 普通协议分片测试不等于丢包/延迟测试；netem 手动执行，限制和命令见[开发指南](../development.md)。接口见[插件 API](../plugin-api.md)，独立发布证据见[CHANGELOG](../../plugins/network-proxy/CHANGELOG.md)。
 
