@@ -5,6 +5,12 @@
 
 核心 API 保持 2.2，使用已有锁定依赖。准备独立发行，本次只合并代码和验证，不创建 Release。
 
+包来源 [67687f8](https://github.com/BgaSol/soDeck/commit/67687f81e14d780f9307da37b80b6770cc4546ba)；[原始打包与实际包验收](https://github.com/BgaSol/soDeck/actions/runs/46653576732)的 Windows x86_64/ARM64、Linux x86_64/ARM64、macOS ARM64 原生构建、归档架构/资源（含范围模块与许可）、包内初始化/挂载/释放及退出全部通过。[永久包摘要与五平台报告](release-evidence/v0.13.4-datetime.json)保留本次源码、版本、原始 run 与 SHA-256；没有发布 Release。
+
+[本轮源码与业务 Check](https://github.com/BgaSol/soDeck/actions/runs/46651485765)通过，包含类型/格式、256 项脚本、正式前端、真实 Docker Engine/OpenSSH 与日志 UI/进程回归。检查提交为 `9c7dbe8`，与包来源的 UI 实现、构建入口及回归脚本一致；包来源另接纳已发布版本的上游文档，并把本次插件版本和锁文件从 0.13.3 调整到 0.13.4。正式包按新的版本与来源重新完成五平台验收，不复用此前未发布的 0.13.3 候选。
+
+本机 Windows x86_64 的类型/格式、正式前端 21 组流程、Docker 实际包 UI/进程及包内程序烟测通过。日期专项覆盖四时区、夏令时原边界、无效输入不暂停跟随、提交防重和迟到回执。五平台深度原生 WebView 与物理输入专项仍见[既有计划](../../docs/plans/docker-log-viewer.md)，浏览器与包内程序烟测不替代这些范围；本轮不执行 netem、正式旧版升级或其他远端系统组合。
+
 # 0.13.3
 
 - 剪贴板 SDK 在失焦、隐藏、冻结、移窗及连接上下文改变后取消迟到操作，避免旧请求影响新页面。

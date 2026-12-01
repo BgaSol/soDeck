@@ -1,0 +1,199 @@
+{
+  "component": "sodeck.docker",
+  "version": "0.13.4",
+  "sourceCommit": "67687f81e14d780f9307da37b80b6770cc4546ba",
+  "packageRun": "https://github.com/BgaSol/soDeck/actions/runs/46653576732",
+  "sourceCheck": {
+    "url": "https://github.com/BgaSol/soDeck/actions/runs/46651485765",
+    "sourceCommit": "9c7dbe8ec393dfda5b232fa5fefe3ac3a69c072e",
+    "equivalence": "UI implementation, build entry and regression scripts are unchanged; package source additionally includes upstream release documentation and the Docker-only version/lock update from 0.13.3 to 0.13.4.",
+    "conclusion": "success"
+  },
+  "release": null,
+  "scope": [
+    "native build and archive on each target",
+    "archive architecture and resources, including bundled logs-range module and date-fns license",
+    "actual archived plugin initialize, view mount, dispose and exit"
+  ],
+  "skipped": [
+    "publishing a GitHub Release",
+    "deep native WebView input and physical-device acceptance; tracked in docs/plans/docker-log-viewer.md"
+  ],
+  "platforms": [
+    {
+      "package": {
+        "id": "sodeck.docker",
+        "version": "0.13.4",
+        "apiVersion": "2.2",
+        "target": "x86_64-pc-windows-msvc",
+        "commit": "67687f81e14d780f9307da37b80b6770cc4546ba",
+        "runId": "46653576732",
+        "file": "sodeck-docker_0.13.4_x86_64-pc-windows-msvc.zip",
+        "size": 1388131,
+        "sha256": "ded8a9a32ff0174491d8903c202f794bc5a641a3fed4891d2f8e5736b357dc3d"
+      },
+      "verification": {
+        "id": "sodeck.docker",
+        "version": "0.13.4",
+        "target": "x86_64-pc-windows-msvc",
+        "commit": "67687f81e14d780f9307da37b80b6770cc4546ba",
+        "sha256": "ded8a9a32ff0174491d8903c202f794bc5a641a3fed4891d2f8e5736b357dc3d",
+        "runId": "46653576732",
+        "toolCommit": "67687f81e14d780f9307da37b80b6770cc4546ba",
+        "passed": true,
+        "pluginIcons": [
+          "docker",
+          "log"
+        ],
+        "dataDirectory": {
+          "unicode": true,
+          "extended": true,
+          "length": 353
+        },
+        "calls": [
+          "settings.get"
+        ]
+      }
+    },
+    {
+      "package": {
+        "id": "sodeck.docker",
+        "version": "0.13.4",
+        "apiVersion": "2.2",
+        "target": "aarch64-pc-windows-msvc",
+        "commit": "67687f81e14d780f9307da37b80b6770cc4546ba",
+        "runId": "46653576732",
+        "file": "sodeck-docker_0.13.4_aarch64-pc-windows-msvc.zip",
+        "size": 1286157,
+        "sha256": "cddb0c340c130ec486f628571b2af376b579d7e94d163b4253c10c395b5e2ee6"
+      },
+      "verification": {
+        "id": "sodeck.docker",
+        "version": "0.13.4",
+        "target": "aarch64-pc-windows-msvc",
+        "commit": "67687f81e14d780f9307da37b80b6770cc4546ba",
+        "sha256": "cddb0c340c130ec486f628571b2af376b579d7e94d163b4253c10c395b5e2ee6",
+        "runId": "46653576732",
+        "toolCommit": "67687f81e14d780f9307da37b80b6770cc4546ba",
+        "passed": true,
+        "pluginIcons": [
+          "docker",
+          "log"
+        ],
+        "dataDirectory": {
+          "unicode": true,
+          "extended": true,
+          "length": 353
+        },
+        "calls": [
+          "settings.get"
+        ]
+      }
+    },
+    {
+      "package": {
+        "id": "sodeck.docker",
+        "version": "0.13.4",
+        "apiVersion": "2.2",
+        "target": "x86_64-unknown-linux-gnu",
+        "commit": "67687f81e14d780f9307da37b80b6770cc4546ba",
+        "runId": "46653576732",
+        "file": "sodeck-docker_0.13.4_x86_64-unknown-linux-gnu.tar.gz",
+        "size": 1368019,
+        "sha256": "34ccee9f3c280ecbb5921792c71ec50810506ad021d308026fd768bc047a9059"
+      },
+      "verification": {
+        "id": "sodeck.docker",
+        "version": "0.13.4",
+        "target": "x86_64-unknown-linux-gnu",
+        "commit": "67687f81e14d780f9307da37b80b6770cc4546ba",
+        "sha256": "34ccee9f3c280ecbb5921792c71ec50810506ad021d308026fd768bc047a9059",
+        "runId": "46653576732",
+        "toolCommit": "67687f81e14d780f9307da37b80b6770cc4546ba",
+        "passed": true,
+        "pluginIcons": [
+          "docker",
+          "log"
+        ],
+        "dataDirectory": {
+          "unicode": true,
+          "extended": false,
+          "length": 317
+        },
+        "calls": [
+          "settings.get"
+        ]
+      }
+    },
+    {
+      "package": {
+        "id": "sodeck.docker",
+        "version": "0.13.4",
+        "apiVersion": "2.2",
+        "target": "aarch64-unknown-linux-gnu",
+        "commit": "67687f81e14d780f9307da37b80b6770cc4546ba",
+        "runId": "46653576732",
+        "file": "sodeck-docker_0.13.4_aarch64-unknown-linux-gnu.tar.gz",
+        "size": 1238592,
+        "sha256": "80ed9f32fdbcecc6f79fe90ea096a33c39dd6b2c10899b7189e684d814edf6ab"
+      },
+      "verification": {
+        "id": "sodeck.docker",
+        "version": "0.13.4",
+        "target": "aarch64-unknown-linux-gnu",
+        "commit": "67687f81e14d780f9307da37b80b6770cc4546ba",
+        "sha256": "80ed9f32fdbcecc6f79fe90ea096a33c39dd6b2c10899b7189e684d814edf6ab",
+        "runId": "46653576732",
+        "toolCommit": "67687f81e14d780f9307da37b80b6770cc4546ba",
+        "passed": true,
+        "pluginIcons": [
+          "docker",
+          "log"
+        ],
+        "dataDirectory": {
+          "unicode": true,
+          "extended": false,
+          "length": 317
+        },
+        "calls": [
+          "settings.get"
+        ]
+      }
+    },
+    {
+      "package": {
+        "id": "sodeck.docker",
+        "version": "0.13.4",
+        "apiVersion": "2.2",
+        "target": "aarch64-apple-darwin",
+        "commit": "67687f81e14d780f9307da37b80b6770cc4546ba",
+        "runId": "46653576732",
+        "file": "sodeck-docker_0.13.4_aarch64-apple-darwin.tar.gz",
+        "size": 1227055,
+        "sha256": "94876fd4a9eb73af2b61e507e1be6ac4182bea0f00417be0418b2b468312ff56"
+      },
+      "verification": {
+        "id": "sodeck.docker",
+        "version": "0.13.4",
+        "target": "aarch64-apple-darwin",
+        "commit": "67687f81e14d780f9307da37b80b6770cc4546ba",
+        "sha256": "94876fd4a9eb73af2b61e507e1be6ac4182bea0f00417be0418b2b468312ff56",
+        "runId": "46653576732",
+        "toolCommit": "67687f81e14d780f9307da37b80b6770cc4546ba",
+        "passed": true,
+        "pluginIcons": [
+          "docker",
+          "log"
+        ],
+        "dataDirectory": {
+          "unicode": true,
+          "extended": false,
+          "length": 361
+        },
+        "calls": [
+          "settings.get"
+        ]
+      }
+    }
+  ]
+}
