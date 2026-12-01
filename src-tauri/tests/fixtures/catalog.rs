@@ -22,10 +22,11 @@ fn main() {
         .insert("updater".into(), json!({"pubkey":"test-discovery-only"}));
     let builder = tauri::test::mock_builder();
     #[cfg(target_os = "linux")]
-    let builder = builder.manage(tauri::Env {
-        appimage: Some("/tmp/sodeck-test.AppImage".into()),
-        ..Default::default()
-    });
+    let builder = {
+        let mut environment = tauri::Env::default();
+        environment.appimage = Some("/tmp/sodeck-test.AppImage".into());
+        builder.manage(environment)
+    };
     let app = builder
         .plugin(tauri_plugin_updater::Builder::new().build())
         .build(context)

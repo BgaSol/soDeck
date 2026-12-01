@@ -871,9 +871,14 @@ async function waitUpdate(id,phase) {
     return core?.textContent.includes('3.0.0')&&core.textContent.includes('下载已暂停')&&!document.querySelector('#check-all-updates').disabled;
   });
   await page.locator('[data-console-page="settings"]').click();
-  await page.locator('[data-action="section"][data-id="general"]').click();
+  await page.locator('[data-action="section"][data-id="about"]').click();
   await page.getByRole('heading',{name:'应用与数据',exact:true}).waitFor();
   checks.push('Applicable core 3.0.0 through the real service and bundled update button: discovery completes, queued candidate is readable, and navigation remains responsive');
+  corePublished=false;
+  await page.locator('[data-console-page="updates"]').click();
+  await call('check_update',{id:'sodeck.core'});
+  await page.waitForFunction(()=>!document.querySelector('[data-update-id="sodeck.core"]').textContent.includes('3.0.0')&&!document.querySelector('#check-all-updates').disabled);
+  await call('pause_update_downloads',{paused:false});
   if (!updatesOnly) {
   await call('fixture_load_plugin',{directory:uiFixture});
   const workspace=await call('workspace_fixture_open',{serverId:serverIds[0],connectionId:'bundled-menu-test',endpoint:'root@192.0.2.10:22'});
