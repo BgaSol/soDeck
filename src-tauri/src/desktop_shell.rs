@@ -340,6 +340,9 @@ impl DesktopShell {
             if name == "messages-changed" {
                 shell.refresh_messages();
             } else if name == "core-close-changed" {
+                if value["phase"] == "aborted" && value["target"]["kind"] == "application" {
+                    shell.updates.updater.unfreeze();
+                }
                 if let (Some(label), Some(id)) = (value["window"].as_str(), value["id"].as_str()) {
                     if shell.core.close_status(label, id).is_ok_and(|op| {
                         !matches!(
@@ -377,6 +380,22 @@ impl DesktopShell {
         request: &str,
         target: Target,
     ) -> Result<Operation, String> {
+        let target = if matches!(
+            target,
+            Target::Application {
+                action: Action::ApplyUpdates
+            }
+        ) {
+            Target::Application {
+                action: if self.updates.updater.ready() {
+                    Action::InstallAndRestart
+                } else {
+                    Action::Restart
+                },
+            }
+        } else {
+            target
+        };
         let owner = if matches!(target, Target::Application { .. }) {
             if !self.core.close_host_registered(origin) {
                 return Err("关闭来源窗口未就绪".into());
@@ -398,7 +417,11 @@ impl DesktopShell {
                 .await
                 .map_err(|e| e.to_string())??;
         }
-        self.core.close_prepare(owner, request, target)
+        let result = self.core.close_prepare(owner, request, target);
+        if result.is_err() {
+            self.updates.updater.unfreeze();
+        }
+        result
     }
     pub fn request_exit(handle: &tauri::AppHandle) {
         let shell = handle.state::<Self>();

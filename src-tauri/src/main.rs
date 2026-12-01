@@ -627,16 +627,24 @@ async fn check_updates(
     handle: tauri::AppHandle,
     app: State<'_, Application>,
 ) -> Result<(), String> {
-    app.updates.check(&handle, None, false).await
+    app.updates.request_check(&handle, None).await
 }
 
 #[tauri::command]
-async fn download_updates(
+fn pause_update_downloads(app: State<Application>, paused: bool) -> Result<(), String> {
+    app.core.pause_update_downloads(paused)
+}
+#[tauri::command]
+fn acknowledge_update_explanation(app: State<Application>) -> Result<(), String> {
+    app.core.acknowledge_update_explanation()
+}
+#[tauri::command]
+async fn retry_updates(
     handle: tauri::AppHandle,
     app: State<'_, Application>,
-    ids: Vec<String>,
+    id: Option<String>,
 ) -> Result<(), String> {
-    app.updates.download(&handle, ids).await
+    app.updates.request_retry(&handle, id).await
 }
 
 #[tauri::command]
@@ -660,7 +668,7 @@ async fn check_update(
     app: State<'_, Application>,
     id: String,
 ) -> Result<(), String> {
-    app.updates.check(&handle, Some(id), false).await
+    app.updates.request_check(&handle, Some(id)).await
 }
 
 #[tauri::command]
@@ -1083,7 +1091,9 @@ fn run() -> Result<(), String> {
             set_plugin_update_source,
             update_snapshot,
             check_updates,
-            download_updates,
+            pause_update_downloads,
+            retry_updates,
+            acknowledge_update_explanation,
             set_automatic_updates,
             set_update_network,
             test_update_mirror,

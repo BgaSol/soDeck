@@ -3,6 +3,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { currentPluginApi } from "./plugin-api-version.mjs";
 import { cargoPackageVersion } from "./cargo-package.mjs";
 
 import { targets, validateCoreArtifacts } from "./core-artifacts.mjs";
@@ -28,7 +29,7 @@ export function coreConfig(root = ".") {
   if (!/^\d+\.\d+\.\d+$/.test(version ?? "")) throw new Error("Invalid core release version");
   const notes = fs.readFileSync(path.join(root, `docs/releases/v${version}.md`), "utf8");
   if (!notes.trim()) throw new Error("Missing core release notes");
-  return { id: "sodeck.core", version, tag: `v${version}`, notes };
+  return { id: "sodeck.core", apiVersion: currentPluginApi(), version, tag: `v${version}`, notes };
 }
 export function checkTag(config, tag) {
   if (tag !== config.tag) throw new Error(`Tag ${tag} must match ${config.tag}`);
@@ -68,7 +69,7 @@ export function generate(kind, config, input, repository = "BgaSol/soDeck") {
     }
   } else throw new Error("Unknown release kind");
   if (!Object.keys(platforms).length) throw new Error("No successful platform packages found");
-  return { id: config.id, version: config.version, ...(kind === "plugin" ? { apiVersion: config.apiVersion } : {}), notes: config.notes, platforms };
+  return { id: config.id, version: config.version, ...(config.apiVersion ? { apiVersion: config.apiVersion } : {}), notes: config.notes, platforms };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

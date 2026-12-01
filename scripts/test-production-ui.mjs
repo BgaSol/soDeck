@@ -618,13 +618,22 @@ try {
       chosenPluginDirectory = null;
     } else await call('add_plugin',{directory:pluginDirectory});
   }
+
+async function waitUpdate(id,phase) {
+  const deadline=Date.now()+20000;
+  while(Date.now()<deadline) { const state=await call('update_snapshot'); if(state.items[id]?.phase===phase&&!state.overview.busy&&!state.overview.checking)return; await new Promise(resolve=>setTimeout(resolve,20)); }
+  throw new Error(`Update ${id} did not reach ${phase}`);
+}
+
   failCatalog = true; failReadCommand = 'snapshot';
   await page.reload();
   await page.locator('[data-console-page="connections"]').click();
+  await call('pause_update_downloads',{paused:true});
   await call('start_automatic_updates');
-  await page.locator('#updates-button').filter({hasText:'更新 2'}).waitFor({timeout:20000});
+  await waitUpdate('test.update-one','waiting');
+  await page.locator('#updates-button').waitFor({timeout:20000});
   assert.equal(await page.locator('.console-nav [aria-current="page"]').getAttribute('data-console-page'),'connections','Background discovery continues while the user stays on connections');
-  assert.equal((await call('update_snapshot')).items['test.update-one'].phase,'available');
+  assert.equal((await call('update_snapshot')).items['test.update-one'].phase,'waiting');
   const autoRequests = requests.length;
   await page.locator('#updates-button').focus(); await page.keyboard.press('Enter');
   await page.getByRole('heading',{name:'软件更新',exact:true}).waitFor();
@@ -750,13 +759,9 @@ try {
   checks.push('Actual close coordinator: hidden network/source drafts collected, cancel retains input, partial save failure prevents exit, successful source save advances baseline');
   await page.locator('[data-action="check-all-updates"]').click();
   const firstUpdate=page.locator('[data-update-id="test.update-one"]'),secondUpdate=page.locator('[data-update-id="test.update-two"]');
-  await firstUpdate.locator('[data-action="download-update"]').waitFor();
-  await page.waitForFunction(()=>Number(document.querySelector('#console-update-count').textContent)>=2);
+  await firstUpdate.locator('.update-state').filter({hasText:'下载已暂停'}).waitFor();
+  assert.equal(await page.locator('[data-update-select],[data-action="download-update"],[data-action="download-all-updates"]').count(),0);
   assert.equal(await page.locator('#settings-button [class*=update]').count(),0,'Update notices belong to the update entry');
-  await secondUpdate.locator('[data-update-select]').focus();
-  await page.keyboard.press('Space');
-  assert.match(await page.locator('[data-action="download-all-updates"]').textContent(),/所选（1）/);
-  await secondUpdate.locator('[data-update-select]').check();
   await page.locator('[data-console-page="plugins"]').click();
   await page.locator('#back-plugins').click();
   const updateShortcut = page.locator('[data-plugin-id="test.update-one"] [data-action="plugin-updates"]');
@@ -764,7 +769,7 @@ try {
   assert.equal(await firstUpdate.evaluate(el=>el===document.activeElement),true,'A plugin update shortcut locates and focuses its software update row');
   assert.equal(await page.locator('.update-group').first().getAttribute('aria-label'),'SoDeck 应用');
   assert.equal(await firstUpdate.evaluate(el=>el.closest('.update-group').getAttribute('aria-label')),'插件更新');
-  assert.equal(await page.locator('[aria-label="插件更新"] .update-row').first().getAttribute('data-update-id'),'test.update-one','Actionable plugins precede current versions');
+  const stableUpdateOrder = await page.locator('[aria-label="插件更新"] .update-row').evaluateAll(rows=>rows.map(row=>row.dataset.updateId));
   await firstUpdate.locator('.update-release-notes summary').click();
   const notes=firstUpdate.locator('.release-notes-markdown');
   await notes.getByRole('heading',{name:'更新测试',level:1}).waitFor();
@@ -787,17 +792,19 @@ try {
   await page.locator('#automatic-updates').uncheck();
   await page.waitForFunction(()=>!document.querySelector('#automatic-updates').checked);
   assert.equal(await firstUpdate.locator('details.update-release-notes').getAttribute('open'),'');
-  await page.locator('[data-action="download-all-updates"]').click();
+  await page.locator('[data-action="continue-updates"]').click();
   await firstUpdate.locator('.update-state').filter({hasText:'重启后应用'}).waitFor();
-  await secondUpdate.locator('[data-action="download-update"]').filter({hasText:'重试下载'}).waitFor();
+  await secondUpdate.locator('[data-action="retry-update"]').filter({hasText:'重试'}).waitFor();
   await page.screenshot({path:'artifacts/production-ui/updates-partial-failure.png'});
   assert.equal((await call('snapshot')).plugins.find(p=>p.manifest.id==='test.update-one').manifest.version,'0.1.0');
   extraCorrupt=false;
-  await secondUpdate.locator('[data-action="download-update"]').click();
+  await secondUpdate.locator('[data-action="retry-update"]').click();
   await secondUpdate.locator('.update-state').filter({hasText:'重启后应用'}).waitFor();
   await page.locator('[data-action="check-all-updates"]').click();
   await firstUpdate.locator('.update-state').filter({hasText:'重启后应用'}).waitFor();
   assert.equal(await page.locator('[data-action="download-all-updates"]').count(),0);
+  assert.deepEqual(await page.locator('[aria-label="插件更新"] .update-row').evaluateAll(rows=>rows.map(row=>row.dataset.updateId)),stableUpdateOrder,'Update status changes preserve row order');
+  await waitUpdate('test.update-one','ready');
   await page.screenshot({path:'artifacts/production-ui/updates-ready.png'});
   await page.locator('[data-console-page="plugins"]').click();
   assert.equal(await page.locator('[data-plugin-id]').count(),4);
@@ -850,7 +857,7 @@ try {
     }
   }
   await page.locator('#catalog-tab').click();
-  checks.push('Unified updates: Markdown headings/lists/code/tables and external-link dispatch, real plugin batch checks/downloads and independent failure/retry, keyboard selection, preserved prepared versions, source drafts/disclosures/focus, deduplicated plugin overview and three themes at 1100x720, 880x576, 734x480 and 720x480');
+  checks.push('Unified updates: Markdown headings/lists/code/tables and external-link dispatch, real plugin batch checks/downloads and independent failure/retry, automatic preparation after one check, persistent pause/continue, stable row order, preserved prepared versions, source drafts/disclosures/focus, deduplicated plugin overview and three themes at 1100x720, 880x576, 734x480 and 720x480');
   if (!updatesOnly) {
   await call('fixture_load_plugin',{directory:uiFixture});
   const workspace=await call('workspace_fixture_open',{serverId:serverIds[0],connectionId:'bundled-menu-test',endpoint:'root@192.0.2.10:22'});

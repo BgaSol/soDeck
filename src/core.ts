@@ -62,10 +62,14 @@ export interface Update {
   totalBytes: number | null;
   error: string | null;
   errorStage?: string | null;
+  readyVersion?: string | null;
+  readyApi?: string | null;
+  requiredApi?: string | null;
+  retryAt?: number | null;
   checkedAt?: number | null;
   network?: { endpoint: string; attempt: number; error: string | null } | null;
 }
-export interface UpdateOverview { checking: boolean; busy: boolean; lastCheckedAt: number; nextCheckAt: number; error?: string | null }
+export interface UpdateOverview { paused?: boolean; pausing?: boolean; explanationSeen?: boolean; checkFailures?: number; incompatiblePlugins?: string[]; checking: boolean; busy: boolean; lastCheckedAt: number; nextCheckAt: number; error?: string | null }
 export interface OfficialPreparation { phase: string; catalog: OfficialCatalog | null; error: string | null }
 export interface UpdateSnapshot { items: Record<string, Update>; overview: UpdateOverview; officialPreparation: OfficialPreparation | null }
 export interface Log {
@@ -79,6 +83,7 @@ export interface Log {
   fields: unknown;
 }
 export interface Message {
+  action?: "openUpdates";
   id: string;
   receivedAt: number;
   source: string;
@@ -108,7 +113,9 @@ export const core = {
   updateSource: (id: string, source: Manifest["updateSource"] | null, expected?: { source: Manifest["updateSource"] | null }) => invoke<void>("set_plugin_update_source", { id, source, expected }),
   updates: () => invoke<UpdateSnapshot>("update_snapshot"),
   checkUpdates: () => invoke<void>("check_updates"),
-  downloadUpdates: (ids: string[]) => invoke<void>("download_updates", { ids }),
+  pauseDownloads: (paused: boolean) => invoke<void>("pause_update_downloads", { paused }),
+  retryUpdates: (id?: string) => invoke<void>("retry_updates", { id: id ?? null }),
+  acknowledgeUpdates: () => invoke<void>("acknowledge_update_explanation"),
   automaticUpdates: (enabled: boolean) => invoke<void>("set_automatic_updates", { enabled }),
   updateNetwork: (preferences: UpdateNetwork) => invoke<UpdateNetwork>("set_update_network", { expectedRevision: preferences.revision, preferences }),
   testMirror: (prefix: string | null) => invoke<MirrorDiagnostic[]>("test_update_mirror", { prefix }),

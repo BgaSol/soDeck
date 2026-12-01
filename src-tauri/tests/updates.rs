@@ -390,15 +390,18 @@ impl Server {
         }
     }
     fn release(&self, bytes: Vec<u8>, api: &str, target: &str) {
+        self.release_version(bytes, api, target, "0.1.1");
+    }
+    fn release_version(&self, bytes: Vec<u8>, api: &str, target: &str, version: &str) {
         let hash: String = Sha256::digest(&bytes)
             .iter()
             .map(|byte| format!("{byte:02x}"))
             .collect();
         self.put("/plugin.zip", bytes);
-        self.put("/manifest.json", json!({"id":"test.fixture","version":"0.1.1","apiVersion":api,"notes":"new plugin","platforms":{target:{"url":format!("{}/plugin.zip", self.base),"sha256":hash}}}).to_string());
+        self.put("/manifest.json", json!({"id":"test.fixture","version":version,"apiVersion":api,"notes":"new plugin","platforms":{target:{"url":format!("{}/plugin.zip", self.base),"sha256":hash}}}).to_string());
         self.publish("test/repo", "plugin-fixture-v", vec![
             json!({"tag_name":"v99.0.0","draft":false,"prerelease":false,"assets":[]}),
-            json!({"tag_name":"plugin-fixture-v0.1.1","draft":false,"prerelease":false,"assets":[{"name":"plugin-update.json","browser_download_url":format!("{}/manifest.json",self.base)}]}),
+            json!({"tag_name":format!("plugin-fixture-v{version}"),"draft":false,"prerelease":false,"assets":[{"name":"plugin-update.json","browser_download_url":format!("{}/manifest.json",self.base)}]}),
             json!({"tag_name":"plugin-fixture-v99.0.0","draft":true,"prerelease":false,"assets":[]})
         ]);
     }
@@ -482,10 +485,13 @@ impl Fixture {
         self.package_for("test.fixture", mode)
     }
     fn package_for(&self, id: &str, mode: &str) -> Vec<u8> {
+        self.package_version(id, mode, "0.1.1")
+    }
+    fn package_version(&self, id: &str, mode: &str, version: &str) -> Vec<u8> {
         let mut metadata = if mode.starts_with("settings-") {
-            settings_manifest("0.1.1")
+            settings_manifest(version)
         } else {
-            manifest("0.1.1")
+            manifest(version)
         };
         let mode = if mode == "settings-error" {
             "init-error"
@@ -1378,15 +1384,6 @@ fn batch_reservations_preserve_other_results_and_interrupted_tasks_can_retry() {
     assert!(core.reserve_update_downloads(&ids).is_err());
     assert!(core.begin_update_check(true).is_none());
     assert!(core.begin_update_check(false).is_none());
-    assert!(core
-        .close_prepare(
-            "main",
-            "busy-restart",
-            sodeck::lifecycle::Target::Application {
-                action: sodeck::lifecycle::Action::Restart,
-            }
-        )
-        .is_err());
     assert!(!core.is_closing());
     drop(tasks);
     assert!(!core.update_overview().busy);
@@ -1420,8 +1417,8 @@ fn automatic_check_preferences_and_candidates_survive_restart() {
         .unwrap();
     assert_eq!(
         core.messages().len(),
-        1,
-        "Repeated checks do not create duplicate update messages"
+        0,
+        "Discovery no longer publishes individual update messages"
     );
     core.set_automatic_updates(false).unwrap();
     core.set_theme("dark").unwrap();
@@ -1508,9 +1505,9 @@ fn shared_service_continues_plugin_checks_after_core_discovery_fails() {
         .unwrap();
     let service =
         sodeck::desktop_updates::UpdateService::with_test_client(core.clone(), server.client());
-    tauri::async_runtime::block_on(service.check(app.handle(), None, false)).unwrap();
+    tauri::async_runtime::block_on(Arc::new(service).check(app.handle(), None, false)).unwrap();
     let snapshot = core.update_snapshot();
-    assert_eq!(snapshot.items["test.fixture"].phase, "available");
+    assert_eq!(snapshot.items["test.fixture"].phase, "ready");
     #[cfg(not(target_os = "linux"))]
     assert_eq!(
         snapshot.items[sodeck::updates::CORE_ID]
@@ -1752,6 +1749,17 @@ fn invalid_packages_sources_and_platforms_preserve_old_program() {
     f.add();
     let core = f.open();
     let server = Server::new();
+    // Each malicious archive is a separate fixture candidate, selected explicitly.
+    let reset_candidate = || {
+        core.set_update_source(
+            "test.fixture",
+            Some(UpdateSource {
+                repository: "test/repo".into(),
+                tag_prefix: "plugin-fixture-v".into(),
+            }),
+        )
+        .unwrap()
+    };
     server.release(f.package(""), "2", TARGET);
     assert!(core
         .check_component("test.fixture", &server.client())
@@ -1761,6 +1769,7 @@ fn invalid_packages_sources_and_platforms_preserve_old_program() {
         .check_component("test.fixture", &server.client())
         .is_err());
     server.release(f.package(""), "2.2", TARGET);
+    reset_candidate();
     core.check_component("test.fixture", &server.client())
         .unwrap();
     server.put("/plugin.zip", b"corrupt".to_vec());
@@ -1773,6 +1782,7 @@ fn invalid_packages_sources_and_platforms_preserve_old_program() {
         .unwrap();
     archive.write_all(b"escape").unwrap();
     server.release(archive.finish().unwrap().into_inner(), "2.2", TARGET);
+    reset_candidate();
     core.check_component("test.fixture", &server.client())
         .unwrap();
     assert!(core
@@ -1789,6 +1799,7 @@ fn invalid_packages_sources_and_platforms_preserve_old_program() {
         )
         .unwrap();
     server.release(archive.finish().unwrap().into_inner(), "2.2", TARGET);
+    reset_candidate();
     core.check_component("test.fixture", &server.client())
         .unwrap();
     assert!(core
@@ -1796,6 +1807,7 @@ fn invalid_packages_sources_and_platforms_preserve_old_program() {
         .unwrap_err()
         .contains("符号链接"));
     server.release(f.package(""), "2.2", TARGET);
+    reset_candidate();
     core.check_component("test.fixture", &server.client())
         .unwrap();
     core.set_update_source("test.fixture", None).unwrap();
@@ -1818,4 +1830,331 @@ fn invalid_packages_sources_and_platforms_preserve_old_program() {
             "0.1.0"
         )
         .is_err());
+}
+
+fn update_test_app() -> tauri::App<tauri::test::MockRuntime> {
+    let mut context = tauri::test::mock_context(tauri::test::noop_assets());
+    context
+        .config_mut()
+        .plugins
+        .0
+        .insert("updater".into(), json!({"pubkey":"test-discovery-only"}));
+    tauri::test::mock_builder()
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .build(context)
+        .unwrap()
+}
+
+#[test]
+fn one_check_prepares_update_and_same_result_is_not_announced_again() {
+    let fixture = Fixture::new();
+    fixture.add();
+    let server = Server::new();
+    server.release(fixture.package(""), "2.2", TARGET);
+    let core = fixture.open();
+    core.set_automatic_updates(false).unwrap();
+    let service = Arc::new(sodeck::desktop_updates::UpdateService::with_test_client(
+        core.clone(),
+        server.client(),
+    ));
+    let app = update_test_app();
+    tauri::async_runtime::block_on(service.check(app.handle(), Some("test.fixture".into()), false))
+        .unwrap();
+    assert_eq!(core.update_views()["test.fixture"].phase, "ready");
+    assert_eq!(core.snapshot().plugins[0].manifest.version, "0.1.0");
+    assert_eq!(core.messages().len(), 1);
+    let package_reads = server
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|path| *path == "/plugin.zip")
+        .count();
+    tauri::async_runtime::block_on(service.check(app.handle(), Some("test.fixture".into()), false))
+        .unwrap();
+    assert_eq!(core.update_views()["test.fixture"].phase, "ready");
+    assert_eq!(core.messages().len(), 1);
+    assert_eq!(
+        server
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|path| *path == "/plugin.zip")
+            .count(),
+        package_reads
+    );
+}
+
+#[test]
+fn paused_intent_survives_reopen_and_continues_even_with_daily_checks_disabled() {
+    let fixture = Fixture::new();
+    fixture.add();
+    let server = Server::new();
+    server.release(fixture.package(""), "2.2", TARGET);
+    let app = update_test_app();
+    {
+        let core = fixture.open();
+        core.set_automatic_updates(false).unwrap();
+        core.pause_update_downloads(true).unwrap();
+        let service = Arc::new(sodeck::desktop_updates::UpdateService::with_test_client(
+            core.clone(),
+            server.client(),
+        ));
+        tauri::async_runtime::block_on(service.check(
+            app.handle(),
+            Some("test.fixture".into()),
+            false,
+        ))
+        .unwrap();
+        assert_eq!(core.update_views()["test.fixture"].phase, "waiting");
+        assert!(!server
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|path| path == "/plugin.zip"));
+        assert!(core.messages().is_empty());
+    }
+    let core = fixture.open();
+    assert!(core.update_overview().paused);
+    let service = Arc::new(sodeck::desktop_updates::UpdateService::with_test_client(
+        core.clone(),
+        server.client(),
+    ));
+    service.start(app.handle().clone());
+    core.pause_update_downloads(false).unwrap();
+    tauri::async_runtime::block_on(async {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while core.update_views()["test.fixture"].phase != "ready" || core.updates_busy() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+    });
+    service.stop();
+    assert!(!core.snapshot().preferences.automatic_updates);
+    assert_eq!(core.messages().len(), 1);
+}
+
+#[test]
+fn unreadable_update_cache_is_preserved_and_does_not_silently_resume_downloads() {
+    let fixture = Fixture::new();
+    fixture.add();
+    let path = fixture.root.join("data/updates-cache.json");
+    fs::write(&path, b"broken cache").unwrap();
+    let core = fixture.open();
+    assert!(core.update_overview().error.is_some());
+    assert!(core.acknowledge_update_explanation().is_err());
+    assert_eq!(fs::read(&path).unwrap(), b"broken cache");
+    core.pause_update_downloads(false).unwrap();
+    assert!(core.update_overview().error.is_none());
+    assert!(fs::read_dir(path.parent().unwrap())
+        .unwrap()
+        .any(|entry| entry
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with("updates-cache-invalid-")));
+}
+
+#[test]
+fn pause_write_failure_is_visible_and_preserves_previous_durable_choice() {
+    let fixture = Fixture::new();
+    fixture.add();
+    let core = fixture.open();
+    core.pause_update_downloads(false).unwrap();
+    let path = fixture.root.join("data/updates-cache.json");
+    let old = fs::read(&path).unwrap();
+    if let Some(block) = write_failure::block(&path) {
+        assert!(core.pause_update_downloads(true).is_err());
+        assert!(core.update_overview().paused);
+        assert!(core.update_overview().error.is_some());
+        assert_eq!(fs::read(&path).unwrap(), old);
+        drop(block);
+    }
+}
+
+#[test]
+fn higher_candidate_failure_keeps_old_prepared_plugin_then_replaces_only_after_success() {
+    let fixture = Fixture::new();
+    fixture.add();
+    let core = fixture.open();
+    let server = Server::new();
+    server.release(fixture.package(""), "2.2", TARGET);
+    let app = update_test_app();
+    let service = Arc::new(sodeck::desktop_updates::UpdateService::with_test_client(
+        core.clone(),
+        server.client(),
+    ));
+    tauri::async_runtime::block_on(service.check(app.handle(), Some("test.fixture".into()), false))
+        .unwrap();
+    let old = core.snapshot().plugins[0].pending_version.clone();
+    assert_eq!(old.as_deref(), Some("0.1.1"));
+    server.release_version(b"broken zip".to_vec(), "2.2", TARGET, "0.1.2");
+    tauri::async_runtime::block_on(service.check(app.handle(), Some("test.fixture".into()), false))
+        .unwrap();
+    let view = &core.update_views()["test.fixture"];
+    assert_eq!(view.phase, "error");
+    assert_eq!(view.version.as_deref(), Some("0.1.2"));
+    assert_eq!(view.ready_version.as_deref(), Some("0.1.1"));
+    assert_eq!(core.snapshot().plugins[0].pending_version, old);
+    server.release_version(
+        fixture.package_version("test.fixture", "", "0.1.2"),
+        "2.2",
+        TARGET,
+        "0.1.2",
+    );
+    tauri::async_runtime::block_on(service.check(app.handle(), Some("test.fixture".into()), false))
+        .unwrap();
+    assert!(core.update_views()["test.fixture"]
+        .error
+        .as_deref()
+        .unwrap()
+        .contains("身份已改变"));
+    assert_eq!(core.snapshot().plugins[0].pending_version, old);
+    server.release_version(
+        fixture.package_version("test.fixture", "", "0.1.3"),
+        "2.2",
+        TARGET,
+        "0.1.3",
+    );
+    tauri::async_runtime::block_on(service.check(app.handle(), Some("test.fixture".into()), false))
+        .unwrap();
+    assert_eq!(
+        core.snapshot().plugins[0].pending_version.as_deref(),
+        Some("0.1.3")
+    );
+}
+
+#[test]
+fn stalled_download_pause_and_exit_cancellation_keep_real_work_and_can_resume() {
+    for pause in [true, false] {
+        let fixture = Fixture::new();
+        fixture.add();
+        let core = fixture.open();
+        core.set_automatic_updates(false).unwrap();
+        let server = Server::new();
+        let bytes = fixture.package("");
+        server.release(bytes.clone(), "2.2", TARGET);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let package_url = format!("http://{}/package.zip", listener.local_addr().unwrap());
+        let mut manifest: serde_json::Value =
+            serde_json::from_slice(&server.routes.lock().unwrap()["/manifest.json"]).unwrap();
+        manifest["platforms"][TARGET]["url"] = json!(package_url);
+        server.put("/manifest.json", manifest.to_string());
+        let (entered, received) = std::sync::mpsc::channel();
+        let (release, proceed) = std::sync::mpsc::channel();
+        let worker = thread::spawn(move || {
+            for first in [true, false] {
+                let (mut socket, _) = listener.accept().unwrap();
+                socket
+                    .set_read_timeout(Some(Duration::from_secs(2)))
+                    .unwrap();
+                let mut request = Vec::new();
+                let mut byte = [0];
+                while !request.ends_with(b"\r\n\r\n") {
+                    if socket.read(&mut byte).unwrap_or(0) == 0 {
+                        break;
+                    }
+                    request.push(byte[0]);
+                }
+                write!(
+                    socket,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n",
+                    bytes.len()
+                )
+                .unwrap();
+                if first {
+                    socket.write_all(&bytes[..100]).unwrap();
+                    entered.send(()).unwrap();
+                    proceed.recv_timeout(Duration::from_secs(5)).unwrap();
+                } else {
+                    socket.write_all(&bytes).unwrap();
+                }
+            }
+        });
+        let app = update_test_app();
+        let service = Arc::new(sodeck::desktop_updates::UpdateService::with_test_client(
+            core.clone(),
+            server.client(),
+        ));
+        tauri::async_runtime::block_on(
+            service.request_check(app.handle(), Some("test.fixture".into())),
+        )
+        .unwrap();
+        received.recv_timeout(Duration::from_secs(5)).unwrap();
+        if pause {
+            core.pause_update_downloads(true).unwrap();
+        } else {
+            core.register_close_host("main").unwrap();
+            let op = core
+                .close_prepare(
+                    "main",
+                    "download-exit",
+                    sodeck::lifecycle::Target::Application {
+                        action: sodeck::lifecycle::Action::Exit,
+                    },
+                )
+                .unwrap();
+            assert!(op
+                .update_summary
+                .as_ref()
+                .unwrap()
+                .interrupted
+                .iter()
+                .any(|id| id == "test.fixture"));
+            // Keep closing set until the IO has really stopped, then cancel the same operation.
+            let deadline = std::time::Instant::now() + Duration::from_secs(2);
+            while core.updates_busy() {
+                assert!(std::time::Instant::now() < deadline);
+                thread::sleep(Duration::from_millis(5));
+            }
+            for window in op.inputs.keys() {
+                core.close_report_inputs(window, &op.id, op.input_round, json!({}))
+                    .unwrap();
+            }
+            let deadline = std::time::Instant::now() + Duration::from_secs(2);
+            let deciding = loop {
+                let op = core.close_status("main", &op.id).unwrap();
+                if op.phase == sodeck::lifecycle::Phase::Deciding {
+                    break op;
+                }
+                assert!(std::time::Instant::now() < deadline);
+                thread::sleep(Duration::from_millis(5));
+            };
+            core.close_decide("main", &op.id, deciding.decision_revision, "cancel")
+                .unwrap();
+            while core.is_closing() {
+                assert!(std::time::Instant::now() < deadline);
+                thread::sleep(Duration::from_millis(5));
+            }
+        }
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while core.updates_busy() {
+            assert!(std::time::Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(core.update_views()["test.fixture"].phase, "waiting");
+        assert!(core.messages().is_empty());
+        assert!(core.snapshot().plugins[0].pending_version.is_none());
+        release.send(()).unwrap();
+        if pause {
+            core.pause_update_downloads(false).unwrap();
+        }
+        tauri::async_runtime::block_on(service.check(
+            app.handle(),
+            Some("test.fixture".into()),
+            false,
+        ))
+        .unwrap();
+        assert_eq!(
+            core.update_views()["test.fixture"].phase,
+            "ready",
+            "pause={pause}: {:?}",
+            core.update_views()
+        );
+        worker.join().unwrap();
+    }
 }

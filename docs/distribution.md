@@ -28,6 +28,8 @@ macOS 实际包额外核对主 bundle 的名称、标识、可执行文件、图
 
 正式核心更新包使用 [tauri.release.conf.json](../src-tauri/tauri.release.conf.json) 和固定的 Tauri 官方 updater 签名。公钥提交到 Tauri 配置，私钥保存在维护者用户目录 .sodeck-signing/updater.key，并配置为 Actions 的 TAURI_SIGNING_PRIVATE_KEY Secret，绝不提交私钥；密码使用 TAURI_SIGNING_PRIVATE_KEY_PASSWORD，初始无密码密钥留空。必须备份原私钥，更换公钥会影响旧客户端升级。此签名与商业代码签名或插件授权无关，本地普通构建无需私钥。
 
+核心更新清单可选 `apiVersion` 表达目标核心提供的插件 API，由协议版本唯一来源生成；旧清单缺省仍可更新，仅兼容提示未知，不替代实际加载检查。
+
 发行清单始终保存原始 GitHub Release URL、版本、平台和哈希/签名；客户端备用传输地址不改变发行来源。核心下载、安装和已准备包的离线验签恢复继续使用官方 updater。插件使用归档 SHA-256 和基本清单检查，不增加插件签名信任链。
 
 ### Windows 安装范围与图标

@@ -3,7 +3,7 @@ import type { ViewState } from "./views";
 import { button as b, empty, escape as e, icon, statusText } from "./ui";
 import { date } from "./datetime";
 import { updateStatus } from "./updates";
-import { canDownload, pluginUpdate, updateWorking } from "./update-model";
+import { hasUpdate, pluginUpdate, updateWorking } from "./update-model";
 import {packageIcon, catalogIcon} from './plugin-icons';
 
 const attrs = (id: string) => `data-id="${e(id)}"`;
@@ -44,7 +44,7 @@ function detail(p: Plugin, v: ViewState) {
 function installed(s: Snapshot, v: ViewState) {
   return s.plugins.length ? `<p class="plugin-list-intro">启用和关闭在重启后生效。组件偏好可在左侧设置中调整。</p><div class="maintenance-plugin-list">${s.plugins.map(p=>{
     const u=pluginUpdate(p,v),description=v.officialPlugins.find(x=>x.id===p.manifest.id)?.description;
-    return `<article class="maintenance-plugin-row" data-motion="item" data-dom-key="plugin:${e(p.manifest.id)}" data-plugin-id="${e(p.manifest.id)}"><div class="maintenance-symbol">${icon(packageIcon(p.manifest))}</div><div class="update-content"><b>${e(p.manifest.name)}</b>${description ? `<p class="maintenance-meta">${e(description)}</p>` : ""}<p class="maintenance-meta">${e(p.manifest.version)} · ${pluginState(p)}${p.pendingVersion ? ` · 新版 ${e(p.pendingVersion)} 待应用` : ""}</p>${p.error || p.updateError ? `<p class="update-error maintenance-meta">${e(p.updateError ?? p.error)}</p>` : ""}</div><div class="maintenance-plugin-actions">${toggle(p,v)}<div class="actions">${canDownload(u) ? b("plugin-updates",`更新至 ${e(u.version)}`,undefined,"text-button",attrs(p.manifest.id)) : updateWorking(u) ? `<span class="hint" role="status">${updateStatus(u)}</span>` : ""}${b("select-plugin","详情",undefined,"text-button",`${attrs(p.manifest.id)} id="plugin-detail-${e(p.manifest.id)}"`)}</div></div></article>`;
+    return `<article class="maintenance-plugin-row" data-motion="item" data-dom-key="plugin:${e(p.manifest.id)}" data-plugin-id="${e(p.manifest.id)}"><div class="maintenance-symbol">${icon(packageIcon(p.manifest))}</div><div class="update-content"><b>${e(p.manifest.name)}</b>${description ? `<p class="maintenance-meta">${e(description)}</p>` : ""}<p class="maintenance-meta">${e(p.manifest.version)} · ${pluginState(p)}${p.pendingVersion ? ` · 新版 ${e(p.pendingVersion)} 待应用` : ""}</p>${p.error || p.updateError ? `<p class="update-error maintenance-meta">${e(p.updateError ?? p.error)}</p>` : ""}</div><div class="maintenance-plugin-actions">${toggle(p,v)}<div class="actions">${hasUpdate(u) ? b("plugin-updates","查看更新",undefined,"text-button",attrs(p.manifest.id)) : updateWorking(u) ? `<span class="hint" role="status">${updateStatus(u)}</span>` : ""}${b("select-plugin","详情",undefined,"text-button",`${attrs(p.manifest.id)} id="plugin-detail-${e(p.manifest.id)}"`)}</div></div></article>`;
   }).join("")}</div>` : `<div class="plugin-empty">${empty("还没有安装插件","先从官方插件添加终端、文件等常用功能。")}${b("plugin-tab","浏览官方插件","plus","primary",'data-id="official"')}</div>`;
 }
 export function pluginsPage(s:Snapshot,v:ViewState) {
