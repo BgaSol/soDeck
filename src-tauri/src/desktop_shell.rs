@@ -341,7 +341,13 @@ impl DesktopShell {
                 shell.refresh_messages();
             } else if name == "core-close-changed" {
                 if value["phase"] == "aborted" && value["target"]["kind"] == "application" {
-                    shell.updates.updater.unfreeze();
+                    if let (Some(window), Some(id)) =
+                        (value["window"].as_str(), value["id"].as_str())
+                    {
+                        if let Ok(operation) = shell.core.close_status(window, id) {
+                            shell.updates.updater.unfreeze(&operation.request);
+                        }
+                    }
                 }
                 if let (Some(label), Some(id)) = (value["window"].as_str(), value["id"].as_str()) {
                     if shell.core.close_status(label, id).is_ok_and(|op| {
@@ -405,47 +411,66 @@ impl DesktopShell {
         } else {
             origin
         };
-        if matches!(
-            target,
-            Target::Application {
-                action: Action::InstallAndRestart
+        let core = self.core.clone();
+        let updates = self.updates.clone();
+        let owner = owner.to_owned();
+        let request = request.to_owned();
+        tauri::async_runtime::spawn_blocking(move || {
+            let frozen = if matches!(
+                target,
+                Target::Application {
+                    action: Action::InstallAndRestart
+                }
+            ) {
+                Some(updates.updater.verify_for_close(&core, &request)?)
+            } else {
+                None
+            };
+            let result = core.close_prepare_with_core(
+                &owner,
+                &request,
+                target,
+                frozen.as_ref().map(|p| p.version.as_str()),
+            );
+            if result.is_err() {
+                updates.updater.unfreeze(&request);
             }
-        ) {
-            let core = self.core.clone();
-            let updates = self.updates.clone();
-            tauri::async_runtime::spawn_blocking(move || updates.updater.verify_for_close(&core))
-                .await
-                .map_err(|e| e.to_string())??;
-        }
-        let result = self.core.close_prepare(owner, request, target);
-        if result.is_err() {
-            self.updates.updater.unfreeze();
-        }
-        result
+            result
+        })
+        .await
+        .map_err(|e| e.to_string())?
     }
     pub fn request_exit(handle: &tauri::AppHandle) {
         let shell = handle.state::<Self>();
         let _ = shell.present(handle, "main", true);
-        match shell.core.close_native_prepare(
-            "main",
-            Target::Application {
-                action: Action::Exit,
-            },
-        ) {
-            Ok(op) => {
-                shell.core.close_unhosted(&op.id);
+        let native = handle.clone();
+        let core = shell.core.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            match core.close_native_prepare(
+                "main",
+                Target::Application {
+                    action: Action::Exit,
+                },
+            ) {
+                Ok(op) => {
+                    core.close_unhosted(&op.id);
+                }
+                Err(error) => native.state::<Self>().report(&native, error),
             }
-            Err(error) => shell.report(handle, error),
-        }
+        });
     }
     pub fn close_requested(&self, handle: &tauri::AppHandle, label: &str) {
         if label != "main" {
-            if let Err(error) = handle
-                .state::<DesktopWindows>()
-                .close_secondary(handle, label)
-            {
-                self.report(handle, error);
-            }
+            let native = handle.clone();
+            let label = label.to_owned();
+            tauri::async_runtime::spawn_blocking(move || {
+                if let Err(error) = native
+                    .state::<DesktopWindows>()
+                    .close_secondary(&native, &label)
+                {
+                    native.state::<Self>().report(&native, error);
+                }
+            });
             return;
         }
         if self.state.lock().unwrap().background.is_some() {

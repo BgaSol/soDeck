@@ -173,22 +173,15 @@ function toast(text: string, message?: Message, error = false) {
   settleMotion(holder,before);
   setTimeout(remove, 5000);
 }
-async function refresh() {
-  if (refreshing) {
-    refreshAgain = true;
-    return;
-  }
-  refreshing = true;
-  try {
+async function refresh() { shell.read(); }
+shell.onRead = updates => {
+    if(hostDisposed)return;
     const networkRevision = snapshot?.preferences.updateNetwork?.revision;
-    const result = await shell.read();
-    if (!result || hostDisposed) return;
-    const {updates} = result;
-    snapshot = result.snapshot;
+    snapshot = shell.snapshot;
     if (!statusView.paused) { statusView.updatedAt = Date.now(); statusView.networkStale = shell.networkStale; }
-    if (updates.status === "fulfilled") {
-      state.updates = updates.value.items; state.updateOverview = updates.value.overview;
-      state.officialPreparation = updates.value.officialPreparation;
+    if (updates) {
+      state.updates = updates.items; state.updateOverview = updates.overview;
+      state.officialPreparation = updates.officialPreparation;
       const catalog = state.officialPreparation?.catalog;
       if (catalog && !state.officialFetchedAt) {
         state.officialPlugins = catalog.plugins; state.officialFetchedAt = catalog.fetchedAt;
@@ -207,18 +200,7 @@ async function refresh() {
     renderTop();
     if (["settings","plugins","updates"].includes(currentPage)) void componentSettings.catalog();
     if (currentPage !== "connections") renderPage();
-  } catch (error) {
-    lastError = String(error);
-    renderTop();
-    renderPage();
-  } finally {
-    refreshing = false;
-    if (refreshAgain) {
-      refreshAgain = false;
-      scheduleRefresh();
-    }
-  }
-}
+};
 function scheduleRefresh() {
   if (refreshTimer || hostDisposed) return;
   refreshTimer = setTimeout(() => {

@@ -10,17 +10,15 @@ use std::{
 use tokio::sync::OnceCell;
 use tokio_util::sync::CancellationToken;
 
-/// One application-owned update workflow; all admission and durable intent live in AppCore.
+/// Admission and persisted intent belong to AppCore; blocking work owns its guards until it ends.
 pub struct UpdateService {
-    pub(super) core: Arc<AppCore>,
+    pub(crate) core: Arc<AppCore>,
     pub updater: Arc<CoreUpdater>,
     initialized: OnceCell<()>,
     started: AtomicBool,
     stop: CancellationToken,
-    #[cfg(feature = "test-fixtures")]
     test_client: Option<Arc<ReleaseClient>>,
 }
-
 impl UpdateService {
     pub fn new(core: Arc<AppCore>) -> Self {
         Self {
@@ -29,7 +27,6 @@ impl UpdateService {
             initialized: OnceCell::new(),
             started: AtomicBool::new(false),
             stop: CancellationToken::new(),
-            #[cfg(feature = "test-fixtures")]
             test_client: None,
         }
     }
@@ -39,12 +36,19 @@ impl UpdateService {
         service.test_client = Some(Arc::new(client));
         service
     }
-    pub(super) fn client(&self) -> Result<Arc<ReleaseClient>, String> {
-        #[cfg(feature = "test-fixtures")]
+    pub(crate) fn client(&self) -> Result<Arc<ReleaseClient>, String> {
         if let Some(client) = &self.test_client {
             return Ok(client.clone());
         }
         self.core.release_client().map(Arc::new)
+    }
+    pub(crate) fn verification(
+        core: Arc<AppCore>,
+        manifests: Vec<UpdateManifest>,
+    ) -> Result<Self, String> {
+        let mut service = Self::new(core);
+        service.test_client = Some(Arc::new(ReleaseClient::verification(manifests)?));
+        Ok(service)
     }
     async fn initialize<R: tauri::Runtime>(&self, handle: &tauri::AppHandle<R>) {
         self.initialized
@@ -52,72 +56,23 @@ impl UpdateService {
                 let updater = self.updater.clone();
                 let core = self.core.clone();
                 let handle = handle.clone();
-                let previous_core = self
-                    .core
-                    .updates
-                    .lock()
-                    .unwrap()
-                    .items
-                    .get(CORE_ID)
-                    .cloned();
-                let result =
-                    tauri::async_runtime::spawn_blocking(move || updater.restore(&handle, &core))
-                        .await
-                        .map_err(|e| e.to_string())
-                        .and_then(|v| v);
-                if let Err(error) = result {
-                    self.core.fail_check(CORE_ID, error);
-                }
-                if let Some(mut previous) = previous_core {
-                    let mut state = self.core.updates.lock().unwrap();
-                    if let Some(ready) = state
-                        .items
-                        .get(CORE_ID)
-                        .and_then(|v| v.ready_version.clone())
-                    {
-                        if previous.version.as_ref().is_some_and(|v| {
-                            semver::Version::parse(v).ok() > semver::Version::parse(&ready).ok()
-                        }) {
-                            previous.ready_version = Some(ready);
-                            previous.ready_api =
-                                state.items.get(CORE_ID).and_then(|v| v.ready_api.clone());
-                            state.items.insert(CORE_ID.into(), previous);
+                let result = tauri::async_runtime::spawn_blocking(move || {
+                    match updater.restore(&handle, &core) {
+                        Ok(Some(result)) => {
+                            if let Err(error) = core.restore_core_check(result) {
+                                core.fail_check(CORE_ID, error);
+                            }
                         }
+                        Ok(None) => {}
+                        Err(error) => core.fail_update(CORE_ID, error),
                     }
+                    core.initialize_update_checks();
+                })
+                .await;
+                if let Err(error) = result {
+                    self.core
+                        .update_run_failed(format!("更新初始化中断：{error}"));
                 }
-                let plugins = self.core.snapshot().plugins;
-                let mut state = self.core.updates.lock().unwrap();
-                if state
-                    .items
-                    .get(CORE_ID)
-                    .is_some_and(|view| view.phase == "unsupported")
-                {
-                    state.control.downloads.remove(CORE_ID);
-                    state.candidates.remove(CORE_ID);
-                }
-                for plugin in plugins.iter().filter(|p| {
-                    p.manifest.update_source.is_some()
-                        && !sodeck_plugin_protocol::supports(&p.manifest.api_version)
-                }) {
-                    state.control.checks.insert(plugin.manifest.id.clone(), 0);
-                }
-                if !state.control.api_version.is_empty()
-                    && state.control.api_version != crate::API_VERSION
-                {
-                    for id in self
-                        .core
-                        .snapshot()
-                        .plugins
-                        .into_iter()
-                        .filter(|p| p.manifest.update_source.is_some())
-                        .map(|p| p.manifest.id)
-                    {
-                        state.control.checks.insert(id, 0);
-                    }
-                }
-                state.control.api_version = crate::API_VERSION.into();
-                drop(state);
-                self.core.persist_update_cache();
             })
             .await;
     }
@@ -147,14 +102,7 @@ impl UpdateService {
                     break;
                 };
                 if !service.core.is_closing() {
-                    let checks = service.core.due_check_retries();
-                    if !checks.is_empty() || !service.core.pending_downloads().is_empty() {
-                        if let Ok(run) = service.core.begin_update_run() {
-                            let _ = service.run_checks(&handle, checks, false, false, run).await;
-                        }
-                    } else {
-                        let _ = service.check(&handle, None, true).await;
-                    }
+                    let _ = service.check(&handle, None, true).await;
                 }
                 wait = interval;
             }
@@ -173,11 +121,17 @@ impl UpdateService {
         id: Option<String>,
     ) -> Result<(), String> {
         self.initialize(handle).await;
-        let run = self.core.begin_update_run()?;
+        let core = self.core.clone();
         let full = id.is_none();
-        let ids = id
-            .map(|id| vec![id])
-            .unwrap_or_else(|| self.core.update_check_ids());
+        let (run, ids) = tauri::async_runtime::spawn_blocking(move || {
+            let run = core.begin_update_run()?;
+            let ids = id
+                .map(|id| vec![id])
+                .unwrap_or_else(|| core.update_check_ids());
+            Ok::<_, String>((run, ids))
+        })
+        .await
+        .map_err(|e| e.to_string())??;
         let service = self.clone();
         let handle = handle.clone();
         tauri::async_runtime::spawn(async move {
@@ -191,38 +145,36 @@ impl UpdateService {
         id: Option<String>,
     ) -> Result<(), String> {
         self.initialize(handle).await;
-        let run = self.core.begin_update_run()?;
-        let views = self.core.update_views();
-        let ids: Vec<_> = views
-            .values()
-            .filter(|v| {
-                id.as_ref().is_none_or(|id| *id == v.id)
-                    && ["error", "incompatible"].contains(&v.phase.as_str())
-            })
-            .map(|v| v.id.clone())
-            .collect();
-        let mut checks = if ids.is_empty() && self.core.update_overview().error.is_some() {
-            self.core.update_check_ids()
-        } else {
-            Vec::new()
-        };
-        for id in ids {
-            let candidate = self
-                .core
-                .updates
-                .lock()
-                .unwrap()
-                .candidates
-                .get(&id)
-                .cloned();
-            if views[&id].error_stage.as_deref() != Some("check") {
-                if let Some(candidate) = candidate {
-                    self.core.queue_update(candidate, true)?;
-                    continue;
+        let core = self.core.clone();
+        let (run, checks) = tauri::async_runtime::spawn_blocking(move || {
+            let run = core.begin_update_run()?;
+            let views = core.update_views();
+            let ids: Vec<_> = views
+                .values()
+                .filter(|v| {
+                    id.as_ref().is_none_or(|id| *id == v.id)
+                        && ["error", "incompatible"].contains(&v.phase.as_str())
+                })
+                .map(|v| v.id.clone())
+                .collect();
+            let mut checks = if ids.is_empty() && core.update_overview().error.is_some() {
+                core.update_check_ids()
+            } else {
+                Vec::new()
+            };
+            for id in ids {
+                if views[&id].error_stage.as_deref() != Some("check") {
+                    if let Some(candidate) = core.update_candidate(&id) {
+                        core.queue_update(candidate, true)?;
+                        continue;
+                    }
                 }
+                checks.push(id);
             }
-            checks.push(id);
-        }
+            Ok::<_, String>((run, checks))
+        })
+        .await
+        .map_err(|e| e.to_string())??;
         let service = self.clone();
         let handle = handle.clone();
         tauri::async_runtime::spawn(async move {
@@ -237,22 +189,41 @@ impl UpdateService {
         automatic: bool,
     ) -> Result<(), String> {
         self.initialize(handle).await;
-        if automatic
-            && (!self.core.snapshot().preferences.automatic_updates
-                || self.core.update_overview().next_check_at > crate::core::now())
-        {
-            return Ok(());
-        }
-        let run = match self.core.begin_update_run() {
-            Ok(run) => run,
-            Err(_) if automatic => return Ok(()),
-            Err(error) => return Err(error),
-        };
+        let core = self.core.clone();
         let full = id.is_none();
-        let ids = id
-            .map(|id| vec![id])
-            .unwrap_or_else(|| self.core.update_check_ids());
-        self.run_checks(handle, ids, full, true, run).await
+        let admission = tauri::async_runtime::spawn_blocking(move || {
+            let retries = if automatic {
+                core.due_check_retries()
+            } else {
+                Vec::new()
+            };
+            let recovering = !retries.is_empty() || !core.pending_downloads().is_empty();
+            if automatic
+                && !recovering
+                && (!core.snapshot().preferences.automatic_updates
+                    || core.update_overview().next_check_at > crate::core::now())
+            {
+                return Ok(None);
+            }
+            let run = match core.begin_update_run() {
+                Ok(run) => run,
+                Err(_) if automatic => return Ok(None),
+                Err(e) => return Err(e),
+            };
+            let ids = if recovering {
+                retries
+            } else {
+                id.map(|id| vec![id])
+                    .unwrap_or_else(|| core.update_check_ids())
+            };
+            Ok(Some((run, ids, full && !recovering, !recovering)))
+        })
+        .await
+        .map_err(|e| e.to_string())??;
+        let Some((run, ids, full, retry)) = admission else {
+            return Ok(());
+        };
+        self.run_checks(handle, ids, full, retry, run).await
     }
     async fn run_checks<R: tauri::Runtime>(
         self: &Arc<Self>,
@@ -260,39 +231,39 @@ impl UpdateService {
         ids: Vec<String>,
         full: bool,
         retry: bool,
-        _run: UpdateRun,
+        run: UpdateRun,
+    ) -> Result<(), String> {
+        let service = self.clone();
+        let handle = handle.clone();
+        let result = tauri::async_runtime::spawn_blocking(move || {
+            let _run = run;
+            service.run_checks_blocking(&handle, ids, full, retry)
+        })
+        .await
+        .map_err(|e| format!("更新任务中断：{e}"))
+        .and_then(|v| v);
+        if let Err(error) = &result {
+            self.core.update_run_failed(error.clone());
+        }
+        result
+    }
+    fn run_checks_blocking<R: tauri::Runtime>(
+        &self,
+        handle: &tauri::AppHandle<R>,
+        ids: Vec<String>,
+        full: bool,
+        retry: bool,
     ) -> Result<(), String> {
         let client = match self.client() {
             Ok(client) => client,
             Err(error) => {
-                {
-                    let mut state = self.core.updates.lock().unwrap();
-                    state.error = Some(error.clone());
-                    for id in &ids {
-                        if retry {
-                            state
-                                .control
-                                .checks
-                                .insert(id.clone(), crate::core::now() + 15 * 60 * 1000);
-                        } else {
-                            state.control.checks.remove(id);
-                        }
-                    }
-                }
+                self.core
+                    .fail_update_initialization(&ids, retry, error.clone());
                 self.core.finish_update_checks(full, 0, 1);
                 return Err(error);
             }
         };
-        {
-            let mut state = self.core.updates.lock().unwrap();
-            state.checking_all = !ids.is_empty();
-            state.error = None;
-            for id in &ids {
-                state.control.checks.insert(id.clone(), 0);
-            }
-        }
-        self.core.save_update_cache()?;
-        self.core.changed();
+        self.core.start_update_checks(&ids)?;
         let mut successes = 0;
         let mut failures = 0;
         for id in ids {
@@ -300,19 +271,22 @@ impl UpdateService {
                 break;
             }
             let result = if id == CORE_ID {
-                self.updater
-                    .check_with_client(handle, &self.core, client.clone())
-                    .await
+                let operation = self.core.update_operation(CORE_ID)?;
+                self.core.update_phase(CORE_ID, "checking", None);
+                let client = client.for_component(&self.core, CORE_ID);
+                let result = self
+                    .updater
+                    .discover(handle, &self.core, &client)
+                    .and_then(|result| self.core.publish_core_check(result));
+                self.core
+                    .network_failure(CORE_ID, client.network.retryable_failure());
+                if let Err(error) = &result {
+                    self.core.fail_check(CORE_ID, error.clone());
+                }
+                drop(operation);
+                result
             } else {
-                let core = self.core.clone();
-                let client = client.clone();
-                let component = id.clone();
-                tauri::async_runtime::spawn_blocking(move || {
-                    core.check_component(&component, &client).map(|_| ())
-                })
-                .await
-                .map_err(|e| e.to_string())
-                .and_then(|v| v)
+                self.core.check_component(&id, &client).map(|_| ())
             };
             if let Err(error) = result {
                 self.core.fail_check(&id, error);
@@ -325,88 +299,83 @@ impl UpdateService {
                 self.core.record_check_retry(&id, false);
             }
         }
-        // Keep run admission throughout this transition and persist intent before downloading.
         self.core.finish_update_checks(full, successes, failures);
         for candidate in self.core.update_candidates() {
             self.core.queue_update(candidate, retry)?;
         }
-        self.download_pending(handle, client).await?;
+        self.download_pending(handle, client);
         self.core.publish_update_summary();
         Ok(())
     }
-    async fn download_pending<R: tauri::Runtime>(
-        self: &Arc<Self>,
+    fn download_pending<R: tauri::Runtime>(
+        &self,
         handle: &tauri::AppHandle<R>,
         client: Arc<ReleaseClient>,
-    ) -> Result<(), String> {
+    ) {
         let mut pending = std::collections::VecDeque::from(self.core.pending_downloads());
-        let mut tasks = tokio::task::JoinSet::new();
-        loop {
-            while tasks.len() < 2 && !self.core.downloads_paused() && !self.core.is_closing() {
-                let Some(job) = pending.pop_front() else {
-                    break;
-                };
-                let id = job.manifest.id.clone();
-                if id == CORE_ID {
-                    if let Err(error) = self.updater.select_candidate(handle, &job.manifest) {
-                        self.core.fail_update(&id, error);
-                        self.core.finish_download(&id, false, false);
-                        continue;
-                    }
+        std::thread::scope(|scope| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let mut active = 0;
+            loop {
+                while active < 2 && !self.core.downloads_paused() && !self.core.is_closing() {
+                    let Some(job) = pending.pop_front() else {
+                        break;
+                    };
+                    let id = job.manifest.id.clone();
+                    let operation = match self.core.reserve_pending_download(&job) {
+                        Ok(Some(op)) => op,
+                        Ok(None) => continue,
+                        Err(error) => {
+                            self.core.fail_update(&id, error);
+                            self.core.finish_download(&id, false, false);
+                            continue;
+                        }
+                    };
+                    let tx = tx.clone();
+                    let client = client.clone();
+                    scope.spawn(move || {
+                        // The completion signal also runs during unwinding; the scope still joins the real worker.
+                        struct Completion(std::sync::mpsc::Sender<()>);
+                        impl Drop for Completion {
+                            fn drop(&mut self) {
+                                let _ = self.0.send(());
+                            }
+                        }
+                        let _completion = Completion(tx);
+                        self.download_reserved(handle, job.manifest, operation, client);
+                    });
+                    active += 1;
                 }
-                let operation = match self.core.reserve_pending_download(&job) {
-                    Ok(Some(operation)) => operation,
-                    Ok(None) => continue,
-                    Err(error) => {
-                        self.core.fail_update(&id, error);
-                        self.core.finish_download(&id, false, false);
-                        continue;
-                    }
-                };
-                let service = self.clone();
-                let client = client.clone();
-                tasks.spawn(async move {
-                    service.download_reserved(id, operation, client).await;
-                });
+                if active == 0 {
+                    break;
+                }
+                rx.recv().unwrap();
+                active -= 1;
             }
-            let Some(result) = tasks.join_next().await else {
-                break;
-            };
-            if let Err(error) = result {
-                self.core.updates.lock().unwrap().error = Some(format!("更新任务中断：{error}"));
-            }
-        }
-        Ok(())
+        });
     }
-    async fn download_reserved(
+    fn download_reserved<R: tauri::Runtime>(
         &self,
-        id: String,
+        handle: &tauri::AppHandle<R>,
+        manifest: UpdateManifest,
         operation: Operation,
         client: Arc<ReleaseClient>,
     ) {
+        let id = manifest.id.clone();
         let weak = Arc::downgrade(&self.core);
         let mut client = (*client).clone();
-        client.network = client.network.with_attempt_stop();
-        client.network = client.network.observed(
+        client.network = client.network.with_attempt_stop().observed(
             Arc::new(|_| {}),
             Arc::new(move || weak.upgrade().is_none_or(|core| core.downloads_paused())),
         );
         let outcome = client.network.clone();
-        let client = Arc::new(client);
         let result = if id == CORE_ID {
             self.updater
-                .download_reserved_with_client(&self.core, operation, client)
-                .await
+                .download_reserved(handle, &self.core, manifest, operation, &client)
         } else {
-            let core = self.core.clone();
-            let component = id.clone();
-            tauri::async_runtime::spawn_blocking(move || {
-                core.download_plugin_reserved(&component, &client, operation)
-                    .map(|_| ())
-            })
-            .await
-            .map_err(|e| e.to_string())
-            .and_then(|v| v)
+            self.core
+                .download_plugin_reserved(&id, &client, operation)
+                .map(|_| ())
         };
         let stopped =
             outcome.stopped_attempt() || self.core.downloads_paused() || self.core.is_closing();
@@ -465,10 +434,64 @@ mod tests {
             .plugins
             .0
             .insert("updater".into(), json!({"pubkey":"test-discovery-only"}));
-        tauri::test::mock_builder()
+        let builder = tauri::test::mock_builder();
+        #[cfg(target_os = "linux")]
+        let builder = builder.manage(tauri::Env {
+            appimage: Some("/tmp/sodeck-test.AppImage".into()),
+            ..Default::default()
+        });
+        builder
             .plugin(tauri_plugin_updater::Builder::new().build())
             .build(context)
             .unwrap()
+    }
+
+    #[test]
+    fn applicable_core_update_does_not_block_the_service() {
+        const CHILD: &str = "SODECK_DISCOVERY_REGRESSION_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "desktop_updates::service::tests::applicable_core_update_does_not_block_the_service", "--nocapture"])
+                .env(CHILD, "1")
+                .spawn().unwrap();
+            let deadline = std::time::Instant::now() + Duration::from_secs(10);
+            loop {
+                if let Some(status) = child.try_wait().unwrap() {
+                    assert!(status.success(), "discovery child failed: {status}");
+                    return;
+                }
+                if std::time::Instant::now() >= deadline {
+                    child.kill().unwrap();
+                    child.wait().unwrap();
+                    panic!("core discovery blocked the service and update snapshot");
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        let (root, core, service) = fixture();
+        let app = app();
+        core.pause_update_downloads(true).unwrap();
+        let manifests = service.test_client.as_ref().unwrap().pinned_for_test();
+        let mut manifests = manifests;
+        manifests[0].version = "3.0.0".into();
+        manifests[0]
+            .platforms
+            .get_mut(crate::TARGET)
+            .unwrap()
+            .signature = "discovery-only".into();
+        let service = Arc::new(UpdateService::with_test_client(
+            core.clone(),
+            ReleaseClient::test_server("http://127.0.0.1:1").test_pin(manifests),
+        ));
+        tauri::async_runtime::block_on(service.check(app.handle(), None, false)).unwrap();
+        let snapshot = core.update_snapshot();
+        assert_eq!(snapshot.items[CORE_ID].phase, "waiting");
+        assert_eq!(snapshot.items[CORE_ID].version.as_deref(), Some("3.0.0"));
+        assert_eq!(snapshot.items["test.auto"].phase, "waiting");
+        assert!(!snapshot.overview.busy && !snapshot.overview.checking);
+        drop(service);
+        drop(core);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

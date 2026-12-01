@@ -1,4 +1,4 @@
-use super::UpdateService;
+use crate::desktop_updates::UpdateService;
 use crate::{official_plugins::OfficialCatalog, AppCore};
 use serde::Serialize;
 use std::sync::Arc;
@@ -23,7 +23,7 @@ impl OfficialInstall {
     }
     fn complete(&mut self, error: Option<String>) {
         self.completed = true;
-        let mut state = self.core.updates.lock().unwrap();
+        let mut state = self.core.updates.inner.lock().unwrap();
         state.official_installing = false;
         if self.preparation {
             if let Some(preparation) = &mut state.official_preparation {
@@ -46,7 +46,7 @@ impl Drop for OfficialInstall {
 
 impl AppCore {
     pub(crate) fn require_official_install_idle(&self) -> Result<(), String> {
-        if self.updates.lock().unwrap().official_installing {
+        if self.updates.inner.lock().unwrap().official_installing {
             Err("官方插件正在安装，请完成后修改插件登记".into())
         } else {
             Ok(())
@@ -57,19 +57,19 @@ impl AppCore {
 impl UpdateService {
     pub fn reserve_default_installation(&self) -> Option<OfficialInstall> {
         let mutation = self.core.mutations.lock().unwrap();
-        let mut state = self.core.updates.lock().unwrap();
+        let empty = {
+            let store = self.core.store.lock().unwrap();
+            store.errors[0].is_none() && store.plugins.is_empty()
+        };
+        let mut state = self.core.updates.inner.lock().unwrap();
         if !self.core.started_without_plugins
+            || !empty
             || self.core.is_closing()
             || state.is_busy()
             || state.official_preparation.is_some()
         {
             return None;
         }
-        let store = self.core.store.lock().unwrap();
-        if store.errors[0].is_some() || !store.plugins.is_empty() {
-            return None;
-        }
-        drop(store);
         state.official_installing = true;
         state.official_preparation = Some(OfficialPreparation {
             phase: "pending".into(),
@@ -93,65 +93,22 @@ impl UpdateService {
     }
 
     pub async fn retry_official_preparation(&self) -> Result<(), String> {
-        let reservation = {
-            let mutation = self.core.mutations.lock().unwrap();
-            let mut state = self.core.updates.lock().unwrap();
-            if self.core.is_closing() || state.is_busy() {
-                return Err("已有任务在处理中，请稍后重试".into());
-            }
-            let preparation = state
-                .official_preparation
-                .as_mut()
-                .ok_or("本次启动没有自动安装任务")?;
-            if preparation
-                .catalog
-                .as_ref()
-                .is_some_and(|c| !c.plugins.is_empty())
-            {
-                return Err("请使用列表中的重试安装，只重试失败项".into());
-            }
-            preparation.phase = "catalog".into();
-            preparation.error = None;
-            state.official_installing = true;
-            drop(state);
-            drop(mutation);
-            OfficialInstall {
-                core: self.core.clone(),
-                preparation: true,
-                completed: false,
-            }
-        };
+        let core = self.core.clone();
+        let reservation = tauri::async_runtime::spawn_blocking(move || reserve_retry(core))
+            .await
+            .map_err(|e| e.to_string())??;
         self.run_official_install(reservation, None, true)
             .await
             .map(|_| ())
     }
 
     pub async fn install_official(&self, id: String) -> Result<String, String> {
-        let reservation = {
-            let mutation = self.core.mutations.lock().unwrap();
-            let mut state = self.core.updates.lock().unwrap();
-            if self.core.is_closing() || state.is_busy() {
-                return Err("已有任务在处理中，请稍后重试".into());
-            }
-            let preparation = state.official_preparation.as_mut().is_some_and(|p| {
-                let tracked = p
-                    .catalog
-                    .as_ref()
-                    .is_some_and(|c| c.plugins.iter().any(|p| p.id == id));
-                if tracked {
-                    p.phase = "installing".into();
-                }
-                tracked
-            });
-            state.official_installing = true;
-            drop(state);
-            drop(mutation);
-            OfficialInstall {
-                core: self.core.clone(),
-                preparation,
-                completed: false,
-            }
-        };
+        let core = self.core.clone();
+        let reserved_id = id.clone();
+        let reservation =
+            tauri::async_runtime::spawn_blocking(move || reserve_install(core, reserved_id))
+                .await
+                .map_err(|e| e.to_string())??;
         self.run_official_install(reservation, Some(id.clone()), false)
             .await?;
         Ok(id)
@@ -173,7 +130,7 @@ impl UpdateService {
         };
         tauri::async_runtime::spawn_blocking(move || {
             if reservation.preparation {
-                if let Some(p) = &mut core.updates.lock().unwrap().official_preparation {
+                if let Some(p) = &mut core.updates.inner.lock().unwrap().official_preparation {
                     p.phase = "catalog".into();
                 }
             }
@@ -194,7 +151,7 @@ impl UpdateService {
                     catalog.plugins.clone()
                 };
                 if reservation.preparation {
-                    let mut state = core.updates.lock().unwrap();
+                    let mut state = core.updates.inner.lock().unwrap();
                     let p = state.official_preparation.as_mut().unwrap();
                     // Single-item retries preserve the original batch membership.
                     if id.is_none() {
@@ -240,4 +197,63 @@ impl UpdateService {
         .await
         .map_err(|e| e.to_string())?
     }
+}
+
+fn reserve_retry(core: Arc<AppCore>) -> Result<OfficialInstall, String> {
+    Ok({
+        let mutation = core.mutations.lock().unwrap();
+        let mut state = core.updates.inner.lock().unwrap();
+        if core.is_closing() || state.is_busy() {
+            return Err("已有任务在处理中，请稍后重试".into());
+        }
+        let preparation = state
+            .official_preparation
+            .as_mut()
+            .ok_or("本次启动没有自动安装任务")?;
+        if preparation
+            .catalog
+            .as_ref()
+            .is_some_and(|c| !c.plugins.is_empty())
+        {
+            return Err("请使用列表中的重试安装，只重试失败项".into());
+        }
+        preparation.phase = "catalog".into();
+        preparation.error = None;
+        state.official_installing = true;
+        drop(state);
+        drop(mutation);
+        OfficialInstall {
+            core: core.clone(),
+            preparation: true,
+            completed: false,
+        }
+    })
+}
+
+fn reserve_install(core: Arc<AppCore>, id: String) -> Result<OfficialInstall, String> {
+    Ok({
+        let mutation = core.mutations.lock().unwrap();
+        let mut state = core.updates.inner.lock().unwrap();
+        if core.is_closing() || state.is_busy() {
+            return Err("已有任务在处理中，请稍后重试".into());
+        }
+        let preparation = state.official_preparation.as_mut().is_some_and(|p| {
+            let tracked = p
+                .catalog
+                .as_ref()
+                .is_some_and(|c| c.plugins.iter().any(|p| p.id == id));
+            if tracked {
+                p.phase = "installing".into();
+            }
+            tracked
+        });
+        state.official_installing = true;
+        drop(state);
+        drop(mutation);
+        OfficialInstall {
+            core: core.clone(),
+            preparation,
+            completed: false,
+        }
+    })
 }

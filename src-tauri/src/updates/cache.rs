@@ -18,7 +18,7 @@ impl AppCore {
         let _io = self.update_cache_io.lock().unwrap();
         let root = self.store.lock().unwrap().root.clone();
         let cache = {
-            let state = self.updates.lock().unwrap();
+            let state = self.updates.inner.lock().unwrap();
             if let Some(error) = &state.cache_error {
                 return Err(error.clone());
             }
@@ -51,7 +51,7 @@ impl AppCore {
         };
         let result = crate::storage::write_json(&root.join("updates-cache.json"), &cache);
         if let Err(error) = &result {
-            self.updates.lock().unwrap().cache_error = Some(error.clone());
+            self.updates.inner.lock().unwrap().cache_error = Some(error.clone());
             self.log(None, "warn", error, None);
         }
         result
@@ -80,7 +80,7 @@ impl AppCore {
             Ok(Some(cache)) => cache,
             Ok(None) => return,
             Err(error) => {
-                self.updates.lock().unwrap().cache_error = Some(format!(
+                self.updates.inner.lock().unwrap().cache_error = Some(format!(
                     "更新记录恢复失败，原文件已保留：{error}。点击继续下载可重新建立记录。"
                 ));
                 return;
@@ -140,7 +140,7 @@ impl AppCore {
                 && (["current", "error", "incompatible"].contains(&view.phase.as_str())
                     || cache.candidates.contains_key(id))
         });
-        let mut state = self.updates.lock().unwrap();
+        let mut state = self.updates.inner.lock().unwrap();
         state.items = cache.items;
         state.candidates = cache.candidates;
         state.control = cache.control;

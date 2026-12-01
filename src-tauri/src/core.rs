@@ -36,7 +36,7 @@ pub struct AppCore {
     pub(crate) servers: Mutex<crate::servers::ServerStore>,
     pub(crate) store: Mutex<Store>,
     pub(crate) settings: Mutex<crate::settings::store::SettingsStore>,
-    pub(crate) updates: Mutex<crate::updates::UpdateState>,
+    pub(crate) updates: crate::updates::Updates,
     pub(crate) update_network: Arc<crate::update_network::State>,
     pub(crate) official_catalog: Mutex<Option<crate::official_plugins::OfficialCatalog>>,
     pub(crate) update_wake: Arc<tokio::sync::Notify>,
@@ -121,7 +121,7 @@ impl AppCore {
             servers: Mutex::new(servers),
             store: Mutex::new(store),
             settings: Mutex::new(crate::settings::store::SettingsStore::open(&directory)),
-            updates: Mutex::new(crate::updates::UpdateState::default()),
+            updates: crate::updates::Updates::default(),
             update_network: Arc::new(crate::update_network::State::default()),
             official_catalog: Mutex::new(None),
             update_wake: Arc::default(),
@@ -529,7 +529,7 @@ impl AppCore {
             crate::updates::validate_source(source)?;
         }
         let _operation = self.mutations.lock().unwrap();
-        if self.updates.lock().unwrap().busy.contains(id) {
+        if self.update_component_busy(id) {
             return Err("该插件正在检查或下载，请完成后修改来源".into());
         }
         self.require_official_install_idle()?;
@@ -696,8 +696,13 @@ impl AppCore {
     }
 
     pub fn release_client(self: &Arc<Self>) -> Result<crate::updates::ReleaseClient, String> {
-        let store = self.store.lock().unwrap();
-        let preferences = store.preferences.update_network.clone();
+        let preferences = self
+            .store
+            .lock()
+            .unwrap()
+            .preferences
+            .update_network
+            .clone();
         let weak = Arc::downgrade(self);
         let network =
             crate::update_network::Transport::new(preferences, self.update_network.clone())?
@@ -705,7 +710,6 @@ impl AppCore {
                     self.update_network_observer(None),
                     Arc::new(move || weak.upgrade().is_none_or(|core| core.is_closing())),
                 );
-        drop(store);
         Ok(crate::updates::ReleaseClient::with_network(
             "https://api.github.com".into(),
             network,
@@ -726,12 +730,7 @@ impl AppCore {
                 return;
             }
             if let Some(id) = &id {
-                let mut state = core.updates.lock().unwrap();
-                if let Some(view) = state.items.get_mut(id).filter(|view| {
-                    ["checking", "downloading", "preparing"].contains(&view.phase.as_str())
-                }) {
-                    view.network = Some(attempt.clone());
-                }
+                core.update_attempt(id, attempt.clone());
             }
             if attempt.error.is_some() || attempt.attempt > 1 {
                 core.log(

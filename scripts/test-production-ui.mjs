@@ -47,7 +47,7 @@ const archive = path.join(directory, "fixture.tar.gz");
 const tar = process.platform === "win32" ? path.join(process.env.SystemRoot, "System32", "tar.exe") : "tar";
 if (spawnSync(tar, ["-czf", archive, "-C", directory, "fixture"], { windowsHide: true, stdio: "inherit" }).status !== 0) throw new Error("Failed to package test fixture");
 const archiveBytes = fs.readFileSync(archive), requests = [];
-let published = false, corrupt = false;
+let published = false, corrupt = false, corePublished = false;
 let extraCorrupt = true;
 const extraPackages = new Map(), extraManifests = new Map(), extraReleases = [];
 const filesFixture = path.join(directory, 'files-fixture'); fs.mkdirSync(filesFixture);
@@ -86,6 +86,7 @@ const downloads = http.createServer(async (request, response) => {
   }
   else if (request.url.startsWith('/repos/BgaSol/soDeck/git/matching-refs/tags/') || request.url.startsWith('/repos/BgaSol/soDeck/releases/tags/')) {
     const releases = published ? [{ tag_name: 'plugin-terminal-v0.1.1', draft: false, prerelease: false, assets: [{ name: 'plugin-update.json', browser_download_url: `${base}/manifest.json` }] }, { tag_name:'plugin-files-v0.1.1', draft:false, prerelease:false, assets:[{name:'plugin-update.json',browser_download_url:`${base}/files.json`}] }, ...extraReleases] : [];
+    if(corePublished)releases.push({tag_name:'v3.0.0',draft:false,prerelease:false,assets:[{name:'core-update.json',browser_download_url:`${base}/core-update.json`}]});
     if (request.url.includes('/git/matching-refs/')) {
       const prefix=request.url.split('/tags/')[1];
       const refs=releases.filter(release=>release.tag_name.startsWith(prefix)).map(release=>({ref:`refs/tags/${release.tag_name}`}));
@@ -97,7 +98,7 @@ const downloads = http.createServer(async (request, response) => {
       data=JSON.stringify(release);
     }
   }
-  else if (request.url === '/core-update.json') data = JSON.stringify({id:'sodeck.core',version:'0.1.1',platforms:{[target]:{url:`${base}/fixture.tar.gz`,signature:'fixture-diagnostic-only'}}});
+  else if (request.url === '/core-update.json') data = JSON.stringify({id:'sodeck.core',version:corePublished?'3.0.0':'0.1.1',apiVersion:'2.2',platforms:{[target]:{url:corePublished?'https://example.invalid/core-package':`${base}/fixture.tar.gz`,signature:'fixture-diagnostic-only'}}});
   else if (request.url === '/files.json') data = JSON.stringify({ id:'sodeck.files', version:'0.1.1', apiVersion:'2.2', platforms:{[target]:{url:`${base}/files.tar.gz`,sha256:createHash('sha256').update(filesBytes).digest('hex')}} });
   else if (request.url === '/files.tar.gz') data = filesBytes;
   else if (extraManifests.has(request.url)) data = JSON.stringify(extraManifests.get(request.url));
@@ -862,6 +863,17 @@ async function waitUpdate(id,phase) {
   }
   await page.locator('#catalog-tab').click();
   checks.push('Unified updates: Markdown headings/lists/code/tables and external-link dispatch, real plugin batch checks/downloads and independent failure/retry, automatic preparation after one check, persistent pause/continue, stable row order, preserved prepared versions, source drafts/disclosures/focus, deduplicated plugin overview and three themes at 1100x720, 880x576, 734x480 and 720x480');
+  await call('pause_update_downloads',{paused:true});corePublished=true;
+  await page.locator('[data-console-page="updates"]').click();
+  await page.locator('#check-all-updates').click();
+  await page.waitForFunction(()=>{
+    const core=document.querySelector('[data-update-id="sodeck.core"]');
+    return core?.textContent.includes('3.0.0')&&core.textContent.includes('下载已暂停')&&!document.querySelector('#check-all-updates').disabled;
+  });
+  await page.locator('[data-console-page="settings"]').click();
+  await page.locator('[data-action="section"][data-id="general"]').click();
+  await page.getByRole('heading',{name:'应用与数据',exact:true}).waitFor();
+  checks.push('Applicable core 3.0.0 through the real service and bundled update button: discovery completes, queued candidate is readable, and navigation remains responsive');
   if (!updatesOnly) {
   await call('fixture_load_plugin',{directory:uiFixture});
   const workspace=await call('workspace_fixture_open',{serverId:serverIds[0],connectionId:'bundled-menu-test',endpoint:'root@192.0.2.10:22'});

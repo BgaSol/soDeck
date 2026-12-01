@@ -97,6 +97,7 @@ try {
   report.pluginIconsNative = true;
   report.logsMessagesNative = true;
   report.workbenchSelectionNative = {styles:true,childText:true,childField:true,hostDiagnostic:true,input:'DOM selection; no physical pointer or clipboard'};
+  report.updatesNative = {discovery:true,readsDuringCommit:true,navigation:true,controlSettled:true,network:false,installer:false};
   report.serverSharingNative = true;
   report.desktopShellNative = true;
   report.desktopStartupNative = true;

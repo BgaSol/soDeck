@@ -6,6 +6,8 @@
 
 下载网络草稿以实际值比较是否修改，切页后仍参加[关闭确认](lifecycle.md)。保存失败/修订冲突保留输入，成功后清理该版本草稿；单次诊断失败不影响其他设置页。核心状态、更新状态与网络计量分别刷新，辅助读取失败保留当前编辑页面。
 
+三类读取各自只保留一个在途请求；更新状态暂未返回时，应用状态和网络计量仍可刷新。检查、下载、校验与磁盘提交在后台执行，窗口可以继续切页和响应关闭；关闭仍等待已接纳任务真实收尾。
+
 ## 检查、下载和应用
 
 - 点击“检查更新”后自动下载、校验并准备 SoDeck 与已安装插件的适用新版，无需勾选或再次点击下载。可全量、单项检查及重试失败项；未安装插件不混入更新列表。
@@ -22,6 +24,8 @@
 - Windows、macOS 和 Linux AppImage 使用 Tauri 官方 updater；Linux DEB 显示“查看更新方式”，通过系统安装器升级，插件仍自动准备。
 
 准备包与下一候选分开记录。后台可以检查更高版本，先下载校验新包，持久提交成功后再替换原准备版本；失败仍可应用原包。正在使用的核心和插件不会被后台下载替换，重启仍由用户选择。
+
+重启确认固定本次选择的核心准备包；后来准备的版本不会替换这次安装目标。取消只解除所属关闭请求的固定状态，保留已有准备成果。恢复旧准备包时保留已保存的更高候选、暂停选择和剩余重试次数。
 
 核心缓存位于应用数据的 `updates/core/`。各准备目录保存实际包，由原子写入的 `metadata.json` 指向对应包与官方 Update 信息；启动离线重新验签，安装前在冻结的包身份上再次核对。旧版 `package.bin` 缓存仍可恢复。失效、损坏或平台不符不能标为已准备，安装失败保留原因及重试入口，实际升级由后续启动确认。
 
@@ -64,7 +68,7 @@
 
 - 服务：[应用级更新服务](../../src-tauri/src/desktop_updates/service.rs)、[updates.rs](../../src-tauri/src/updates.rs)、[update_network.rs](../../src-tauri/src/update_network.rs)、[desktop_updates.rs](../../src-tauri/src/desktop_updates.rs)、[official_plugins.rs](../../src-tauri/src/official_plugins.rs)。
 - 界面：[updates.ts](../../src/updates.ts)、[update-network.ts](../../src/update-network.ts)、[release-notes.ts](../../src/release-notes.ts)。
-- 回归：[updates.rs](../../src-tauri/tests/updates.rs)、[update_network.rs](../../src-tauri/tests/update_network.rs)、[正式升级夹具](../../scripts/test-release-upgrade.mjs)。涵盖标签排序、缺席顺延、正式发行错误、缓存篡改、签名、错误线路、取消、候选固定、旧配置隔离和插件回退。
+- 回归：[updates.rs](../../src-tauri/tests/updates.rs)、[核心更新](../../src-tauri/src/desktop_updates.rs)、[服务](../../src-tauri/src/desktop_updates/service.rs)、[状态交接](../../src-tauri/src/updates/access.rs)、[update_network.rs](../../src-tauri/tests/update_network.rs)、[正式升级夹具](../../scripts/test-release-upgrade.mjs)。覆盖适用核心新版发现、旧准备身份保留、恢复与关闭竞争，以及标签、身份、签名、错误线路、取消和插件回退。实际包的[更新专项](../../src-tauri/src/validation/updates.rs)使用固定清单，不请求公网或运行安装器；验签仍由实际更新包专项完成。
 - 真实线路可用性随网络变化；原生安装器、历史版本升级和线上下载需在对应任务中明确验收，旧版升级样本不代表任意版本组合。
 
 ## 操作反馈

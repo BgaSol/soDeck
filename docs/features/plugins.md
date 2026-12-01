@@ -45,7 +45,7 @@
 清单、统一 SDK、RPC 和版本要求统一见[插件 API](../plugin-api.md)。用户操作的重启语义由本页维护，打包和发布步骤见[分发文档](../distribution.md)。
 
 - 核心：[core.rs](../../src-tauri/src/core.rs)、[manifest.rs](../../src-tauri/src/plugins/manifest.rs)、[process.rs](../../src-tauri/src/plugins/process.rs)、[dispatch.rs](../../src-tauri/src/plugins/dispatch.rs)、[official_plugins.rs](../../src-tauri/src/official_plugins.rs)。
-- 服务：[官方安装编排](../../src-tauri/src/desktop_updates/official_install.rs)，复用原安装校验与登记；界面：[plugin-settings.ts](../../src/plugin-settings.ts)、[updates.ts](../../src/updates.ts)。
+- 服务：[官方安装编排](../../src-tauri/src/updates/official.rs)，复用原安装校验与登记；界面：[plugin-settings.ts](../../src/plugin-settings.ts)、[updates.ts](../../src/updates.ts)。
 - 回归：[生命周期](../../src-tauri/tests/lifecycle.rs)、[更新](../../src-tauri/tests/updates.rs)、[设置](../../src-tauri/tests/settings.rs)、[独立打包](../../scripts/package-plugin.mjs)及[包内烟测](../../scripts/smoke.mjs)。
 
 ## 操作反馈

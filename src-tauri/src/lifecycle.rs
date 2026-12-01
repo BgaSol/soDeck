@@ -316,7 +316,16 @@ impl AppCore {
         request: &str,
         target: Target,
     ) -> Result<Operation, String> {
-        self.close_prepare_internal(window, request, target, false)
+        self.close_prepare_internal(window, request, target, false, None)
+    }
+    pub(crate) fn close_prepare_with_core(
+        self: &Arc<Self>,
+        window: &str,
+        request: &str,
+        target: Target,
+        version: Option<&str>,
+    ) -> Result<Operation, String> {
+        self.close_prepare_internal(window, request, target, false, version)
     }
     /// Native events are new user intents. Active targets still coalesce, but
     /// a later click must not inherit a previous event's cancelled receipt.
@@ -333,6 +342,7 @@ impl AppCore {
         request: &str,
         mut target: Target,
         interrupted: bool,
+        core_version: Option<&str>,
     ) -> Result<Operation, String> {
         if request.is_empty() || request.len() > 128 {
             return Err("关闭请求 ID 无效".into());
@@ -345,16 +355,21 @@ impl AppCore {
         if matches!(target, Target::Application { .. }) && window != "main" {
             return Err("应用操作须由主窗口发起".into());
         }
-        let update_snapshot =
+        let mutation = self.mutations.lock().unwrap();
+        let mut update_snapshot =
             matches!(target, Target::Application { .. }).then(|| self.update_snapshot());
-        let updates = self.updates.lock().unwrap();
+        if let (Some(snapshot), Some(version)) = (&mut update_snapshot, core_version) {
+            if let Some(view) = snapshot.items.get_mut(crate::updates::CORE_ID) {
+                view.ready_version = Some(version.into());
+            }
+        }
         if matches!(
             target,
             Target::Application {
                 action: Action::Restart | Action::InstallAndRestart | Action::ApplyUpdates
             }
         ) && !interrupted
-            && updates.official_installing
+            && self.official_installing()
         {
             return Err("请等待官方插件安装完成后关闭或重启".into());
         }
@@ -714,7 +729,7 @@ impl AppCore {
         }
         self.sync_shared_ui_locked(&ui);
         drop(_workbench);
-        drop(updates);
+        drop(mutation);
         self.log(None,"info","关闭操作已保留目标",Some(json!({"operationId":id,"target":target,"workspaces":op.workspaces,"views":op.views})));
         self.close_changed(&id);
         self.event("core-close-inputs", json!(op));

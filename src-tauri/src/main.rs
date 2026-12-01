@@ -432,8 +432,11 @@ fn network_snapshot(app: State<Application>) -> serde_json::Value {
 }
 
 #[tauri::command]
-fn snapshot(app: State<Application>) -> Snapshot {
-    app.core.snapshot()
+async fn snapshot(app: State<'_, Application>) -> Result<Snapshot, String> {
+    let core = app.core.clone();
+    tauri::async_runtime::spawn_blocking(move || core.snapshot())
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -574,22 +577,35 @@ async fn set_plugin_enabled(
 }
 
 #[tauri::command]
-fn update_snapshot(app: State<Application>) -> sodeck::updates::UpdateSnapshot {
-    app.core.update_snapshot()
+async fn update_snapshot(
+    app: State<'_, Application>,
+) -> Result<sodeck::updates::UpdateSnapshot, String> {
+    let core = app.core.clone();
+    tauri::async_runtime::spawn_blocking(move || core.update_snapshot())
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-fn set_automatic_updates(app: State<Application>, enabled: bool) -> Result<(), String> {
-    app.core.set_automatic_updates(enabled)
+async fn set_automatic_updates(app: State<'_, Application>, enabled: bool) -> Result<(), String> {
+    let core = app.core.clone();
+    tauri::async_runtime::spawn_blocking(move || core.set_automatic_updates(enabled))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-fn set_update_network(
-    app: State<Application>,
+async fn set_update_network(
+    app: State<'_, Application>,
     expected_revision: u64,
     preferences: sodeck::update_network::Preferences,
 ) -> Result<sodeck::update_network::Preferences, String> {
-    app.core.set_update_network(expected_revision, preferences)
+    let core = app.core.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        core.set_update_network(expected_revision, preferences)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -631,12 +647,18 @@ async fn check_updates(
 }
 
 #[tauri::command]
-fn pause_update_downloads(app: State<Application>, paused: bool) -> Result<(), String> {
-    app.core.pause_update_downloads(paused)
+async fn pause_update_downloads(app: State<'_, Application>, paused: bool) -> Result<(), String> {
+    let core = app.core.clone();
+    tauri::async_runtime::spawn_blocking(move || core.pause_update_downloads(paused))
+        .await
+        .map_err(|e| e.to_string())?
 }
 #[tauri::command]
-fn acknowledge_update_explanation(app: State<Application>) -> Result<(), String> {
-    app.core.acknowledge_update_explanation()
+async fn acknowledge_update_explanation(app: State<'_, Application>) -> Result<(), String> {
+    let core = app.core.clone();
+    tauri::async_runtime::spawn_blocking(move || core.acknowledge_update_explanation())
+        .await
+        .map_err(|e| e.to_string())?
 }
 #[tauri::command]
 async fn retry_updates(
@@ -846,6 +868,7 @@ fn frontend_ready(handle: tauri::AppHandle, window: tauri::WebviewWindow, app: S
                 sodeck::validation::plugin_icons_roundtrip(&handle, &core)?;
                 sodeck::validation::logs_messages_roundtrip(&handle, &core)?;
                 sodeck::validation::workbench_selection_roundtrip(&handle, &core)?;
+                sodeck::validation::updates_roundtrip(&handle, &core)?;
             }
             if clipboard_test_requested {
                 tauri::async_runtime::block_on(clipboard_roundtrip(handle.clone()))?;
@@ -883,7 +906,7 @@ fn frontend_ready(handle: tauri::AppHandle, window: tauri::WebviewWindow, app: S
         let result = validation.and(stopped);
         if result.is_ok() {
             let status = core.snapshot();
-            let report = serde_json::json!({"completed":true,"pid":std::process::id(),"workspaceNative":!package_only,"packageNative":true,"pluginIconsNative":package_only,"logsMessagesNative":package_only,"workbenchSelectionNative":package_only,"serverSharingNative":package_only,"desktopShellNative":package_only,"desktopStartupNative":package_only,"loginRegistrationIoNative":package_only,"loginRestartNative":restart_probe,"macosApplicationPolicyNative":package_only && cfg!(target_os = "macos"),"sshNative":ssh_test_requested,"clipboardNative":clipboard_test_requested,"desktopFilesNative":desktop_files_requested,"desktopOpenNative":desktop_open_requested,"version":status.version,"target":status.target});
+            let report = serde_json::json!({"completed":true,"pid":std::process::id(),"workspaceNative":!package_only,"packageNative":true,"pluginIconsNative":package_only,"logsMessagesNative":package_only,"workbenchSelectionNative":package_only,"updatesNative":package_only,"serverSharingNative":package_only,"desktopShellNative":package_only,"desktopStartupNative":package_only,"loginRegistrationIoNative":package_only,"loginRestartNative":restart_probe,"macosApplicationPolicyNative":package_only && cfg!(target_os = "macos"),"sshNative":ssh_test_requested,"clipboardNative":clipboard_test_requested,"desktopFilesNative":desktop_files_requested,"desktopOpenNative":desktop_open_requested,"version":status.version,"target":status.target});
             let _ = std::fs::write(
                 status.data_directory.join("smoke-result.json"),
                 report.to_string(),

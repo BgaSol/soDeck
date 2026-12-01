@@ -1,4 +1,4 @@
-import { core, type Snapshot } from './core';
+import { core, type Snapshot, type UpdateSnapshot } from './core';
 import { button as b, escape as e, icon } from './ui';
 import { tabControls } from './tab-strip';
 import type { Workspaces, Projection, Context } from './workspaces';
@@ -21,6 +21,10 @@ export class Shell {
   snapshot?: Snapshot;
   error = '';
   networkStale = true;
+  onRead?: (updates?: UpdateSnapshot) => void;
+  private reads = new Map<string, {busy: boolean; dirty: boolean}>();
+  private readErrors = new Map<string, string>();
+  private network?: Snapshot['network'];
   private projection?: Projection;
   private revision = 0;
   private windowVisible = true;
@@ -119,15 +123,38 @@ export class Shell {
     this.root.querySelector('#shell-status')!.innerHTML=this.route.kind==='workbench'&&w?`<span class="health-dot ${w.connected?'good':'warning'}"></span><span class="shell-endpoint" title="${e(w.endpoint)}">${e(w.endpoint)}</span><span>${w.connected?'已连接':'已断开'}</span>${w.connected?'':`<button class="sd-status-action" data-reconnect-server="${e(w.context.serverId)}">重新连接</button>`}<span class="grow"></span>${this.workspaces?.layoutSaveFailed?'<button class="sd-status-action" data-shell-retry-layout>重试保存布局</button>':''}<button class="sd-status-action" data-action="status">${this.networkStale?'网络计量失效':t?`↓ ${rate(t.receivedPerSecond)} ↑ ${rate(t.sentPerSecond)}`:'网络计量待更新'}</button>`:`<button class="sd-status-action" data-action="status"><span class="health-dot ${this.error?'warning':'good'}"></span>${this.error?'读取需关注':'SoDeck'}</button><span>${this.snapshot?.connectedServers??'—'} 个连接</span><span class="grow"></span><span>${this.snapshot?`v${e(this.snapshot.version)}`:'正在启动'}</span>`;
     this.root.querySelector('[data-shell-retry-layout]')?.addEventListener('click',()=>void this.workspaces?.retryLayoutSave());
   }
-  async read() {
-    const results=await Promise.allSettled([core.snapshot(),core.updates(),core.network()]);
-    if(this.disposed)return null;
-    const [application,updates,network]=results;
-    if(application.status==='fulfilled'){application.value.network=this.snapshot?.network;this.snapshot=application.value;applyTheme(this.snapshot.preferences.theme);}
-    this.networkStale=network.status==='rejected';
-    if(network.status==='fulfilled'&&this.snapshot)this.snapshot.network=network.value;
-    this.error=results.flatMap((r,i)=>r.status==='rejected'?[`${['应用状态','更新状态','网络计量'][i]}读取失败：${r.reason}`]:[]).join('；');
-    this.renderStatus();return {snapshot:this.snapshot,updates};
+  read() {
+    this.readPart('应用状态', async () => {
+      const application = await core.snapshot();
+      if(this.disposed)return;
+      application.network=this.network;this.snapshot=application;applyTheme(application.preferences.theme);
+    });
+    this.readPart('更新状态', async () => {
+      const updates = await core.updates();
+      return updates;
+    });
+    this.readPart('网络计量', async () => {
+      try {
+        const network = await core.network();
+        if(this.disposed)return;
+        this.networkStale=false;this.network=network;if(this.snapshot)this.snapshot.network=network;
+      } catch(error) {this.networkStale=true;throw error;}
+    });
+  }
+  private readPart(part: string, read: () => Promise<UpdateSnapshot | void>) {
+    if(this.disposed)return;
+    let state=this.reads.get(part);
+    if(!state){state={busy:false,dirty:false};this.reads.set(part,state);}
+    if(state.busy){state.dirty=true;return;}
+    state.busy=true;
+    let updates: UpdateSnapshot | undefined;
+    void read().then(value=>{updates=value || undefined;this.readErrors.delete(part);},error=>this.readErrors.set(part,String(error))).finally(()=>{
+      state!.busy=false;
+      if(this.disposed)return;
+      this.error=[...this.readErrors].map(([name,error])=>name+'读取失败：'+error).join('；');
+      this.renderStatus();this.onRead?.(updates);
+      if(state!.dirty){state!.dirty=false;this.readPart(part,read);}
+    });
   }
   private setBlocked(blocked:boolean) {for(const selector of ['.topbar','#management-console','#shell-status'])this.root.querySelector<HTMLElement>(selector)!.inert=blocked;}
   dispose(){this.disposed=true;}

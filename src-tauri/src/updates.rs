@@ -10,7 +10,10 @@ use std::{
     sync::Arc,
 };
 
+mod access;
 mod cache;
+mod official;
+pub use official::{OfficialInstall, OfficialPreparation};
 mod state;
 mod workflow;
 pub use state::*;
@@ -288,7 +291,6 @@ fn stable_version(value: &str) -> Result<Version, String> {
 pub struct ReleaseClient {
     pub(crate) network: crate::update_network::Transport,
     api_base: String,
-    #[cfg(feature = "test-fixtures")]
     pinned: Option<Vec<UpdateManifest>>,
 }
 
@@ -418,7 +420,6 @@ impl ReleaseClient {
         Self {
             network,
             api_base,
-            #[cfg(feature = "test-fixtures")]
             pinned: None,
         }
     }
@@ -432,6 +433,16 @@ impl ReleaseClient {
     pub fn test_pin(mut self, manifests: Vec<UpdateManifest>) -> Self {
         self.pinned = Some(manifests);
         self
+    }
+    // Used only by explicit isolated package validation; never accepts application input.
+    pub(crate) fn verification(manifests: Vec<UpdateManifest>) -> Result<Self, String> {
+        let mut client = Self::github()?;
+        client.pinned = Some(manifests);
+        Ok(client)
+    }
+    #[cfg(all(test, feature = "test-fixtures"))]
+    pub(crate) fn pinned_for_test(&self) -> Vec<UpdateManifest> {
+        self.pinned.clone().unwrap()
     }
     #[cfg(feature = "test-fixtures")]
     pub fn test_proxy(prefix: &str) -> Result<Self, String> {
@@ -466,7 +477,6 @@ impl ReleaseClient {
                 },
             ),
             api_base: self.api_base.clone(),
-            #[cfg(feature = "test-fixtures")]
             pinned: self.pinned.clone(),
         }
     }
@@ -555,7 +565,6 @@ impl ReleaseClient {
     ) -> Result<Option<UpdateManifest>, DiscoveryError> {
         validate_source(source)?;
         let current = stable_version(current)?;
-        #[cfg(feature = "test-fixtures")]
         if let Some(pinned) = &self.pinned {
             let manifest = pinned
                 .iter()
@@ -866,7 +875,7 @@ impl AppCore {
         &self,
         candidate: &UpdateManifest,
     ) -> Result<(), String> {
-        let state = self.updates.lock().unwrap();
+        let state = self.updates.inner.lock().unwrap();
         if state.candidates.get(&candidate.id).is_some_and(|previous| {
             previous.version == candidate.version
                 && previous.source == candidate.source
@@ -928,7 +937,7 @@ impl AppCore {
         });
         match &result {
             Ok(candidate) => {
-                let mut updates = self.updates.lock().unwrap();
+                let mut updates = self.updates.inner.lock().unwrap();
                 let previous_notes = updates
                     .items
                     .get(id)
@@ -998,6 +1007,7 @@ impl AppCore {
         let client = client.for_component(self, id);
         let candidate = self
             .updates
+            .inner
             .lock()
             .unwrap()
             .candidates
@@ -1070,7 +1080,6 @@ impl AppCore {
                 return Err("下载包的 ID、版本或 API 与更新清单不一致".into());
             }
             let _mutation = self.mutations.lock().unwrap();
-            let admission = self.updates.lock().unwrap();
             if self.is_closing() {
                 return Err("应用正在退出或重启".into());
             }
@@ -1087,7 +1096,6 @@ impl AppCore {
                 package.enabled = true;
                 store.register(package)?;
                 drop(store);
-                drop(admission);
                 self.log(
                     None,
                     "info",
@@ -1137,7 +1145,6 @@ impl AppCore {
             }
             store.register(record)?;
             drop(store);
-            drop(admission);
             self.log(
                 None,
                 "info",
@@ -1185,7 +1192,7 @@ impl AppCore {
             let candidate = client
                 .discover(&source, id, "0.0.0")?
                 .ok_or("该官方插件尚未发布适用的正式版本")?;
-            self.updates.lock().unwrap().items.insert(
+            self.updates.inner.lock().unwrap().items.insert(
                 id.into(),
                 UpdateView {
                     id: id.into(),

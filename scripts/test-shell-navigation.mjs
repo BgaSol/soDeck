@@ -22,6 +22,29 @@ window.ready=true;
 </script></body></html>`}));
 try {
  await page.goto(url);await page.waitForFunction(()=>window.ready);
+ const reads=await page.evaluate(async()=>{
+  const {Shell}=await import('/shell.ts');
+  const subject=new Shell(document.createElement('div'),true), original=window.__TAURI_INTERNALS__.invoke;
+  const counts={snapshot:0,update_snapshot:0,network_snapshot:0},gates=[];let delivered=0;
+  subject.onRead=()=>delivered++;
+  window.__TAURI_INTERNALS__.invoke=async name=>{
+   counts[name]++;
+   if(name==='snapshot')return {version:'1.0.0',preferences:{theme:'light'},connectedServers:0};
+   if(name==='network_snapshot')return {servers:[]};
+   return new Promise((resolve,reject)=>gates.push({resolve,reject}));
+  };
+  const settle=()=>new Promise(resolve=>setTimeout(resolve,0));
+  subject.read();await settle();subject.read();await settle();
+  assertRead(counts.snapshot===2&&counts.network_snapshot===2&&counts.update_snapshot===1,'independent reads progress while updates is pending');
+  gates[0].reject('held update failed');await settle();
+  assertRead(counts.update_snapshot===2&&subject.error.includes('held update failed'),'one merged follow-up observes failure');
+  subject.read();subject.dispose();gates[1].resolve({items:{},overview:{}});const before=delivered;await settle();
+  assertRead(delivered===before&&counts.update_snapshot===2,'disposed hosts neither deliver late updates nor launch queued reads');
+  window.__TAURI_INTERNALS__.invoke=original;
+  return counts;
+  function assertRead(condition,message){if(!condition)throw Error(message);}
+ });
+ assert.equal(reads.update_snapshot,2);
  const startup=await page.evaluate(async()=>{
   const {Shell}=await import('/shell.ts');
   const empty=new Shell(document.createElement('div'),true);

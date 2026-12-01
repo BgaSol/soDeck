@@ -28,7 +28,7 @@ pub(crate) struct UpdateRun {
 
 impl Drop for UpdateRun {
     fn drop(&mut self) {
-        let mut state = self.core.updates.lock().unwrap();
+        let mut state = self.core.updates.inner.lock().unwrap();
         state.running = false;
         state.checking_all = false;
         drop(state);
@@ -42,8 +42,21 @@ impl AppCore {
         job: &DownloadIntent,
     ) -> Result<Option<Operation>, String> {
         let _mutation = self.mutations.lock().unwrap();
-        let mut state = self.updates.lock().unwrap();
         let id = &job.manifest.id;
+        let valid_plugin = id == CORE_ID || {
+            let store = self.store.lock().unwrap();
+            store.plugins.iter().any(|p| {
+                p.manifest.id == *id
+                    && p.manifest.update_source == job.manifest.source
+                    && Version::parse(&p.manifest.version).ok()
+                        < Version::parse(&job.manifest.version).ok()
+                    && p.pending_update.as_ref().is_none_or(|pending| {
+                        Version::parse(&pending.manifest.version).ok()
+                            < Version::parse(&job.manifest.version).ok()
+                    })
+            })
+        };
+        let mut state = self.updates.inner.lock().unwrap();
         if self.is_closing() || state.control.paused || state.cache_error.is_some() {
             return Ok(None);
         }
@@ -52,21 +65,9 @@ impl AppCore {
         }) {
             return Ok(None);
         }
-        if id != CORE_ID {
-            let store = self.store.lock().unwrap();
-            if !store.plugins.iter().any(|p| {
-                p.manifest.id == *id
-                    && p.manifest.update_source == job.manifest.source
-                    && semver::Version::parse(&p.manifest.version).ok()
-                        < semver::Version::parse(&job.manifest.version).ok()
-                    && p.pending_update.as_ref().is_none_or(|pending| {
-                        semver::Version::parse(&pending.manifest.version).ok()
-                            < semver::Version::parse(&job.manifest.version).ok()
-                    })
-            }) {
-                state.control.downloads.remove(id);
-                return Ok(None);
-            }
+        if !valid_plugin {
+            state.control.downloads.remove(id);
+            return Ok(None);
         }
         if !state.busy.insert(id.clone()) {
             return Err("该组件已有更新任务".into());
@@ -90,7 +91,8 @@ impl AppCore {
     }
 
     pub(crate) fn begin_update_run(self: &Arc<Self>) -> Result<UpdateRun, String> {
-        let mut state = self.updates.lock().unwrap();
+        let mutation = self.mutations.lock().unwrap();
+        let mut state = self.updates.inner.lock().unwrap();
         if self.is_closing() || state.is_busy() {
             return Err("已有更新任务在处理中，或应用正在退出，请稍后重试".into());
         }
@@ -99,49 +101,57 @@ impl AppCore {
         }
         state.running = true;
         drop(state);
+        drop(mutation);
         self.changed();
         Ok(UpdateRun { core: self.clone() })
     }
 
     pub(crate) fn downloads_paused(&self) -> bool {
-        let state = self.updates.lock().unwrap();
+        let state = self.updates.inner.lock().unwrap();
         state.control.paused || state.cache_error.is_some()
     }
 
     pub fn pause_update_downloads(&self, paused: bool) -> Result<(), String> {
-        {
-            let mut state = self.updates.lock().unwrap();
+        let mutation = self.mutations.lock().unwrap();
+        let invalid = {
+            let state = self.updates.inner.lock().unwrap();
             if state.official_installing || self.is_closing() {
                 return Err("当前正在安装或退出，请稍后重试".into());
             }
-            // A deliberate continue can replace an unreadable cache; preserve its bytes first.
-            if !paused && state.cache_error.is_some() {
-                let root = self.store.lock().unwrap().root.clone();
-                let file = root.join("updates-cache.json");
-                if file.exists() {
-                    fs::copy(
-                        &file,
-                        root.join(format!("updates-cache-invalid-{}.json", self.next_id())),
-                    )
-                    .map_err(|e| format!("无法保留原更新记录：{e}"))?;
-                }
+            !paused && state.cache_error.is_some()
+        };
+        if invalid {
+            let root = self.store.lock().unwrap().root.clone();
+            let file = root.join("updates-cache.json");
+            if file.exists() {
+                fs::copy(
+                    &file,
+                    root.join(format!("updates-cache-invalid-{}.json", self.next_id())),
+                )
+                .map_err(|e| format!("无法保留原更新记录：{e}"))?;
+            }
+        }
+        {
+            let mut state = self.updates.inner.lock().unwrap();
+            if invalid {
                 state.cache_error = None;
             }
             state.control.paused = paused;
         }
         let result = self.save_update_cache();
+        drop(mutation);
         self.update_wake().notify_one();
         self.changed();
         result
     }
 
     pub fn acknowledge_update_explanation(&self) -> Result<(), String> {
-        self.updates.lock().unwrap().control.explanation_seen = true;
+        self.updates.inner.lock().unwrap().control.explanation_seen = true;
         self.save_update_cache()
     }
 
     pub(crate) fn finish_update_checks(&self, full: bool, successes: usize, failures: usize) {
-        let mut state = self.updates.lock().unwrap();
+        let mut state = self.updates.inner.lock().unwrap();
         state.checking_all = false;
         if full {
             if successes > 0 {
@@ -160,7 +170,7 @@ impl AppCore {
         manifest: UpdateManifest,
         reset_retry: bool,
     ) -> Result<(), String> {
-        let mut state = self.updates.lock().unwrap();
+        let mut state = self.updates.inner.lock().unwrap();
         let same = state
             .control
             .downloads
@@ -192,7 +202,7 @@ impl AppCore {
     }
 
     pub(crate) fn update_candidates(&self) -> Vec<UpdateManifest> {
-        let state = self.updates.lock().unwrap();
+        let state = self.updates.inner.lock().unwrap();
         state
             .candidates
             .values()
@@ -207,7 +217,7 @@ impl AppCore {
     }
 
     pub(crate) fn pending_downloads(&self) -> Vec<DownloadIntent> {
-        let state = self.updates.lock().unwrap();
+        let state = self.updates.inner.lock().unwrap();
         if state.control.paused || state.cache_error.is_some() || self.is_closing() {
             return Vec::new();
         }
@@ -223,7 +233,7 @@ impl AppCore {
     }
 
     pub(crate) fn finish_download(&self, id: &str, success: bool, stopped: bool) {
-        let mut state = self.updates.lock().unwrap();
+        let mut state = self.updates.inner.lock().unwrap();
         let retryable = state.items.get(id).is_some_and(|view| view.retryable);
         if success {
             state.control.downloads.remove(id);
@@ -247,7 +257,7 @@ impl AppCore {
     }
 
     pub(crate) fn record_check_retry(&self, id: &str, retry: bool) {
-        let mut state = self.updates.lock().unwrap();
+        let mut state = self.updates.inner.lock().unwrap();
         let retryable = state.items.get(id).is_some_and(|view| view.retryable);
         if retry && retryable {
             state
@@ -262,7 +272,7 @@ impl AppCore {
     }
 
     pub(crate) fn due_check_retries(&self) -> Vec<String> {
-        let state = self.updates.lock().unwrap();
+        let state = self.updates.inner.lock().unwrap();
         if state.control.paused {
             return Vec::new();
         }
@@ -276,7 +286,7 @@ impl AppCore {
     }
 
     pub(crate) fn network_failure(&self, id: &str, retryable: bool) {
-        if let Some(view) = self.updates.lock().unwrap().items.get_mut(id) {
+        if let Some(view) = self.updates.inner.lock().unwrap().items.get_mut(id) {
             view.retryable = retryable;
         }
     }
@@ -315,7 +325,7 @@ impl AppCore {
             .unwrap()
         );
         {
-            let state = self.updates.lock().unwrap();
+            let state = self.updates.inner.lock().unwrap();
             if state.control.paused
                 || state.control.last_summary == key
                 || !state.control.checks.is_empty()
@@ -365,7 +375,7 @@ impl AppCore {
                 return;
             }
         }
-        self.updates.lock().unwrap().control.last_summary = key;
+        self.updates.inner.lock().unwrap().control.last_summary = key;
         self.persist_update_cache();
     }
 }
@@ -387,7 +397,7 @@ mod tests {
         core.network_failure(CORE_ID, true);
         core.finish_download(CORE_ID, false, false);
         {
-            let state = core.updates.lock().unwrap();
+            let state = core.updates.inner.lock().unwrap();
             let job = &state.control.downloads[CORE_ID];
             assert_eq!(job.retries_left, 0);
             assert!(job.retry_at > crate::core::now());
@@ -399,18 +409,25 @@ mod tests {
         assert!(core.update_overview().paused);
         assert!(core.pending_downloads().is_empty());
         assert_eq!(
-            core.updates.lock().unwrap().control.downloads[CORE_ID].retries_left,
+            core.updates.inner.lock().unwrap().control.downloads[CORE_ID].retries_left,
             0
         );
         core.update_phase(CORE_ID, "error", Some("network still unavailable".into()));
         core.network_failure(CORE_ID, true);
         core.finish_download(CORE_ID, false, false);
         assert_eq!(
-            core.updates.lock().unwrap().control.downloads[CORE_ID].retry_at,
+            core.updates.inner.lock().unwrap().control.downloads[CORE_ID].retry_at,
             u64::MAX
         );
         core.finish_download(CORE_ID, true, false);
-        assert!(core.updates.lock().unwrap().control.downloads.is_empty());
+        assert!(core
+            .updates
+            .inner
+            .lock()
+            .unwrap()
+            .control
+            .downloads
+            .is_empty());
         drop(core);
         fs::remove_dir_all(directory).unwrap();
     }

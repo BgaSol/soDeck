@@ -4,7 +4,11 @@ mod desktop_files;
 mod desktop_open;
 mod logs_messages;
 mod plugin_icons;
+mod updates;
 mod workbench_selection;
+pub fn updates_roundtrip(handle: &tauri::AppHandle, core: &Arc<AppCore>) -> Result<(), String> {
+    updates::verify(handle, core)
+}
 pub fn workbench_selection_roundtrip(
     handle: &tauri::AppHandle,
     core: &Arc<AppCore>,

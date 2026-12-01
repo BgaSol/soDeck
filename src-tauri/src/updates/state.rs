@@ -1,20 +1,32 @@
 use super::*;
 
 #[derive(Default)]
-pub struct UpdateState {
-    pub(crate) running: bool,
-    pub(crate) control: UpdateControl,
-    pub(crate) cache_error: Option<String>,
-    pub(crate) check_failures: usize,
-    pub items: HashMap<String, UpdateView>,
-    pub(crate) candidates: HashMap<String, UpdateManifest>,
-    pub(crate) busy: HashSet<String>,
-    pub(crate) checking_all: bool,
-    pub(crate) official_installing: bool,
-    pub(crate) official_preparation: Option<crate::desktop_updates::OfficialPreparation>,
-    pub(crate) last_checked_at: u64,
-    pub(crate) next_check_at: u64,
-    pub(crate) error: Option<String>,
+pub(crate) struct Updates {
+    pub(super) inner: std::sync::Mutex<UpdateState>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct PreparedInfo {
+    pub version: String,
+    pub api: Option<String>,
+    pub notes: String,
+}
+
+#[derive(Default)]
+pub(super) struct UpdateState {
+    pub(super) running: bool,
+    pub(super) control: UpdateControl,
+    pub(super) cache_error: Option<String>,
+    pub(super) check_failures: usize,
+    pub(super) items: HashMap<String, UpdateView>,
+    pub(super) candidates: HashMap<String, UpdateManifest>,
+    pub(super) busy: HashSet<String>,
+    pub(super) checking_all: bool,
+    pub(super) official_installing: bool,
+    pub(super) official_preparation: Option<crate::desktop_updates::OfficialPreparation>,
+    pub(super) last_checked_at: u64,
+    pub(super) next_check_at: u64,
+    pub(super) error: Option<String>,
 }
 
 impl UpdateState {
@@ -67,7 +79,7 @@ impl CheckBatch {
     }
     fn complete(&mut self, error: Option<String>) {
         self.completed = true;
-        let mut state = self.core.updates.lock().unwrap();
+        let mut state = self.core.updates.inner.lock().unwrap();
         state.checking_all = false;
         if self.full {
             let time = crate::core::now();
@@ -97,12 +109,12 @@ impl Drop for CheckBatch {
 }
 
 pub struct Operation {
-    pub(crate) core: Arc<AppCore>,
-    pub(crate) id: String,
+    pub(super) core: Arc<AppCore>,
+    pub(super) id: String,
 }
 impl Drop for Operation {
     fn drop(&mut self) {
-        let mut state = self.core.updates.lock().unwrap();
+        let mut state = self.core.updates.inner.lock().unwrap();
         state.busy.remove(&self.id);
         if let Some(view) = state.items.get_mut(&self.id) {
             if ["waiting", "downloading", "preparing", "checking"].contains(&view.phase.as_str()) {
@@ -125,7 +137,7 @@ impl Drop for Operation {
 
 impl AppCore {
     pub(crate) fn invalidate_update(&self, id: &str) {
-        let mut state = self.updates.lock().unwrap();
+        let mut state = self.updates.inner.lock().unwrap();
         state.items.remove(id);
         state.candidates.remove(id);
         state.control.downloads.remove(id);
@@ -141,6 +153,7 @@ impl AppCore {
     pub fn fail_check(&self, id: &str, error: String) {
         if self
             .updates
+            .inner
             .lock()
             .unwrap()
             .items
@@ -153,7 +166,7 @@ impl AppCore {
         self.update_phase(id, "error", Some(error));
     }
     pub fn failed_core_install(&self, error: String) {
-        if let Some(view) = self.updates.lock().unwrap().items.get_mut(CORE_ID) {
+        if let Some(view) = self.updates.inner.lock().unwrap().items.get_mut(CORE_ID) {
             view.phase = "ready".into();
             view.error_stage = Some("install".into());
             view.error = Some(error);
@@ -161,7 +174,7 @@ impl AppCore {
         self.changed();
     }
     pub fn updates_busy(&self) -> bool {
-        let state = self.updates.lock().unwrap();
+        let state = self.updates.inner.lock().unwrap();
         state.is_busy()
     }
     pub fn update_views(&self) -> HashMap<String, UpdateView> {
@@ -170,7 +183,7 @@ impl AppCore {
 
     pub fn update_snapshot(&self) -> UpdateSnapshot {
         let snapshot = self.snapshot();
-        let state = self.updates.lock().unwrap();
+        let state = self.updates.inner.lock().unwrap();
         let mut items = state.items.clone();
         let mut overview = UpdateOverview {
             checking: state.checking_all,
@@ -248,7 +261,7 @@ impl AppCore {
     }
 
     pub fn update_overview(&self) -> UpdateOverview {
-        let state = self.updates.lock().unwrap();
+        let state = self.updates.inner.lock().unwrap();
         UpdateOverview {
             checking: state.checking_all,
             busy: state.running || state.official_installing || !state.busy.is_empty(),
@@ -276,7 +289,7 @@ impl AppCore {
     #[cfg(feature = "test-fixtures")]
     fn begin_check(self: &Arc<Self>, automatic: bool, full: bool) -> Option<CheckBatch> {
         let enabled = self.store.lock().unwrap().preferences.automatic_updates;
-        let mut state = self.updates.lock().unwrap();
+        let mut state = self.updates.inner.lock().unwrap();
         if self.is_closing()
             || state.is_busy()
             || (automatic && (!enabled || state.next_check_at > crate::core::now()))
@@ -316,7 +329,7 @@ impl AppCore {
         if ids.is_empty() || ids.len() > 200 {
             return Err("请选择要下载的更新".into());
         }
-        let mut state = self.updates.lock().unwrap();
+        let mut state = self.updates.inner.lock().unwrap();
         if state.checking_all || state.official_installing || !state.busy.is_empty() {
             return Err("已有更新任务在处理中，请完成后继续".into());
         }
@@ -354,14 +367,14 @@ impl AppCore {
     }
 
     pub(crate) fn update_progress(&self, id: &str, downloaded: u64, total: Option<u64>) {
-        if let Some(view) = self.updates.lock().unwrap().items.get_mut(id) {
+        if let Some(view) = self.updates.inner.lock().unwrap().items.get_mut(id) {
             view.downloaded_bytes = downloaded;
             view.total_bytes = total;
         }
         self.changed();
     }
     pub(crate) fn update_phase(&self, id: &str, phase: &str, error: Option<String>) {
-        let mut updates = self.updates.lock().unwrap();
+        let mut updates = self.updates.inner.lock().unwrap();
         let view = updates
             .items
             .entry(id.into())
@@ -386,7 +399,7 @@ impl AppCore {
         self.changed();
     }
     pub(crate) fn update_operation(self: &Arc<Self>, id: &str) -> Result<Operation, String> {
-        let mut updates = self.updates.lock().unwrap();
+        let mut updates = self.updates.inner.lock().unwrap();
         if self.is_closing() {
             return Err("应用正在退出或重启".into());
         }
