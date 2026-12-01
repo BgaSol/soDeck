@@ -1,0 +1,388 @@
+{
+  "component": "docker",
+  "version": "0.13.3",
+  "source": "869a9cae6b3f716ecbee250269ffee6cfccf20c7",
+  "packageRun": {
+    "id": 46638426113,
+    "url": "https://github.com/BgaSol/soDeck/actions/runs/46638426113",
+    "source": "869a9cae6b3f716ecbee250269ffee6cfccf20c7",
+    "attempt": 2,
+    "conclusion": "success",
+    "jobs": [
+      {
+        "name": "select",
+        "conclusion": "success"
+      },
+      {
+        "name": "verify-macos-aarch64",
+        "conclusion": "success"
+      },
+      {
+        "name": "windows-x86_64",
+        "conclusion": "success"
+      },
+      {
+        "name": "linux-x86_64",
+        "conclusion": "success"
+      },
+      {
+        "name": "macos-aarch64",
+        "conclusion": "success"
+      },
+      {
+        "name": "windows-aarch64",
+        "conclusion": "success"
+      },
+      {
+        "name": "linux-aarch64",
+        "conclusion": "success"
+      },
+      {
+        "name": "verify-linux-x86_64",
+        "conclusion": "success"
+      },
+      {
+        "name": "verify-windows-x86_64",
+        "conclusion": "success"
+      },
+      {
+        "name": "verify-linux-aarch64",
+        "conclusion": "success"
+      },
+      {
+        "name": "verify-windows-aarch64",
+        "conclusion": "success"
+      },
+      {
+        "name": "release",
+        "conclusion": "success"
+      }
+    ]
+  },
+  "checks": [
+    {
+      "id": 46638382951,
+      "url": "https://github.com/BgaSol/soDeck/actions/runs/46638382951",
+      "source": "869a9cae6b3f716ecbee250269ffee6cfccf20c7",
+      "attempt": 1,
+      "conclusion": "success",
+      "jobs": [
+        {
+          "name": "select",
+          "conclusion": "success"
+        },
+        {
+          "name": "browser",
+          "conclusion": "success"
+        },
+        {
+          "name": "integration-network-linux-aarch64",
+          "conclusion": "success"
+        },
+        {
+          "name": "native-windows-x86_64",
+          "conclusion": "success"
+        },
+        {
+          "name": "native-macos-aarch64",
+          "conclusion": "success"
+        },
+        {
+          "name": "native-linux-x86_64",
+          "conclusion": "success"
+        },
+        {
+          "name": "desktop",
+          "conclusion": "success"
+        },
+        {
+          "name": "native-linux-aarch64",
+          "conclusion": "success"
+        },
+        {
+          "name": "native-windows-aarch64",
+          "conclusion": "success"
+        },
+        {
+          "name": "checks",
+          "conclusion": "success"
+        },
+        {
+          "name": "integration-network-linux-x86_64",
+          "conclusion": "success"
+        },
+        {
+          "name": "integration-business-linux-x86_64",
+          "conclusion": "success"
+        },
+        {
+          "name": "netem",
+          "conclusion": "skipped"
+        },
+        {
+          "name": "format",
+          "conclusion": "success"
+        }
+      ]
+    }
+  ],
+  "verification": [
+    {
+      "id": "sodeck.docker",
+      "version": "0.13.3",
+      "target": "x86_64-pc-windows-msvc",
+      "commit": "869a9cae6b3f716ecbee250269ffee6cfccf20c7",
+      "sha256": "f150a7a1528d85dd16d892b5e0f6f862e24f82595bd65b68c7ddc04308245370",
+      "runId": "46638426113",
+      "toolCommit": "869a9cae6b3f716ecbee250269ffee6cfccf20c7",
+      "passed": true,
+      "pluginIcons": [
+        "docker",
+        "log"
+      ],
+      "dataDirectory": {
+        "unicode": true,
+        "extended": true,
+        "length": 353
+      },
+      "calls": [
+        "settings.get"
+      ]
+    },
+    {
+      "id": "sodeck.docker",
+      "version": "0.13.3",
+      "target": "aarch64-pc-windows-msvc",
+      "commit": "869a9cae6b3f716ecbee250269ffee6cfccf20c7",
+      "sha256": "693e6cd700b1e43e947d0f49959dde5504efc59db729aa106b32eeb1dd4eb297",
+      "runId": "46638426113",
+      "toolCommit": "869a9cae6b3f716ecbee250269ffee6cfccf20c7",
+      "passed": true,
+      "pluginIcons": [
+        "docker",
+        "log"
+      ],
+      "dataDirectory": {
+        "unicode": true,
+        "extended": true,
+        "length": 353
+      },
+      "calls": [
+        "settings.get"
+      ]
+    },
+    {
+      "id": "sodeck.docker",
+      "version": "0.13.3",
+      "target": "x86_64-unknown-linux-gnu",
+      "commit": "869a9cae6b3f716ecbee250269ffee6cfccf20c7",
+      "sha256": "ae9f4d7ab5c7eb49841f1a4220c3b7f162ade60f77f29e00ddb9e8eac664f991",
+      "runId": "46638426113",
+      "toolCommit": "869a9cae6b3f716ecbee250269ffee6cfccf20c7",
+      "passed": true,
+      "pluginIcons": [
+        "docker",
+        "log"
+      ],
+      "dataDirectory": {
+        "unicode": true,
+        "extended": false,
+        "length": 317
+      },
+      "calls": [
+        "settings.get"
+      ]
+    },
+    {
+      "id": "sodeck.docker",
+      "version": "0.13.3",
+      "target": "aarch64-unknown-linux-gnu",
+      "commit": "869a9cae6b3f716ecbee250269ffee6cfccf20c7",
+      "sha256": "f2d7a6925ab6b4f5933a21c0fb5f7c4c566bc6808c1bfe11412059f04112a70c",
+      "runId": "46638426113",
+      "toolCommit": "869a9cae6b3f716ecbee250269ffee6cfccf20c7",
+      "passed": true,
+      "pluginIcons": [
+        "docker",
+        "log"
+      ],
+      "dataDirectory": {
+        "unicode": true,
+        "extended": false,
+        "length": 317
+      },
+      "calls": [
+        "settings.get"
+      ]
+    },
+    {
+      "id": "sodeck.docker",
+      "version": "0.13.3",
+      "target": "aarch64-apple-darwin",
+      "commit": "869a9cae6b3f716ecbee250269ffee6cfccf20c7",
+      "sha256": "0fc1daec097908219b6575d0f0da1ae652ae0c8628b4711412cf1e3c30e529f4",
+      "runId": "46638426113",
+      "toolCommit": "869a9cae6b3f716ecbee250269ffee6cfccf20c7",
+      "passed": true,
+      "pluginIcons": [
+        "docker",
+        "log"
+      ],
+      "dataDirectory": {
+        "unicode": true,
+        "extended": false,
+        "length": 361
+      },
+      "calls": [
+        "settings.get"
+      ]
+    }
+  ],
+  "release": {
+    "id": 464718628,
+    "tag": "plugin-docker-v0.13.3",
+    "url": "https://github.com/BgaSol/soDeck/releases/tag/plugin-docker-v0.13.3",
+    "draft": false,
+    "publishedAt": "2026-12-01T13:01:14Z",
+    "latest": "v2.13.0"
+  },
+  "assets": [
+    {
+      "id": 817267130,
+      "name": "plugin-update.json",
+      "size": 2514,
+      "sha256": "d6c2e2508e61f20ea9967d272063d41f361efec8da1de373965fa7a828b62f24",
+      "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-docker-v0.13.3/plugin-update.json",
+      "anonymousDownloadVerified": true
+    },
+    {
+      "id": 817260994,
+      "name": "sodeck-docker_0.13.3_aarch64-apple-darwin.tar.gz",
+      "size": 1211724,
+      "sha256": "0fc1daec097908219b6575d0f0da1ae652ae0c8628b4711412cf1e3c30e529f4",
+      "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-docker-v0.13.3/sodeck-docker_0.13.3_aarch64-apple-darwin.tar.gz",
+      "anonymousDownloadVerified": true
+    },
+    {
+      "id": 817260854,
+      "name": "sodeck-docker_0.13.3_aarch64-pc-windows-msvc.zip",
+      "size": 1269096,
+      "sha256": "693e6cd700b1e43e947d0f49959dde5504efc59db729aa106b32eeb1dd4eb297",
+      "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-docker-v0.13.3/sodeck-docker_0.13.3_aarch64-pc-windows-msvc.zip",
+      "anonymousDownloadVerified": true
+    },
+    {
+      "id": 817260951,
+      "name": "sodeck-docker_0.13.3_aarch64-unknown-linux-gnu.tar.gz",
+      "size": 1223405,
+      "sha256": "f2d7a6925ab6b4f5933a21c0fb5f7c4c566bc6808c1bfe11412059f04112a70c",
+      "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-docker-v0.13.3/sodeck-docker_0.13.3_aarch64-unknown-linux-gnu.tar.gz",
+      "anonymousDownloadVerified": true
+    },
+    {
+      "id": 817260771,
+      "name": "sodeck-docker_0.13.3_x86_64-pc-windows-msvc.zip",
+      "size": 1371079,
+      "sha256": "f150a7a1528d85dd16d892b5e0f6f862e24f82595bd65b68c7ddc04308245370",
+      "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-docker-v0.13.3/sodeck-docker_0.13.3_x86_64-pc-windows-msvc.zip",
+      "anonymousDownloadVerified": true
+    },
+    {
+      "id": 817260910,
+      "name": "sodeck-docker_0.13.3_x86_64-unknown-linux-gnu.tar.gz",
+      "size": 1352117,
+      "sha256": "ae9f4d7ab5c7eb49841f1a4220c3b7f162ade60f77f29e00ddb9e8eac664f991",
+      "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-docker-v0.13.3/sodeck-docker_0.13.3_x86_64-unknown-linux-gnu.tar.gz",
+      "anonymousDownloadVerified": true
+    }
+  ],
+  "manifest": {
+    "id": "sodeck.docker",
+    "version": "0.13.3",
+    "apiVersion": "2.2",
+    "notes": "## 更新\n\n- 剪贴板 SDK 统一处理失焦、隐藏、冻结、移窗及上下文变化后的取消。\n- 路径与日志复制被取消后不再显示成功，保留当前对象和阅读位置。\n\n核心 API 保持 2.2；建议先更新核心 2.13.0，插件更新后重启生效。\n\n## 验证与来源\n\n源码 [869a9ca](https://github.com/BgaSol/soDeck/commit/869a9cae6b3f716ecbee250269ffee6cfccf20c7)；[源码与业务检查](https://github.com/BgaSol/soDeck/actions/runs/46638382951)和[原始打包与实际包验收](https://github.com/BgaSol/soDeck/actions/runs/46638426113)通过。Windows x86_64/ARM64、Linux x86_64/ARM64、macOS ARM64 均使用原生产物，完成架构、资源、包内生命周期及启动退出验收。\n\n实际包组合范围与历史专项分别记载，不推定全部远端系统已验。本插件保持非 Latest。\n\n未执行 netem、正式旧版升级、真实注销登录、物理 IME/DPI/读屏和全部远端系统组合。完整记录见[插件 CHANGELOG](https://github.com/BgaSol/soDeck/blob/main/plugins/docker/CHANGELOG.md)。\n",
+    "platforms": {
+      "aarch64-apple-darwin": {
+        "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-docker-v0.13.3/sodeck-docker_0.13.3_aarch64-apple-darwin.tar.gz",
+        "sha256": "0fc1daec097908219b6575d0f0da1ae652ae0c8628b4711412cf1e3c30e529f4"
+      },
+      "aarch64-pc-windows-msvc": {
+        "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-docker-v0.13.3/sodeck-docker_0.13.3_aarch64-pc-windows-msvc.zip",
+        "sha256": "693e6cd700b1e43e947d0f49959dde5504efc59db729aa106b32eeb1dd4eb297"
+      },
+      "aarch64-unknown-linux-gnu": {
+        "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-docker-v0.13.3/sodeck-docker_0.13.3_aarch64-unknown-linux-gnu.tar.gz",
+        "sha256": "f2d7a6925ab6b4f5933a21c0fb5f7c4c566bc6808c1bfe11412059f04112a70c"
+      },
+      "x86_64-pc-windows-msvc": {
+        "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-docker-v0.13.3/sodeck-docker_0.13.3_x86_64-pc-windows-msvc.zip",
+        "sha256": "f150a7a1528d85dd16d892b5e0f6f862e24f82595bd65b68c7ddc04308245370"
+      },
+      "x86_64-unknown-linux-gnu": {
+        "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-docker-v0.13.3/sodeck-docker_0.13.3_x86_64-unknown-linux-gnu.tar.gz",
+        "sha256": "ae9f4d7ab5c7eb49841f1a4220c3b7f162ade60f77f29e00ddb9e8eac664f991"
+      }
+    }
+  },
+  "previousAttempts": [
+    {
+      "attempt": 1,
+      "jobs": [
+        {
+          "name": "select",
+          "conclusion": "success"
+        },
+        {
+          "name": "windows-aarch64",
+          "conclusion": "success"
+        },
+        {
+          "name": "windows-x86_64",
+          "conclusion": "success"
+        },
+        {
+          "name": "macos-aarch64",
+          "conclusion": "success"
+        },
+        {
+          "name": "linux-aarch64",
+          "conclusion": "success"
+        },
+        {
+          "name": "linux-x86_64",
+          "conclusion": "success"
+        },
+        {
+          "name": "verify-linux-aarch64",
+          "conclusion": "success"
+        },
+        {
+          "name": "verify-macos-aarch64",
+          "conclusion": "cancelled"
+        },
+        {
+          "name": "verify-windows-aarch64",
+          "conclusion": "success"
+        },
+        {
+          "name": "verify-linux-x86_64",
+          "conclusion": "success"
+        },
+        {
+          "name": "verify-windows-x86_64",
+          "conclusion": "success"
+        },
+        {
+          "name": "release",
+          "conclusion": "skipped"
+        }
+      ]
+    }
+  ],
+  "publicDownload": {
+    "checkedAt": "2026-12-01T13:06:29.537Z",
+    "anonymous": true,
+    "allAssetSizesAndSha256Matched": true,
+    "manifestPlatformsMatched": true
+  }
+}

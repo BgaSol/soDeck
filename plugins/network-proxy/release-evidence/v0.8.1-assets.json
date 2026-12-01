@@ -1,0 +1,323 @@
+{
+  "component": "network-proxy",
+  "version": "0.8.1",
+  "source": "869a9cae6b3f716ecbee250269ffee6cfccf20c7",
+  "packageRun": {
+    "id": 46638418867,
+    "url": "https://github.com/BgaSol/soDeck/actions/runs/46638418867",
+    "source": "869a9cae6b3f716ecbee250269ffee6cfccf20c7",
+    "attempt": 1,
+    "conclusion": "success",
+    "jobs": [
+      {
+        "name": "select",
+        "conclusion": "success"
+      },
+      {
+        "name": "linux-x86_64",
+        "conclusion": "success"
+      },
+      {
+        "name": "windows-x86_64",
+        "conclusion": "success"
+      },
+      {
+        "name": "macos-aarch64",
+        "conclusion": "success"
+      },
+      {
+        "name": "windows-aarch64",
+        "conclusion": "success"
+      },
+      {
+        "name": "linux-aarch64",
+        "conclusion": "success"
+      },
+      {
+        "name": "verify-macos-aarch64",
+        "conclusion": "success"
+      },
+      {
+        "name": "verify-linux-aarch64",
+        "conclusion": "success"
+      },
+      {
+        "name": "verify-windows-x86_64",
+        "conclusion": "success"
+      },
+      {
+        "name": "verify-windows-aarch64",
+        "conclusion": "success"
+      },
+      {
+        "name": "verify-linux-x86_64",
+        "conclusion": "success"
+      },
+      {
+        "name": "release",
+        "conclusion": "success"
+      }
+    ]
+  },
+  "checks": [
+    {
+      "id": 46638382951,
+      "url": "https://github.com/BgaSol/soDeck/actions/runs/46638382951",
+      "source": "869a9cae6b3f716ecbee250269ffee6cfccf20c7",
+      "attempt": 1,
+      "conclusion": "success",
+      "jobs": [
+        {
+          "name": "select",
+          "conclusion": "success"
+        },
+        {
+          "name": "browser",
+          "conclusion": "success"
+        },
+        {
+          "name": "integration-network-linux-aarch64",
+          "conclusion": "success"
+        },
+        {
+          "name": "native-windows-x86_64",
+          "conclusion": "success"
+        },
+        {
+          "name": "native-macos-aarch64",
+          "conclusion": "success"
+        },
+        {
+          "name": "native-linux-x86_64",
+          "conclusion": "success"
+        },
+        {
+          "name": "desktop",
+          "conclusion": "success"
+        },
+        {
+          "name": "native-linux-aarch64",
+          "conclusion": "success"
+        },
+        {
+          "name": "native-windows-aarch64",
+          "conclusion": "success"
+        },
+        {
+          "name": "checks",
+          "conclusion": "success"
+        },
+        {
+          "name": "integration-network-linux-x86_64",
+          "conclusion": "success"
+        },
+        {
+          "name": "integration-business-linux-x86_64",
+          "conclusion": "success"
+        },
+        {
+          "name": "netem",
+          "conclusion": "skipped"
+        },
+        {
+          "name": "format",
+          "conclusion": "success"
+        }
+      ]
+    }
+  ],
+  "verification": [
+    {
+      "id": "sodeck.network-proxy",
+      "version": "0.8.1",
+      "target": "x86_64-pc-windows-msvc",
+      "commit": "869a9cae6b3f716ecbee250269ffee6cfccf20c7",
+      "sha256": "635bcb3f316189074fc31190ffd05a0df92d8e3ba7821090dcdf06eb8e369cbf",
+      "runId": "46638418867",
+      "toolCommit": "869a9cae6b3f716ecbee250269ffee6cfccf20c7",
+      "passed": true,
+      "pluginIcons": [
+        "network"
+      ],
+      "dataDirectory": {
+        "unicode": true,
+        "extended": true,
+        "length": 353
+      },
+      "tunnelCommands": true,
+      "calls": []
+    },
+    {
+      "id": "sodeck.network-proxy",
+      "version": "0.8.1",
+      "target": "aarch64-pc-windows-msvc",
+      "commit": "869a9cae6b3f716ecbee250269ffee6cfccf20c7",
+      "sha256": "089481ad6a46373237a06232c35e3efe373574766a2e4abbbf0dbdf1727f8d89",
+      "runId": "46638418867",
+      "toolCommit": "869a9cae6b3f716ecbee250269ffee6cfccf20c7",
+      "passed": true,
+      "pluginIcons": [
+        "network"
+      ],
+      "dataDirectory": {
+        "unicode": true,
+        "extended": true,
+        "length": 353
+      },
+      "tunnelCommands": true,
+      "calls": []
+    },
+    {
+      "id": "sodeck.network-proxy",
+      "version": "0.8.1",
+      "target": "x86_64-unknown-linux-gnu",
+      "commit": "869a9cae6b3f716ecbee250269ffee6cfccf20c7",
+      "sha256": "276c0a2feb660cf0d0b7039651b7792a1e12389ad44ffbba8a94b95c97a08f31",
+      "runId": "46638418867",
+      "toolCommit": "869a9cae6b3f716ecbee250269ffee6cfccf20c7",
+      "passed": true,
+      "pluginIcons": [
+        "network"
+      ],
+      "dataDirectory": {
+        "unicode": true,
+        "extended": false,
+        "length": 317
+      },
+      "tunnelCommands": true,
+      "calls": []
+    },
+    {
+      "id": "sodeck.network-proxy",
+      "version": "0.8.1",
+      "target": "aarch64-unknown-linux-gnu",
+      "commit": "869a9cae6b3f716ecbee250269ffee6cfccf20c7",
+      "sha256": "5da095a0ee3f698eb522397ce2cc8dd27c6602f1aa1e01e3dc7f77d14ea5d0b9",
+      "runId": "46638418867",
+      "toolCommit": "869a9cae6b3f716ecbee250269ffee6cfccf20c7",
+      "passed": true,
+      "pluginIcons": [
+        "network"
+      ],
+      "dataDirectory": {
+        "unicode": true,
+        "extended": false,
+        "length": 317
+      },
+      "tunnelCommands": true,
+      "calls": []
+    },
+    {
+      "id": "sodeck.network-proxy",
+      "version": "0.8.1",
+      "target": "aarch64-apple-darwin",
+      "commit": "869a9cae6b3f716ecbee250269ffee6cfccf20c7",
+      "sha256": "579921866bba4150117dbc14bde9ee83d04a12fb22f611b7ab45e5211a46a7e3",
+      "runId": "46638418867",
+      "toolCommit": "869a9cae6b3f716ecbee250269ffee6cfccf20c7",
+      "passed": true,
+      "pluginIcons": [
+        "network"
+      ],
+      "dataDirectory": {
+        "unicode": true,
+        "extended": false,
+        "length": 361
+      },
+      "tunnelCommands": true,
+      "calls": []
+    }
+  ],
+  "release": {
+    "id": 464699203,
+    "tag": "plugin-network-proxy-v0.8.1",
+    "url": "https://github.com/BgaSol/soDeck/releases/tag/plugin-network-proxy-v0.8.1",
+    "draft": false,
+    "publishedAt": "2026-12-01T13:01:07Z",
+    "latest": "v2.13.0"
+  },
+  "assets": [
+    {
+      "id": 817244210,
+      "name": "plugin-update.json",
+      "size": 2578,
+      "sha256": "61ee1a8a6ea4bc93cd94bf2a3eff81510b460a1cbb6ec5aafd8d41be496cda44",
+      "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-network-proxy-v0.8.1/plugin-update.json",
+      "anonymousDownloadVerified": true
+    },
+    {
+      "id": 817199800,
+      "name": "sodeck-network-proxy_0.8.1_aarch64-apple-darwin.tar.gz",
+      "size": 694595,
+      "sha256": "579921866bba4150117dbc14bde9ee83d04a12fb22f611b7ab45e5211a46a7e3",
+      "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-network-proxy-v0.8.1/sodeck-network-proxy_0.8.1_aarch64-apple-darwin.tar.gz",
+      "anonymousDownloadVerified": true
+    },
+    {
+      "id": 817199667,
+      "name": "sodeck-network-proxy_0.8.1_aarch64-pc-windows-msvc.zip",
+      "size": 694687,
+      "sha256": "089481ad6a46373237a06232c35e3efe373574766a2e4abbbf0dbdf1727f8d89",
+      "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-network-proxy-v0.8.1/sodeck-network-proxy_0.8.1_aarch64-pc-windows-msvc.zip",
+      "anonymousDownloadVerified": true
+    },
+    {
+      "id": 817199770,
+      "name": "sodeck-network-proxy_0.8.1_aarch64-unknown-linux-gnu.tar.gz",
+      "size": 700029,
+      "sha256": "5da095a0ee3f698eb522397ce2cc8dd27c6602f1aa1e01e3dc7f77d14ea5d0b9",
+      "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-network-proxy-v0.8.1/sodeck-network-proxy_0.8.1_aarch64-unknown-linux-gnu.tar.gz",
+      "anonymousDownloadVerified": true
+    },
+    {
+      "id": 817199625,
+      "name": "sodeck-network-proxy_0.8.1_x86_64-pc-windows-msvc.zip",
+      "size": 743402,
+      "sha256": "635bcb3f316189074fc31190ffd05a0df92d8e3ba7821090dcdf06eb8e369cbf",
+      "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-network-proxy-v0.8.1/sodeck-network-proxy_0.8.1_x86_64-pc-windows-msvc.zip",
+      "anonymousDownloadVerified": true
+    },
+    {
+      "id": 817199724,
+      "name": "sodeck-network-proxy_0.8.1_x86_64-unknown-linux-gnu.tar.gz",
+      "size": 776740,
+      "sha256": "276c0a2feb660cf0d0b7039651b7792a1e12389ad44ffbba8a94b95c97a08f31",
+      "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-network-proxy-v0.8.1/sodeck-network-proxy_0.8.1_x86_64-unknown-linux-gnu.tar.gz",
+      "anonymousDownloadVerified": true
+    }
+  ],
+  "manifest": {
+    "id": "sodeck.network-proxy",
+    "version": "0.8.1",
+    "apiVersion": "2.2",
+    "notes": "## 更新\n\n- 剪贴板 SDK 统一处理失焦、隐藏、冻结、移窗及上下文变化后的取消。\n- 复制隧道地址被取消后不再显示成功，保留规则与运行状态。\n\n核心 API 保持 2.2；建议先更新核心 2.13.0，插件更新后重启生效。\n\n## 验证与来源\n\n源码 [869a9ca](https://github.com/BgaSol/soDeck/commit/869a9cae6b3f716ecbee250269ffee6cfccf20c7)；[源码与业务检查](https://github.com/BgaSol/soDeck/actions/runs/46638382951)和[原始打包与实际包验收](https://github.com/BgaSol/soDeck/actions/runs/46638418867)通过。Windows x86_64/ARM64、Linux x86_64/ARM64、macOS ARM64 均使用原生产物，完成架构、资源、包内生命周期及启动退出验收。\n\n实际包组合范围与历史专项分别记载，不推定全部远端系统已验。本插件保持非 Latest。\n\n未执行 netem、正式旧版升级、真实注销登录、物理 IME/DPI/读屏和全部远端系统组合。完整记录见[插件 CHANGELOG](https://github.com/BgaSol/soDeck/blob/main/plugins/network-proxy/CHANGELOG.md)。\n",
+    "platforms": {
+      "aarch64-apple-darwin": {
+        "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-network-proxy-v0.8.1/sodeck-network-proxy_0.8.1_aarch64-apple-darwin.tar.gz",
+        "sha256": "579921866bba4150117dbc14bde9ee83d04a12fb22f611b7ab45e5211a46a7e3"
+      },
+      "aarch64-pc-windows-msvc": {
+        "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-network-proxy-v0.8.1/sodeck-network-proxy_0.8.1_aarch64-pc-windows-msvc.zip",
+        "sha256": "089481ad6a46373237a06232c35e3efe373574766a2e4abbbf0dbdf1727f8d89"
+      },
+      "aarch64-unknown-linux-gnu": {
+        "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-network-proxy-v0.8.1/sodeck-network-proxy_0.8.1_aarch64-unknown-linux-gnu.tar.gz",
+        "sha256": "5da095a0ee3f698eb522397ce2cc8dd27c6602f1aa1e01e3dc7f77d14ea5d0b9"
+      },
+      "x86_64-pc-windows-msvc": {
+        "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-network-proxy-v0.8.1/sodeck-network-proxy_0.8.1_x86_64-pc-windows-msvc.zip",
+        "sha256": "635bcb3f316189074fc31190ffd05a0df92d8e3ba7821090dcdf06eb8e369cbf"
+      },
+      "x86_64-unknown-linux-gnu": {
+        "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-network-proxy-v0.8.1/sodeck-network-proxy_0.8.1_x86_64-unknown-linux-gnu.tar.gz",
+        "sha256": "276c0a2feb660cf0d0b7039651b7792a1e12389ad44ffbba8a94b95c97a08f31"
+      }
+    }
+  },
+  "publicDownload": {
+    "checkedAt": "2026-12-01T13:06:17.311Z",
+    "anonymous": true,
+    "allAssetSizesAndSha256Matched": true,
+    "manifestPlatformsMatched": true
+  }
+}

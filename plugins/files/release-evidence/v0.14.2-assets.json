@@ -1,0 +1,338 @@
+{
+  "component": "files",
+  "version": "0.14.2",
+  "source": "869a9cae6b3f716ecbee250269ffee6cfccf20c7",
+  "packageRun": {
+    "id": 46638411990,
+    "url": "https://github.com/BgaSol/soDeck/actions/runs/46638411990",
+    "source": "869a9cae6b3f716ecbee250269ffee6cfccf20c7",
+    "attempt": 1,
+    "conclusion": "success",
+    "jobs": [
+      {
+        "name": "select",
+        "conclusion": "success"
+      },
+      {
+        "name": "windows-aarch64",
+        "conclusion": "success"
+      },
+      {
+        "name": "linux-x86_64",
+        "conclusion": "success"
+      },
+      {
+        "name": "linux-aarch64",
+        "conclusion": "success"
+      },
+      {
+        "name": "macos-aarch64",
+        "conclusion": "success"
+      },
+      {
+        "name": "windows-x86_64",
+        "conclusion": "success"
+      },
+      {
+        "name": "verify-windows-aarch64",
+        "conclusion": "success"
+      },
+      {
+        "name": "verify-windows-x86_64",
+        "conclusion": "success"
+      },
+      {
+        "name": "verify-linux-aarch64",
+        "conclusion": "success"
+      },
+      {
+        "name": "verify-linux-x86_64",
+        "conclusion": "success"
+      },
+      {
+        "name": "verify-macos-aarch64",
+        "conclusion": "success"
+      },
+      {
+        "name": "release",
+        "conclusion": "success"
+      }
+    ]
+  },
+  "checks": [
+    {
+      "id": 46638382951,
+      "url": "https://github.com/BgaSol/soDeck/actions/runs/46638382951",
+      "source": "869a9cae6b3f716ecbee250269ffee6cfccf20c7",
+      "attempt": 1,
+      "conclusion": "success",
+      "jobs": [
+        {
+          "name": "select",
+          "conclusion": "success"
+        },
+        {
+          "name": "browser",
+          "conclusion": "success"
+        },
+        {
+          "name": "integration-network-linux-aarch64",
+          "conclusion": "success"
+        },
+        {
+          "name": "native-windows-x86_64",
+          "conclusion": "success"
+        },
+        {
+          "name": "native-macos-aarch64",
+          "conclusion": "success"
+        },
+        {
+          "name": "native-linux-x86_64",
+          "conclusion": "success"
+        },
+        {
+          "name": "desktop",
+          "conclusion": "success"
+        },
+        {
+          "name": "native-linux-aarch64",
+          "conclusion": "success"
+        },
+        {
+          "name": "native-windows-aarch64",
+          "conclusion": "success"
+        },
+        {
+          "name": "checks",
+          "conclusion": "success"
+        },
+        {
+          "name": "integration-network-linux-x86_64",
+          "conclusion": "success"
+        },
+        {
+          "name": "integration-business-linux-x86_64",
+          "conclusion": "success"
+        },
+        {
+          "name": "netem",
+          "conclusion": "skipped"
+        },
+        {
+          "name": "format",
+          "conclusion": "success"
+        }
+      ]
+    }
+  ],
+  "verification": [
+    {
+      "id": "sodeck.files",
+      "version": "0.14.2",
+      "target": "x86_64-pc-windows-msvc",
+      "commit": "869a9cae6b3f716ecbee250269ffee6cfccf20c7",
+      "sha256": "c9dc3e0619650dafbb85c7e8d49a72e95caf8b0a107fa76f4d0e01983aa94ca8",
+      "runId": "46638411990",
+      "toolCommit": "869a9cae6b3f716ecbee250269ffee6cfccf20c7",
+      "passed": true,
+      "pluginIcons": [
+        "folder",
+        "log"
+      ],
+      "dataDirectory": {
+        "unicode": true,
+        "extended": true,
+        "length": 353
+      },
+      "calls": [
+        "files.open",
+        "files.close"
+      ]
+    },
+    {
+      "id": "sodeck.files",
+      "version": "0.14.2",
+      "target": "aarch64-pc-windows-msvc",
+      "commit": "869a9cae6b3f716ecbee250269ffee6cfccf20c7",
+      "sha256": "7e6f139b5ca7d4dee206e32536d0e956fa06de028bde1c46dd5b0d8d1e6c09a3",
+      "runId": "46638411990",
+      "toolCommit": "869a9cae6b3f716ecbee250269ffee6cfccf20c7",
+      "passed": true,
+      "pluginIcons": [
+        "folder",
+        "log"
+      ],
+      "dataDirectory": {
+        "unicode": true,
+        "extended": true,
+        "length": 353
+      },
+      "calls": [
+        "files.open",
+        "files.close"
+      ]
+    },
+    {
+      "id": "sodeck.files",
+      "version": "0.14.2",
+      "target": "x86_64-unknown-linux-gnu",
+      "commit": "869a9cae6b3f716ecbee250269ffee6cfccf20c7",
+      "sha256": "9346802f42ada8e3dd84ecc5c868b8730895c4602f61d54ce83a73b46115dd45",
+      "runId": "46638411990",
+      "toolCommit": "869a9cae6b3f716ecbee250269ffee6cfccf20c7",
+      "passed": true,
+      "pluginIcons": [
+        "folder",
+        "log"
+      ],
+      "dataDirectory": {
+        "unicode": true,
+        "extended": false,
+        "length": 317
+      },
+      "calls": [
+        "files.open",
+        "files.close"
+      ]
+    },
+    {
+      "id": "sodeck.files",
+      "version": "0.14.2",
+      "target": "aarch64-unknown-linux-gnu",
+      "commit": "869a9cae6b3f716ecbee250269ffee6cfccf20c7",
+      "sha256": "e8dafda63826118e9323fa73a2142455bdd354268dcfed3592ae0a4f1871eff9",
+      "runId": "46638411990",
+      "toolCommit": "869a9cae6b3f716ecbee250269ffee6cfccf20c7",
+      "passed": true,
+      "pluginIcons": [
+        "folder",
+        "log"
+      ],
+      "dataDirectory": {
+        "unicode": true,
+        "extended": false,
+        "length": 317
+      },
+      "calls": [
+        "files.open",
+        "files.close"
+      ]
+    },
+    {
+      "id": "sodeck.files",
+      "version": "0.14.2",
+      "target": "aarch64-apple-darwin",
+      "commit": "869a9cae6b3f716ecbee250269ffee6cfccf20c7",
+      "sha256": "bc65b203cfc1d70af25b63604269b435b319c62fa53cea13d059349c948d584f",
+      "runId": "46638411990",
+      "toolCommit": "869a9cae6b3f716ecbee250269ffee6cfccf20c7",
+      "passed": true,
+      "pluginIcons": [
+        "folder",
+        "log"
+      ],
+      "dataDirectory": {
+        "unicode": true,
+        "extended": false,
+        "length": 361
+      },
+      "calls": [
+        "files.open",
+        "files.close"
+      ]
+    }
+  ],
+  "release": {
+    "id": 464700719,
+    "tag": "plugin-files-v0.14.2",
+    "url": "https://github.com/BgaSol/soDeck/releases/tag/plugin-files-v0.14.2",
+    "draft": false,
+    "publishedAt": "2026-12-01T13:00:57Z",
+    "latest": "v2.13.0"
+  },
+  "assets": [
+    {
+      "id": 817243941,
+      "name": "plugin-update.json",
+      "size": 2499,
+      "sha256": "312c2e201b675ffffd65b6f8350738ece624c8c2aac7d84447d9f56394d01807",
+      "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-files-v0.14.2/plugin-update.json",
+      "anonymousDownloadVerified": true
+    },
+    {
+      "id": 817204215,
+      "name": "sodeck-files_0.14.2_aarch64-apple-darwin.tar.gz",
+      "size": 2143733,
+      "sha256": "bc65b203cfc1d70af25b63604269b435b319c62fa53cea13d059349c948d584f",
+      "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-files-v0.14.2/sodeck-files_0.14.2_aarch64-apple-darwin.tar.gz",
+      "anonymousDownloadVerified": true
+    },
+    {
+      "id": 817204058,
+      "name": "sodeck-files_0.14.2_aarch64-pc-windows-msvc.zip",
+      "size": 2172126,
+      "sha256": "7e6f139b5ca7d4dee206e32536d0e956fa06de028bde1c46dd5b0d8d1e6c09a3",
+      "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-files-v0.14.2/sodeck-files_0.14.2_aarch64-pc-windows-msvc.zip",
+      "anonymousDownloadVerified": true
+    },
+    {
+      "id": 817204151,
+      "name": "sodeck-files_0.14.2_aarch64-unknown-linux-gnu.tar.gz",
+      "size": 2156264,
+      "sha256": "e8dafda63826118e9323fa73a2142455bdd354268dcfed3592ae0a4f1871eff9",
+      "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-files-v0.14.2/sodeck-files_0.14.2_aarch64-unknown-linux-gnu.tar.gz",
+      "anonymousDownloadVerified": true
+    },
+    {
+      "id": 817204017,
+      "name": "sodeck-files_0.14.2_x86_64-pc-windows-msvc.zip",
+      "size": 2234194,
+      "sha256": "c9dc3e0619650dafbb85c7e8d49a72e95caf8b0a107fa76f4d0e01983aa94ca8",
+      "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-files-v0.14.2/sodeck-files_0.14.2_x86_64-pc-windows-msvc.zip",
+      "anonymousDownloadVerified": true
+    },
+    {
+      "id": 817204100,
+      "name": "sodeck-files_0.14.2_x86_64-unknown-linux-gnu.tar.gz",
+      "size": 2231215,
+      "sha256": "9346802f42ada8e3dd84ecc5c868b8730895c4602f61d54ce83a73b46115dd45",
+      "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-files-v0.14.2/sodeck-files_0.14.2_x86_64-unknown-linux-gnu.tar.gz",
+      "anonymousDownloadVerified": true
+    }
+  ],
+  "manifest": {
+    "id": "sodeck.files",
+    "version": "0.14.2",
+    "apiVersion": "2.2",
+    "notes": "## 更新\n\n- 剪贴板 SDK 统一处理失焦、隐藏、冻结、移窗及上下文变化后的取消。\n- 复制路径被取消后不再显示“已复制”，保留原文件选择与导航。\n\n核心 API 保持 2.2；建议先更新核心 2.13.0，插件更新后重启生效。\n\n## 验证与来源\n\n源码 [869a9ca](https://github.com/BgaSol/soDeck/commit/869a9cae6b3f716ecbee250269ffee6cfccf20c7)；[源码与业务检查](https://github.com/BgaSol/soDeck/actions/runs/46638382951)和[原始打包与实际包验收](https://github.com/BgaSol/soDeck/actions/runs/46638411990)通过。Windows x86_64/ARM64、Linux x86_64/ARM64、macOS ARM64 均使用原生产物，完成架构、资源、包内生命周期及启动退出验收。\n\n实际包组合范围与历史专项分别记载，不推定全部远端系统已验。本插件保持非 Latest。\n\n未执行 netem、正式旧版升级、真实注销登录、物理 IME/DPI/读屏和全部远端系统组合。完整记录见[插件 CHANGELOG](https://github.com/BgaSol/soDeck/blob/main/plugins/files/CHANGELOG.md)。\n",
+    "platforms": {
+      "aarch64-apple-darwin": {
+        "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-files-v0.14.2/sodeck-files_0.14.2_aarch64-apple-darwin.tar.gz",
+        "sha256": "bc65b203cfc1d70af25b63604269b435b319c62fa53cea13d059349c948d584f"
+      },
+      "aarch64-pc-windows-msvc": {
+        "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-files-v0.14.2/sodeck-files_0.14.2_aarch64-pc-windows-msvc.zip",
+        "sha256": "7e6f139b5ca7d4dee206e32536d0e956fa06de028bde1c46dd5b0d8d1e6c09a3"
+      },
+      "aarch64-unknown-linux-gnu": {
+        "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-files-v0.14.2/sodeck-files_0.14.2_aarch64-unknown-linux-gnu.tar.gz",
+        "sha256": "e8dafda63826118e9323fa73a2142455bdd354268dcfed3592ae0a4f1871eff9"
+      },
+      "x86_64-pc-windows-msvc": {
+        "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-files-v0.14.2/sodeck-files_0.14.2_x86_64-pc-windows-msvc.zip",
+        "sha256": "c9dc3e0619650dafbb85c7e8d49a72e95caf8b0a107fa76f4d0e01983aa94ca8"
+      },
+      "x86_64-unknown-linux-gnu": {
+        "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-files-v0.14.2/sodeck-files_0.14.2_x86_64-unknown-linux-gnu.tar.gz",
+        "sha256": "9346802f42ada8e3dd84ecc5c868b8730895c4602f61d54ce83a73b46115dd45"
+      }
+    }
+  },
+  "publicDownload": {
+    "checkedAt": "2026-12-01T13:06:02.869Z",
+    "anonymous": true,
+    "allAssetSizesAndSha256Matched": true,
+    "manifestPlatformsMatched": true
+  }
+}
