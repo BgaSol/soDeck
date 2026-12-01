@@ -8,7 +8,7 @@
 
 - 默认创建、中央“＋”、终端重开及 Docker 进入容器通过核心命令 terminal.open.v1，终端进程统一处理；没有终端 iframe 时也可接收。
 - 每个新建请求创建独立 PTY；同一请求重试复用原回执。登录 shell 和指定命令是不同创建方式，标题与目录集成策略随创建参数保存。
-- 页面登记与远端程序启动分开：首次取得输入权、页面可见且字体/布局完成测量后，以实际字符尺寸创建 PTY。首次隐藏的页面等待显示后启动；已经启动的终端隐藏后继续运行。此整改已实现、待独立发行，验证进度见[启动整改](../plans/terminal-startup.md)。
+- 页面登记与远端程序启动分开：首次取得输入权、页面可见且字体/布局完成测量后，以实际字符尺寸创建 PTY。首次隐藏的页面等待显示后启动；已经启动的终端隐藏后继续运行。此整改已实现、待独立发行，来源与验收见[终端变更记录](../../plugins/terminal/CHANGELOG.md#unreleased)。
 - 启动回执丢失时查询原逻辑实例；需要复取核心结果时沿用同一份启动参数。初始化失败不自动重跑，重开创建新终端。保留 zsh 的原始提示符与未换行标记，不通过过滤输出修饰首行。
 - Windows 有选区时 Ctrl+C 复制，无选区时仍发送中断；Linux 使用 Ctrl+Shift+C/V，macOS 使用 Cmd+C/V。鼠标报告启用时普通右键交给远端程序，Shift+右键可打开本地菜单。
 - Windows/Linux 使用 Ctrl+A 全选当前终端保留的输出，macOS 使用 Cmd+A；不需要 Shift，也可从终端菜单全选。快捷键在本地处理，不向远端发送原先的 Ctrl+A 行首控制字符。
@@ -73,6 +73,7 @@
 - 快照按固定输出水位分片生成，后续输出继续运行；未完成上传不替换旧检查点。旧日志只有被检查点覆盖且无读者需要后才能清理。
 - 写盘或额度失败明确报告恢复状态，实时输出可以继续；真正的恢复缺口不得用重新运行命令弥补。
 - UI 元数据最多 8 KiB，与输出水位分离。关闭释放临时资源，启动只清理可确定属于已退出进程的恢复目录。
+- 首次原始输出按创建 PTY 的尺寸解析，有显示检查点时按检查点尺寸恢复，再适配当前布局。原始日志没有完整的运行期 resize 时间线，不能保证跨任意多次 resize 重建每个历史屏幕；启动期间用户实际缩窗或改字号仍受 SSH window-change 没有远端应用确认的协议限制。
 - 当前固定 xterm 6.0.0 与 SerializeAddon 0.14.0，对环形行观察和冻结快照使用受控内部适配；升级必须运行历史回归。
 - 阅读状态作为版本化、分片隐藏控制帧附在插件显示检查点中，最多 16 MiB JSON，且与正文快照合用原 128 MiB/1 GiB 配额；核心不解释。只在恢复 snapshot 阶段接受，实时 PTY 输出不能加载阅读状态。标题最多 4096 UTF-16 单元，过长时保留无标题标记。
 
@@ -80,10 +81,10 @@
 
 ## 实现与回归入口
 
-- 插件：[创建参数](../../plugins/terminal/src/creation.rs)、[目录集成](../../plugins/terminal/src/integration.rs)、[输入](../../plugins/terminal/ui-src/input.js)、[历史](../../plugins/terminal/ui-src/history.js)、[Worker](../../plugins/terminal/ui-src/history-worker.js)、[搜索](../../plugins/terminal/ui-src/search.js)、[快照](../../plugins/terminal/ui-src/snapshot.js)。
+- 插件：[创建参数](../../plugins/terminal/src/creation.rs)、[启动记录](../../plugins/terminal/src/session.rs)、[尺寸协调](../../plugins/terminal/ui-src/geometry.js)、[目录集成](../../plugins/terminal/src/integration.rs)、[输入](../../plugins/terminal/ui-src/input.js)、[历史](../../plugins/terminal/ui-src/history.js)、[Worker](../../plugins/terminal/ui-src/history-worker.js)、[搜索](../../plugins/terminal/ui-src/search.js)、[快照](../../plugins/terminal/ui-src/snapshot.js)。
 - 阅读：[共享缓冲区观察](../../plugins/terminal/ui-src/buffer-state.js)、[协议与检查点](../../plugins/terminal/ui-src/reading/protocol.js)、[标记模型](../../plugins/terminal/ui-src/reading/model.js)、[界面编排](../../plugins/terminal/ui-src/reading/view.js)、[PowerShell hook](../../plugins/terminal/shell/powershell.ps1)。目录与阅读共用带终端 token 的 OSC 通道，分别解释事件，未知类型不互相覆盖。
 - 核心：[terminal.rs](../../src-tauri/src/terminal.rs)、[streams.rs](../../src-tauri/src/streams.rs)、[journal.rs](../../src-tauri/src/streams/journal.rs)。
-- 回归：[创建](../../plugins/terminal/tests/creation.rs)、[输入](../../scripts/test-terminal-input.mjs)、[历史](../../scripts/test-terminal-history.mjs)、[搜索 UI](../../scripts/test-terminal-search-ui.mjs)、[真实 shell](../../scripts/test-terminal-shell.py)、[真实 PTY](../../scripts/test-terminal-ui.mjs)。
+- 回归：[创建](../../plugins/terminal/tests/creation.rs)、[启动与首屏](../../scripts/test-terminal-startup-ui.mjs)、[输入](../../scripts/test-terminal-input.mjs)、[历史](../../scripts/test-terminal-history.mjs)、[搜索 UI](../../scripts/test-terminal-search-ui.mjs)、[真实 shell](../../scripts/test-terminal-shell.py)、[真实 PTY](../../scripts/test-terminal-ui.mjs)。
 - 阅读回归：[协议/模型](../../scripts/terminal-reading.test.mjs)、[真实 xterm UI](../../scripts/test-terminal-reading-ui.mjs)、[PowerShell 5.1/7 hook](../../scripts/test-terminal-powershell.mjs)、[Windows OpenSSH/PSReadLine PTY](../../scripts/test-terminal-powershell-pty.mjs)；界面回归包含在 `npm run terminal:history:test`，Windows 独立插件打包运行 hook 回归。真实 PSReadLine 系统按键与 hook 测试范围分开记录。
 - 五平台基本实际包与深度搜索性能是不同验证范围。超宽行、多终端、完整进程内存、原生 Worker/IME/DPI 专项及未补齐交互由临时计划跟进，当前不承诺全部性能目标通过；发行证据见插件 CHANGELOG。
 

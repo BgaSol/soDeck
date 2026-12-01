@@ -1,0 +1,858 @@
+{
+  "schemaVersion": 1,
+  "purpose": "Unreleased terminal startup source validation; no published assets replaced",
+  "date": "2026-12-01",
+  "terminalPackage": {
+    "source": "5ab3d1da5672171a521c4ea1b9171922dd7b7041",
+    "run": "https://github.com/BgaSol/soDeck/actions/runs/46623975715",
+    "release": null,
+    "reports": [
+      {
+        "id": "sodeck.terminal",
+        "version": "0.12.1",
+        "target": "aarch64-unknown-linux-gnu",
+        "commit": "5ab3d1da5672171a521c4ea1b9171922dd7b7041",
+        "sha256": "80d03a9cf5495066f5a007664683c30cd7cb0421b342234180cdd492f0934eeb",
+        "runId": "46623975715",
+        "toolCommit": "5ab3d1da5672171a521c4ea1b9171922dd7b7041",
+        "passed": true,
+        "pluginIcons": [
+          "terminal"
+        ],
+        "dataDirectory": {
+          "unicode": true,
+          "extended": false,
+          "length": 317
+        },
+        "terminalStartup": {
+          "initialSize": {
+            "cols": 61,
+            "rows": 27
+          },
+          "singleResource": true
+        },
+        "calls": [
+          "settings.get",
+          "settings.get",
+          "terminal.open",
+          "terminal.close"
+        ]
+      },
+      {
+        "id": "sodeck.terminal",
+        "version": "0.12.1",
+        "target": "x86_64-unknown-linux-gnu",
+        "commit": "5ab3d1da5672171a521c4ea1b9171922dd7b7041",
+        "sha256": "8caf1bde89b4e42016f36e1d2687b4046d352cf03cb99fd855d83e22abadb35a",
+        "runId": "46623975715",
+        "toolCommit": "5ab3d1da5672171a521c4ea1b9171922dd7b7041",
+        "passed": true,
+        "pluginIcons": [
+          "terminal"
+        ],
+        "dataDirectory": {
+          "unicode": true,
+          "extended": false,
+          "length": 317
+        },
+        "terminalStartup": {
+          "initialSize": {
+            "cols": 61,
+            "rows": 27
+          },
+          "singleResource": true
+        },
+        "calls": [
+          "settings.get",
+          "settings.get",
+          "terminal.open",
+          "terminal.close"
+        ]
+      },
+      {
+        "id": "sodeck.terminal",
+        "version": "0.12.1",
+        "target": "aarch64-apple-darwin",
+        "commit": "5ab3d1da5672171a521c4ea1b9171922dd7b7041",
+        "sha256": "320799ac8109a6d52786b983408bb93558f3a2d01210e0a1ecd376841de30949",
+        "runId": "46623975715",
+        "toolCommit": "5ab3d1da5672171a521c4ea1b9171922dd7b7041",
+        "passed": true,
+        "pluginIcons": [
+          "terminal"
+        ],
+        "dataDirectory": {
+          "unicode": true,
+          "extended": false,
+          "length": 361
+        },
+        "terminalStartup": {
+          "initialSize": {
+            "cols": 61,
+            "rows": 27
+          },
+          "singleResource": true
+        },
+        "calls": [
+          "settings.get",
+          "settings.get",
+          "terminal.open",
+          "terminal.close"
+        ]
+      },
+      {
+        "id": "sodeck.terminal",
+        "version": "0.12.1",
+        "target": "aarch64-pc-windows-msvc",
+        "commit": "5ab3d1da5672171a521c4ea1b9171922dd7b7041",
+        "sha256": "41059624f811ec404c1349e09664fe7637fced13b799a95fbbe629a3a86787cb",
+        "runId": "46623975715",
+        "toolCommit": "5ab3d1da5672171a521c4ea1b9171922dd7b7041",
+        "passed": true,
+        "pluginIcons": [
+          "terminal"
+        ],
+        "dataDirectory": {
+          "unicode": true,
+          "extended": true,
+          "length": 353
+        },
+        "terminalStartup": {
+          "initialSize": {
+            "cols": 61,
+            "rows": 27
+          },
+          "singleResource": true
+        },
+        "calls": [
+          "settings.get",
+          "settings.get",
+          "terminal.open",
+          "terminal.close"
+        ]
+      },
+      {
+        "id": "sodeck.terminal",
+        "version": "0.12.1",
+        "target": "x86_64-pc-windows-msvc",
+        "commit": "5ab3d1da5672171a521c4ea1b9171922dd7b7041",
+        "sha256": "d52533e7c1279f736da7c52b2b622f65c4d2910dde9faf4716ae367fa873eac3",
+        "runId": "46623975715",
+        "toolCommit": "5ab3d1da5672171a521c4ea1b9171922dd7b7041",
+        "passed": true,
+        "pluginIcons": [
+          "terminal"
+        ],
+        "dataDirectory": {
+          "unicode": true,
+          "extended": true,
+          "length": 353
+        },
+        "terminalStartup": {
+          "initialSize": {
+            "cols": 61,
+            "rows": 27
+          },
+          "singleResource": true
+        },
+        "calls": [
+          "settings.get",
+          "settings.get",
+          "terminal.open",
+          "terminal.close"
+        ]
+      }
+    ]
+  },
+  "corePackage": {
+    "source": "c45f99f85b4cfe7ed35ff4d31f200c83b161110e",
+    "run": "https://github.com/BgaSol/soDeck/actions/runs/46621566855",
+    "release": null,
+    "reports": [
+      {
+        "id": "sodeck.core",
+        "version": "2.12.2",
+        "target": "aarch64-unknown-linux-gnu",
+        "commit": "c45f99f85b4cfe7ed35ff4d31f200c83b161110e",
+        "files": [
+          {
+            "name": "SoDeck_2.12.2_arm64.deb",
+            "size": 11220164,
+            "sha256": "3ed6e8ceae5e6bea0c865272ebc0ffcb1c4e2f4190229201dcba2c0a2d607aa4"
+          },
+          {
+            "name": "SoDeck_2.12.2_arm64.deb.sig",
+            "size": 432,
+            "sha256": "280077f5a9aa81074e23a6283a9f34760eab455756999de3f96d477d7a508ed7"
+          },
+          {
+            "name": "SoDeck_2.12.2_aarch64.AppImage",
+            "size": 86862344,
+            "sha256": "b15cc1fb062a454c15c14f8f263fedb5a0e134565407af747fe75a82e7a71fa1"
+          },
+          {
+            "name": "SoDeck_2.12.2_aarch64.AppImage.sig",
+            "size": 440,
+            "sha256": "3713cd90697afeebdbe1ab6f121a701a04db9703949315b59cec28c398908efd"
+          }
+        ],
+        "toolCommit": "c45f99f85b4cfe7ed35ff4d31f200c83b161110e",
+        "passed": true,
+        "pluginIconsNative": true,
+        "logsMessagesNative": true,
+        "serverSharingNative": true,
+        "desktopShellNative": true,
+        "desktopStartupNative": true,
+        "loginRegistrationIoNative": true,
+        "loginRestartNative": true
+      },
+      {
+        "id": "sodeck.core",
+        "version": "2.12.2",
+        "target": "x86_64-unknown-linux-gnu",
+        "commit": "c45f99f85b4cfe7ed35ff4d31f200c83b161110e",
+        "files": [
+          {
+            "name": "SoDeck_2.12.2_amd64.deb",
+            "size": 12019960,
+            "sha256": "d4321173bc29125c1339572d8b708b83613e3bccd58fe9739b8c9d9356f9a290"
+          },
+          {
+            "name": "SoDeck_2.12.2_amd64.deb.sig",
+            "size": 432,
+            "sha256": "d045eed7102f14eb14281a1f5ba723a6603992db130d663563c79031363cdab7"
+          },
+          {
+            "name": "SoDeck_2.12.2_amd64.AppImage",
+            "size": 89553400,
+            "sha256": "5ba06e6e7635220e78a21e86d11c3b0091d2418c63cfa77a435f98ba39055493"
+          },
+          {
+            "name": "SoDeck_2.12.2_amd64.AppImage.sig",
+            "size": 440,
+            "sha256": "a84be4375cada84f9cb81ac7741d6de3a88487c6eb33accb486cf9c184539651"
+          }
+        ],
+        "toolCommit": "c45f99f85b4cfe7ed35ff4d31f200c83b161110e",
+        "passed": true,
+        "pluginIconsNative": true,
+        "logsMessagesNative": true,
+        "serverSharingNative": true,
+        "desktopShellNative": true,
+        "desktopStartupNative": true,
+        "loginRegistrationIoNative": true,
+        "loginRestartNative": true
+      },
+      {
+        "id": "sodeck.core",
+        "version": "2.12.2",
+        "target": "aarch64-apple-darwin",
+        "commit": "c45f99f85b4cfe7ed35ff4d31f200c83b161110e",
+        "files": [
+          {
+            "name": "SoDeck_2.12.2_aarch64.dmg",
+            "size": 10786476,
+            "sha256": "647459dac825f14a078c44a00cd7499c19b23433c6c7b9c4e87a140fd67ee3de"
+          },
+          {
+            "name": "SoDeck_2.12.2_aarch64.app.tar.gz",
+            "size": 11075858,
+            "sha256": "1d6180830c65520a58249191a4f4a9b35a1a57c2d370a7627bdd88d67a273509"
+          },
+          {
+            "name": "SoDeck_2.12.2_aarch64.app.tar.gz.sig",
+            "size": 424,
+            "sha256": "5c5f8bf6180e99f091931bb976d6abf1958e9ed08005c96adc3ada3b87ae787d"
+          }
+        ],
+        "toolCommit": "c45f99f85b4cfe7ed35ff4d31f200c83b161110e",
+        "passed": true,
+        "macosLoginServiceNative": true,
+        "macosBundleIdentityNative": true,
+        "pluginIconsNative": true,
+        "logsMessagesNative": true,
+        "serverSharingNative": true,
+        "desktopShellNative": true,
+        "desktopStartupNative": true,
+        "loginRegistrationIoNative": true,
+        "loginRestartNative": true,
+        "macosApplicationPolicyNative": true
+      },
+      {
+        "id": "sodeck.core",
+        "version": "2.12.2",
+        "target": "aarch64-pc-windows-msvc",
+        "commit": "c45f99f85b4cfe7ed35ff4d31f200c83b161110e",
+        "files": [
+          {
+            "name": "SoDeck_2.12.2_arm64-setup.exe",
+            "size": 7131232,
+            "sha256": "a966ff363978667e6bee95cf54f3295b82d7bd626cb42b9fb0f7706b27c2f0ef"
+          },
+          {
+            "name": "SoDeck_2.12.2_arm64-setup.exe.sig",
+            "size": 440,
+            "sha256": "63843a9032a4388d51bbb3447b068ce8d52ef90c4438dd2f8fb1aba37ced69c7"
+          }
+        ],
+        "toolCommit": "c45f99f85b4cfe7ed35ff4d31f200c83b161110e",
+        "passed": true,
+        "windowsInstallModes": [
+          {
+            "mode": "CurrentUser",
+            "hive": "HKCU",
+            "install": "C:\\Users\\runneradmin\\AppData\\Local\\Programs\\SoDeck",
+            "passed": true
+          },
+          {
+            "mode": "AllUsers",
+            "hive": "HKLM",
+            "install": "C:\\Program Files\\SoDeck",
+            "passed": true
+          }
+        ],
+        "pluginIconsNative": true,
+        "logsMessagesNative": true,
+        "serverSharingNative": true,
+        "desktopShellNative": true,
+        "desktopStartupNative": true,
+        "loginRegistrationIoNative": true,
+        "loginRestartNative": true
+      },
+      {
+        "id": "sodeck.core",
+        "version": "2.12.2",
+        "target": "x86_64-pc-windows-msvc",
+        "commit": "c45f99f85b4cfe7ed35ff4d31f200c83b161110e",
+        "files": [
+          {
+            "name": "SoDeck_2.12.2_x64-setup.exe",
+            "size": 8231680,
+            "sha256": "fe0e7076e0fb999ec4ec042cd075cfbf9588e355b5117ec1c1a02d8349573b25"
+          },
+          {
+            "name": "SoDeck_2.12.2_x64-setup.exe.sig",
+            "size": 436,
+            "sha256": "e24e696837c3c58fddd812646b439149e60854c2c64801764cfc669721ce84d4"
+          }
+        ],
+        "toolCommit": "c45f99f85b4cfe7ed35ff4d31f200c83b161110e",
+        "passed": true,
+        "windowsInstallModes": [
+          {
+            "mode": "CurrentUser",
+            "hive": "HKCU",
+            "install": "C:\\Users\\runneradmin\\AppData\\Local\\Programs\\SoDeck",
+            "passed": true
+          },
+          {
+            "mode": "AllUsers",
+            "hive": "HKLM",
+            "install": "C:\\Program Files\\SoDeck",
+            "passed": true
+          }
+        ],
+        "pluginIconsNative": true,
+        "logsMessagesNative": true,
+        "serverSharingNative": true,
+        "desktopShellNative": true,
+        "desktopStartupNative": true,
+        "loginRegistrationIoNative": true,
+        "loginRestartNative": true
+      }
+    ]
+  },
+  "nativeRemote": {
+    "run": "https://github.com/BgaSol/soDeck/actions/runs/46625515498",
+    "testCommit": "5ab3d1da5672171a521c4ea1b9171922dd7b7041",
+    "scope": "all",
+    "success": true,
+    "inputs": {
+      "schemaVersion": 1,
+      "repository": "BgaSol/soDeck",
+      "testCommit": "5ab3d1da5672171a521c4ea1b9171922dd7b7041",
+      "components": {
+        "core": {
+          "id": "sodeck.core",
+          "version": "2.12.2",
+          "apiVersion": "2.2",
+          "commit": "c45f99f85b4cfe7ed35ff4d31f200c83b161110e",
+          "source": {
+            "kind": "artifact",
+            "runId": "46621566855",
+            "conclusion": "success",
+            "tag": null
+          },
+          "platforms": {
+            "x86_64-pc-windows-msvc": {
+              "file": "SoDeck_2.12.2_x64-setup.exe",
+              "artifact": {
+                "id": 15474425813,
+                "name": "SoDeck-windows-x86_64",
+                "size": 8219817,
+                "sha256": "ca455c79dd1d7197fd97f770e6197c17c01bab915c1c38fa665ff8dbabf963e5"
+              }
+            },
+            "aarch64-pc-windows-msvc": {
+              "file": "SoDeck_2.12.2_arm64-setup.exe",
+              "artifact": {
+                "id": 15472904286,
+                "name": "SoDeck-windows-aarch64",
+                "size": 7119058,
+                "sha256": "4488aff688b806afcb03580d88aa94378595b930434b5066d903560a79bfc3ef"
+              }
+            },
+            "x86_64-unknown-linux-gnu": {
+              "file": "SoDeck_2.12.2_amd64.deb",
+              "artifact": {
+                "id": 15474772333,
+                "name": "SoDeck-linux-x86_64",
+                "size": 100869396,
+                "sha256": "85b0184c0f47703cb95161d160ca4fe253f6da8d97a7cf9f566f6d354617914a"
+              }
+            },
+            "aarch64-unknown-linux-gnu": {
+              "file": "SoDeck_2.12.2_arm64.deb",
+              "artifact": {
+                "id": 15472289799,
+                "name": "SoDeck-linux-aarch64",
+                "size": 97440223,
+                "sha256": "dd0f1d3d2940ce5fb4e8ec852873f665f12e26fb4cc3b485fa672d2deb5a0fbf"
+              }
+            },
+            "aarch64-apple-darwin": {
+              "file": "SoDeck_2.12.2_aarch64.dmg",
+              "artifact": {
+                "id": 15473491862,
+                "name": "SoDeck-macos-aarch64",
+                "size": 21829175,
+                "sha256": "9874299870e24ad7d51857adabd688e31894355fe43079803f898aed1d40efef"
+              }
+            }
+          }
+        },
+        "terminal": {
+          "id": "sodeck.terminal",
+          "version": "0.12.1",
+          "apiVersion": "2.2",
+          "binary": "sodeck-terminal",
+          "commit": "5ab3d1da5672171a521c4ea1b9171922dd7b7041",
+          "source": {
+            "kind": "artifact",
+            "runId": "46623975715",
+            "conclusion": "success",
+            "tag": null
+          },
+          "platforms": {
+            "x86_64-pc-windows-msvc": {
+              "file": "sodeck-terminal_0.12.1_x86_64-pc-windows-msvc.zip",
+              "artifact": {
+                "id": 15475270203,
+                "name": "Plugin-terminal-windows-x86_64",
+                "size": 1144737,
+                "sha256": "3fed8d50dcc8bafcd8792ba8635dd6f47043c6df118b5431fbd73078fdee3f31"
+              }
+            },
+            "aarch64-pc-windows-msvc": {
+              "file": "sodeck-terminal_0.12.1_aarch64-pc-windows-msvc.zip",
+              "artifact": {
+                "id": 15474357143,
+                "name": "Plugin-terminal-windows-aarch64",
+                "size": 1109918,
+                "sha256": "8d262eca6f3443f6e9cb0d58035b6dde1948f03ca108a4041130d28ab37b6917"
+              }
+            },
+            "x86_64-unknown-linux-gnu": {
+              "file": "sodeck-terminal_0.12.1_x86_64-unknown-linux-gnu.tar.gz",
+              "artifact": {
+                "id": 15475255132,
+                "name": "Plugin-terminal-linux-x86_64",
+                "size": 1193795,
+                "sha256": "d3f563e10f6371061a35eb8f519e3f1f28431657c41d1879457951c001541ac8"
+              }
+            },
+            "aarch64-unknown-linux-gnu": {
+              "file": "sodeck-terminal_0.12.1_aarch64-unknown-linux-gnu.tar.gz",
+              "artifact": {
+                "id": 15474501646,
+                "name": "Plugin-terminal-linux-aarch64",
+                "size": 1135190,
+                "sha256": "b3ca65c4c74b0d42904ed2c67d978a1b15a5f63e333fa6d1e39ef2b88f240151"
+              }
+            },
+            "aarch64-apple-darwin": {
+              "file": "sodeck-terminal_0.12.1_aarch64-apple-darwin.tar.gz",
+              "artifact": {
+                "id": 15473159770,
+                "name": "Plugin-terminal-macos-aarch64",
+                "size": 1125959,
+                "sha256": "c7bba04187dc41821f6f732f230beacf1a89e497b9618b78afe3138045a95d41"
+              }
+            }
+          }
+        },
+        "files": {
+          "id": "sodeck.files",
+          "version": "0.14.1",
+          "apiVersion": "2.2",
+          "binary": "sodeck-files",
+          "commit": "a73a39dcb3ad0f21bca18fc68f99d85d09f0d641",
+          "source": {
+            "kind": "release",
+            "id": 460445911,
+            "tag": "plugin-files-v0.14.1"
+          },
+          "manifest": {
+            "id": 800092157,
+            "name": "plugin-update.json",
+            "size": 2993,
+            "sha256": "2f2f86b926d6ec8fdd567dbbc26d6552a2a331188ee2818dd23e9c3c9485ffaf"
+          },
+          "platforms": {
+            "x86_64-pc-windows-msvc": {
+              "file": "sodeck-files_0.14.1_x86_64-pc-windows-msvc.zip",
+              "assets": [
+                {
+                  "id": 800009387,
+                  "name": "sodeck-files_0.14.1_x86_64-pc-windows-msvc.zip",
+                  "size": 2234046,
+                  "sha256": "7ebf9c77ccc36e14e54ee448dee981af699ab4176c3c931c3fb8c38b977ea34f"
+                }
+              ]
+            },
+            "aarch64-pc-windows-msvc": {
+              "file": "sodeck-files_0.14.1_aarch64-pc-windows-msvc.zip",
+              "assets": [
+                {
+                  "id": 800009466,
+                  "name": "sodeck-files_0.14.1_aarch64-pc-windows-msvc.zip",
+                  "size": 2171960,
+                  "sha256": "5c9eb8ed5923edad2da6d705cac232aa4df3f882f84470cd2dae5b07f0243fba"
+                }
+              ]
+            },
+            "x86_64-unknown-linux-gnu": {
+              "file": "sodeck-files_0.14.1_x86_64-unknown-linux-gnu.tar.gz",
+              "assets": [
+                {
+                  "id": 800009528,
+                  "name": "sodeck-files_0.14.1_x86_64-unknown-linux-gnu.tar.gz",
+                  "size": 2232190,
+                  "sha256": "0b77614c595f3716d748d9d01009a72c295b29d8be72526665dbc8e601d548b9"
+                }
+              ]
+            },
+            "aarch64-unknown-linux-gnu": {
+              "file": "sodeck-files_0.14.1_aarch64-unknown-linux-gnu.tar.gz",
+              "assets": [
+                {
+                  "id": 800009575,
+                  "name": "sodeck-files_0.14.1_aarch64-unknown-linux-gnu.tar.gz",
+                  "size": 2155879,
+                  "sha256": "6226204936b1b2191fab3b73ebe07fd0cc3dd5964c6a56cd066456d2764d4fa4"
+                }
+              ]
+            },
+            "aarch64-apple-darwin": {
+              "file": "sodeck-files_0.14.1_aarch64-apple-darwin.tar.gz",
+              "assets": [
+                {
+                  "id": 800009627,
+                  "name": "sodeck-files_0.14.1_aarch64-apple-darwin.tar.gz",
+                  "size": 2143495,
+                  "sha256": "92dec171453362804e8b29b96f5d2c686219da94a8b58ccab1dab42347f61ba9"
+                }
+              ]
+            }
+          }
+        },
+        "network": null
+      }
+    },
+    "platforms": [
+      {
+        "target": "x86_64-pc-windows-msvc",
+        "platform": "windows-x86_64",
+        "status": "success",
+        "stage": "complete",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/46625515498/job/142566298281",
+        "runtime": {
+          "version": "2.12.2",
+          "target": "x86_64-pc-windows-msvc",
+          "completed": true,
+          "workspaceNative": true,
+          "sshNative": true,
+          "networkNative": false,
+          "desktopFilesNative": false
+        }
+      },
+      {
+        "target": "aarch64-pc-windows-msvc",
+        "platform": "windows-aarch64",
+        "status": "success",
+        "stage": "complete",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/46625515498/job/142566298218",
+        "runtime": {
+          "version": "2.12.2",
+          "target": "aarch64-pc-windows-msvc",
+          "completed": true,
+          "workspaceNative": true,
+          "sshNative": true,
+          "networkNative": false,
+          "desktopFilesNative": false
+        }
+      },
+      {
+        "target": "x86_64-unknown-linux-gnu",
+        "platform": "linux-x86_64",
+        "status": "success",
+        "stage": "complete",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/46625515498/job/142566298226",
+        "runtime": {
+          "version": "2.12.2",
+          "target": "x86_64-unknown-linux-gnu",
+          "completed": true,
+          "workspaceNative": true,
+          "sshNative": true,
+          "networkNative": false,
+          "desktopFilesNative": false
+        }
+      },
+      {
+        "target": "aarch64-unknown-linux-gnu",
+        "platform": "linux-aarch64",
+        "status": "success",
+        "stage": "complete",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/46625515498/job/142566298245",
+        "runtime": {
+          "version": "2.12.2",
+          "target": "aarch64-unknown-linux-gnu",
+          "completed": true,
+          "workspaceNative": true,
+          "sshNative": true,
+          "networkNative": false,
+          "desktopFilesNative": false
+        }
+      },
+      {
+        "target": "aarch64-apple-darwin",
+        "platform": "macos-aarch64",
+        "status": "success",
+        "stage": "complete",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/46625515498/job/142566298210",
+        "runtime": {
+          "version": "2.12.2",
+          "target": "aarch64-apple-darwin",
+          "completed": true,
+          "workspaceNative": true,
+          "sshNative": true,
+          "networkNative": false,
+          "desktopFilesNative": false
+        }
+      }
+    ]
+  },
+  "nativeMacZsh": {
+    "run": "https://github.com/BgaSol/soDeck/actions/runs/46626671017",
+    "testCommit": "0e5b0bd0daa5996bb44ae5928d8f9ce304de3b6a",
+    "scope": "macos-aarch64",
+    "success": true,
+    "platforms": [
+      {
+        "target": "aarch64-apple-darwin",
+        "platform": "macos-aarch64",
+        "status": "success",
+        "stage": "complete",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/46626671017/job/142570301644",
+        "runtime": {
+          "version": "2.12.2",
+          "target": "aarch64-apple-darwin",
+          "completed": true,
+          "workspaceNative": true,
+          "sshNative": true,
+          "networkNative": false,
+          "desktopFilesNative": false
+        }
+      }
+    ]
+  },
+  "local": {
+    "target": "x86_64-pc-windows-msvc",
+    "pluginUnitTests": 4,
+    "pluginProcessTests": 9,
+    "scripts": 250,
+    "startupScenarios": 9,
+    "coreTests": true,
+    "build": true,
+    "realOpenSsh": true,
+    "nativeWebView": {
+      "clipboardNative": false,
+      "completed": true,
+      "desktopFilesNative": false,
+      "desktopOpenNative": false,
+      "desktopShellNative": false,
+      "desktopStartupNative": false,
+      "loginRegistrationIoNative": false,
+      "loginRestartNative": false,
+      "logsMessagesNative": false,
+      "macosApplicationPolicyNative": false,
+      "packageNative": true,
+      "pid": 39764,
+      "pluginIconsNative": false,
+      "serverSharingNative": false,
+      "sshNative": true,
+      "target": "x86_64-pc-windows-msvc",
+      "version": "2.12.2",
+      "workspaceNative": true
+    },
+    "linuxZsh": "5.9; real PTY 60/80/120 columns and 80→60 negative case passed"
+  },
+  "skipped": [
+    "netem",
+    "physical IME/DPI/screen-reader/touchpad",
+    "published-release upgrade",
+    "arbitrary resize-history screen reconstruction"
+  ],
+  "sourceEquivalence": {
+    "checkedCommit": "d116a1f5cd9a04940bb4c846563e13ac677bcd68",
+    "terminal": {
+      "base": "5ab3d1da5672171a521c4ea1b9171922dd7b7041",
+      "scope": "All terminal production Rust, UI, shell, build scripts, manifests and lockfiles; shared plugin-client and plugin-protocol unchanged"
+    },
+    "core": {
+      "base": "c45f99f85b4cfe7ed35ff4d31f200c83b161110e",
+      "scope": "All src-tauri/src unchanged"
+    },
+    "laterChanges": "Test fixtures, scripts, workflow verification and documentation only"
+  },
+  "initialFailuresAndRetries": [
+    {
+      "scope": "core package Linux x86_64",
+      "reason": "Initial linuxdeploy AppImage packaging failed; reran only failed platform and downstream metadata",
+      "result": "passed",
+      "run": "https://github.com/BgaSol/soDeck/actions/runs/46621566855"
+    },
+    {
+      "scope": "Linux browser startup test",
+      "reason": "Assumed a fixed 60-column font measurement across platforms; now asserts actual fitted dimensions",
+      "result": "passed in final browser source checks"
+    },
+    {
+      "scope": "Directory-follow UI fixture",
+      "reason": "Second mouse-menu follow target was outside the viewport; repeated action now uses keyboard context menu and scrolls the row into view",
+      "result": "passed; repeated mouse-menu path is not claimed"
+    },
+    {
+      "scope": "Linux ARM64 test plugin lifecycle",
+      "reason": "Fixture exited after shutdown logging receipt while initial logging/message receipts could still be in flight; fixture now drains all three responses and has an out-of-order regression",
+      "result": "passed in native Linux ARM64 source checks; production RPC unchanged"
+    },
+    {
+      "scope": "macOS direct system zsh capture fixture",
+      "reason": "Initial fixture blocked during PTY cleanup; bounded nonblocking drain/reap and carriage-return exit added",
+      "result": "see sourceCheck; separate native package Mac-to-Mac zsh verification already passed"
+    },
+    {
+      "scope": "local new worktree",
+      "reason": "Cargo PATH and SDK fixtures initially missing",
+      "result": "prepared declared tooling/fixtures, reran successfully"
+    }
+  ],
+  "sourceCheck": {
+    "run": "https://github.com/BgaSol/soDeck/actions/runs/46633013963",
+    "source": "d116a1f5cd9a04940bb4c846563e13ac677bcd68",
+    "conclusion": "success",
+    "jobs": [
+      {
+        "name": "select",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/46633013963/job/142592444698"
+      },
+      {
+        "name": "browser",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/46633013963/job/142592597865"
+      },
+      {
+        "name": "checks",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/46633013963/job/142592597958"
+      },
+      {
+        "name": "desktop",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/46633013963/job/142592597996"
+      },
+      {
+        "name": "integration-network-linux-x86_64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/46633013963/job/142592598054"
+      },
+      {
+        "name": "integration-network-linux-aarch64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/46633013963/job/142592598103"
+      },
+      {
+        "name": "native-linux-x86_64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/46633013963/job/142592598147"
+      },
+      {
+        "name": "native-linux-aarch64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/46633013963/job/142592598250"
+      },
+      {
+        "name": "integration-business-linux-x86_64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/46633013963/job/142592598256"
+      },
+      {
+        "name": "native-windows-x86_64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/46633013963/job/142592598266"
+      },
+      {
+        "name": "native-macos-aarch64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/46633013963/job/142592598278"
+      },
+      {
+        "name": "native-windows-aarch64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/46633013963/job/142592598483"
+      },
+      {
+        "name": "netem",
+        "conclusion": "skipped",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/46633013963/job/142592601601"
+      },
+      {
+        "name": "format",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/46633013963/job/142600821164"
+      }
+    ]
+  },
+  "macSourceZsh": {
+    "target": "aarch64-apple-darwin",
+    "job": "https://github.com/BgaSol/soDeck/actions/runs/46633013963/job/142592598278",
+    "passed": true,
+    "scope": "System /bin/zsh in actual 60/80/120-column PTYs, matching real xterm rendering and old 80→60 residual-percent negative case; all nine startup scenarios; complete isolated native SSH terminal suite; native source tests",
+    "zsh": "zsh 5.9 (arm64-apple-darwin24.0)",
+    "observed": [
+      "2026-12-01T11:12:12.5873130Z Captured actual Zsh first prompts at 60/80/120 columns: artifacts/zsh-startup.json",
+      "2026-12-01T11:12:14.1102590Z Actual Darwin zsh 5.9 (arm64-apple-darwin24.0): matched dimensions clean; old mismatch reproduced.",
+      "2026-12-01T11:12:14.6921290Z Terminal startup passed: cold-font",
+      "2026-12-01T11:12:15.0488880Z Terminal startup passed: font-failure",
+      "2026-12-01T11:12:15.5777610Z Terminal startup passed: hidden",
+      "2026-12-01T11:12:15.9858530Z Terminal startup passed: candidate",
+      "2026-12-01T11:12:16.7710390Z Terminal startup passed: candidate-opening",
+      "2026-12-01T11:12:18.0292870Z Terminal startup passed: lost-receipt",
+      "2026-12-01T11:12:18.3050170Z Terminal startup passed: silent",
+      "2026-12-01T11:12:18.5605500Z Terminal startup passed: restore",
+      "2026-12-01T11:12:18.9107980Z Terminal startup passed: restore-latest-size"
+    ]
+  }
+}

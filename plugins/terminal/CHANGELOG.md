@@ -1,3 +1,19 @@
+# Unreleased
+
+- 终端页面登记后，等取得输入权、首次可见且字体和布局稳定，再以实际字符尺寸创建 PTY；修复 zsh 首屏因默认 PTY 宽度与实际显示宽度不同而留下 `%` 的问题。
+- 启动记录由插件进程统一持有；回执丢失、候选页面、重复确认和移窗复用原启动参数及资源，关闭时清理迟到资源。恢复先按检查点或初始尺寸解析，再适配当前布局。
+- 字体应用和尺寸测量分离于 SSH resize 队列；保留原始 shell 输出及现有输入、目录集成和历史恢复契约。核心 API 2.2 与 terminal.open.v1 输入不变，未新增生产依赖。
+
+本节是未发行源码整改，版本号保持不变；下列候选仅用于验收，未创建或替换正式 Release。当前行为与限制见[终端功能](../../docs/features/terminal.md)，固定来源、包摘要及原生报告见[永久验证证据](release-evidence/startup-validation-2026-12-01.json)。
+
+终端候选来源 [5ab3d1d](https://github.com/BgaSol/soDeck/commit/5ab3d1da5672171a521c4ea1b9171922dd7b7041)，[原始打包与验收](https://github.com/BgaSol/soDeck/actions/runs/46623975715) 的 Windows x86_64/ARM64、Linux x86_64/ARM64、macOS ARM64 原生构建、架构/资源、实际包内等待尺寸、单次 PTY 创建、关闭及进程退出全部通过。配套核心候选 [c45f99f](https://github.com/BgaSol/soDeck/commit/c45f99f85b4cfe7ed35ff4d31f200c83b161110e) 的[五平台核心打包/验收](https://github.com/BgaSol/soDeck/actions/runs/46621566855)通过；Linux x86_64 首次 AppImage 打包失败，仅重试失败平台后通过。后续提交仅调整测试、工作流与文档，候选与最终产品代码的等价范围见证据。
+
+[五平台原生远程组合](https://github.com/BgaSol/soDeck/actions/runs/46625515498)固定上述核心、终端原包与文件插件 0.14.1，实际 WebView/SSH/PTY、文件业务、移窗、重开和退出全部通过；[Mac → Mac 系统 zsh 专项](https://github.com/BgaSol/soDeck/actions/runs/46626671017)使用同一份包通过。Windows 本机完整核心测试、生产构建、实际 OpenSSH/WebView 业务，终端 4 项单元/9 项进程测试、250 项脚本、9 种启动场景、输入/阅读/搜索及十万行历史回归通过。Linux 实际 zsh 5.9 的 60/80/120 列首屏按对应尺寸解析通过，80→60 的旧路径保留为可复现负例。
+
+[最终完整源码与业务 Check](https://github.com/BgaSol/soDeck/actions/runs/46633013963)全部选中任务通过，包含五平台原生源码、Linux 浏览器、真实网络/文件/Docker/MCP 业务，以及 macOS 系统 zsh 首屏采集、渲染和完整隔离 SSH 终端。新增 macOS PTY 测试夹具曾在退出回收阻塞，改为有界排空/回收后通过；Linux ARM64 测试插件曾因乱序回执提前退出，修正夹具并增加回归后通过。其余初次失败及重试保留在永久证据，后续仅清理文档和验证记录。
+
+首次隐藏页面延后到显示时执行远端程序；运行后的隐藏不停止 PTY。未执行 netem、物理 IME/DPI/读屏/触控板或正式旧版实际升级；原始日志不包含任意运行期 resize 的完整时间线。
+
 # 0.12.1
 
 - 使用当前 API 2.2 SDK，与核心网络故障契约保持一致，既有业务行为沿用。
