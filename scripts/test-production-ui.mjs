@@ -123,7 +123,7 @@ const call = (command, args = {}) => new Promise((resolve, reject) => {
 });
 const server = await preview({ preview: { host: "127.0.0.1", port: 0 } });
 const browser = await chromium.launch({ headless: true, ...(process.env.SODECK_BROWSER_CHANNEL ? { channel: process.env.SODECK_BROWSER_CHANNEL } : {}) });
-const page = await browser.newPage({ viewport: { width: 1100, height: 720 } });
+const page = await browser.newPage({ viewport: { width: 1100, height: 720 }, timezoneId: 'Asia/Shanghai' });
 const finishTrace = await recordTrace(page.context(), 'production');
 await page.route('**/__plugin__/**',route=>{
   const relative=decodeURIComponent(new URL(route.request().url()).pathname).split('/').slice(3).join('/');
@@ -1039,10 +1039,7 @@ async function waitUpdate(id,phase) {
   assert.equal(await page.locator('#log-results').textContent(),currentLogs,'Returning to paused logs retains the displayed records');
   await page.getByRole('button',{name:'继续显示',exact:true}).click();await page.locator('.log-row').first().waitFor();
   assert.equal(await page.locator('.log-source').first().evaluate(el=>getComputedStyle(el).fontSize),'12px');
-  const localDates = await page.evaluate(() => {
-    const zero = new Date(0);
-    return { zero: new Date(-zero.getTimezoneOffset()*60000).toISOString().slice(0,16), until: new Date('2024-02-29T12:34').getTime() };
-  });
+  const localDates = {zero:'1970-01-01T08:00',until:1709181240000};
   await page.locator('.log-period summary').click();await page.locator('#log-since').fill(localDates.zero);await page.locator('#log-since').blur();
   for(let i=0;!logFilters.some(filter=>filter.since===0)&&i<50;i++)await page.waitForTimeout(20);
   assert(logFilters.some(filter=>filter.since===0),'The local epoch filter is submitted as zero milliseconds');
