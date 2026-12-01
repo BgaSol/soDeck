@@ -1,4 +1,6 @@
 use super::{common::*, *};
+mod procfs;
+pub(super) use procfs::mounts;
 pub fn command(group: &str, paths: &[String]) -> String {
     match group{
  "identity"=>"s system uname -srm; s architecture uname -m; s hostname cat /proc/sys/kernel/hostname; s os cat /etc/os-release; s cpuinfo cat /proc/cpuinfo; s model cat /sys/firmware/devicetree/base/model".into(),
@@ -19,52 +21,6 @@ pub fn meminfo(text: &str) -> std::collections::HashMap<String, u64> {
             ))
         })
         .collect()
-}
-pub fn mounts(text: &str) -> MountScan {
-    let mut complete = !text.is_empty();
-    let mut rows = Vec::new();
-    for line in text.lines() {
-        let parsed = (|| {
-            let (b, a) = line.split_once(" - ")?;
-            let f: Vec<_> = b.split_whitespace().collect();
-            let a: Vec<_> = a.split_whitespace().collect();
-            if f.len() < 6 || a.len() < 3 {
-                return None;
-            }
-            number(f[0]).ok()?;
-            let path = decode_escape(f[4])?;
-            let root = decode_escape(f[3])?;
-            let device = decode_escape(a[1])?;
-            if !path.starts_with('/') || path.len() > 4096 {
-                return None;
-            }
-            Some(Mount {
-                identity: format!("{}:{}:{root}:{path}:{}:{device}", f[0], f[2], a[0]),
-                path,
-                device: device.clone(),
-                capacity_identity: device,
-                kind: Some(a[0].into()),
-                read_only: Some(f[5].split(',').any(|o| o == "ro")),
-                windows: false,
-                eligible: eligible(a[0]),
-                system: false,
-            })
-        })();
-        if let Some(v) = parsed {
-            if rows.len() < 512 {
-                rows.push(v);
-            } else {
-                complete = false;
-            }
-        } else {
-            complete = false;
-        }
-    }
-    MountScan {
-        rows,
-        complete,
-        reason: (!complete).then(|| "mountinfo 缺项、截断或超过预算".into()),
-    }
 }
 fn interfaces(s: &Sections) -> Result<Vec<Device>, String> {
     let text = required(s, "interfaces")?;
@@ -175,65 +131,9 @@ pub fn decode(group: &str, s: &Sections, ctx: &DecodeContext) -> Sample {
                     String::new(),
                 )
             });
-            let network = required(s, "network").and_then(|s| {
-                let mut rows = Vec::new();
-                for line in s.lines().skip(2) {
-                    let Some((name, data)) = line.split_once(':') else {
-                        continue;
-                    };
-                    let name = name.trim();
-                    let f: Vec<_> = data.split_whitespace().collect();
-                    if f.len() < 9 {
-                        return Err("网卡字节计数缺项".into());
-                    }
-                    let device = ctx
-                        .interfaces
-                        .iter()
-                        .find(|v| v.name == name)
-                        .cloned()
-                        .unwrap_or_else(|| Device {
-                            id: name.into(),
-                            name: name.into(),
-                            ..Device::default()
-                        });
-                    rows.push(Counter {
-                        device,
-                        first: number(f[0])?,
-                        second: number(f[8])?,
-                        clock: None,
-                    });
-                    if rows.len() > 256 {
-                        return Err("网络计数超过预算".into());
-                    }
-                }
-                Ok(rows)
-            });
-            let disks = required(s, "disk").and_then(|s| {
-                let mut rows = Vec::new();
-                for l in s.lines() {
-                    let f: Vec<_> = l.split_whitespace().collect();
-                    if f.len() < 14 {
-                        return Err("磁盘计数缺项".into());
-                    }
-                    if f[2].starts_with("loop") || f[2].starts_with("ram") {
-                        continue;
-                    }
-                    rows.push(Counter {
-                        device: Device {
-                            id: format!("{}:{}", f[0], f[1]),
-                            name: limited(f[2], 128),
-                            ..Device::default()
-                        },
-                        first: number(f[5])?.checked_mul(512).ok_or("磁盘计数溢出")?,
-                        second: number(f[9])?.checked_mul(512).ok_or("磁盘计数溢出")?,
-                        clock: None,
-                    });
-                    if rows.len() > 256 {
-                        return Err("磁盘设备超过预算".into());
-                    }
-                }
-                Ok(rows)
-            });
+            let network =
+                required(s, "network").and_then(|text| procfs::network(text, ctx.interfaces));
+            let disks = required(s, "disk").and_then(procfs::disks);
             let up = required(s, "uptime")
                 .ok()
                 .and_then(|s| s.split_whitespace().next())

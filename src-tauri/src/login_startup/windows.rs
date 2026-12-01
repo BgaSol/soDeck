@@ -1,79 +1,80 @@
 use super::{command_path, Status};
-use std::{path::Path, ptr};
-use windows_sys::Win32::System::Registry::*;
+use std::{ffi::OsString, io, os::windows::ffi::OsStrExt, path::Path, ptr};
+use windows_sys::Win32::{
+    Foundation::{ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA},
+    System::Registry::RegQueryValueExW,
+};
+use winreg::{enums::*, types::FromRegValue, RegKey, RegValue};
 
 const RUN: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 const APPROVED: &str =
     "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run";
 const VALUE: &str = "com.bgasol.sodeck";
-struct Key(HKEY);
-impl Drop for Key {
-    fn drop(&mut self) {
-        unsafe {
-            RegCloseKey(self.0);
-        }
+const VALUE_LIMIT: usize = 65536;
+
+fn optional<T>(value: io::Result<T>) -> io::Result<Option<T>> {
+    match value {
+        Ok(value) => Ok(Some(value)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
     }
-}
-fn wide(value: &str) -> Vec<u16> {
-    value.encode_utf16().chain(Some(0)).collect()
 }
 
-fn query(hive: HKEY, path: &str, name: &str) -> Result<Option<(u32, Vec<u8>)>, String> {
-    let mut key = ptr::null_mut();
-    let result = unsafe { RegOpenKeyExW(hive, wide(path).as_ptr(), 0, KEY_READ, &mut key) };
-    if result == 2 {
+// winreg's get_raw_value grows without a bound. Keep this one bounded read at the OS boundary.
+fn query(hive: &RegKey, path: &str, name: &str) -> Result<Option<(u32, Vec<u8>)>, String> {
+    let Some(key) = optional(hive.open_subkey_with_flags(path, KEY_QUERY_VALUE))
+        .map_err(|e| format!("无法读取 Windows 启动设置：{e}"))?
+    else {
         return Ok(None);
-    }
-    if result != 0 {
-        return Err(format!("无法读取 Windows 启动设置：错误码 {result}"));
-    }
-    let key = Key(key);
-    let mut kind = 0;
-    let mut bytes = 0;
-    let result = unsafe {
-        RegQueryValueExW(
-            key.0,
-            wide(name).as_ptr(),
-            ptr::null_mut(),
-            &mut kind,
-            ptr::null_mut(),
-            &mut bytes,
-        )
     };
-    if result == 2 {
-        return Ok(None);
-    }
-    if result != 0 || bytes > 65536 {
-        return Err("Windows 启动设置无法读取或超过长度上限".into());
-    }
-    let mut data = vec![0u8; bytes as usize];
+    let name: Vec<u16> = std::ffi::OsStr::new(name)
+        .encode_wide()
+        .chain(Some(0))
+        .collect();
+    let mut kind = 0;
+    let mut data = vec![0u8; VALUE_LIMIT];
+    let mut bytes = data.len() as u32;
     let result = unsafe {
         RegQueryValueExW(
-            key.0,
-            wide(name).as_ptr(),
+            key.raw_handle(),
+            name.as_ptr(),
             ptr::null_mut(),
             &mut kind,
             data.as_mut_ptr(),
             &mut bytes,
         )
     };
+    if result == ERROR_FILE_NOT_FOUND {
+        return Ok(None);
+    }
+    if result == ERROR_MORE_DATA {
+        return Err("Windows 启动设置超过 64 KiB 或读取期间变化".into());
+    }
     if result != 0 {
-        return Err(format!("无法确认 Windows 启动设置：错误码 {result}"));
+        return Err(format!(
+            "无法确认 Windows 启动设置：{}",
+            io::Error::from_raw_os_error(result as i32)
+        ));
     }
     data.truncate(bytes as usize);
     Ok(Some((kind, data)))
 }
 
 fn string(kind: u32, bytes: &[u8]) -> Result<String, String> {
-    if kind != REG_SZ || !bytes.len().is_multiple_of(2) {
+    if kind != REG_SZ as u32 || bytes.len() > VALUE_LIMIT || !bytes.len().is_multiple_of(2) {
         return Err("Windows 启动项格式无法识别".into());
     }
-    let value: Vec<_> = bytes
-        .chunks_exact(2)
-        .map(|b| u16::from_le_bytes([b[0], b[1]]))
-        .take_while(|c| *c != 0)
-        .collect();
-    String::from_utf16(&value).map_err(|_| "Windows 启动项文字无法解析".into())
+    let value = OsString::from_reg_value(&RegValue {
+        vtype: REG_SZ,
+        bytes: bytes.into(),
+    })
+    .map_err(|e| e.to_string())?
+    .into_string()
+    .map_err(|_| "Windows 启动项文字无法解析")?;
+    if value.contains('\0') {
+        return Err("Windows 启动项含内部 NUL".into());
+    }
+    Ok(value)
 }
 
 fn command(path: &Path) -> Result<String, String> {
@@ -107,60 +108,36 @@ fn classify(value: &str, expected: &str, approval: Option<&[u8]>) -> Status {
 }
 
 pub fn read() -> Result<Status, String> {
-    let Some((kind, bytes)) = query(HKEY_CURRENT_USER, RUN, VALUE)? else {
+    let user = RegKey::predef(HKEY_CURRENT_USER);
+    let Some((kind, bytes)) = query(&user, RUN, VALUE)? else {
         return Ok(Status::disabled());
     };
     let value = string(kind, &bytes)?;
-    let approval = query(HKEY_CURRENT_USER, APPROVED, VALUE)?;
+    let approval = query(&user, APPROVED, VALUE)?;
     Ok(classify(
         &value,
         &command(&command_path()?)?,
         approval
             .as_ref()
-            .filter(|(kind, _)| *kind == REG_BINARY)
+            .filter(|(kind, _)| *kind == REG_BINARY as u32)
             .map(|(_, v)| v.as_slice()),
     ))
 }
 
 fn write(path: &str, name: &str, value: Option<&str>) -> Result<(), String> {
-    let mut key = ptr::null_mut();
-    let result = unsafe {
-        RegCreateKeyExW(
-            HKEY_CURRENT_USER,
-            wide(path).as_ptr(),
-            0,
-            ptr::null_mut(),
-            REG_OPTION_NON_VOLATILE,
-            KEY_SET_VALUE,
-            ptr::null(),
-            &mut key,
-            ptr::null_mut(),
-        )
-    };
-    if result != 0 {
-        return Err(format!("无法打开 Windows 启动项：错误码 {result}"));
-    }
-    let key = Key(key);
+    let user = RegKey::predef(HKEY_CURRENT_USER);
     let result = if let Some(value) = value {
-        let value = wide(value);
-        unsafe {
-            RegSetValueExW(
-                key.0,
-                wide(name).as_ptr(),
-                0,
-                REG_SZ,
-                value.as_ptr().cast(),
-                (value.len() * 2) as u32,
-            )
-        }
+        user.create_subkey_with_flags(path, KEY_SET_VALUE)
+            .and_then(|(key, _)| key.set_value(name, &value))
     } else {
-        unsafe { RegDeleteValueW(key.0, wide(name).as_ptr()) }
+        optional(user.open_subkey_with_flags(path, KEY_SET_VALUE)).and_then(|key| {
+            if let Some(key) = key {
+                optional(key.delete_value(name))?;
+            }
+            Ok(())
+        })
     };
-    if result != 0 && result != 2 {
-        Err(format!("无法修改 Windows 启动项：错误码 {result}"))
-    } else {
-        Ok(())
-    }
+    result.map_err(|e| format!("无法修改 Windows 启动项：{e}"))
 }
 
 pub fn set(enabled: bool) -> Result<(), String> {
@@ -179,7 +156,7 @@ pub fn installed(executable: &Path) -> Result<(), String> {
         .ok_or("无法确认正式安装位置")?;
     for hive in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
         if let Some((kind, bytes)) = query(
-            hive,
+            &RegKey::predef(hive),
             "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\SoDeck",
             "InstallLocation",
         )? {
@@ -197,20 +174,20 @@ pub(super) fn verify(directory: &Path) -> Result<(), String> {
     let command = command(&directory.join("中文 space/sodeck.exe"))?;
     let result = (|| {
         write(&key, VALUE, Some(&command))?;
-        let (kind, bytes) = query(HKEY_CURRENT_USER, &key, VALUE)?.ok_or("测试登记缺失")?;
+        let (kind, bytes) =
+            query(&RegKey::predef(HKEY_CURRENT_USER), &key, VALUE)?.ok_or("测试登记缺失")?;
         if string(kind, &bytes)? != command {
             return Err("测试登记路径不一致".into());
         }
         write(&key, VALUE, None)?;
-        if query(HKEY_CURRENT_USER, &key, VALUE)?.is_some() {
+        if query(&RegKey::predef(HKEY_CURRENT_USER), &key, VALUE)?.is_some() {
             return Err("测试登记未移除".into());
         }
         Ok(())
     })();
-    unsafe {
-        RegDeleteKeyW(HKEY_CURRENT_USER, wide(&key).as_ptr());
-    }
-    result
+    let cleanup =
+        optional(RegKey::predef(HKEY_CURRENT_USER).delete_subkey(&key)).map_err(|e| e.to_string());
+    result.and(cleanup.map(|_| ()))
 }
 
 #[cfg(test)]
@@ -232,5 +209,74 @@ mod tests {
     #[test]
     fn registry_roundtrip_uses_a_non_startup_test_key() {
         verify(&std::env::temp_dir()).unwrap();
+    }
+
+    #[test]
+    fn bounded_queries_and_strict_values_preserve_registry_boundaries() {
+        use winreg::types::ToRegValue;
+        struct TestKey(String);
+        impl Drop for TestKey {
+            fn drop(&mut self) {
+                let _ = RegKey::predef(HKEY_CURRENT_USER).delete_subkey(&self.0);
+            }
+        }
+        let path = TestKey(format!(
+            "Software\\SoDeck-Test\\Values-{}",
+            std::process::id()
+        ));
+        let user = RegKey::predef(HKEY_CURRENT_USER);
+        write(&path.0, "missing", None).unwrap();
+        assert!(optional(user.open_subkey(&path.0)).unwrap().is_none());
+        let (key, _) = user
+            .create_subkey_with_flags(&path.0, KEY_SET_VALUE)
+            .unwrap();
+        assert!(query(&user, &path.0, VALUE).unwrap().is_none());
+        let text = "\"C:\\中文 space\\sodeck.exe\" --login-start";
+        for size in [0, 2049, VALUE_LIMIT] {
+            key.set_raw_value(
+                VALUE,
+                &RegValue {
+                    vtype: REG_BINARY,
+                    bytes: vec![1; size].into(),
+                },
+            )
+            .unwrap();
+            assert_eq!(query(&user, &path.0, VALUE).unwrap().unwrap().1.len(), size);
+        }
+        key.set_raw_value(
+            VALUE,
+            &RegValue {
+                vtype: REG_BINARY,
+                bytes: vec![1; VALUE_LIMIT + 1].into(),
+            },
+        )
+        .unwrap();
+        assert!(query(&user, &path.0, VALUE).unwrap_err().contains("64 KiB"));
+        for (kind, bytes) in [
+            (REG_SZ, vec![0, 0xd8, 0, 0]),
+            (REG_SZ, vec![65]),
+            (REG_SZ, vec![65, 0, 0, 0, 66, 0]),
+            (REG_EXPAND_SZ, text.to_reg_value().bytes.to_vec()),
+            (REG_MULTI_SZ, vec![0, 0]),
+            (REG_BINARY, vec![0, 0]),
+        ] {
+            key.set_raw_value(
+                VALUE,
+                &RegValue {
+                    vtype: kind,
+                    bytes: bytes.into(),
+                },
+            )
+            .unwrap();
+            let (kind, bytes) = query(&user, &path.0, VALUE).unwrap().unwrap();
+            assert!(string(kind, &bytes).is_err());
+        }
+        write(&path.0, VALUE, Some(text)).unwrap();
+        let (kind, bytes) = query(&user, &path.0, VALUE).unwrap().unwrap();
+        assert_eq!(string(kind, &bytes).unwrap(), text);
+        write(&path.0, VALUE, None).unwrap();
+        write(&path.0, VALUE, None).unwrap();
+        assert!(query(&user, &path.0, VALUE).unwrap().is_none());
+        assert!(optional::<()>(Err(io::ErrorKind::PermissionDenied.into())).is_err());
     }
 }
