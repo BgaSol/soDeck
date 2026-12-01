@@ -12,6 +12,7 @@ import select
 import shlex
 import signal
 import struct
+import subprocess
 import sys
 import tempfile
 import termios
@@ -42,6 +43,7 @@ class Shell:
         attrs = termios.tcgetattr(self.fd)
         attrs[3] &= ~termios.ECHO
         termios.tcsetattr(self.fd, termios.TCSANOW, attrs)
+        os.set_blocking(self.fd, False)
         self.buffer = b""
 
     def read(self, predicate, timeout=5):
@@ -54,6 +56,8 @@ class Shell:
                 except OSError as error:
                     if error.errno == errno.EIO:
                         break
+                    if error.errno in (errno.EAGAIN, errno.EWOULDBLOCK):
+                        continue
                     raise
             if predicate(result):
                 self.buffer += result
@@ -95,6 +99,7 @@ args = parser.parse_args()
 if args.capture_startup:
     samples = []
     for cols in [60, 80, 120]:
+        print(f"Capturing system Zsh at {cols} columns", flush=True)
         with tempfile.TemporaryDirectory(prefix="sodeck-zsh-startup-") as folder:
             home = Path(folder)
             (home / ".zshenv").write_text("skip_global_compinit=1\n")
@@ -110,7 +115,8 @@ if args.capture_startup:
             assert not witness.exists()
     destination = Path(args.capture_startup)
     destination.parent.mkdir(parents=True, exist_ok=True)
-    destination.write_text(json.dumps({"system":os.uname().sysname,"zsh":os.popen("/bin/zsh --version").read().strip(),"samples":samples}))
+    version = subprocess.run(["/bin/zsh", "--version"], check=True, capture_output=True, text=True, timeout=5).stdout.strip()
+    destination.write_text(json.dumps({"system":os.uname().sysname,"zsh":version,"samples":samples}))
     print(f"Captured actual Zsh first prompts at 60/80/120 columns: {destination}")
     sys.exit(0)
 
