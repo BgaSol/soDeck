@@ -10,25 +10,16 @@ const MAX_OPERATIONS: usize = 16;
 const PAGE_BYTES: usize = 16000;
 #[derive(Default)]
 pub(super) struct Operations {
-    session: tokio::sync::Mutex<State>,
+    session: tokio::sync::Mutex<Option<Arc<Sftp>>>,
     registry: Mutex<Registry>,
     inputs: Mutex<HashMap<String, Input>>,
     batches: Mutex<HashMap<String, Context>>,
     cancelled_batches: Mutex<HashSet<String>>,
-    cursors: Mutex<HashMap<String, Arc<tokio::sync::Mutex<cursors::Cursor>>>>,
+    cursors: Mutex<HashMap<String, Arc<cursors::Cursor>>>,
 }
 impl Operations {
-    pub(super) fn new(transports: Arc<crate::resource_tasks::Tasks>) -> Self {
-        Self {
-            session: tokio::sync::Mutex::new(State {
-                transports,
-                ..State::default()
-            }),
-            ..Self::default()
-        }
-    }
     pub(super) async fn clear(&self) {
-        *self.session.lock().await = State::default();
+        *self.session.lock().await = None;
         self.registry.lock().unwrap().entries.clear();
         self.inputs.lock().unwrap().clear();
         self.batches.lock().unwrap().clear();
@@ -446,14 +437,7 @@ impl AppCore {
         }
         if action == "batch.end" {
             let id = string(p, "batchId")?;
-            r.operations
-                .cursors
-                .lock()
-                .unwrap()
-                .retain(|_, cursor| cursor.try_lock().map_or(true, |cursor| cursor.batch != id));
-            let mut cancelled = r.operations.cancelled_batches.lock().unwrap();
-            r.operations.batches.lock().unwrap().remove(id);
-            cancelled.remove(id);
+            r.operations.end_batch(id);
             return Ok(json!({}));
         }
         if action.starts_with("input.") {
@@ -668,30 +652,30 @@ impl AppCore {
         let core = self.clone();
         tauri::async_runtime::spawn(async move {
             let _task = task;
-            let mut state = State {
-                transports: r.transports.clone(),
-                ..State::default()
-            };
+            let request = &operation.request["operation"];
+            let batch = operation.request["batchId"].as_str().unwrap();
             let result = async {
-                let session = if operation.request["operation"]["kind"] == "list" {
-                    sftp(&core, &mut state, &owner.context).await?
+                if request["kind"] == "next" || request["kind"] == "closeCursor" {
+                    return cursors::action(&r.operations, &owner.context, batch, request).await;
+                }
+                let session = if request["kind"] == "list" {
+                    Sftp::open(&core, &owner.context, &r.transports).await?
                 } else {
-                    sftp(
-                        &core,
-                        &mut *r.operations.session.lock().await,
-                        &owner.context,
-                    )
-                    .await?
+                    let mut cached = r.operations.session.lock().await;
+                    if cached.as_ref().is_none_or(|s| s.context != owner.context) {
+                        *cached = None;
+                        *cached = Some(Sftp::open(&core, &owner.context, &r.transports).await?);
+                    }
+                    cached.as_ref().unwrap().clone()
                 };
                 let io = Io {
                     core: core.clone(),
-                    owner,
+                    owner: owner.clone(),
                     resource: r.clone(),
                     session,
                     operation: operation.clone(),
                 };
-                let result = io.execute(&operation.request["operation"]).await;
-                result
+                io.execute(request).await
             };
             // Never drop an in-flight mutation: a lost reply may already have changed the filesystem.
             let readonly = ["inspect", "list", "next"].contains(
@@ -704,7 +688,11 @@ impl AppCore {
             } else {
                 result.await
             };
-            drop(state);
+            if result.is_err() && request["kind"] == "next" {
+                if let Some(id) = request["cursor"].as_str() {
+                    r.operations.retire_cursor(id, batch, &owner.context);
+                }
+            }
             let mut snapshot = operation.state.lock().unwrap();
             let terminal = match result {
                 Ok(value) => json!({"id":operation.id,"state":"completed","result":value}),
@@ -910,9 +898,6 @@ impl Io {
                 "unsupported",
                 "当前后端不能保证原子无覆盖移动，未修改源或目标",
             ));
-        }
-        if kind == "next" || kind == "closeCursor" {
-            return self.cursor_action(p).await;
         }
         if kind == "copyFile" {
             return self.copy(p).await;

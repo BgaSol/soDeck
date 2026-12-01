@@ -262,7 +262,7 @@ MCP 的真实 OpenSSH 入口继续为 `npm run mcp:test`，覆盖多轮 pipe、�
 
 ## 解析依赖与性能基准
 
-MCP 使用已在 rmcp 链中的 schemars 1.2.3 生成参数结构、jsonschema 0.63.2 校验本地 schema；关闭后者默认远程引用、HTTP 和 TLS 功能。Docker 使用 chrono 0.4.45 的 std 功能处理时间、vte 0.15.0 的无 std 固定容量状态机清理控制序列，避免无界 OSC 缓冲。核心及配置写入插件使用 tempfile 3.27.0；核心使用既有 SSH 链的 ssh-encoding 0.3.0 和 dunce 1.0.5。均固定版本并提交各自锁文件。schema、日历、终端控制和平台临时文件的替代方案是继续维护手工实现；已确认边界较多的部分采用库，POSIX 单引号编码和 Monaco 搜索适配继续保留。
+MCP 使用已在 rmcp 链中的 schemars 1.2.3 生成参数结构、jsonschema 0.63.2 校验本地 schema；关闭后者默认远程引用、HTTP 和 TLS 功能。Docker 使用 chrono 0.4.45 的 std 功能处理时间、vte 0.15.0 的无 std 固定容量状态机清理控制序列，避免无界 OSC 缓冲。核心及配置写入插件使用 tempfile 3.27.0；核心使用 dunce 1.0.5；受控 SFTP 协议测试使用既有 SSH 链的 ssh-encoding 0.3.0。均固定版本并提交各自锁文件。schema、日历、终端控制和平台临时文件的替代方案是继续维护手工实现；已确认边界较多的部分采用库，POSIX 单引号编码和 Monaco 搜索适配继续保留。
 
 这些库的上游分别为 [schemars](https://github.com/GREsau/schemars)、[jsonschema](https://github.com/Stranger6667/jsonschema)、[chrono](https://github.com/chronotope/chrono)、[vte](https://github.com/alacritty/vte)、[tempfile](https://github.com/Stebalien/tempfile)、[RustCrypto SSH](https://github.com/RustCrypto/SSH)、[dunce](https://gitlab.com/kornelski/dunce)。本轮核对各库发布和 API；dunce 属于低频维护的小型路径库，其余仍有近期发行。升级仍需运行对应边界回归，不依据下载量替代兼容验证。
 

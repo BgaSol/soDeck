@@ -1,6 +1,7 @@
 //! Controlled SFTP wire replies at the irreversible commit boundary.
+use super::wire_tests::{packet, send, status};
 use super::*;
-use tokio::io::{AsyncReadExt, DuplexStream};
+use tokio::io::AsyncReadExt;
 
 #[test]
 fn ssh_strings_encode_byte_lengths_independently_of_character_count() {
@@ -26,26 +27,6 @@ fn digest_hex_preserves_lowercase_and_leading_zeroes() {
         digest(b"286"),
         "00328ce57bbc14b33bd6695bc8eb32cdf2fb5f3a7d89ec14a42825e15d39df60"
     );
-}
-
-async fn packet(stream: &mut DuplexStream) -> Vec<u8> {
-    let length = stream.read_u32().await.unwrap() as usize;
-    assert!(length < 4096);
-    let mut bytes = vec![0; length];
-    stream.read_exact(&mut bytes).await.unwrap();
-    bytes
-}
-async fn send(stream: &mut DuplexStream, bytes: &[u8]) {
-    stream.write_u32(bytes.len() as u32).await.unwrap();
-    stream.write_all(bytes).await.unwrap();
-}
-async fn status(stream: &mut DuplexStream, request: &[u8], code: StatusCode) {
-    let mut bytes = vec![101];
-    bytes.extend_from_slice(&request[1..5]);
-    bytes.extend_from_slice(&(code as u32).to_be_bytes());
-    ssh_string(&mut bytes, "injected result").unwrap();
-    ssh_string(&mut bytes, "en").unwrap();
-    send(stream, &bytes).await;
 }
 
 async fn commit_reply(code: Option<StatusCode>) -> Result<Option<FileAttributes>, SaveFailure> {

@@ -1,4 +1,11 @@
 use super::*;
+impl Directory {
+    pub(super) async fn close(&mut self, raw: &RawSftpSession) {
+        if let Some(handle) = self.handle.take() {
+            let _ = raw.close(handle).await;
+        }
+    }
+}
 impl AppCore {
     pub(super) async fn list_directory(
         &self,
@@ -10,11 +17,9 @@ impl AppCore {
         if p["next"] != true {
             let target = path(&p)?.to_string();
             let old = s.directories.remove(&cursor);
-            if let Some(old) = old {
+            if let Some(mut old) = old {
                 if let Some(f) = &s.session {
-                    if !old.eof {
-                        let _ = f.raw.close(old.handle).await;
-                    }
+                    old.close(&f.raw).await;
                 }
             }
             let f = sftp(self, s, context).await?;
@@ -27,10 +32,8 @@ impl AppCore {
                 directory_order.retain(|id| directories.contains_key(id));
                 if s.directories.len() >= 32 {
                     if let Some(id) = s.directory_order.pop_front() {
-                        if let Some(old) = s.directories.remove(&id) {
-                            if !old.eof {
-                                let _ = f.raw.close(old.handle).await;
-                            }
+                        if let Some(mut old) = s.directories.remove(&id) {
+                            old.close(&f.raw).await;
                         }
                     }
                 }
@@ -39,9 +42,8 @@ impl AppCore {
             let handle = f.raw.opendir(resolved.clone()).await.map_err(err)?.handle;
             let directory = Directory {
                 path: resolved,
-                handle,
+                handle: Some(handle),
                 pending: VecDeque::new(),
-                eof: false,
             };
             cursor = self.next_id();
             s.directories.insert(cursor.clone(), directory);
@@ -65,10 +67,8 @@ impl AppCore {
                 entries.push(v);
                 continue;
             }
-            if d.eof {
-                break;
-            }
-            match f.raw.readdir(d.handle.clone()).await {
+            let Some(handle) = &d.handle else { break };
+            match f.raw.readdir(handle).await {
                 Ok(batch) => {
                     for entry in batch.files {
                         if entry.filename != "." && entry.filename != ".." {
@@ -79,13 +79,12 @@ impl AppCore {
                     }
                 }
                 Err(e) if eof(&e) => {
-                    d.eof = true;
-                    let _ = f.raw.close(d.handle.clone()).await;
+                    d.close(&f.raw).await;
                 }
                 Err(e) => return Err(err(e)),
             }
         }
-        let more = !d.eof || !d.pending.is_empty();
+        let more = d.handle.is_some() || !d.pending.is_empty();
         let result = json!({"path":d.path,"entries":entries,"more":more,"cursor":if more {Some(cursor.as_str())}else{None}});
         if !more {
             directories.remove(&cursor);

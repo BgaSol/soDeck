@@ -2,7 +2,7 @@
 use crate::{resource_owner::Owner, workspaces::Context, AppCore};
 use russh_sftp::{
     client::{error::Error, RawSftpSession},
-    protocol::{FileAttributes, OpenFlags, Packet, StatusCode},
+    protocol::{FileAttributes, OpenFlags, SftpHandle, StatusCode},
 };
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -15,6 +15,8 @@ use std::{
 use tokio::io::AsyncWriteExt;
 use tokio_util::sync::CancellationToken;
 
+mod session;
+use session::Sftp;
 mod data;
 mod directory;
 mod document;
@@ -28,6 +30,8 @@ mod location;
 mod operations;
 #[cfg(test)]
 mod save_tests;
+#[cfg(test)]
+mod wire_tests;
 pub use operations::OperationError;
 
 pub const LIMIT: usize = 1024 * 1024;
@@ -65,21 +69,10 @@ struct State {
     directories: HashMap<String, Directory>,
     directory_order: VecDeque<String>,
 }
-struct Sftp {
-    raw: RawSftpSession,
-    context: Context,
-    atomic: bool,
-}
-impl Drop for Sftp {
-    fn drop(&mut self) {
-        let _ = self.raw.close_session();
-    }
-}
 struct Directory {
     path: String,
-    handle: String,
+    handle: Option<SftpHandle>,
     pending: VecDeque<Value>,
-    eof: bool,
 }
 #[derive(Clone)]
 struct Document {
@@ -284,7 +277,7 @@ impl AppCore {
                 job: Mutex::new(json!({"state":"idle"})),
                 close_saves: Mutex::new(HashMap::new()),
                 job_cancel: Mutex::new(CancellationToken::new()),
-                operations: operations::Operations::new(transports.clone()),
+                operations: operations::Operations::default(),
             }),
         );
         drop(all);
@@ -348,35 +341,7 @@ async fn sftp(core: &AppCore, s: &mut State, context: &Context) -> Result<Arc<Sf
         s.session = None;
         s.directories.clear();
         s.directory_order.clear();
-        let session = core.connection_session(context)?;
-        let channel = session.open_channel().await?;
-        channel.request_subsystem(true, "sftp").await.map_err(err)?;
-        let raw = RawSftpSession::new_with_config(
-            crate::resource_tasks::TrackedStream {
-                stream: channel.into_stream(),
-                _task: s.transports.enter()?,
-            },
-            russh_sftp::client::Config {
-                max_packet_len: 256 * 1024,
-                max_concurrent_reads: 1,
-                max_concurrent_writes: 1,
-                request_timeout_secs: 20,
-                ..Default::default()
-            },
-        );
-        let init = raw
-            .init()
-            .await
-            .map_err(|e| format!("服务器未提供可用 SFTP：{e}"))?;
-        let atomic = init
-            .extensions
-            .get("posix-rename@openssh.com")
-            .is_some_and(|v| v == "1");
-        s.session = Some(Arc::new(Sftp {
-            raw,
-            context: context.clone(),
-            atomic,
-        }));
+        s.session = Some(Sftp::open(core, context, &s.transports).await?);
     }
     Ok(s.session.as_ref().unwrap().clone())
 }
@@ -453,6 +418,7 @@ impl Drop for LocalTemporary {
     }
 }
 
+#[cfg(test)]
 fn ssh_string(data: &mut Vec<u8>, s: &str) -> Result<(), ssh_encoding::Error> {
     ssh_encoding::Encode::encode(s, data)
 }

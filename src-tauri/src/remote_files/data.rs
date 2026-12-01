@@ -111,11 +111,9 @@ impl AppCore {
                 }
                 "list" => self.list_directory(&mut s, &p, &view.context).await,
                 "closeDirectory" => {
-                    if let Some(old) = s.directories.remove(string(&p, "cursor")?) {
-                        if !old.eof {
-                            if let Some(f) = &s.session {
-                                let _ = f.raw.close(old.handle).await;
-                            }
+                    if let Some(mut old) = s.directories.remove(string(&p, "cursor")?) {
+                        if let Some(f) = &s.session {
+                            old.close(&f.raw).await;
                         }
                     }
                     Ok(json!({}))

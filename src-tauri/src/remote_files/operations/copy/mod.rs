@@ -9,13 +9,110 @@ use state::CopyProgress;
 
 enum Reader {
     Local(crate::local_files::ReadSource),
-    Remote(String),
+    Remote(SftpHandle),
 }
 enum Writer {
     Local(tokio::fs::File),
-    Remote(String),
+    Remote(SftpHandle),
 }
 impl Io {
+    async fn transfer_and_close(
+        &self,
+        reader: &mut Reader,
+        writer: &mut Writer,
+        before: &Value,
+        progress: &mut CopyProgress,
+    ) -> Result<u64, OperationError> {
+        progress.phase(CopyPhase::Transferring, "read");
+        let mut offset = 0u64;
+        let streaming = async {
+            let mut buffer = vec![0u8; 64 * 1024];
+            loop {
+                if self.operation.cancel.is_cancelled() {
+                    return Err(failure("cancelled", "传输已取消，原目标保留"));
+                }
+                self.core.connection_session(&self.owner.context)?;
+                progress.stage("read");
+                let block = match &mut *reader {
+                    Reader::Local(file) => {
+                        let n = file.file.read(&mut buffer).await.map_err(local_error)?;
+                        if n == 0 {
+                            break;
+                        }
+                        buffer[..n].to_vec()
+                    }
+                    Reader::Remote(handle) => match self
+                        .session
+                        .raw
+                        .read(handle.clone(), offset, buffer.len() as u32)
+                        .await
+                    {
+                        Ok(data) => {
+                            if data.data.is_empty() {
+                                return Err(failure("io", "远程读取意外返回空块"));
+                            }
+                            self.core
+                                .record_business(&self.owner, 0, data.data.len() as u64);
+                            data.data
+                        }
+                        Err(e) if eof(&e) => break,
+                        Err(e) => return Err(err(e)),
+                    },
+                };
+                progress.stage("write");
+                match &mut *writer {
+                    Writer::Local(file) => file.write_all(&block).await.map_err(local_error)?,
+                    Writer::Remote(handle) => {
+                        self.session
+                            .raw
+                            .write(handle.clone(), offset, block.clone())
+                            .await
+                            .map_err(err)?;
+                        self.core
+                            .record_business(&self.owner, block.len() as u64, 0);
+                    }
+                }
+                offset += block.len() as u64;
+                progress.bytes(offset, before["size"].clone());
+            }
+            progress.phase(CopyPhase::Finalizing, "verifySource");
+            if before["size"]
+                .as_str()
+                .and_then(|s| s.parse::<u64>().ok())
+                .is_some_and(|n| n != offset)
+            {
+                return Err(failure("sourceChanged", "源文件大小在传输期间变化"));
+            }
+            if let Writer::Local(file) = &mut *writer {
+                progress.stage("flush");
+                file.flush().await.map_err(local_error)?;
+                file.sync_all().await.map_err(local_error)?;
+            }
+            Ok::<_, OperationError>(offset)
+        };
+        // Each issued write finishes before cancellation is acted on.
+        let result = streaming.await;
+        if let Reader::Remote(handle) = &*reader {
+            let _ = self.session.raw.close(handle.clone()).await;
+        }
+        let result = result.map_err(|e| progress.error(e));
+        if result.is_ok() {
+            progress.stage("close");
+        }
+        let closed = match writer {
+            Writer::Remote(handle) => self
+                .session
+                .raw
+                .close(&*handle)
+                .await
+                .map(|_| ())
+                .map_err(err),
+            Writer::Local(_) => Ok(()),
+        };
+        let offset = result?;
+        closed?;
+        Ok(offset)
+    }
     pub(super) async fn copy(&self, p: &Value) -> Result<Value, OperationError> {
         let mut progress = CopyProgress::new(self.operation.clone());
         let result = self.copy_inner(p, &mut progress).await;
@@ -161,128 +258,58 @@ impl Io {
                 return Err(e);
             }
         };
-        progress.phase(CopyPhase::Transferring, "read");
-        let mut offset = 0u64;
-        let streaming = async {
-            let mut buffer = vec![0u8; 64 * 1024];
-            loop {
-                if self.operation.cancel.is_cancelled() {
-                    return Err(failure("cancelled", "传输已取消，原目标保留"));
-                }
-                self.core.connection_session(&self.owner.context)?;
-                progress.stage("read");
-                let block = match &mut reader {
-                    Reader::Local(file) => {
-                        let n = file.file.read(&mut buffer).await.map_err(local_error)?;
-                        if n == 0 {
-                            break;
-                        }
-                        buffer[..n].to_vec()
-                    }
-                    Reader::Remote(handle) => match self
-                        .session
-                        .raw
-                        .read(handle.clone(), offset, buffer.len() as u32)
-                        .await
-                    {
-                        Ok(data) => {
-                            if data.data.is_empty() {
-                                return Err(failure("io", "远程读取意外返回空块"));
-                            }
-                            self.core
-                                .record_business(&self.owner, 0, data.data.len() as u64);
-                            data.data
-                        }
-                        Err(e) if eof(&e) => break,
-                        Err(e) => return Err(err(e)),
-                    },
-                };
-                progress.stage("write");
-                match &mut writer {
-                    Writer::Local(file) => file.write_all(&block).await.map_err(local_error)?,
-                    Writer::Remote(handle) => {
-                        self.session
-                            .raw
-                            .write(handle.clone(), offset, block.clone())
-                            .await
-                            .map_err(err)?;
-                        self.core
-                            .record_business(&self.owner, block.len() as u64, 0);
-                    }
-                }
-                offset += block.len() as u64;
-                progress.bytes(offset, before["size"].clone());
-            }
-            progress.phase(CopyPhase::Finalizing, "verifySource");
-            if before["size"]
-                .as_str()
-                .and_then(|s| s.parse::<u64>().ok())
-                .is_some_and(|n| n != offset)
-            {
-                return Err(failure("sourceChanged", "源文件大小在传输期间变化"));
-            }
-            if let Writer::Local(file) = &mut writer {
-                progress.stage("flush");
-                file.flush().await.map_err(local_error)?;
-                file.sync_all().await.map_err(local_error)?;
-            }
-            Ok::<_, OperationError>(())
-        };
-        // Each issued write finishes before cancellation is acted on.
-        let result = streaming.await;
-        if let Reader::Remote(handle) = &reader {
-            let _ = self.session.raw.close(handle.clone()).await;
-        }
-        let result = result.map_err(|e| progress.error(e));
-        if result.is_ok() {
-            progress.stage("close");
-        }
-        let closed = match writer {
-            Writer::Remote(handle) => self
-                .session
-                .raw
-                .close(handle)
-                .await
-                .map(|_| ())
-                .map_err(err),
-            Writer::Local(file) => {
-                drop(file);
-                Ok(())
-            }
-        };
-        let result=async{
-            result?;closed?;
+        let transferred = self
+            .transfer_and_close(&mut reader, &mut writer, &before, progress)
+            .await;
+        // Release the local file before metadata and the native commit on Windows.
+        drop(writer);
+        let result = async {
+            let offset = transferred?;
             progress.stage("verifySource");
-            if let Some(parent) = &source_parent { if &self.parent_identity(&source).await? != parent { return Err(failure("sourceChanged","来源父目录发生变化，未提交")); } }
+            if let Some(parent) = &source_parent {
+                if &self.parent_identity(&source).await? != parent {
+                    return Err(failure("sourceChanged", "来源父目录发生变化，未提交"));
+                }
+            }
             progress.stage("verifyTarget");
-            if self.parent_identity(&destination).await? != destination_parent { return Err(failure("targetChanged","目标父目录发生变化，未提交")); }
+            if self.parent_identity(&destination).await? != destination_parent {
+                return Err(failure("targetChanged", "目标父目录发生变化，未提交"));
+            }
             progress.stage("verifySource");
-            if let Reader::Local(source) = &reader { source.verify().await.map_err(|e|failure("sourceChanged",e))?; }
-            // Preserve ordinary modification time and existing target mode where available.
+            if let Reader::Local(source) = &reader {
+                source.verify().await.map_err(|e| failure("sourceChanged", e))?;
+            }
             // Metadata failure is reported before replacing the destination.
             progress.stage("metadata");
             self.preserve_metadata(&temporary, &before, &original, request.content_only).await?;
             progress.stage("verifySource");
-            if self.inspect(&source).await?.as_ref().map(|a|&a["stamp"])!=Some(&before["stamp"]){return Err(failure("sourceChanged","传输期间源文件发生变化，未提交"));}
-            if self.operation.cancel.is_cancelled(){return Err(failure("cancelled","传输已取消，原目标保留"));}
+            if self.inspect(&source).await?.as_ref().map(|a| &a["stamp"]) != Some(&before["stamp"]) {
+                return Err(failure("sourceChanged", "传输期间源文件发生变化，未提交"));
+            }
+            if self.operation.cancel.is_cancelled() {
+                return Err(failure("cancelled", "传输已取消，原目标保留"));
+            }
             progress.stage("verifyTarget");
-            self.check_guard(&destination,&guard).await?;
+            self.check_guard(&destination, &guard).await?;
             self.core.connection_session(&self.owner.context)?;
             progress.committing();
-            match (&temporary,&destination){
-                (Endpoint::Local(temp),Endpoint::Local(target))=>{
-                    crate::local_files::commit_temporary(temp.clone(), target.clone(), guard["kind"]!="absent")
+            match (&temporary, &destination) {
+                (Endpoint::Local(temp), Endpoint::Local(target)) => {
+                    crate::local_files::commit_temporary(temp.clone(), target.clone(), guard["kind"] != "absent")
                         .await.map_err(local_error)?;
-                },
-                (Endpoint::Remote(temp),Endpoint::Remote(target))=>{
-                    let committed = destination::commit_remote(&self.session.raw,temp,target,original.is_some()).await;
-                    if let Err(e) = committed { progress.rejected(&e); return Err(e); }
-                },_=>unreachable!(),
+                }
+                (Endpoint::Remote(temp), Endpoint::Remote(target)) => {
+                    if let Err(error) = destination::commit_remote(&self.session.raw, temp, target, original.is_some()).await {
+                        progress.rejected(&error);
+                        return Err(error);
+                    }
+                }
+                _ => unreachable!(),
             }
             progress.committed();
             match self.inspect(&destination).await {
-                Ok(Some(committed))=>Ok(json!({"size":offset.to_string(),"stamp":committed["stamp"]})),
-                result=>Ok(json!({"size":offset.to_string(),"cleanupWarning":format!("文件已提交，但后续目标查询未确认：{result:?}")})),
+                Ok(Some(committed)) => Ok(json!({"size":offset.to_string(),"stamp":committed["stamp"]})),
+                result => Ok(json!({"size":offset.to_string(),"cleanupWarning":format!("文件已提交，但后续目标查询未确认：{result:?}")})),
             }
         }.await;
         // An unacknowledged commit may still use the temporary name on the server.
@@ -327,5 +354,86 @@ impl Io {
             }
             (result, _) => result,
         }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::remote_files::wire_tests::*;
+    #[tokio::test]
+    async fn cancellation_closes_both_remote_endpoints_and_keeps_shared_session() {
+        let root = tempfile::tempdir().unwrap();
+        let core = AppCore::open(root.path().join("data"), "0.0.0".into()).unwrap();
+        let owner = Owner {
+            plugin: "plugin".into(),
+            instance: "instance".into(),
+            view: "view".into(),
+            context: context(),
+        };
+        let operation = Arc::new(Operation {
+            input_task: Mutex::new(None),
+            _slot: Arc::new(tokio::sync::Semaphore::new(1))
+                .acquire_owned()
+                .await
+                .unwrap(),
+            id: "operation".into(),
+            request: json!({}),
+            state: Mutex::new(json!({})),
+            cancel: CancellationToken::new(),
+            context: context(),
+        });
+        let resource = Arc::new(Resource {
+            owner: owner.clone(),
+            cancel: CancellationToken::new(),
+            tasks: Arc::default(),
+            transports: Arc::default(),
+            done: CancellationToken::new(),
+            cleanup_started: std::sync::atomic::AtomicBool::new(false),
+            state: tokio::sync::Mutex::new(State::default()),
+            editor: Mutex::new(editor::Editor::default()),
+            job: Mutex::new(json!({})),
+            close_saves: Mutex::default(),
+            job_cancel: Mutex::new(CancellationToken::new()),
+            operations: Operations::default(),
+        });
+        let (session, mut server) = session().await;
+        let peer = tokio::spawn(async move {
+            for handle in [HANDLE, b"\xfe\0writer".as_slice()] {
+                let close = packet(&mut server).await;
+                assert_handle(&close, 4, handle);
+                status(&mut server, &close, StatusCode::Failure).await;
+            }
+            let stat = packet(&mut server).await;
+            assert_eq!(stat[0], 17);
+            status(&mut server, &stat, StatusCode::NoSuchFile).await;
+            closed(&mut server).await;
+        });
+        let io = Io {
+            core,
+            owner,
+            resource,
+            session,
+            operation: operation.clone(),
+        };
+        let mut progress = CopyProgress::new(operation.clone());
+        operation.cancel.cancel();
+        let mut reader = Reader::Remote(HANDLE.to_vec().into());
+        let mut writer = Writer::Remote(b"\xfe\0writer".to_vec().into());
+        let error = io
+            .transfer_and_close(
+                &mut reader,
+                &mut writer,
+                &json!({"size":"1"}),
+                &mut progress,
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, "cancelled");
+        assert_eq!(error.stage.as_deref(), Some("read"));
+        assert!(
+            matches!(io.session.raw.stat("/other").await,Err(Error::Status(s))if s.status_code==StatusCode::NoSuchFile)
+        );
+        drop(io);
+        peer.await.unwrap();
     }
 }
