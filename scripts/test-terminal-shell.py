@@ -1,5 +1,9 @@
 """Exercise the shipped startup scripts in real Linux Bash/Zsh PTYs."""
+import argparse
+import base64
 import errno
+import fcntl
+import json
 import os
 from pathlib import Path
 import pty
@@ -7,6 +11,8 @@ import re
 import select
 import shlex
 import signal
+import struct
+import sys
 import tempfile
 import termios
 import time
@@ -25,9 +31,10 @@ def launch(shell):
 
 
 class Shell:
-    def __init__(self, shell, home):
+    def __init__(self, shell, home, cols=80):
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
+            fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", 24, cols, 0, 0))
             os.chdir(home)
             os.environ.update(HOME=str(home), SHELL=shell, TERM="xterm-256color", TRACE_FILE=str(home / "trace"))
             os.environ.pop("ZDOTDIR", None)
@@ -81,6 +88,31 @@ def path_of(output):
     report = [v for v in REPORT.findall(output) if v.startswith(b"ready;")][-1].split(b";")
     return bytes.fromhex(report[1].decode()).decode(), Path(bytes.fromhex(report[2].decode()).decode())
 
+
+parser = argparse.ArgumentParser()
+parser.add_argument("--capture-startup")
+args = parser.parse_args()
+if args.capture_startup:
+    samples = []
+    for cols in [60, 80, 120]:
+        with tempfile.TemporaryDirectory(prefix="sodeck-zsh-startup-") as folder:
+            home = Path(folder)
+            (home / ".zshenv").write_text("skip_global_compinit=1\n")
+            (home / ".zshrc").write_text("PS1='custom> '\n")
+            session = Shell("/bin/zsh", home, cols)
+            try:
+                first = session.read(lambda b: b";reading;1;input;1\x07" in b)
+                samples.append({"cols":cols,"rows":24,"dataBase64":base64.b64encode(first).decode()})
+                actual, witness = path_of(first)
+                assert actual == str(home.resolve()), (actual, home)
+            finally:
+                session.close()
+            assert not witness.exists()
+    destination = Path(args.capture_startup)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    destination.write_text(json.dumps({"system":os.uname().sysname,"zsh":os.popen("/bin/zsh --version").read().strip(),"samples":samples}))
+    print(f"Captured actual Zsh first prompts at 60/80/120 columns: {destination}")
+    sys.exit(0)
 
 for shell, array in [("/bin/bash", False), ("/bin/bash", True), ("/bin/zsh", False)]:
     with tempfile.TemporaryDirectory(prefix="sodeck-shell-test-") as folder:

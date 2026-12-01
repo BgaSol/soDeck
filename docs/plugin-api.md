@@ -129,7 +129,7 @@ release.json 声明 build.fileEditor:true；设置页使用 {id,viewTypes,fileEd
 
 | 插件进程方法 | 契约 |
 | --- | --- |
-| `ui.createView` | 逻辑实例初始化；同 view/Context 幂等，创建 PTY、文件句柄或插件状态。核心按当前实例与 Context 缓存结果，失败不会靠反复挂载重试创建 |
+| `ui.createView` | 逻辑实例初始化；同 view/Context 幂等，建立插件状态及所需资源。依赖显示尺寸的资源可等页面准备后再创建。核心按当前实例与 Context 缓存结果，失败不会靠反复挂载重试创建 |
 | `ui.getView` | 读取已存在实例的显示数据；保持原 PTY/草稿/任务，不创建资源，不替代视图创建。大正文和终端输出继续走既有数据流 |
 | `ui.event`、`ui.beforeClose`、`ui.save`、`ui.disposeView` | 继续使用原业务与关闭契约；迁移期间不调用 dispose，真正关闭时才清理实例 |
 
@@ -230,7 +230,7 @@ version 可省略，仅支持 1；title 可省略，非空白、最多 128 字�
 
 loginShell 缺省目录策略在创建时读取设置，允许 auto/manual/off；command 缺省 off，首版只接受 off。command 不做主机探测或目录脚本注入，不回退登录 shell。自动集成按真实远端 shell 探测；不支持的 shell 保留普通终端并报告原因。
 
-首次挂载保存已解析配置，同 viewId 重挂载复用原 PTY，初始化失败不自动重跑。mount.data.createParams 含可再次使用的配置；command 退出后“重新打开终端”创建新 view/PTY。现有 ui.event 的 `{action:"createTerminal",requestId,params}` 由终端后台保存票据并提交 terminal.open.v1；terminalCommandStatus 查询原票据，Surface 重挂载继续查询。新页面使用当前挂载 Context，不复用原 streamId、输入序号或集成 token。off 不采纳 OSC7/633 的 known 目录，不将嵌套环境路径传给主机文件跟随。
+首次逻辑初始化保存已解析配置，页面完成字体与有效尺寸测量后再创建 PTY；首次隐藏等待可见。已有 PTY 的同 viewId 重挂载继续复用，初始化失败不自动重跑。mount.data.createParams 含可再次使用的配置；command 退出后“重新打开终端”创建新 view/PTY。现有 ui.event 的 `{action:"createTerminal",requestId,params}` 由终端后台保存票据并提交 terminal.open.v1；terminalCommandStatus 查询原票据，Surface 重挂载继续查询。新页面使用当前挂载 Context，不复用原 streamId、输入序号或集成 token。off 不采纳 OSC7/633 的 known 目录，不将嵌套环境路径传给主机文件跟随。
 
 ### 网络隧道协作契约
 
@@ -427,3 +427,5 @@ filter 为 `{topics:[...] ,producer?,key?}`，需要 1–8 个明确主题。快
 read 不修改宿主 metadata、不触发宿主整体刷新；允许已挂载的只读候选 Surface，仍核对 window/Surface/View/实例及 Context，登记在途调用，View 封闭后拒绝新查询。回复返回时再次核对原挂载和 View 身份，过期结果不得作用到新挂载。页面每 Surface 最多两个并发查询，核心 View 在途上限 16。真正的业务意图继续使用 event 和原输入权检查；不引入插件授权流程。
 
 ui.views[].entry 可选，使用与 ui.entry 相同的包内相对资源验证；声明时该视图使用自己的入口，省略则沿用 ui.entry。持久安装清单保留此字段，注册投影只输出一个解析后的 entry。旧插件不受影响，新插件通过可选挂载能力检测提示升级；不增加 initialize 字段或历史数据通路。
+
+终端包内启动数据含 `startup.state`（waitingSize/opening/opened/failed）、可用时的 `streamId` 和 `initialSize:{cols,rows}`。Active Surface 在 surfaceReady 后发 `ui.event` 的 `startTerminal`（cols/rows）；既有 Surface read 查询同一记录，不执行命令。opening 的 confirm 表示核心回执未知且可以用原完整参数复取，重复确认不改变初始尺寸/命令。opened 只表示核心资源登记，不表示远端启动成功；后者仍由原输出流报告。首次无 PTY 页面可先 prepared；已有资源的候选完成回放后才 prepared。reset 按检查点尺寸、无检查点时按 initialSize 解析，取得输入权后再适配新布局。这些是终端包内部前后端约定，核心 API 2.2 和 terminal.open.v1 的业务输入不变。

@@ -1,13 +1,11 @@
-use creation::{CreateParams, DirectoryIntegration, Launch};
+use creation::CreateParams;
 use serde_json::{json, Value};
 use sodeck_plugin_client::protocol::requests as api;
 use sodeck_plugin_client::RpcError;
-use std::{
-    collections::HashMap,
-    sync::{Arc, Mutex, OnceLock},
-};
+use std::{collections::HashMap, sync::Mutex};
 mod creation;
 mod integration;
+mod session;
 
 fn resolve(client: &sodeck_plugin_client::Client, input: &Value) -> Result<CreateParams, RpcError> {
     CreateParams::parse(input, || {
@@ -21,8 +19,7 @@ fn resolve(client: &sodeck_plugin_client::Client, input: &Value) -> Result<Creat
     })
 }
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    type Slot = Arc<OnceLock<Result<TerminalView, RpcError>>>;
-    let terminals = Mutex::new(HashMap::<String, Slot>::new());
+    let terminals = session::Sessions::default();
     let settings = sodeck_plugin_client::settings::SettingsCache::default();
     let tickets = Mutex::new(HashMap::<String, OpenIntent>::new());
     sodeck_plugin_client::run_with_commands(&["terminal.open.v1"], move |client, callback| {
@@ -120,102 +117,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         if method == "ui.disposeView" {
             tickets.lock().unwrap().remove(view);
-            let slot = terminals.lock().unwrap().remove(view);
-            if let Some(Ok(terminal)) = slot.as_ref().and_then(|slot| slot.get()) {
-                client.request(api::call::TerminalClose(api::Resource {
-                    id: terminal.id.to_string(),
-                }))?;
-            }
+            terminals.dispose(client, view)?;
             return Ok(json!({}));
         }
-        if method == "ui.getView" {
-            let slot = terminals
-                .lock()
-                .unwrap()
-                .get(view)
-                .cloned()
-                .ok_or("终端尚未创建")?;
-            let terminal = slot
-                .get()
-                .ok_or("终端仍在创建")?
-                .as_ref()
-                .map_err(Clone::clone)?;
-            return Ok(
-                json!({"data":{"streamId":terminal.id,"title":terminal.title,"openedContext":terminal.context,"integration":terminal.integration,"createParams":terminal.create_params,"commandPending":tickets.lock().unwrap().get(view).is_some_and(|t|t.result.as_ref().is_none_or(|r|r["status"]=="pending"))},"metadata":{"title":terminal.title,"dirty":false,"busy":false}}),
-            );
-        }
         if method == "ui.createView" {
-            let (slot, next) = {
-                let mut all = terminals.lock().unwrap();
-                let next = all.len() + 1;
-                (
-                    all.entry(view.into())
-                        .or_insert_with(|| Arc::new(OnceLock::new()))
-                        .clone(),
-                    next,
-                )
+            terminals.create(client, &p)?;
+        }
+        if method == "ui.createView"
+            || method == "ui.getView"
+            || method == "ui.event" && p["data"]["action"] == "startTerminal"
+        {
+            let mut data = if method == "ui.event" {
+                terminals.start(client, &p)?
+            } else {
+                terminals.read(&p)?
             };
-            let terminal = slot
-                .get_or_init(|| {
-                    let resolved = resolve(client, &p["params"])?;
-                    let mut params = json!({"viewId":view,"cols":80,"rows":24});
-                    let reading_auto = if resolved.launch == Launch::LoginShell && resolved.directory != DirectoryIntegration::Auto {
-                        let settings = client.request(api::call::Settings(api::Page { page_id: "appearance".into() }))?;
-                        settings["values"]["readingMode"].as_str().ok_or("终端阅读设置无效")? == "auto"
-                    } else { true };
-                    let integration = match &resolved.launch {
-                        Launch::Command(command) => {
-                            params["command"] = json!(command);
-                            json!({"mode":"off"})
-                        }
-                        Launch::LoginShell
-                            if !reading_auto =>
-                        {
-                            json!({"mode":resolved.directory.name()})
-                        }
-                        Launch::LoginShell => {
-                            match integration::prepare(client, view, &p["context"]) {
-                                Ok((command, state)) => {
-                                    params["command"] = json!(command);
-                                    let mut state = state;
-                                    if resolved.directory != DirectoryIntegration::Auto {
-                                        state["mode"] = json!(resolved.directory.name());
-                                    }
-                                    state
-                                }
-                                Err(reason) => json!({"mode":if resolved.directory==DirectoryIntegration::Auto {"unavailable"} else {resolved.directory.name()},"reasonCode":reason}),
-                            }
-                        }
-                    };
-                    let result = serde_json::from_value::<api::TerminalOpen>(params)
-                        .map_err(|_| sodeck_plugin_client::RpcError::invalid("核心请求参数无效"))
-                        .and_then(|params| client.request(api::call::TerminalOpen(params)))?;
-                    Ok(TerminalView {
-                        id: result.id,
-                        title: resolved
-                            .title
-                            .clone()
-                            .unwrap_or_else(|| format!("终端 {next}")),
-                        context: p["context"].clone(),
-                        integration,
-                        create_params: resolved.value(),
-                    })
-                })
-                .as_ref()
-                .map_err(Clone::clone)?;
-            if !terminals
+            data["commandPending"] = json!(tickets
                 .lock()
                 .unwrap()
                 .get(view)
-                .is_some_and(|current| Arc::ptr_eq(current, &slot))
-            {
-                let _ = client.request(api::call::TerminalClose(api::Resource {
-                    id: terminal.id.to_string(),
-                }));
-                return Err("终端页面已关闭".into());
-            }
+                .is_some_and(|t| t.result.as_ref().is_none_or(|r| r["status"] == "pending")));
             return Ok(
-                json!({"data":{"streamId":terminal.id,"title":terminal.title,"openedContext":terminal.context,"integration":terminal.integration,"createParams":terminal.create_params,"commandPending":tickets.lock().unwrap().get(view).is_some_and(|t|t.result.as_ref().is_none_or(|r|r["status"]=="pending"))},"metadata":{"title":terminal.title,"dirty":false,"busy":false}}),
+                json!({"metadata":{"title":data["title"],"dirty":false,"busy":false},"data":data}),
             );
         }
         match method {
@@ -224,15 +147,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     })
 }
-#[derive(Clone)]
-struct TerminalView {
-    id: String,
-    title: String,
-    context: Value,
-    integration: Value,
-    create_params: Value,
-}
-
 struct OpenIntent {
     ticket: sodeck_plugin_client::commands::Ticket,
     result: Option<Value>,

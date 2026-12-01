@@ -163,7 +163,7 @@ export function selectChecks(files, { suite, fallback } = {}) {
       if (/^scripts\/(test-file-editor-ui|file-editor-fixture)\.mjs$/.test(file)) { plan.scripts = true; integration.add('files'); continue; }
       if (pluginUiTest) { plan.scripts = true; integration.add(pluginUiTest[1]); continue; }
       if (file === 'scripts/test-terminal-shell.py') { plan.scripts = true; integration.add('terminal'); continue; }
-      if (file === 'scripts/test-terminal-input.mjs') { plan.scripts = plan.terminalInput = true; continue; }
+      if (['scripts/test-terminal-input.mjs','scripts/test-terminal-startup-ui.mjs'].includes(file)) { plan.scripts = plan.terminalInput = true; continue; }
       if (/^scripts\/(terminal-reading\.test|test-terminal-reading-ui)\.mjs$/.test(file)) { plan.scripts = plan.terminalInput = true; continue; }
       if (/^scripts\/test-terminal-powershell(?:-pty)?\.mjs$/.test(file)) { plan.scripts = true; plugin('terminal');plan.desktop=plan.ssh=true;continue; }
       if (/^scripts\/(test-terminal-(history|search-ui)|benchmark-terminal-history|terminal-history\.test)\.mjs$/.test(file)) { plan.scripts = plan.terminalInput = true; continue; }

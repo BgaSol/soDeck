@@ -26,7 +26,7 @@ window.testPost=post;window.setTheme=theme=>{document.documentElement.dataset.th
 window.addEventListener('message',async event=>{
  if(event.source!==frame.contentWindow||event.data?.channel!=='sodeck-ui-v2')return;
  const message=event.data;
- if(message.type==='ready'){window.mountTerminal=()=>post({type:'mount',viewId:'A',context:{generation},data:{streamId:'pty'},tokens:themeTokens(),visible:true});window.mountWaiting=true;if(!window.holdMount)window.mountTerminal();return;}
+ if(message.type==='ready'){window.mountTerminal=()=>post({type:'mount',viewId:'A',context:{generation},data:{streamId:'pty',initialSize:{cols:80,rows:24}},tokens:themeTokens(),visible:true});window.mountWaiting=true;if(!window.holdMount)window.mountTerminal();return;}
  if(message.type==='prepared'){post({type:'surfaceReady',readOnly:false});window.ready=true;return;}
  if(message.type==='flushed'){window.flushed.push(message.id);return;}
  if(message.type!=='request')return;

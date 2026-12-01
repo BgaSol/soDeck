@@ -124,7 +124,7 @@ async fn openssh_docker_plugin() {
         assert!(std::time::Instant::now()<deadline,"{snapshot}");tokio::time::sleep(Duration::from_millis(50)).await;
     };
     assert_eq!(receipt["status"],"completed","{receipt}");
-    let terminal_view=receipt["viewId"].as_str().unwrap();let terminal=f.core.ui_attach("main",terminal_view).unwrap();
+    let terminal_view=receipt["viewId"].as_str().unwrap();let terminal=start_terminal_surface(&f.core,f.core.ui_attach("main",terminal_view).unwrap());
     let terminal_token=terminal["surfaceId"].as_str().unwrap();let stream=terminal["data"]["streamId"].as_str().unwrap();
     f.core.ui_surface_ready("main",terminal_token).unwrap();let mut output=subscribe(&f.core,"main",terminal_token,stream).await;
     td(&f.core,"main",terminal_token,json!({"op":"write","id":stream,"sequence":0,"data":b"printf 'sodeck-container-terminal:%s\\n' \"$SODECK_TOKEN\"\r".as_slice()})).await.unwrap();

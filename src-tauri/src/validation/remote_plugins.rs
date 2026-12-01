@@ -159,10 +159,10 @@ pub(super) async fn roundtrip(
                 core.ui_snapshot("main").unwrap_or_default()
             )
         })?;
-    let (id, output) = core
-        .terminals
-        .validation_surface(&tv)
-        .ok_or("终端原语未创建")?;
+    let (id, output) = wait("终端资源绑定", || {
+        core.terminals.validation_surface(&tv)
+    })
+    .await?;
     terminal_settings(core, &tv, &token).await?;
     let command = if cfg!(windows) {
         b"echo sodeck-native-pty-ok\r".to_vec()

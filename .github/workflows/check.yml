@@ -356,7 +356,22 @@ jobs:
           workspaces: ${{ matrix.workspaces }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: npm ci
-        if: matrix.core || matrix.scripts
+        if: matrix.core || matrix.scripts || (matrix.terminal && runner.os == 'macOS')
+      - name: macOS Zsh startup and actual terminal rendering
+        shell: bash
+        if: matrix.terminal && runner.os == 'macOS'
+        env:
+          SODECK_TEST_ZSH_CAPTURE: artifacts/zsh-startup.json
+        run: |
+          npm ci --prefix plugins/terminal
+          npx playwright install chromium
+          python3 scripts/test-terminal-shell.py --capture-startup artifacts/zsh-startup.json
+          node scripts/test-terminal-startup-ui.mjs
+          original_shell="$(dscl . -read "/Users/$USER" UserShell | awk '{print $2}')"
+          trap 'sudo chsh -s "$original_shell" "$USER"' EXIT
+          sudo chsh -s /bin/zsh "$USER"
+          npm run test:prepare -- terminal
+          npm run terminal:test
       - name: Verify macOS default-handler fixture
         if: runner.os == 'macOS' && matrix.core
         run: node scripts/test-desktop-open-native.mjs --handler-only
