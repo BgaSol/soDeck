@@ -1,26 +1,36 @@
 import assert from 'node:assert/strict';import fs from 'node:fs';import path from 'node:path';import {createServer} from 'node:http';import {chromium} from 'playwright';
 import {verifyDockerPortsUI} from './test-docker-ports-ui.mjs';import {verifyDockerTreeUI} from './test-docker-tree-ui.mjs';import {createDockerLogFixture} from './docker-logs-fixture.mjs';import {readTestThemeTokens} from './test-theme-tokens.mjs';
 await verifyDockerPortsUI();await verifyDockerTreeUI();
-const fixture=await createDockerLogFixture(),root=fixture.root,errors=[],exports=new Map();let tokens,exportSerial=0,page;const events=[];
+const fixture=await createDockerLogFixture(Date.parse('2024-11-06T08:00:00Z')),root=fixture.root,errors=[],exports=new Map();let tokens,exportSerial=0,page,delayRange=false,releaseRange;const events=[];
 const server=createServer((req,res)=>{if(req.url==='/'){res.setHeader('Content-Type','text/html');res.end('<!doctype html><html><body style="margin:0"><iframe title="Docker 日志" style="border:0;width:100vw;height:100vh" src="/ui/logs.html"></iframe></body></html>');return;}const file=path.resolve(root,'.'+decodeURIComponent(req.url.split('?')[0]));if(!file.startsWith(root+path.sep)||!fs.existsSync(file)){res.statusCode=404;res.end();return;}res.setHeader('Content-Type',{'.html':'text/html','.js':'text/javascript','.css':'text/css'}[path.extname(file)]||'application/octet-stream');res.end(fs.readFileSync(file));});
 await new Promise(r=>server.listen(0,'127.0.0.1',r));const browser=await chromium.launch({headless:true});
 try{
-  const themes=await readTestThemeTokens(browser);page=await browser.newPage({viewport:{width:1100,height:780},reducedMotion:'reduce'});page.on('pageerror',e=>errors.push(e.message));
-  await page.exposeFunction('request',async(method,p)=>{if(method==='read')return fixture.read(p);if(method==='event'){events.push(p);return fixture.event(p);}if(method==='clipboard')return{ok:true};if(method==='data'){
+  const themes=await readTestThemeTokens(browser);page=await browser.newPage({viewport:{width:1100,height:780},reducedMotion:'reduce',timezoneId:'America/New_York'});page.on('pageerror',e=>errors.push(e.message));
+  await page.exposeFunction('request',async(method,p)=>{if(method==='read')return fixture.read(p);if(method==='event'){events.push(p);const answer=await fixture.event(p);if(delayRange&&p.action==='logs.open')await new Promise(resolve=>releaseRange=resolve);return answer;}if(method==='clipboard')return{ok:true};if(method==='data'){
       if(p.action==='begin'){const id='export-'+(++exportSerial);exports.set(id,{length:Number(p.byteLength),chunks:[],bytes:0,state:'receiving'});return{id};}const e=exports.get(p.id);if(p.action==='status')return{state:e.state};if(p.action==='append'){assert.equal(Number(p.offset),e.bytes);e.chunks.push(Buffer.from(p.data));e.bytes+=p.data.length;return{state:e.state};}if(p.action==='finish'){assert.equal(e.bytes,e.length);e.state='completed';return{state:e.state};}if(p.action==='cancel'){e.state='cancelled';return{state:e.state};}
     }throw Error('Unexpected page request '+method+' '+JSON.stringify(p));});
   await page.exposeFunction('mountData',async()=>({type:'mount',surfaceId:'logs-surface',viewId:'logs',viewType:'logs',readOnly:false,visible:true,connected:true,capabilities:{viewRead:true},context:fixture.snapshot.context,data:{...fixture.snapshot,logCapture:await fixture.read({op:'status'})},tokens}));
   await page.addInitScript(()=>{if(window!==window.top)return;window.post=(type,rest={})=>document.querySelector('iframe').contentWindow.postMessage({channel:'sodeck-ui-v2',surfaceId:'logs-surface',type,...rest},location.origin);addEventListener('message',async e=>{const message=e.data;if(message.channel!=='sodeck-ui-v2')return;if(message.type==='ready'){const data=await window.mountData();window.post('mount',data);}if(message.type==='prepared')window.post('surfaceReady');if(message.type==='request'){try{const data=await window.request(message.method,message.params);window.post('response',{id:message.id,data});}catch(error){window.post('response',{id:message.id,error:{code:-32000,message:error.message}});}}});});
   tokens=themes.light;await page.goto('http://127.0.0.1:'+server.address().port);const frame=page.frames().find(f=>f.url().endsWith('/ui/logs.html'));assert(frame);await frame.locator('#log-scope').filter({hasText:'1000 条'}).waitFor();
+  await frame.locator('#log-range').selectOption('custom');
+  const invalidStart=events.length;
+  await frame.locator('#log-read-custom').click();
+  await frame.locator('#log-notice').filter({hasText:'请选择有效'}).waitFor();
+  assert.equal(events.slice(invalidStart).filter(e=>['logs.hold','logs.open','logs.search'].includes(e.action)).length,0);
+  assert.equal((await fixture.read({op:'status'})).following,true,'Invalid range must not pause following');
+  await frame.locator('#log-query').evaluate(el=>el.value='invalid-search');
+  await frame.locator('#log-search-history').waitFor({state:'visible'});
+  const invalidSearch=events.length;await frame.locator('#log-search-history').click();
+  assert.equal(events.slice(invalidSearch).filter(e=>['logs.hold','logs.search'].includes(e.action)).length,0);
+  assert.equal((await fixture.read({op:'status'})).following,true);
   await frame.locator('#log-query').fill('latest-needle');await frame.locator('#log-matches').filter({hasText:'1 条匹配'}).waitFor();await frame.locator('#log-query').fill('historic-needle');await frame.locator('#log-matches').filter({hasText:'0 条匹配'}).waitFor();
-  const datetime=value=>{const d=new Date(value);return new Date(value-d.getTimezoneOffset()*60000).toISOString().slice(0,19);};
-  await frame.locator('#log-range').selectOption('custom');await frame.locator('#log-from').fill(datetime(fixture.origin-1000));await frame.locator('#log-to').fill(datetime(fixture.origin+3001000));await frame.locator('#log-search-history').click();await frame.locator('#log-coverage').filter({hasText:'已搜索所选时段'}).waitFor();await frame.locator('#log-lines').getByText(/historic-needle/).first().waitFor();
+  await frame.locator('#log-range').selectOption('custom');await frame.locator('#log-from').fill('2024-11-03T02:59:59');await frame.locator('#log-to').fill('2024-11-03T03:50:01');await frame.locator('#log-search-history').click();await frame.locator('#log-coverage').filter({hasText:'已搜索所选时段'}).waitFor();await frame.locator('#log-lines').getByText(/historic-needle/).first().waitFor();
   await page.evaluate(()=>window.post('flush',{id:'move-log-view',freeze:true}));
   await frame.waitForFunction(()=>document.getElementById('log-query').disabled);
   const processStarts=fixture.calls.filter(c=>c.method==='session.process.start').length;
   await page.evaluate(async()=>{window.post('unmount');window.post('mount',await window.mountData());});
   await frame.waitForFunction(()=>document.getElementById('log-query').value==='historic-needle'&&!document.getElementById('log-query').disabled);
-  assert.equal(await frame.locator('#log-range').inputValue(),'custom');assert.equal(await frame.locator('#log-from').inputValue(),datetime(Math.floor((fixture.origin-1000)/1000)*1000));assert.equal(await frame.locator('#log-to').inputValue(),datetime(Math.floor((fixture.origin+3001000)/1000)*1000));assert.equal(fixture.calls.filter(c=>c.method==='session.process.start').length,processStarts,'Remount restores the same session without replaying commands');
+  assert.equal(await frame.locator('#log-range').inputValue(),'custom');assert.equal(await frame.locator('#log-from').inputValue(),'2024-11-03T02:59:59');assert.equal(await frame.locator('#log-to').inputValue(),'2024-11-03T03:50:01');assert.equal(fixture.calls.filter(c=>c.method==='session.process.start').length,processStarts,'Remount restores the same session without replaying commands');
   await frame.locator('.log-time').first().click();await frame.locator('#log-detail').waitFor({state:'visible'});
   const copyLabel=await frame.locator('#log-copy').textContent();
   await frame.evaluate(()=>{window.originalWrite=sodeckClipboard.writeText;window.cancelledCopies=0;sodeckClipboard.writeText=async()=>{cancelledCopies++;return false;};});
@@ -32,5 +42,27 @@ try{
   await frame.locator('#log-viewport').evaluate(v=>{v.dispatchEvent(new WheelEvent('wheel',{deltaY:-100}));v.scrollTop=100;});await frame.locator('#log-status').filter({hasText:'阅读位置已固定'}).waitFor();await frame.waitForFunction(()=>{const viewport=document.getElementById('log-viewport'),bounds=viewport.getBoundingClientRect();return viewport.scrollTop<500&&[...viewport.querySelectorAll('.log-line')].some(n=>{const row=n.getBoundingClientRect();return row.bottom>bounds.top&&row.top<bounds.bottom;});});const before=await frame.locator('#log-viewport').evaluate(v=>{const node=[...v.querySelectorAll('.log-line')].find(n=>n.getBoundingClientRect().bottom>v.getBoundingClientRect().top);return{id:node.dataset.id,pixel:v.getBoundingClientRect().top-node.getBoundingClientRect().top};});fixture.append('INFO while holding',50);await frame.locator('#log-latest').filter({hasText:'50 条新日志'}).waitFor();const after=await frame.locator('#log-viewport').evaluate(v=>{const node=[...v.querySelectorAll('.log-line')].find(n=>n.getBoundingClientRect().bottom>v.getBoundingClientRect().top);return{id:node.dataset.id,pixel:v.getBoundingClientRect().top-node.getBoundingClientRect().top};});assert.equal(after.id,before.id);assert(Math.abs(after.pixel-before.pixel)<2);
   fs.mkdirSync('artifacts/docker-ui',{recursive:true});for(const [name,theme]of Object.entries(themes)){await page.evaluate(theme=>window.post('themeChanged',{tokens:theme}),theme);for(const width of [320,700,1100]){await page.setViewportSize({width,height:780});await page.waitForTimeout(180);await page.screenshot({path:`artifacts/docker-ui/logs-${name}-${width}.png`});assert(await frame.locator('body').evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),name+' '+width+' horizontal overflow');}}
   await page.evaluate(()=>window.post('visibilityChanged',{visible:false}));fixture.append('INFO background');await page.evaluate(()=>window.post('visibilityChanged',{visible:true}));await frame.locator('#log-latest').filter({hasText:'51 条新日志'}).waitFor();assert.deepEqual(errors,[]);
+  await page.setViewportSize({width:1100,height:780});
+  const repeated={kind:'custom',from:1730615415,to:1730615445};
+  await fixture.event({action:'logs.navigation',state:{version:2,range:repeated,query:{query:'',levels:[],sources:[],only:false}}});
+  const remount=()=>page.evaluate(async()=>{window.post('unmount');window.post('mount',await window.mountData());});
+  await remount();await frame.waitForFunction(()=>document.getElementById('log-to').value==='2024-11-03T01:30:45'&&!document.getElementById('log-to').disabled);
+  await frame.locator('#log-read-custom').click();await frame.waitForFunction(()=>!document.getElementById('log-from').disabled);
+  assert.deepEqual(events.filter(e=>e.action==='logs.open').at(-1).range,repeated,'Reload retains the second occurrence of the DST hour');
+  await frame.locator('#log-from').fill('2024-11-03T01:30:00');
+  delayRange=true;const beforeDelayed=events.filter(e=>e.action==='logs.open').length;
+  await frame.locator('#log-read-custom').click();await frame.waitForFunction(()=>document.getElementById('log-read-custom').disabled);
+  await frame.locator('#log-read-custom').evaluate(el=>el.click());
+  await page.waitForTimeout(250);
+  assert.equal(events.filter(e=>e.action==='logs.open').length,beforeDelayed+1,'Submitting range rejects a second submit');
+  assert(await frame.locator('#log-to').isDisabled(),'Polling must not reenable a pending range submission');
+  assert.deepEqual(events.filter(e=>e.action==='logs.open').at(-1).range,{kind:'custom',from:1730611800,to:1730615445},'Only the edited boundary is parsed');
+  await frame.evaluate(()=>{window.flushReplies=[];sodeck.flushed=(...args)=>flushReplies.push(args);dispatchEvent(new CustomEvent('sodeck:flush',{detail:{id:'pending-range',freeze:true}}));});
+  await frame.waitForFunction(()=>flushReplies.length===1);
+  assert.match((await frame.evaluate(()=>flushReplies))[0][1],/范围请求正在提交/);
+  assert(releaseRange);await remount();await frame.waitForFunction(()=>document.getElementById('log-from').value==='2024-11-03T01:30:15'&&!document.getElementById('log-from').disabled);
+  delayRange=false;releaseRange();await page.waitForTimeout(100);
+  assert.equal(await frame.locator('#log-from').inputValue(),'2024-11-03T01:30:15','Late acknowledgement cannot overwrite the remounted range');
+  assert.deepEqual(errors,[]);
   console.log('Docker actual-session browser UI: query/history/context/export/latest/held anchors, three themes and responsive layouts passed.');
 }catch(error){if(page){fs.mkdirSync('artifacts/docker-ui',{recursive:true});await page.screenshot({path:'artifacts/docker-ui/logs-failure.png'});console.error('Page errors:',errors);console.error('Events:',events);console.error('Session:',await fixture.read({op:'status'}));console.error('Notice:',await page.frames().find(f=>f.url().endsWith('/ui/logs.html'))?.locator('#log-notice').textContent());}throw error;}finally{await browser.close();await new Promise(r=>server.close(r));await fixture.close();}

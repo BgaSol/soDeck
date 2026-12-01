@@ -56,6 +56,7 @@ try {
     assert(fs.readdirSync(vendor, { recursive: true }).some(file => /worker.*\.js$/.test(file)), "Editor worker missing");
   }
   if (plugin === "docker") {
+    for(const file of ['logs-range.js','licenses/date-fns.LICENSE.md'])assert(fs.statSync(path.join(checked.root,'ui',file)).size>0);
     for(const file of ["ports.js","sdk/state.js"])assert(fs.statSync(path.join(checked.root,"ui",file)).size>0);
     assert.equal(manifest.ui.views.length,2);
     const browser=manifest.ui.views.find(view=>view.id==='browser');assert.equal(browser.defaultSide,'right');assert.equal(browser.defaultPinned,true);assert.equal(browser.openOnWorkspace,'none');

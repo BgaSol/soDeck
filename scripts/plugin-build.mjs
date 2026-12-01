@@ -59,6 +59,7 @@ export async function buildPlugin({ plugin, target, output, release, installDepe
   if (metadata.build?.fileEditor) packageFileEditor(directory);
   if (metadata.ui) await packageMenuAssets(directory);
   if (['network-proxy','docker'].includes(plugin)) await packageDomAssets(directory);
+  if (plugin === 'docker') await (await import('../plugins/docker/build.mjs')).buildLogRange(directory);
   packageSettingsAssets(metadata, directory);
   packageIconAssets(metadata, pluginRoot, directory);
   fs.copyFileSync(

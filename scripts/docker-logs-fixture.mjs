@@ -2,9 +2,9 @@
 import fs from 'node:fs';import os from 'node:os';import path from 'node:path';
 import {pluginPeer,packageRoot,context,until} from './docker-process.mjs';
 import {withProcessFacts,processFacts} from './process-fixture.mjs';
-export async function createDockerLogFixture(){
+export async function createDockerLogFixture(engineNow=Date.now()){
   const root=packageRoot(),manifest=JSON.parse(fs.readFileSync(path.join(root,'plugin.json'))),directory=fs.mkdtempSync(path.join(os.tmpdir(),'sodeck-log-fixture-'));
-  const id='a'.repeat(64),engineNow=Date.now(),origin=engineNow-3*86400000;
+  const id='a'.repeat(64),origin=engineNow-3*86400000;
   let records=Array.from({length:3000},(_,i)=>({source:i%11?'stdout':'stderr',text:`${i===20?'ERROR historic-needle':i===2998?'ERROR latest-needle':'INFO record'} ${i} 中文 ${i%7===0?'wrapped text '.repeat(30):''}`,time:new Date(origin+i*1000).toISOString()}));
   const inspect={Id:id,Name:'/prod-api-中文',Config:{Tty:false},State:{Status:'running',Running:true,StartedAt:new Date(origin).toISOString(),FinishedAt:'0001-01-01T00:00:00Z'}};
   const tasks=new Map(),processes=new Map(),calls=[];let serial=0,sequence=0,hold=false,fail=false,observe=false,peer;
