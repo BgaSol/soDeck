@@ -20,9 +20,9 @@ test("official Ubuntu mirror covers legacy and Deb822 files, preserves ports/ven
     for (const [name, content] of Object.entries(files)) fs.writeFileSync(path.join(directory, name), content);
     assert.equal(configureUbuntuMirror(directory).length, 3);
     const expected = { ...files,
-      "sources.list": "deb https://archive.ubuntu.com/ubuntu jammy main\r\n",
-      "sources.list.d/ubuntu.sources": "Types: deb\nURIs: https://archive.ubuntu.com/ubuntu\nSuites: jammy jammy-updates\nComponents: main universe\n",
-      "sources.list.d/extra.list": "deb https://archive.ubuntu.com/ubuntu jammy-security main\n",
+      "sources.list": "deb http://archive.ubuntu.com/ubuntu jammy main\r\n",
+      "sources.list.d/ubuntu.sources": "Types: deb\nURIs: http://archive.ubuntu.com/ubuntu\nSuites: jammy jammy-updates\nComponents: main universe\n",
+      "sources.list.d/extra.list": "deb http://archive.ubuntu.com/ubuntu jammy-security main\n",
     };
     for (const [name, content] of Object.entries(expected)) assert.equal(fs.readFileSync(path.join(directory, name), "utf8"), content);
     assert.deepEqual(configureUbuntuMirror(directory), []);
@@ -40,8 +40,8 @@ test("hosted runner mirror lists select the official archive directly and preser
     fs.writeFileSync(legacy, "deb mirror+file:/etc/apt/apt-mirrors.txt jammy main\ndeb mirror+file:/etc/apt/vendor-mirrors.txt stable main\n");
     fs.writeFileSync(deb822, "Types: deb\nURIs: mirror+file:/etc/apt/apt-mirrors.txt\nSuites: jammy-updates\n");
     assert.equal(configureUbuntuMirror(directory).length, 2);
-    assert.equal(fs.readFileSync(legacy, "utf8"), "deb https://archive.ubuntu.com/ubuntu/ jammy main\ndeb mirror+file:/etc/apt/vendor-mirrors.txt stable main\n");
-    assert.equal(fs.readFileSync(deb822, "utf8"), "Types: deb\nURIs: https://archive.ubuntu.com/ubuntu/\nSuites: jammy-updates\n");
+    assert.equal(fs.readFileSync(legacy, "utf8"), "deb http://archive.ubuntu.com/ubuntu/ jammy main\ndeb mirror+file:/etc/apt/vendor-mirrors.txt stable main\n");
+    assert.equal(fs.readFileSync(deb822, "utf8"), "Types: deb\nURIs: http://archive.ubuntu.com/ubuntu/\nSuites: jammy-updates\n");
     assert.deepEqual(configureUbuntuMirror(directory), []);
   } finally {
     assert.equal(path.dirname(directory), path.resolve(os.tmpdir()));
