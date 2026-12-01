@@ -79,7 +79,7 @@ export class Components {
   layoutSaveFailed=false;
   private focusEpoch = 0;
   private interactedViews=new Map<string,string>();
-  private interaction = () => { this.focusEpoch++; };
+  private interaction = () => { this.focusEpoch++; this.clipboard.retain(); };
   private themeUnsubscribe?: () => void;
   private hostVisible = true;
   private settingsListener?: UnlistenFn;
@@ -458,6 +458,12 @@ export class Components {
     const shell = this.shells.get(id); if (!shell || shell.layoutFrame !== undefined || this.disposed) return;
     shell.layoutFrame = requestAnimationFrame(() => { shell.layoutFrame = undefined; if (!this.disposed && this.shells.get(id) === shell) this.position(shell); });
   }
+  private setSurfaceVisible(surface: Surface, visible: boolean) {
+    if (surface.visible === visible) return;
+    surface.visible = visible;
+    if (!visible && surface.token) this.clipboard.discard(surface.token);
+    this.post(surface, {type:"visibilityChanged", visible});
+  }
   private position(shell: Shell) {
     if(!this.hostVisible) {
       cancelMotion(shell.node);
@@ -467,7 +473,7 @@ export class Components {
         const dialog=surface.node.querySelector<HTMLDialogElement>('dialog');
         if(dialog?.open)dialog.close();
         if(!dialog)surface.node.hidden=true;
-        if(surface.visible){surface.visible=false;this.post(surface,{type:'visibilityChanged',visible:false});}
+        this.setSurfaceVisible(surface,false);
       }
       return;
     }
@@ -528,7 +534,7 @@ export class Components {
         const visible=this.hostVisible&&!shell.node.hidden&&!shell.node.classList.contains("incoming-component-workspace");
         surface.node.hidden=false;
         if(visible&&!modal.open){modal.showModal();enterMotion(modal);}else if(!visible&&modal.open)modal.close();
-        if(surface.visible!==visible){surface.visible=visible;this.post(surface,{type:"visibilityChanged",visible});}
+        this.setSurfaceVisible(surface,visible);
         if(visible&&surface.activationPending===this.focusEpoch)this.activateSurface(surface);
       if (visible && surface.focusPending === this.focusEpoch) this.focusSurface(surface);
         continue;
@@ -540,7 +546,8 @@ export class Components {
       surface.node.hidden = !this.hostVisible||!s||s.width<=0||s.height<=0||shell.node.hidden;
       surface.node.style.visibility=shell.node.classList.contains("incoming-component-workspace")?"hidden":"";
       if (s) for (const [key, value] of Object.entries({ left: `${s.left-r.left}px`, top: `${s.top-r.top}px`, width: `${s.width}px`, height: `${s.height}px` })) { if (surface.node.style.getPropertyValue(key) !== value) surface.node.style.setProperty(key, value); }
-      if (surface.visible !== visible) { if(visible)void this.refreshSettings(surface); if(!visible&&surface.token)this.clipboard.discard(surface.token); surface.visible = visible; this.post(surface, { type: "visibilityChanged", visible }); }
+      if (surface.visible !== visible && visible) void this.refreshSettings(surface);
+      this.setSurfaceVisible(surface,visible);
       if(visible&&surface.activationPending===this.focusEpoch)this.activateSurface(surface);
       if (visible && surface.focusPending === this.focusEpoch) this.focusSurface(surface);
     }
@@ -554,7 +561,7 @@ export class Components {
     for(const shell of this.shells.values()){
       for(const surface of shell.surfaces.values()){
         surface.focusPending=undefined;
-        if(!visible&&surface.visible){surface.visible=false;if(surface.token)this.clipboard.discard(surface.token);this.post(surface,{type:'visibilityChanged',visible:false});}
+        if(!visible)this.setSurfaceVisible(surface,false);
       }
       this.scheduleLayout(shell.workspace.context.workspaceId);
     }
@@ -592,7 +599,7 @@ export class Components {
       return;
     }
     if (!surface.token || message.surfaceId !== surface.token) return;
-    if (message.type === "interaction") { if (surface.visible && !surface.readOnly && !this.movingViews.has(surface.view.id)) { if(this.interactedViews.get(surface.view.context.workspaceId)!==surface.view.id)this.activateSurface(surface); void this.invoke("action",{context:surface.view.context,action:{op:"focus",viewId:surface.view.id}}).catch(()=>{}); this.interaction(); this.closeMenu(); this.content.dispatchEvent(new Event("surface-interaction")); } return; }
+    if (message.type === "interaction") { if (surface.visible && !surface.readOnly && !this.movingViews.has(surface.view.id)) { if(this.interactedViews.get(surface.view.context.workspaceId)!==surface.view.id)this.activateSurface(surface); void this.invoke("action",{context:surface.view.context,action:{op:"focus",viewId:surface.view.id}}).catch(()=>{}); this.focusEpoch++; if(document.activeElement===surface.frame)this.clipboard.retain(surface.token); this.closeMenu(); this.content.dispatchEvent(new Event("surface-interaction")); } return; }
     if (message.type === "prepared") { surface.flushable = message.flush === true; surface.acceptsLocalFiles = message.localFiles === true; clearTimeout(surface.timeout); void this.invoke("ready", { surfaceId: surface.token }).then(async () => { surface.mounted = true; surface.node.removeAttribute("aria-busy"); this.scheduleLayout(surface.view.context.workspaceId); await this.refreshSettings(surface); await this.refresh(); if(surface.activationPending===this.focusEpoch&&surface.visible)this.activateSurface(surface);if (surface.focusPending === this.focusEpoch && surface.visible) this.focusSurface(surface); }).catch(error => this.surfaceError(surface, String(error))); return; }
     if (message.type === "flushed" && surface.flushing && surface.flushing.id === message.id) { surface.flushing.done(message.error); return; }
     if (message.type !== "request" || typeof message.id !== "string") return;
@@ -628,8 +635,8 @@ export class Components {
       return;
     }
     if (message.method === "clipboard") {
-      const token=surface.token,context=JSON.stringify(surface.view.context),epoch=this.focusEpoch;
-      const valid=()=>!this.disposed&&surface.token===token&&surface.visible&&document.hasFocus()&&document.activeElement===surface.frame&&JSON.stringify(surface.view.context)===context&&this.focusEpoch===epoch;
+      const token=surface.token,context=JSON.stringify(surface.view.context);
+      const valid=()=>!this.disposed&&surface.token===token&&surface.visible&&document.hasFocus()&&document.activeElement===surface.frame&&JSON.stringify(surface.view.context)===context;
       void this.clipboard.request(token,message.params??{},valid)
         .then(data=>this.post(surface,{type:"response",id:requestId,data}))
         .catch(error=>this.post(surface,{type:"response",id:requestId,error:surfaceError(error)}));
@@ -853,6 +860,7 @@ export class Components {
     if(this.flushing)await this.flushing;
     const surfaces = [...this.shells.values()].flatMap(s => [...s.surfaces.values()]).filter(s=>!ids||ids.includes(s.view.id));
     const identities=new Map(surfaces.map(s=>[s,s.token]));
+    if(freeze)for(const surface of surfaces)if(surface.token)this.clipboard.discard(surface.token);
     const deadline=Date.now()+45000;
     const job=(async()=>{
       await Promise.all(surfaces.filter(s => s.flushable && s.token).map(s => new Promise<void>((resolve,reject) => {

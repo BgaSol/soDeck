@@ -333,7 +333,9 @@ messages.publish 使用 info/success/warning/error，title 最多 1024 字节、
 
 ## 页面公共服务与远程位置
 
-页面请求支持 read、event、openView、closeView、data、settings、state、clipboard 和 localFiles。数据、剪贴板及本地输入始终验证真实 Surface；通用文件和终端正文走原有数据通道；插件自有记录可经有界 read 分页读取。剪贴板分块上限 256 KiB UTF-8、单 Surface 一个传输、15 秒期限。公共 SDK 负责分块、清理和文本菜单接入，不检测历史核心能力。
+页面请求支持 read、event、openView、closeView、data、settings、state、clipboard 和 localFiles。数据、剪贴板及本地输入始终验证真实 Surface；通用文件和终端正文走原有数据通道；插件自有记录可经有界 read 分页读取。剪贴板分块上限 256 KiB UTF-8、单 Surface 一个传输、15 秒期限。宿主把系统读取和后续分块绑定到开始时的 Surface、Context 与有效性检查；隐藏、迁移冻结或卸载会使整笔传输失效，旧响应和旧传输编号不能恢复或清除较新的传输。同一 Surface 内继续键鼠操作不视为页面切换。
+
+公共剪贴板 SDK 负责分块、页面生命周期取消和文本菜单接入，不检测历史核心能力。页面失焦、隐藏、Context 改变、迁移冻结或卸载后，旧操作即使在恢复焦点或重新挂载后返回，也不会继续分块或提交；读取返回 `null`，写入返回 `false`，调用方不得显示复制成功或删除剪切来源。插件可另传 `valid` 回调检查终端状态、正文版本或选区；有效操作的系统剪贴板错误仍按原错误返回。原生写入提交发出后不能撤销，取消不会自动重试写入。
 
 主题 tokens 名称由[token-names.ts](../packages/ui/token-names.ts)定义，页面应用为同名 CSS 变量；shared.css 随插件打包。主题变化不重建会话。文件编辑、终端和 Docker Worker 业务留在各自组件。
 

@@ -17,6 +17,67 @@ const fixture=async()=>{
   return page;
 };
 
+test('clipboard operations keep their original surface lifetime across real focus and lifecycle changes',async()=>{
+  const page=await fixture(),errors=[];page.on('pageerror',error=>errors.push(String(error)));
+  try{
+    const sdk=['index.js','clipboard.js'].map(file=>fs.readFileSync('packages/plugin-sdk/src/'+file,'utf8')).join('\n');
+    await page.route('**/__clipboard__',route=>route.fulfill({contentType:'text/html',body:`<!doctype html><meta charset="utf-8"><textarea aria-label="输入"></textarea><script>${menuAsset}\n${sdk}</script><script>
+      addEventListener('sodeck:mount',()=>window.ready=true);
+      window.readClipboard=()=>{window.result=undefined;sodeckClipboard.readText().then(text=>window.result={text},error=>window.result={error:String(error)});};
+      window.readRaw=()=>{window.result=undefined;sodeck.request('clipboard',{op:'read'}).then(data=>window.result={data},error=>window.result={error:String(error)});};
+    </script>`}));
+    await page.evaluate(async()=>{
+      window.__TAURI_INTERNALS__={transformCallback:()=>1,invoke:async()=>1};
+      const {Components}=await import('/components.ts');
+      const host=document.querySelector('#chrome');host.innerHTML='<button id="outside">外部焦点</button>';
+      window.component=new Components(host,async command=>{
+        if(command==='clipboard_text')return new Promise(resolve=>window.finishRead=resolve);
+        return {};
+      },()=>{},async()=>{},async()=>true,()=>({left:200,right:200}),()=>{},{cancel:async()=>{}});
+      window.surfaces=[];
+      for(const token of ['one','two']){
+        const frame=document.createElement('iframe');frame.title=token;frame.src='/__clipboard__';host.append(frame);
+        await new Promise(resolve=>frame.onload=resolve);
+        const surface={frame,token,visible:true,mounted:true,initialized:true,view:{id:token,context:{workspaceId:token,generation:1}}};
+        component.shells.set(token,{surfaces:new Map([[token,surface]])});surfaces.push(surface);
+        component.post(surface,{type:'mount'});
+      }
+    });
+    const frames=page.frames().filter(frame=>frame.url().endsWith('/__clipboard__'));
+    assert.equal(frames.length,2);
+    for(const frame of frames)await frame.waitForFunction(()=>window.ready);
+    const input=frames[0].getByRole('textbox');
+    const beginRead=async()=>{await input.focus();await frames[0].evaluate(()=>window.readClipboard());await page.waitForFunction(()=>typeof window.finishRead==='function');};
+    const finishRead=async()=>{await page.evaluate(()=>{finishRead('中文🙂');window.finishRead=undefined;});await frames[0].waitForFunction(()=>window.result);return frames[0].evaluate(()=>window.result);};
+    await beginRead();
+    await page.keyboard.press('ArrowLeft');
+    await input.click();
+    assert.deepEqual(await finishRead(),{text:'中文🙂'},'Input inside the same page is not a target change');
+    for(const change of ['shell','surface','context','hidden','freeze','remount']){
+      await beginRead();
+      if(change==='shell'){await page.locator('#outside').click();await input.focus();}
+      if(change==='surface'){await frames[1].getByRole('textbox').focus();await input.focus();}
+      if(change==='context')await page.evaluate(()=>{surfaces[0].view.context.generation++;component.post(surfaces[0],{type:'contextChanged'});});
+      if(change==='hidden')await page.evaluate(()=>{component.setSurfaceVisible(surfaces[0],false);component.setSurfaceVisible(surfaces[0],true);});
+      if(change==='freeze')await page.evaluate(()=>{component.post(surfaces[0],{type:'flush',freeze:true});component.post(surfaces[0],{type:'transferCancelled'});});
+      if(change==='remount')await page.evaluate(()=>{component.post(surfaces[0],{type:'unmount'});component.post(surfaces[0],{type:'mount'});});
+      assert.deepEqual(await finishRead(),{text:null},change+' cancels without displaying a stale API error');
+    }
+    await beginRead();assert.deepEqual(await finishRead(),{text:'中文🙂'},'A fresh operation works after cancellation');
+    await frames[0].evaluate(()=>window.readRaw());await page.waitForFunction(()=>typeof window.finishRead==='function');
+    await page.locator('#outside').click();await input.focus();
+    assert.match((await finishRead()).error,/失效/,'The host also cancels raw requests when another target is used');
+    await frames[0].evaluate(()=>window.readRaw());await page.waitForFunction(()=>typeof window.finishRead==='function');
+    await page.evaluate(()=>component.flush(['one'],true));
+    assert.match((await finishRead()).error,/失效/,'A freezing host flush cancels native reads before their replies');
+    await input.fill('before');await input.click({button:'right'});
+    await frames[0].getByRole('menuitem',{name:/^粘贴/}).click();await page.waitForFunction(()=>typeof window.finishRead==='function');
+    await page.evaluate(()=>{finishRead('after');window.finishRead=undefined;});
+    await frames[0].waitForFunction(()=>document.querySelector('textarea').value.includes('after'));
+    assert.deepEqual(errors,[]);
+  }finally{await page.close();}
+});
+
 const stripFixture=async()=>{
   const page=await fixture();
   await page.evaluate(async()=>{
@@ -666,6 +727,21 @@ test('file menu has real paste states, stable target, short labels and cancellab
     await page.getByRole('menuitem',{name:'复制',exact:true}).click();assert.deepEqual(await page.evaluate(()=>operations.find(op=>op[0]==='copy')[1]),['/home/dw','/home/config.txt']);
     await page.evaluate(()=>{openMenu('file');tree.nodes.get('/home').children=['/home/dw'];tree.render();});
     assert.equal(await page.getByRole('menu',{name:'文件操作',exact:true}).count(),0);
+  }finally{await page.close();}
+});
+test('cancelled path copying does not announce success or change the file clipboard',async()=>{
+  const page=await fileFixture();
+  try{
+    await page.evaluate(()=>{
+      window.notices=[];window.clipboardChanges=0;tree.message=text=>notices.push(text);
+      addEventListener('sodeck:fileClipboardChanged',()=>clipboardChanges++);
+      sodeckClipboard.writeText=async()=>false;openMenu('file');
+    });
+    await page.getByRole('menuitem',{name:'复制路径',exact:true}).click();
+    assert.deepEqual(await page.evaluate(()=>({notices,changes:clipboardChanges})),{notices:[],changes:0});
+    await page.evaluate(()=>{sodeckClipboard.writeText=async()=>true;openMenu('file');});
+    await page.getByRole('menuitem',{name:'复制路径',exact:true}).click();
+    assert.deepEqual(await page.evaluate(()=>({notices,changes:clipboardChanges})),{notices:['路径已复制'],changes:1});
   }finally{await page.close();}
 });
 test('file menu frame stays visible, submenus support keyboard and small viewports scroll only vertically',async()=>{

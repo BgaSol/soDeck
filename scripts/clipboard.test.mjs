@@ -29,6 +29,40 @@ test('clipboard rejects oversized text, stale focus, wrong order and partial wri
   await assert.rejects(host.request('A',{op:'writeChunk',id:write.id,offset:1,text:'bad'},()=>true),/顺序/);
   await assert.rejects(host.request('A',{op:'commitWrite',id:write.id},()=>true),/不完整/);
 });
+test('discard cancels an in-flight native read without reviving its transfer',async()=>{
+  const wait=deferred(),host=new ClipboardBridge(()=>wait.promise,async()=>{});
+  const pending=host.request('A',{op:'read'},()=>true);
+  host.discard('A');wait.resolve('late');
+  await assert.rejects(pending,/失效|切换/);
+});
+test('all write chunks keep the validity captured when the transfer began',async()=>{
+  let current=true,writes=0;
+  const host=new ClipboardBridge(async()=>'',async()=>writes++);
+  const transfer=await host.request('A',{op:'beginWrite',length:4},()=>current);
+  current=false;
+  await assert.rejects(host.request('A',{op:'writeChunk',id:transfer.id,offset:0,text:'late'},()=>true),/失效|切换/);
+  assert.equal(writes,0);
+});
+test('old transfer requests cannot discard or overwrite a newer transfer',async()=>{
+  const wait=deferred();let written;
+  const host=new ClipboardBridge(()=>wait.promise,async text=>written=text);
+  const pending=host.request('A',{op:'read'},()=>true);
+  const transfer=await host.request('A',{op:'beginWrite',length:3},()=>true);
+  wait.resolve('old');await assert.rejects(pending,/失效|切换/);
+  await assert.rejects(host.request('A',{op:'chunk',id:'old-id',offset:0},()=>true),/失效/);
+  await host.request('A',{op:'writeChunk',id:transfer.id,offset:0,text:'new'},()=>true);
+  await host.request('A',{op:'commitWrite',id:transfer.id},()=>true);
+  assert.equal(written,'new');
+});
+test('a surface keeps its transfer during local input, while other targets cancel it',async()=>{
+  const wait=deferred(),host=new ClipboardBridge(()=>wait.promise,async()=>{});
+  const pending=host.request('A',{op:'read'},()=>true);
+  await assert.rejects(host.request('A',{op:'read'},()=>true),/尚未完成/);
+  host.retain('A');wait.resolve('kept');
+  const result=await pending;
+  host.retain('B');
+  await assert.rejects(host.request('A',{op:'chunk',id:result.id,offset:0},()=>true),/失效/);
+});
 test('paste is single-flight and a tab/context change discards asynchronous clipboard results',async()=>{
   let state={key:'A',active:true,canPaste:true,canCopy:true,selection:'selected',selectionVersion:1},reads=0,pasted=[];
   const waiting=deferred();

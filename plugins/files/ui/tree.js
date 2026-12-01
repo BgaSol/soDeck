@@ -432,7 +432,7 @@
       separator();
       if(this.transfers&&mutable){const cut=add('cut','剪切（当前后端不支持）',()=>{});cut.disabled=true;add('copy','复制',()=>this.transfers.copy(paths));}
       if(this.transfers&&target){paste=add('paste','粘贴',()=>this.transfers.paste(target,pasteState));paste.disabled=true;paste.title='正在读取剪贴板';}
-      if(n)add('copy','复制路径',async()=>{await sodeckClipboard.writeText(paths.join('\n'));this.message('路径已复制');dispatchEvent(new Event('sodeck:fileClipboardChanged'));});
+      if(n)add('copy','复制路径',async()=>{if(await sodeckClipboard.writeText(paths.join('\n'))===false)return;this.message('路径已复制');dispatchEvent(new Event('sodeck:fileClipboardChanged'));});
       separator();
       if(this.transfers&&target){
         addSub('file','新建',[['file','文件…',()=>this.transfers.mutate('createEmpty',[],target)],['folder','文件夹…',()=>this.transfers.mutate('mkdir',[],target)]]);

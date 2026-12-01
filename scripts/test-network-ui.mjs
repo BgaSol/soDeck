@@ -45,6 +45,9 @@ try{
  const pathSummary=sidebar.getByText('连接路径',{exact:true});await pathSummary.click();await pathSummary.focus();await pathSummary.evaluate(el=>window.stableSummary=el);await cycles();
  assert(await pathSummary.evaluate(el=>el===window.stableSummary&&el===document.activeElement&&el.parentElement.open));
  const getEntry=()=>sidebar.locator('.entry code').textContent();await wait(()=>getEntry().then(value=>/127\.0\.0\.1:\d+/.test(value)));const entry=await getEntry();assert.match(entry,/127\.0\.0\.1:\d+/);
+ await sidebar.locator('body').evaluate(()=>{window.originalWrite=sodeckClipboard.writeText;sodeckClipboard.writeText=async()=>false;});
+ await sidebar.getByRole('button',{name:'复制',exact:true}).click();await cycles();assert.equal(await sidebar.getByRole('button',{name:'已复制',exact:true}).count(),0);
+ await sidebar.locator('body').evaluate(()=>sodeckClipboard.writeText=window.originalWrite);
  await sidebar.getByRole('button',{name:'复制',exact:true}).click();await wait(()=>clipboard===entry);assert.equal(clipboard,entry);await cycles();assert.equal(await sidebar.getByRole('button',{name:'已复制',exact:true}).count(),1);
  const echo=()=>new Promise((resolve,reject)=>{const socket=net.connect(Number(entry.split(':').at(-1)),'127.0.0.1',()=>socket.write('ui-real-relay'));socket.once('data',bytes=>{try{assert.equal(bytes.toString(),'ui-real-relay');socket.destroy();resolve();}catch(e){reject(e)}});socket.on('error',reject);socket.setTimeout(8000,()=>{socket.destroy();reject(new Error('UI tunnel timeout'))});});await echo();
  const networkFrame=await page.locator('iframe[title^="网络隧道 ·"]').elementHandle();

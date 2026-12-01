@@ -81,7 +81,7 @@ export function installBrowserPage(){
   }
   function open(n){if(!n)return;if(n.type==='root'){void activate({key:'tool:connection'},'connection');}else if(n.type==='load')void load(n.branchKind,n.resource);else void toggle(n);}
   async function openView(action,n){if(!n?.resource)return;await send({action,resource:n.resource,id:n.resource.id,...identity(),requestId:crypto.randomUUID()});}
-  async function copy(text){if(!text)return;const local=epoch;try{await sodeckClipboard.writeText(text,()=>local===epoch&&enabled&&!frozen);message('已复制');return true;}catch(error){message(error.message);return false;}}
+  async function copy(text){if(!text)return;const local=epoch;try{if(await sodeckClipboard.writeText(text,()=>local===epoch&&enabled&&!frozen)===false)return false;message('已复制');return true;}catch(error){message(error.message);return false;}}
   async function openMenu(n,trigger){if(!n||!enabled||frozen)return;nav.selected=n.key;formTarget=null;const items=[];const add=(label,run,disabled=false,reason='',danger=false)=>items.push({label,run,disabled,reason,danger});
     if(n.resource){add('展开信息',()=>activate(n));for(const item of actionItems(n))add(item.label,async()=>{await activate(n);void action(item.action,n);},item.disabled,'当前资源或连接状态不可用',item.danger);
       if(n.resource.kind==='container'){add('端口隧道…',async()=>{await activate(n,'resource','ports');tree.inline.querySelector('[data-details-tab=ports]')?.focus({preventScroll:true});});add('终端选项',async()=>{await activate(n);shell(n);},n.status!=='running'||!current(identity()));}add('重新读取信息',()=>load(null,n.resource));add('复制完整标识',()=>copy(n.resource.id));

@@ -94,7 +94,7 @@
       if((snapshot.dirty||inputRevision!==syncedInput)&&!ui.cancelConfirm){ui.cancelConfirm=true;paint();return;}
       const result=await enqueue(()=>mutation({action:'edit.cancel',draftRevision},{editor:true}));if(!result)return;inputRevision=syncedInput=0;ui.cancelConfirm=false;paint();return;
     }
-    if(action==='copy'){if(P.ready(row)){await sodeckClipboard.writeText(P.address(row.run.snapshot.address));if(valid(version)){ui.copied.set(id,Date.now()+2500);ui.feedback.set(id,'已复制本机入口');paint();}}return;}
+    if(action==='copy'){if(P.ready(row)){if(await sodeckClipboard.writeText(P.address(row.run.snapshot.address))===false)return;if(valid(version)){ui.copied.set(id,Date.now()+2500);ui.feedback.set(id,'已复制本机入口');paint();}}return;}
     if(action==='delete'&&ui.deleteConfirm!==id){ui.deleteConfirm=id;paint();return;}
     if(ui.busy.has(id))return;
     const target=ui.targets.get(id)||{host:'',port:443};
