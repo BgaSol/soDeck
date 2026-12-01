@@ -3,7 +3,13 @@
 - 更新现有 MCP SDK rmcp 3.12.0 与 JSON Schema 校验库 jsonschema 0.63.2，并同步锁文件。
 - 保持既有工具、HTTP 接入、任务查询、输入交互与核心 API 2.2 契约；未新增生产依赖。
 
-要求核心 2.12.0 或更新版本；更新插件并重启后生效。本版本准备独立发行，待本次源码及五平台原生实际包验收完成后发布，保持非 Latest。
+要求核心 2.12.0 或更新版本；更新插件并重启后生效。
+
+包来源 [b37e0e5](https://github.com/BgaSol/soDeck/commit/b37e0e56fcdf56063a82fc415c8a66ac75022bfe)；[原始独立打包与实际包验收](https://github.com/BgaSol/soDeck/actions/runs/46572958047)的 Windows x86_64/ARM64、Linux x86_64/ARM64、macOS ARM64 原生构建、架构/资源、包内握手、生命周期、MCP HTTP/查询/连接及退出全部通过。[同源完整 Check](https://github.com/BgaSol/soDeck/actions/runs/46572941524)的五平台插件源码、工程脚本、真实 OpenSSH pipe/PTY 输入、Linux sudo、进程/UI 和组件通信通过，netem 明确跳过；同轮其他组件的失败重试见[核心记录](../../docs/releases/v2.12.2.md)。正式发行 [mcp 0.14.2](https://github.com/BgaSol/soDeck/releases/tag/plugin-mcp-v0.14.2)使用同一份草稿的五个原生归档及更新清单，发布前只同步 notes，显式非 Latest；[永久附件与原生报告](release-evidence/v0.14.2-assets.json)。
+
+发布后匿名下载六个公开附件，大小与 SHA-256 全部匹配，五平台更新清单与原生归档一致，仓库 Latest 保持核心 2.12.2。
+
+不把核心/终端/文件/网络的实际远程包组合算作本插件的深度远程组合；本轮不执行 netem、认证 Codex CLI、正式旧版升级、真实注销登录、物理 IME/DPI/读屏或全部远端系统组合。
 
 # 0.14.1
 
