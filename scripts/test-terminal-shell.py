@@ -75,7 +75,7 @@ class Shell:
         return self.ready()
 
     def close(self):
-        os.write(self.fd, b"exit\n")
+        os.write(self.fd, b"exit\r")
         until = time.monotonic() + 3
         while time.monotonic() < until:
             pid, status = os.waitpid(self.pid, os.WNOHANG)
@@ -83,11 +83,21 @@ class Shell:
                 os.close(self.fd)
                 assert os.waitstatus_to_exitcode(status) == 0, status
                 return
+            if select.select([self.fd], [], [], 0)[0]:
+                try:
+                    self.buffer += os.read(self.fd, 65536)
+                except OSError as error:
+                    if error.errno not in (errno.EIO, errno.EAGAIN, errno.EWOULDBLOCK):
+                        raise
             time.sleep(0.03)
         os.kill(self.pid, signal.SIGKILL)
-        os.waitpid(self.pid, 0)
         os.close(self.fd)
-        raise AssertionError("shell did not exit")
+        until = time.monotonic() + 2
+        while time.monotonic() < until:
+            if os.waitpid(self.pid, os.WNOHANG)[0]:
+                break
+            time.sleep(0.03)
+        raise AssertionError("shell did not exit: " + repr(self.buffer[-2048:]))
 
 
 def path_of(output):
