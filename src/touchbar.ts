@@ -28,6 +28,7 @@ export class TouchBarUi {
     document.addEventListener('visibilitychange',this.visibility);
     window.addEventListener('focus',this.visibility);window.addEventListener('blur',this.visibility);
     this.changed();
+    await this.publish();
   }
   private visibility=()=>this.changed();
   changed(){
