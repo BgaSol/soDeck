@@ -62,6 +62,8 @@ fn main() {
     let mut deferred = None;
     let mut probes: Option<(Value, std::collections::HashMap<String, Value>)> = None;
     let mut consume: Option<Consume> = None;
+    let mut initial_replies = 0u8;
+    let mut stopping_reply = false;
     for line in io::stdin().lock().lines() {
         let frame: Value = serde_json::from_str(&line.unwrap()).unwrap();
         match frame["method"].as_str() {
@@ -522,11 +524,17 @@ fn main() {
                 }
             }
             _ if frame["id"] == 3 => {
-                send(json!({"jsonrpc":"2.0","id":"shutdown","result":{}}));
-                return;
+                stopping_reply = true;
             }
             _ if frame["id"] == 2 && mode == "crash" => std::process::exit(23),
+            _ if frame["id"] == 1 => initial_replies |= 1,
+            _ if frame["id"] == 2 => initial_replies |= 2,
             _ => (),
+        }
+        // RPC replies can finish out of order; consume all requests before exiting.
+        if stopping_reply && initial_replies == 3 {
+            send(json!({"jsonrpc":"2.0","id":"shutdown","result":{}}));
+            return;
         }
         if let Some(directory) = &data {
             let _ = fs::write(format!("{directory}/last-read"), "ok");
