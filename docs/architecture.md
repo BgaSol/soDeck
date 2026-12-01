@@ -126,6 +126,8 @@ Workspace 表示服务器会话上下文，Host 表示某个窗口中的显示�
 
 本地路径使用原生 PathBuf/URL，远端路径按远端文件系统语义。Windows/Linux/macOS 的文件剪贴板、对话框、默认应用、进程组和窗口差异集中在核心适配层。核心启动不依赖开发机 shell 或业务插件。
 
+Linux 登录项平台适配独立位于 `login_startup/linux.rs`，使用已有 GLib KeyFile 处理 Desktop Entry 格式；公共登录服务继续管理串行修改、系统事实读回和退出收束，文件提交复用核心原子写入。
+
 菜单定位使用已有 Floating UI，Base64/版本/URL/系统打开复用已选标准实现。具体依赖版本以清单和锁文件为准，历史选型记录不作为当前依赖事实。
 
 核心资料的日期换算和 RFC 3339 格式化使用 Rust `time`；宿主界面的日期显示及本地时间输入转换使用 `date-fns`，统一入口为 [datetime.ts](../src/datetime.ts)。超时与耗时计量继续使用标准运行时的时钟和定时器。
