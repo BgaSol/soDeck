@@ -8,6 +8,7 @@ use crate::workspaces::ConnectionTarget;
 use sodeck_plugin_protocol::network::{FailureStage, NetworkFailure};
 use std::{sync::Arc, time::Duration};
 use tokio::net::TcpStream;
+use tokio::sync::{OnceCell, Semaphore};
 use tokio_util::sync::CancellationToken;
 
 pub(crate) struct Session {
@@ -15,6 +16,8 @@ pub(crate) struct Session {
     cancel: CancellationToken,
     pub(crate) path: serde_json::Value,
     pub(crate) target: ConnectionTarget,
+    pub(crate) resolve_slots: Arc<Semaphore>,
+    pub(crate) resolver: OnceCell<Option<crate::remote_program::resolve::Adapter>>,
 }
 impl Session {
     pub(crate) fn cancellation(&self) -> CancellationToken {
@@ -29,19 +32,42 @@ impl Session {
             .ok_or("SSH 会话不存在")?
             .channel_open_session()
             .await
-            .map_err(|e| e.to_string())
+            .map_err(|e| match e {
+                russh::Error::ChannelOpenFailure(russh::ChannelOpenFailure::ResourceShortage) => {
+                    "resourceLimit:SSH 通道资源不足".into()
+                }
+                e => e.to_string(),
+            })
     }
-    pub(crate) async fn open_tcp(&self, host: &str, port: u16) -> Result<Stream, NetworkFailure> {
+    pub(crate) async fn open_tcp_ip(
+        &self,
+        ip: std::net::IpAddr,
+        port: u16,
+    ) -> Result<russh::Channel<russh::client::Msg>, NetworkFailure> {
         if self.is_closed() {
             return Err(NetworkFailure::session_lost(FailureStage::TargetConnect));
         }
         self.chain
             .last()
             .ok_or_else(|| NetworkFailure::session_lost(FailureStage::TargetConnect))?
-            .channel_open_direct_tcpip(host, port as u32, "127.0.0.1", 0)
+            .channel_open_direct_tcpip(ip.to_string(), port as u32, "127.0.0.1", 0)
             .await
-            .map(|channel| Box::new(channel.into_stream()) as Stream)
             .map_err(ssh::tcp_failure)
+    }
+    pub(crate) async fn close_unused_channel(&self, channel: russh::Channel<russh::client::Msg>) {
+        let closing = async {
+            channel.close().await?;
+            // russh removes locally closed channels before delivering their peer's CLOSE.
+            // An ordered SSH round trip confirms receipt without waiting on that reader.
+            self.chain
+                .last()
+                .ok_or(russh::Error::Disconnect)?
+                .send_ping()
+                .await
+        };
+        tokio::select! {biased;_=self.cancel.cancelled()=>{},result=closing=>{
+            if result.is_err() { self.cancel.cancelled().await; }
+        }}
     }
     pub fn is_closed(&self) -> bool {
         self.cancel.is_cancelled() || self.chain.iter().any(|s| s.is_closed())
@@ -104,6 +130,8 @@ pub(super) async fn connect(
         .last()
         .ok_or_else(|| Error::new("route", "连接链为空"))?;
     let mut session = Session {
+        resolve_slots: Arc::new(Semaphore::new(2)),
+        resolver: OnceCell::new(),
         chain: vec![],
         path: serde_json::json!(profile.nodes.iter().map(|n|serde_json::json!({"kind":if n.is_ssh(){"ssh"}else{"socks5"},"host":n.host,"port":n.port})).collect::<Vec<_>>()),
         cancel: a.cancel.clone(),

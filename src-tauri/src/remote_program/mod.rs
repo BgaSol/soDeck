@@ -1,5 +1,6 @@
 //! Platform encoding for owned remote programs; execution stays in session services.
 mod posix;
+pub(crate) mod resolve;
 mod windows;
 use crate::{session_exec::Error, AppCore};
 use serde_json::{json, Value};

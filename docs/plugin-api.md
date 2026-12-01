@@ -325,6 +325,12 @@ code 包括 forwardingDenied、targetConnectFailed、forwardingUnsupported、res
 
 协商每次最多 512 字节，累计最多 1024 字节，控制队列 8 项。每监听最多 64 活跃/16 待协商连接，每实例 32 监听、全核心 256 本地客户端；协商约 15 秒、远端连接 10 秒。probe 最多 4 并发、10 秒。正常正文原生转发；资源停止需等待真实端口、流和 worker 退出。
 
+`net.tcp.open` 的 10 秒总期限包含域名解析和候选连接。数字 IP 跳过解析和能力探测；名称由最终会话上的受控短命令调用系统解析器，再向传输层提交数字地址。解析查询限时 2 秒，强制结束与回收最多再等待 1 秒；首次能力探测也计入 3 秒解析阶段。每个 Session 最多 2 个解析任务，不排队；仅缓存会话级适配能力，不缓存地址。stdout/stderr 共用 4 KiB 预算，最多 8 个去重 IP；按原顺序最多尝试前 2 个地址，每个最多 3 秒，仍受总期限限制。只有前次开通明确失败才尝试下一个，未决超时不再发起开通。
+
+以上使用原有 API 2.2、规则 schema 和状态字段：解析超时为 timeout，名额或 SSH 通道资源不足为 resourceLimit，无结果为 targetConnectFailed，不能执行限时解析为 forwardingUnsupported，格式错误为 protocolError；stage 均为 targetConnect。不支持环境不回退到会阻塞 SSH 主循环的名称转发。功能限制见[网络隧道](features/network-proxy.md#域名解析与终端稳定性)。内部控制命令的字节只进入物理连接计量，不计入插件与监听的有效载荷。
+
+取消后继续跟踪已发出的开通请求，迟到成功需关闭并等对端结束。解析任务在确认远端执行退出前持有原名额、客户端额度和监听任务归属；没有退出证据时保持 cleanupComplete:false，直至原会话结束。不因单请求清理失败关闭整个共享连接。
+
 ## 日志与重要消息
 
 logging.write 使用 debug/info/warn/error，最多 8 KiB 正文；全局每秒 200 条，过量 accepted=false。日志普通 error 不自动通知。日志文件 10 MiB × 5，内存 5000 条，界面查询 500 条。

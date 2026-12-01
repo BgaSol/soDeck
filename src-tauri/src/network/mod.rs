@@ -1,5 +1,7 @@
 //! Transport-neutral TCP resources. Proxy protocol and saved rules belong to plugins.
+mod connect;
 mod relay;
+mod resolve;
 mod runtime;
 use crate::connections::io::Stream;
 use crate::{connections::Session, resource_owner::Owner, AppCore};
@@ -41,6 +43,7 @@ pub(crate) struct TcpStream {
     cancel: CancellationToken,
     created: Instant,
     target: Mutex<Option<(String, u16)>>,
+    lease: Mutex<Weak<tokio::sync::OwnedSemaphorePermit>>,
 }
 struct Status {
     state: &'static str,
@@ -556,6 +559,12 @@ impl AppCore {
             if local.cancel.is_cancelled() {
                 return Err("本地连接已结束".into());
             }
+            let lease = local
+                .lease
+                .lock()
+                .unwrap()
+                .upgrade()
+                .ok_or("本地连接已结束")?;
             let remote_id = format!("{client}:{operation}");
             if let Some(s) = streams.get(&remote_id) {
                 if s.target.lock().unwrap().as_ref() != Some(&(host.clone(), port)) {
@@ -570,14 +579,16 @@ impl AppCore {
                 return Err("本地连接已经分配目标".into());
             }
             let (s, rx) = runtime::new_stream(remote_id.clone(), &l, true, Some(client.clone()));
+            let task = l.tasks.enter()?;
             *s.target.lock().unwrap() = Some((host.clone(), port));
+            *s.lease.lock().unwrap() = Arc::downgrade(&lease);
             streams.insert(remote_id.clone(), s.clone());
             drop(streams);
             let listener = l.clone();
-            let task = l.tasks.enter()?;
             tauri::async_runtime::spawn(async move {
                 let _task = task;
-                runtime::connect(listener, s, rx, host, port).await;
+                let _lease = lease;
+                connect::run(listener, s, rx, host, port).await;
             });
             return Ok(json!({"streamId":remote_id}));
         }

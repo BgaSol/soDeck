@@ -60,6 +60,20 @@ struct State {
     exit_signal: Option<String>,
     error: Option<String>,
     elapsed_ms: u64,
+    rejected: bool,
+}
+#[derive(Clone, Debug)]
+pub(crate) struct Completion {
+    pub requested: bool,
+    pub rejected: bool,
+    pub exit_code: Option<u32>,
+    pub exit_signal: Option<String>,
+    pub error: Option<String>,
+}
+impl Completion {
+    pub fn remote_ended(&self) -> bool {
+        !self.requested || self.rejected || self.exit_code.is_some()
+    }
 }
 pub(crate) struct Execution {
     pub owner: Owner,
@@ -73,16 +87,30 @@ pub(crate) struct Execution {
     pub worker_done: CancellationToken,
     pub sent: AtomicU64,
     pub received: AtomicU64,
+    control: bool,
 }
 impl Execution {
     pub fn create(owner: Owner) -> (Arc<Self>, mpsc::Receiver<QueuedInput>) {
+        Self::new(owner, false, CancellationToken::new())
+    }
+    pub fn create_control(
+        owner: Owner,
+        cancel: CancellationToken,
+    ) -> (Arc<Self>, mpsc::Receiver<QueuedInput>) {
+        Self::new(owner, true, cancel)
+    }
+    fn new(
+        owner: Owner,
+        control: bool,
+        cancel: CancellationToken,
+    ) -> (Arc<Self>, mpsc::Receiver<QueuedInput>) {
         let (input, rx) = mpsc::channel(32);
         (
             Arc::new(Self {
                 owner,
                 state: Mutex::new(State::default()),
                 input,
-                cancel: CancellationToken::new(),
+                cancel,
                 stop: CancellationToken::new(),
                 input_stop: CancellationToken::new(),
                 ready: CancellationToken::new(),
@@ -90,9 +118,20 @@ impl Execution {
                 worker_done: CancellationToken::new(),
                 sent: AtomicU64::new(0),
                 received: AtomicU64::new(0),
+                control,
             }),
             rx,
         )
+    }
+    pub fn completion(&self) -> Completion {
+        let state = self.state.lock().unwrap();
+        Completion {
+            requested: state.requested,
+            rejected: state.rejected,
+            exit_code: state.exit_code,
+            exit_signal: state.exit_signal.clone(),
+            error: state.error.clone(),
+        }
     }
     pub fn submit(
         &self,
@@ -170,6 +209,28 @@ impl Execution {
     }
 }
 
+pub(crate) async fn collect(
+    core: Weak<AppCore>,
+    execution: Arc<Execution>,
+    input: mpsc::Receiver<QueuedInput>,
+    session: Arc<crate::connections::Session>,
+    options: Options,
+    output: Arc<Mutex<crate::execution_output::MemoryOutput>>,
+    guard: Task,
+) -> Completion {
+    run(
+        core,
+        execution.clone(),
+        input,
+        session,
+        options,
+        OutputTarget::Memory(output),
+        guard,
+    )
+    .await;
+    execution.completion()
+}
+
 pub(crate) async fn run(
     core: Weak<AppCore>,
     execution: Arc<Execution>,
@@ -189,12 +250,33 @@ pub(crate) async fn run(
         }
     };
     tokio::pin!(deadline);
+    let open_started = AtomicBool::new(false);
+    let open = async {
+        open_started.store(true, Ordering::Relaxed);
+        session.open_channel().await
+    };
+    tokio::pin!(open);
+    let mut open_pending = true;
     let opening = tokio::select! {biased;
         _=execution.cancel.cancelled()=>Err("cancelled:执行已取消".to_string()),
         _=parent.cancelled()=>Err("sessionLost:服务器连接已断开".to_string()),
         _=&mut deadline=>Err("deadlineExceeded:执行期限已到".to_string()),
-        r=tokio::time::timeout_at(opening_deadline,session.open_channel())=>r.map_err(|_|"deadlineExceeded:打开通道超时".to_string()).and_then(|r|r),
+        _=tokio::time::sleep_until(opening_deadline)=>Err("deadlineExceeded:打开通道超时".to_string()),
+        r=&mut open=>{open_pending=false;r},
     };
+    // Control work retains the original open until a late channel can be closed.
+    if execution.control
+        && open_pending
+        && open_started.load(Ordering::Relaxed)
+        && !parent.is_cancelled()
+    {
+        execution.stop(opening.as_ref().err().cloned());
+        if let Ok(channel) =
+            tokio::select! {biased;_=parent.cancelled()=>Err("sessionLost".into()),r=&mut open=>r}
+        {
+            session.close_unused_channel(channel).await;
+        }
+    }
     let mut close = None;
     match opening {
         Err(error) => execution.stop(Some(error)),
@@ -214,7 +296,7 @@ pub(crate) async fn run(
             let writer_loop = write_loop(
                 core.clone(),
                 execution.clone(),
-                writer,
+                writer.clone(),
                 &mut input,
                 reply_rx,
                 &options,
@@ -230,6 +312,7 @@ pub(crate) async fn run(
                     _=&mut deadline=>execution.stop(Some("deadlineExceeded:执行期限已到".into())),
                     _=opening_timeout=>execution.stop(Some("deadlineExceeded:启动请求超时".into())),
                 }
+                // Control wrappers own a remote deadline; keep them alive to reap their child.
             };
             // Joining rather than dropping the reader preserves real in-flight disk work.
             tokio::join!(reader_loop, writer_loop, monitor);
@@ -297,7 +380,7 @@ async fn read_loop(
                 None => std::future::pending::<()>().await,
             }
         };
-        let message = tokio::select! {biased;_=ex.stop.cancelled()=>break,_=startup_timeout=>{ex.stop(Some("deadlineExceeded:程序启动结果超时".into()));break;},_=changed=>continue,m=reader.wait()=>m};
+        let message = tokio::select! {biased;_=ex.stop.cancelled(),if !ex.control=>break,_=startup_timeout=>{ex.stop(Some("deadlineExceeded:程序启动结果超时".into()));break;},_=changed=>continue,m=reader.wait()=>m};
         match message {
             Some(russh::ChannelMsg::Success) => {
                 if replies.try_send(Ok(())).is_err() {
@@ -306,29 +389,44 @@ async fn read_loop(
                 }
             }
             Some(russh::ChannelMsg::Failure) => {
+                ex.state.lock().unwrap().rejected = true;
                 let _ = replies.try_send(Err("execRejected:远端拒绝启动请求".into()));
                 ex.stop(Some("execRejected:远端拒绝启动请求".into()));
                 break;
             }
             Some(russh::ChannelMsg::Data { data }) => {
                 ex.received.fetch_add(data.len() as u64, Ordering::Relaxed);
-                if let Some(c) = core.upgrade() {
+                if let Some(c) = core.upgrade().filter(|_| !ex.control) {
                     c.record_business(&ex.owner, 0, data.len() as u64);
+                }
+                if ex.control && ex.error().is_some() {
+                    continue;
                 }
                 if let Err(e) = output.append(false, &data, &ex.stop).await {
                     ex.stop(Some(e));
-                    break;
+                    if ex.control {
+                        continue;
+                    } else {
+                        break;
+                    }
                 }
                 ex.changed.notify_waiters();
             }
             Some(russh::ChannelMsg::ExtendedData { data, ext }) if ext == 1 || io.terminal() => {
                 ex.received.fetch_add(data.len() as u64, Ordering::Relaxed);
-                if let Some(c) = core.upgrade() {
+                if let Some(c) = core.upgrade().filter(|_| !ex.control) {
                     c.record_business(&ex.owner, 0, data.len() as u64);
+                }
+                if ex.control && ex.error().is_some() {
+                    continue;
                 }
                 if let Err(e) = output.append(true, &data, &ex.stop).await {
                     ex.stop(Some(e));
-                    break;
+                    if ex.control {
+                        continue;
+                    } else {
+                        break;
+                    }
                 }
                 ex.changed.notify_waiters();
             }
@@ -375,7 +473,9 @@ async fn write_loop(
         }
         .map_err(|e| e.to_string())?;
         ex.state.lock().unwrap().queued = true;
-        if let (Some(c), Launch::Command(command)) = (core.upgrade(), &options.launch) {
+        if let (Some(c), Launch::Command(command)) =
+            (core.upgrade().filter(|_| !ex.control), &options.launch)
+        {
             c.record_business(&ex.owner, command.len() as u64, 0);
         }
         replies
@@ -458,6 +558,25 @@ async fn write_loop(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn control_cleanup_requires_exit_or_launch_rejection() {
+        let mut completion = Completion {
+            requested: true,
+            rejected: false,
+            exit_code: None,
+            exit_signal: Some("KILL".into()),
+            error: None,
+        };
+        assert!(
+            !completion.remote_ended(),
+            "killed controller does not prove child exit"
+        );
+        completion.exit_code = Some(0);
+        assert!(completion.remote_ended());
+        completion.exit_code = None;
+        completion.rejected = true;
+        assert!(completion.remote_ended());
+    }
     fn owner() -> Owner {
         Owner {
             plugin: "test".into(),

@@ -31,6 +31,7 @@ pub(super) fn new_stream(
             cancel: l.cancel.child_token(),
             created: Instant::now(),
             target: Mutex::new(None),
+            lease: Mutex::new(Weak::new()),
         }),
         rx,
     )
@@ -52,6 +53,7 @@ pub(super) async fn listen(
             accepted=socket.accept()=>{
                 let (socket,peer)=accepted.map_err(|e|NetworkFailure::io(e,FailureStage::Listen))?;let _=socket.set_nodelay(true);
                 let Ok(permit)=slots.clone().try_acquire_owned() else {drop(socket);continue};
+                let permit=Arc::new(permit);
                 let (s,rx)={let mut all=l.streams.lock().unwrap();
                     all.retain(|_,s|!matches!(s.state.lock().unwrap().state,"closed"|"failed")||s.created.elapsed()<Duration::from_secs(20));
                     let (active, negotiating) = all.values().filter(|s|!s.remote).fold((0,0), |(active,negotiating),s| {
@@ -65,7 +67,7 @@ pub(super) async fn listen(
                     let Some(core)=l.core.upgrade() else {break};
                     let probe=l.probes.lock().unwrap().remove(&peer);
                     let id=format!("{}{}",core.next_id(),probe.map(|id|format!("@probe:{id}")).unwrap_or_default());
-                    let (s,rx)=new_stream(id,&l,false,None);all.insert(s.id.clone(),s.clone());(s,rx)};
+                    let (s,rx)=new_stream(id,&l,false,None);*s.lease.lock().unwrap()=Arc::downgrade(&permit);all.insert(s.id.clone(),s.clone());(s,rx)};
                 let Ok(task)=l.tasks.enter() else {drop(socket);break};
                 tokio::spawn(async move {let _task=task;serve(s,rx,Box::new(socket),Some(permit)).await;});
             }
@@ -80,46 +82,11 @@ pub(super) async fn listen(
         status.failure = Some(error);
     }
 }
-pub(super) async fn connect(
-    l: Arc<Listener>,
-    s: Arc<TcpStream>,
-    rx: mpsc::Receiver<Command>,
-    host: String,
-    port: u16,
-) {
-    let cancel = l.session.cancellation();
-    let result = tokio::select! {
-        biased;
-        _=s.cancel.cancelled()=>Err(NetworkFailure::cancelled(FailureStage::TargetConnect)),
-        _=cancel.cancelled()=>Err(NetworkFailure::session_lost(FailureStage::TargetConnect)),
-        r=tokio::time::timeout(Duration::from_secs(10),l.session.open_tcp(&host,port))=>r.unwrap_or_else(|_|Err(NetworkFailure::timeout(FailureStage::TargetConnect,"目标 TCP 连接超时")))
-    };
-    match result {
-        Ok(stream) => {
-            s.state.lock().unwrap().state = "ready";
-            serve(
-                s,
-                rx,
-                Box::new(super::relay::Metered {
-                    inner: stream,
-                    listener: l,
-                }),
-                None,
-            )
-            .await;
-        }
-        Err(error) => {
-            let mut st = s.state.lock().unwrap();
-            st.state = "failed";
-            st.failure = Some(error);
-        }
-    }
-}
-async fn serve(
+pub(super) async fn serve(
     s: Arc<TcpStream>,
     mut rx: mpsc::Receiver<Command>,
     stream: Stream,
-    _permit: Option<OwnedSemaphorePermit>,
+    _permit: Option<Arc<OwnedSemaphorePermit>>,
 ) {
     let mut stream = Some(stream);
     let outcome=async {
