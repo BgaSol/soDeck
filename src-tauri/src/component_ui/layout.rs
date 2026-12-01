@@ -693,7 +693,7 @@ impl AppCore {
         let mut state = self.workbench_state();
         state.commands.refresh();
         let ui = &state.ui;
-        let projection = state.workspaces.projection(window)?;
+        let projection = Self::workspace_projection_locked(&state, window)?;
         let ids: HashSet<_> = projection
             .workspaces
             .iter()
@@ -747,7 +747,7 @@ impl AppCore {
             displayed.insert(id, projected);
         }
         Ok(
-            json!({"definitions":ui.definitions,"actions":ui.actions,"defaultCreateAction":ui.preferences.default_create_action,
+            json!({"workspace":projection,"definitions":ui.definitions,"actions":ui.actions,"defaultCreateAction":ui.preferences.default_create_action,
           "pendingAction":state.commands.pending(window,ui).into_iter().collect::<Vec<_>>(),
           "transfers":ui.transfers.values().filter(|t|t.movement.source==window||t.movement.target==window).map(|t|t.wire()).collect::<Vec<_>>(),
           "workspaces":displayed,"error":ui.error.as_ref().or(ui.memory.error.as_ref()),"layoutSaveError":ui.memory.error}),
@@ -791,6 +791,19 @@ impl AppCore {
             return self.ui_move_tool(window, context, action);
         }
         let mut _workbench = self.workbench_state();
+        if let Some(target) = action.get("expectedTabTarget") {
+            let target: crate::tab_navigation::Target =
+                serde_json::from_value(target.clone()).map_err(|e| e.to_string())?;
+            if target.context != *context || action["op"] != "select" {
+                return Err("标签操作目标无效".into());
+            }
+            crate::tab_navigation::validate(
+                &_workbench,
+                window,
+                &target,
+                action["viewId"].as_str(),
+            )?;
+        }
         let crate::workbench::State { workspaces, ui, .. } = &mut *_workbench;
         workspaces.validate_owned(window, context)?;
 

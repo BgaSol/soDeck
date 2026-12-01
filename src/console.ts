@@ -25,6 +25,7 @@ import { ServerPicker } from "./server-picker";
 import { ComponentSettings, type SettingsSnapshot } from "./settings";
 
 import { Shell, type ConsolePage } from './shell';
+import {TouchBarUi} from './touchbar';
 export async function startConsole(shell:Shell, workspaces:Workspaces, servers:ServerManager|undefined, connections:ConnectionsUi, picker:ServerPicker|undefined, win:Window) {
 const root=shell.root;
 async function restart(install: boolean) {
@@ -503,12 +504,18 @@ root.addEventListener("change", (event) => {
 let hostDisposed=false;
 let statusTimer:ReturnType<typeof setInterval>|undefined;
 const desktop=new DesktopUi(win,shell,target=>{if(target==='settings')openSettings('general');else shell.navigate(target);},async()=>{await hostDrafts.flushInputs();return workspaces.canBackground();},message=>toast(message,undefined,true));
+const touchbar=new TouchBarUi(()=>workspaces.navigation(shell.route.kind==='console',shell.navigationVisible),async action=>{
+  if(action.kind==='console')shell.showConsole();
+  else if(action.kind==='connect'){if(win.label==='main')shell.navigate('connections');else picker?.show();}
+  else await workspaces.navigateTabs(action);
+},message=>toast(message,undefined,true));
+shell.onNavigationChanged=()=>touchbar.changed();workspaces.onNavigationChanged=()=>touchbar.changed();
 const hostListeners:UnlistenFn[]=[];
 async function subscribe<T>(name:string,callback:EventCallback<T>) {
   const unlisten=await listen<T>(name,callback);
   if(hostDisposed)unlisten();else hostListeners.push(unlisten);
 }
-window.addEventListener("pagehide",()=>{hostDisposed=true;logsPage.dispose();messagesPage.dispose();generalSettings.dispose();desktop.dispose();clearTimeout(refreshTimer);servers?.dispose();componentSettings.dispose();hostDrafts.dispose();clearInterval(statusTimer);hostListeners.forEach(fn=>fn());picker?.dispose();workspaces.dispose();shell.dispose();},{once:true});
+window.addEventListener("pagehide",()=>{hostDisposed=true;touchbar.dispose();logsPage.dispose();messagesPage.dispose();generalSettings.dispose();desktop.dispose();clearTimeout(refreshTimer);servers?.dispose();componentSettings.dispose();hostDrafts.dispose();clearInterval(statusTimer);hostListeners.forEach(fn=>fn());picker?.dispose();workspaces.dispose();shell.dispose();},{once:true});
 async function start() {
   await desktop.listen();
   await desktop.initialize();
@@ -538,6 +545,7 @@ async function start() {
   if(hostDisposed)unresize();else hostListeners.push(unresize);
   const [, catalogReady] = await Promise.all([refresh(), servers?.start() ?? Promise.resolve(true), workspaces.start(), connections.refresh()]);
   await desktop.ready();
+  if(snapshot?.os==='macos')await touchbar.start().catch(error=>toast(String(error),undefined,true));
   if (snapshot && catalogReady) await core.ready();
   if(hostDisposed)return;
   statusTimer=setInterval(() => {

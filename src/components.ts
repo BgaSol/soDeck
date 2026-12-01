@@ -18,6 +18,8 @@ import { TabPicker, type TabRecord } from './tab-picker';
 import {centerMinimum,effectiveRatio,ratioBounds,splitNode,splitWidth,withSplit} from './center-layout';
 import { WorkbenchDrag, type DropPreview } from './workbench-drag';
 import { animateMotion, cancelMotion, captureMotion, enterMotion } from './motion.js';
+import { PageCreation, type ActionDefinition, type ActionResult } from './page-creation';
+import { sameContext, type TabTarget, type PageNavigation } from './tab-navigation';
 
 type Call = <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
 interface Definition { iconUrl?:string|null; key: string; id: string; pluginId: string; pluginName: string; pluginInstanceId: string; title: string; icon: string; container: string; instancePolicy: string; entry: string; available: boolean;  }
@@ -31,9 +33,8 @@ interface ReturnLocation {windowId:string;groupId?:string;side?:string}
 interface ToolEntry {key:string;viewId:string|null;location:{windowId:string;hostId:string;side?:string;order?:number;groupId?:string}|null;active:boolean;pinned:boolean;available:boolean}
 interface ToolResult {status:string;revision?:number;persistence?:string;error?:string;saveError?:string}
 interface UiWorkspace {tools?:ToolEntry[];returnLocations?:Record<string,ReturnLocation>;groupReturnLocations?:Record<string,ReturnLocation>;unavailableTools?:{key:string;groupId?:string;side?:string}[];otherViews?:{id:string;definitionKey:string;title:string;windowId:string}[]; views: View[]; preferences: Record<string, Preference>; left: string | null; right: string | null; editor: string | null; host?:WorkbenchHost }
-interface ActionDefinition { command:string; key: string; title: string; available: boolean; reason?: string }
-interface ActionResult { commandId?:string; command?:string; groupId?:string; hostId?:string; status: "pending" | "completed" | "failed" | "invalidated" | "unknown"; requestId: string; context: Context; viewId?: string; error?: string }
 export interface UiProjection { definitions: Record<string, Definition>; actions?: Record<string, ActionDefinition>; defaultCreateAction?: string; pendingAction?: ActionResult[]; workspaces: Record<string, UiWorkspace>; error?: string; layoutSaveError?:string; transfers?:Transfer[] }
+export interface WorkbenchSnapshot extends UiProjection { workspace:Projection }
 interface Surface { readOnly?:boolean; readPending?:number; transferEpoch?:string; node: HTMLDivElement; frame: HTMLIFrameElement; view: View; token?: string; chain: Promise<unknown>; deferred: Map<string,MessageEvent>; visible: boolean; initialized: boolean; mounted?: boolean; acceptsLocalFiles?: boolean; focusPending?: number; activationPending?:number; activationEpoch?:number; flushable?: boolean; flushing?: {id: string; done: (error?: string) => void}; timeout: ReturnType<typeof setTimeout> }
 interface Shell { region: DomRegion; tabStrips?: Map<string, {strip?:TabStrip;scroll:number;active:string|null;seen?:boolean}>; node: HTMLElement; surfaces: Map<string, Surface>; observer: ResizeObserver; workspace: Workspace; ui: UiWorkspace; railCapacity?: number; layoutFrame?: number; motionKey?: string; layoutBefore?: Map<Element, DOMRect>; renderedSides?: {left:string|null;right:string|null}; closingSides?: {left:string|null;right:string|null} }
 interface MenuEntry { label: string; action: () => Promise<unknown>; extra?: MenuEntry; checked?: boolean; disabled?: boolean; separatorBefore?: boolean }
@@ -69,12 +70,8 @@ export class Components {
   private transferJobs=new Set<string>();
   private movingViews=new Set<string>();
   private pendingMoves=new Map<string,Promise<void>>();
-  private creating = new Set<string>();
+  private creation:PageCreation;
   private defaultAction?: ActionDefinition;
-  private pendingActions = new Map<string, ActionResult & { focusEpoch?: number; submission?:Record<string,unknown> }>();
-  private actionTimer?: ReturnType<typeof setTimeout>;
-  private pollingActions = false;
-  private resumeActionPolling = () => this.scheduleActionPolling();
   private layoutError?: string;
   layoutSaveFailed=false;
   private focusEpoch = 0;
@@ -84,16 +81,17 @@ export class Components {
   private hostVisible = true;
   private settingsListener?: UnlistenFn;
   private locateListener?:UnlistenFn;
+  onNavigationChanged?:()=>void;
   constructor(private content: HTMLElement, private call: Call, private notify: (message: string) => void, private refresh: () => Promise<void>, private requestClose: (target: CloseTarget) => Promise<boolean>, private widths: (workspace: Workspace) => PanelWidths, private cancelResize: () => void, private drag: WorkbenchDrag) {
     this.surfaceLayer.className="component-surfaces";content.append(this.surfaceLayer);
     this.data = new ComponentData(call);
     this.shared = new ComponentState(call);
+    this.creation=new PageCreation(args=>this.command(args),(result,epoch)=>this.finishAction(result,epoch),()=>{if(this.disposed)return;for(const shell of this.shells.values())this.paint(shell);this.onNavigationChanged?.();},notify);
     void listen<{pluginId:string}>("core-settings-changed", event => {
       for (const shell of this.shells.values()) for (const surface of shell.surfaces.values()) if (surface.token && this.definitions[surface.view.definitionKey]?.pluginId === event.payload.pluginId) void this.refreshSettings(surface);
     }).then(unlisten => {if(this.disposed)unlisten();else this.settingsListener=unlisten;}).catch(()=>{});
     void listen<{workspaceId:string;viewId:string}>("workbench-locate-view",event=>{void this.refresh().then(()=>{const surface=this.shells.get(event.payload.workspaceId)?.surfaces.get(event.payload.viewId);if(surface)this.focusSurface(surface,true);});}).then(unlisten=>{if(this.disposed)unlisten();else this.locateListener=unlisten;});
     window.addEventListener("message", this.message);
-    document.addEventListener("visibilitychange", this.resumeActionPolling);
     this.themeUnsubscribe=subscribeTheme(()=>this.broadcast());
     content.addEventListener("click", event => {
       const button = (event.target as Element).closest<HTMLElement>("[data-component-action]");
@@ -109,9 +107,8 @@ export class Components {
     content.addEventListener('contextmenu',this.toolMenuEvent);content.addEventListener('keydown',this.toolMenuEvent);
   }
   private invoke<T>(operation: string, args: Record<string, unknown> = {}) { return this.call<T>("component_ui", { operation, args }); }
-  async sync(state: Projection) {
+  async sync(state: Projection, ui:UiProjection) {
     if(this.state?.window.activeWorkspace!==state.window.activeWorkspace)this.closeMenu();
-    const ui = await this.invoke<UiProjection>("snapshot");
     if (this.disposed) return;
     this.state = state; this.definitions = ui.definitions; this.transfers=ui.transfers??[];
     this.layoutSaveFailed=Boolean(ui.layoutSaveError);
@@ -119,8 +116,7 @@ export class Components {
     if (ui.error && ui.error !== this.layoutError) { this.layoutError = ui.error; this.notify(ui.error); }
     const incomingWorkspaces=state.incomingWorkspaces??(state.incoming?[state.incoming]:[]);
     const wanted = [...state.workspaces, ...incomingWorkspaces.filter(w=>!state.workspaces.some(active=>active.context.workspaceId===w.context.workspaceId))];
-    for (const [id, pending] of this.pendingActions) if (!wanted.some(w => JSON.stringify(w.context) === JSON.stringify(pending.context))) this.pendingActions.delete(id);
-    for (const pending of ui.pendingAction ?? []) if (!this.pendingActions.has(pending.requestId)) this.pendingActions.set(pending.requestId, {...pending,error:typeof pending.error==='object'?(pending.error as {message?:string})?.message:pending.error});
+    this.creation.restore(ui.pendingAction??[],wanted.map(w=>w.context));
     for (const [id, shell] of this.shells) if (!wanted.some(w => w.context.workspaceId === id)) { this.destroy(shell); this.shells.delete(id); }
     this.content.querySelector(".receiving-workspace")?.remove();
     for (const w of wanted) {
@@ -146,7 +142,7 @@ export class Components {
     if (!wanted.length) { const placeholder = document.createElement("div"); placeholder.className = "workspace-empty receiving-workspace"; placeholder.textContent = "此窗口没有工作区"; this.content.append(placeholder); }
     this.drag.validate();
     this.syncTransfers();
-    this.scheduleActionPolling();
+    this.onNavigationChanged?.();
   }
   private paint(shell: Shell) {
     const { node, ui: w } = shell;
@@ -215,9 +211,8 @@ export class Components {
     const group=(id:string)=>{
       const g=host.groups[id],pages=g.viewIds.map(id=>shell.ui.views.find(v=>v.id===id)).filter(Boolean) as View[];
       const missing=(shell.ui.unavailableTools??[]).filter(t=>t.groupId===id);
-      const workspaceId=shell.workspace.context.workspaceId,pending=[...this.pendingActions.values()].find(p=>p.context.workspaceId===workspaceId&&p.groupId===id);
-      const canCreate=shell.workspace.connected&&this.defaultAction?.available&&!pending&&!this.creating.has(workspaceId);
-      const createTitle=pending&&!this.creating.has(workspaceId)?'结果尚未确认':this.creating.has(workspaceId)?'正在创建…':this.defaultAction?.title||'未设置默认行为';
+      const create=this.createState({context:shell.workspace.context,hostId:host.id,groupId:id});
+      const canCreate=create.enabled,createTitle=create.reason||create.title;
       return `<section class="view-group ${host.focusedGroupId===id?'focused':''}" data-group="${e(id)}" aria-label="标签组"><header class="component-tabs sd-tab-strip sd-edge-bottom" tabindex="0" aria-label="分屏标签栏"><div class="tab-navigation"><div class="component-tab-list" role="tablist" aria-label="标签组页面">${missing.map(t=>`<button class="sd-quiet" data-tab-id="missing:${e(t.key)}" disabled title="${e(t.key)} 未安装或未启用">${icon('plug')}${e(t.key)}</button>`).join('')}${pages.map(v=>`<div class="component-tab sd-tab ${g.activeViewId===v.id?'selected':''}" data-motion="item" data-view="${e(v.id)}" data-tab-id="${e(v.id)}"><button role="tab" aria-selected="${g.activeViewId===v.id}" tabindex="${g.activeViewId===v.id?0:-1}" data-component-action="select" data-key="${e(v.id)}" title="${e(v.title)}">${icon(resourceIcon(this.definitions[v.definitionKey]?.iconUrl,this.definitions[v.definitionKey]?.icon))}<span>${e(v.title)}${v.dirty?' ●':''}</span></button><button class="sd-icon" data-component-action="close" data-key="${e(v.id)}" aria-label="${this.definitions[v.definitionKey]?.container==='sidebar'?'隐藏':'关闭'} ${e(v.title)}">${icon('close')}</button></div>`).join('')}</div>${tabControls('本组页面')}</div><button class="sd-icon" data-component-action="create" title="${e(createTitle)}" aria-label="${e(this.defaultAction?.title||'新建页面')}" ${canCreate?'':'disabled'}>${icon('plus')}</button></header><div class="component-slot central-slot">${missing.map(t=>`<div class="unavailable-tool" role="status">${icon('plug')}<span>${e(t.key)} 未安装或未启用；已保留此工具位置。</span></div>`).join('')}${pages.length?'':`<div class="workspace-empty"><p>${shell.workspace.connected?'点击＋新建，或拖入标签。':'连接已断开；仍可整理分屏。'}</p></div>`}</div></section>`;
     };
     const render=(n:CenterNode,width:number,height:number):string=>{
@@ -240,16 +235,16 @@ export class Components {
         saved.strip=new TabStrip(list,node.querySelector<HTMLElement>('.tab-controls')!,()=>{saved!.scroll=list.scrollLeft;this.content.dispatchEvent(new Event('tab-geometry-changed'));});
         saved.strip.update(saved.active,false);
       }
-      const active=host.groups[node.dataset.group!].activeViewId, pending=[...this.pendingActions.values()].find(p=>p.context.workspaceId===shell.workspace.context.workspaceId);
+      const active=host.groups[node.dataset.group!].activeViewId, pendingEpoch=this.creation.focusEpoch(shell.workspace.context);
       saved.strip.pause(shell.node.hidden);
-      if(!shell.node.hidden){saved.strip.update(active,!pending || pending.focusEpoch===this.focusEpoch);if(!saved.seen)saved.strip.reveal(active,false);saved.seen=true;}
+      if(!shell.node.hidden){saved.strip.update(active,pendingEpoch===undefined || pendingEpoch===this.focusEpoch);if(!saved.seen)saved.strip.reveal(active,false);saved.seen=true;}
       else if(saved.seen)saved.strip.update(active,false);
       saved.active=active;
       if(this.boundTabs.has(node))continue;this.boundTabs.add(node);
       node.querySelector('[data-tab-action="pick"]')?.addEventListener('click',event=>{event.stopPropagation();this.pagesPicker(shell,node.dataset.group!,(event.currentTarget as HTMLElement));});
       node.addEventListener("contextmenu",event=>{const target=event.target as Element,header=target.closest<HTMLElement>('.component-tabs');if(!header)return;event.preventDefault();const tab=target.closest<HTMLElement>("[data-view]"),anchor=tab?.querySelector<HTMLElement>('[role="tab"]')??header,reference={x:event.clientX,y:event.clientY,contextElement:anchor};if(tab)this.viewMenu(shell,tab.dataset.view!,anchor,false,reference);else this.groupMenu(shell,node.dataset.group!,anchor,false,reference);});
       node.addEventListener('keydown',event=>{if(event.key!=='ContextMenu'&&!(event.shiftKey&&event.key==='F10'))return;const target=event.target as Element,header=target.closest<HTMLElement>('.component-tabs');if(!header)return;event.preventDefault();event.stopPropagation();const tab=target.closest<HTMLElement>('[data-view]'),anchor=tab?.querySelector<HTMLElement>('[role="tab"]')??header;if(tab)this.viewMenu(shell,tab.dataset.view!,anchor,true);else this.groupMenu(shell,node.dataset.group!,anchor,true);});
-      list.addEventListener("keydown",event=>{if(!(event.target as Element).closest('[role="tab"]'))return;if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;event.preventDefault();const g=shell.ui.host!.groups[node.dataset.group!],at=g.viewIds.indexOf(g.activeViewId??'');const index=event.key==='Home'?0:event.key==='End'?g.viewIds.length-1:(at+(event.key==='ArrowRight'?1:-1)+g.viewIds.length)%g.viewIds.length;const id=g.viewIds[index];if(id)void this.run(async()=>{await this.perform(shell,{op:'select',viewId:id});this.revealView(shell,id);const selected=shell.surfaces.get(id);if(selected)this.activateSurface(selected);node.querySelector<HTMLElement>(`[data-view="${CSS.escape(id)}"] [role="tab"]`)?.focus({preventScroll:true});});});
+      list.addEventListener("keydown",event=>{if(!(event.target as Element).closest('[role="tab"]'))return;if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;event.preventDefault();const g=shell.ui.host!.groups[node.dataset.group!],at=g.viewIds.indexOf(g.activeViewId??'');const index=event.key==='Home'?0:event.key==='End'?g.viewIds.length-1:(at+(event.key==='ArrowRight'?1:-1)+g.viewIds.length)%g.viewIds.length;const id=g.viewIds[index];if(id){const target=this.pageTarget(shell,id);if(target)void this.run(()=>this.selectPage(target,id,'tab'));}});
     }
     for (const saved of strips.values()) if (saved.strip && !saved.strip.viewport.isConnected) {saved.strip.dispose();saved.strip=undefined;}
     this.picker?.update();
@@ -271,7 +266,7 @@ export class Components {
         return [{id,title:v.title,detail:v.resourceKey||d?.pluginName||d?.title||v.definitionKey,icon:resourceIcon(d?.iconUrl,d?.icon),current:group.activeViewId===id,status:[!shell.workspace.connected?'已断开':'',v.dirty?'未保存':'',v.error?'错误':'',!d?.available?'不可用':'',v.busy?'忙碌':''].filter(Boolean).join(' · '),disabled:this.closeBlocked.has(id)||this.movingViews.has(id),closeLabel:d?.container==='sidebar'?'隐藏':'关闭'}];
       }),...(shell.ui.unavailableTools??[]).filter(t=>t.groupId===groupId).map(t=>({id:'missing:'+t.key,title:t.key,detail:'未安装或未启用',status:'不可用',disabled:true,icon:'plug'}))];
     };
-    this.picker=new TabPicker(anchor,'本组页面',records,async id=>{const group=shell.ui.host?.groups[groupId];if(!group?.viewIds.includes(id))return;await this.run(async()=>{await this.perform(shell,{op:'select',viewId:id});this.revealView(shell,id);const selected=shell.surfaces.get(id);if(selected)this.activateSurface(selected);shell.node.querySelector<HTMLElement>(`[data-view="${CSS.escape(id)}"] [role="tab"]`)?.focus({preventScroll:true});});},
+    this.picker=new TabPicker(anchor,'本组页面',records,async id=>{const target=this.pageTarget(shell,id);if(target&&target.groupId===groupId)await this.run(()=>this.selectPage(target,id,'tab'));},
       id=>this.run(async()=>{if(!shell.ui.host?.groups[groupId]?.viewIds.includes(id))return;const v=shell.ui.views.find(v=>v.id===id);if(this.definitions[v?.definitionKey??'']?.container==='sidebar')await this.perform(shell,{op:'hideTool',viewId:id});else await this.close([shell.workspace.context.workspaceId],id);}),
       ()=>!shell.node.hidden&&shell.ui.host?.id===hostId&&Boolean(shell.ui.host?.groups[groupId])&&!document.querySelector('dialog[open]'),this.notify);
   }
@@ -744,7 +739,7 @@ export class Components {
     if (["toggle", "locate"].includes(action) && !this.definitions[key]?.available) { this.notify("组件不可用，请查看应用状态"); return; }
     if (["toggle", "locate", "collapse"].includes(action)) { await this.perform(shell, { op: action, key, side: key }); if (this.focusEpoch === focusEpoch && this.state?.window.activeWorkspace === id) this.focus(shell, action === "collapse" ? undefined : key); return; }
     if (action === "pages") { if(groupId)this.pagesPicker(shell,groupId,anchor);return; }
-    if (action === "select") { if (!shell.ui.views.some(v => v.id === key)) return; await this.perform(shell, { op: "select", viewId: key }); const surface = shell.surfaces.get(key); if (surface && this.focusEpoch === focusEpoch && this.state?.window.activeWorkspace === id) this.focusSurface(surface,true); return; }
+    if (action === "select") { const target=this.pageTarget(shell,key);if(target)await this.selectPage(target,key,'content');return; }
     if (action === "close") { if(this.definitions[shell.ui.views.find(v=>v.id===key)?.definitionKey??""]?.container==="sidebar")await this.perform(shell,{op:"hideTool",viewId:key});else await this.close([id], key); return; }
     if (action === "more") {
       this.showMenu(anchor,(shell.ui.tools??[]).map(t=>{
@@ -755,30 +750,12 @@ export class Components {
     }
 
     if (action === "create") {
-      const d = this.defaultAction;
-      if (!d?.available || !shell.workspace.connected || this.creating.has(id) || [...this.pendingActions.values()].some(p=>p.context.workspaceId===id&&p.groupId===groupId)) return;
-      const focusEpoch = this.focusEpoch;
-      this.creating.add(id); this.paint(shell);
-      const requestId = crypto.randomUUID();
-      const submission={op:"submit",expectedContext:shell.workspace.context,requestId,name:d.command!,actionKey:d.key,groupId};
-      try {
-        this.pendingActions.set(requestId, {status:"pending",requestId,context:shell.workspace.context,focusEpoch,command:d.command,groupId,submission});
-        const result = await this.command(submission);
-        result.command=submission.name;
-        await this.finishAction(result, focusEpoch);
-      } catch (error) {
-        this.notify(String(error));
-        if ((error as {code?:string}).code) this.pendingActions.delete(requestId);
-        else try { await this.finishAction(await this.command({op:'get',expectedContext:shell.workspace.context,requestId}),focusEpoch); }
-        catch(statusError) { const code=(statusError as {code?:string}).code;if(code&&["staleContext","sourceStopped"].includes(code))this.pendingActions.delete(requestId); }
-      } finally { this.creating.delete(id); if (this.shells.has(id)) this.paint(shell); }
-      this.scheduleActionPolling();
+      const host=shell.ui.host;
+      if(host&&groupId)await this.createPage({context:shell.workspace.context,hostId:host.id,groupId});
     }
   }
   private async finishAction(result: ActionResult, focusEpoch?: number) {
     const id=result.context.workspaceId;
-    if(result.status==="pending"){this.pendingActions.set(result.requestId,{...this.pendingActions.get(result.requestId),...result,focusEpoch});return;}
-    this.pendingActions.delete(result.requestId);
     await this.refresh();
     if(result.error)this.notify(`${result.error}${result.viewId?'；页面已创建':''}`);
     const shell=this.shells.get(id),surface=result.viewId? shell?.surfaces.get(result.viewId):undefined;
@@ -787,38 +764,51 @@ export class Components {
       this.focusSurface(surface,true);
     }
   }
+  private pageTarget(shell:Shell,viewId?:string):TabTarget|undefined {
+    const host=shell.ui.host;if(!host)return;
+    const groupId=viewId?Object.values(host.groups).find(g=>g.viewIds.includes(viewId))?.id:host.zoomGroupId??host.focusedGroupId;
+    return groupId?{context:shell.workspace.context,hostId:host.id,groupId}:undefined;
+  }
+  private targetShell(target:TabTarget){
+    const shell=this.shells.get(target.context.workspaceId);
+    if(!shell||!sameContext(shell.workspace.context,target.context)||shell.ui.host?.id!==target.hostId||!shell.ui.host.groups[target.groupId])return;
+    return shell;
+  }
+  createState(target:TabTarget){
+    const shell=this.targetShell(target),pending=this.creation.state(target),action=this.defaultAction;
+    const reason=!shell?'工作台已变化':!shell.workspace.connected?'连接已断开':!action?.available?action?.reason||'未设置默认行为':pending?pending.submitting?'正在创建…':'结果尚未确认':this.targetBlocked(shell,target)?'工作台正在关闭或交接':'';
+    return {enabled:!reason,title:action?.title||'新建页面',reason};
+  }
+  private targetBlocked(shell:Shell,target:TabTarget){return this.transfers.some(t=>t.workspaceId===target.context.workspaceId)||shell.ui.host!.groups[target.groupId].viewIds.some(id=>this.closeBlocked.has(id)||this.movingViews.has(id));}
+  noteUserIntent(){this.focusEpoch++;this.clipboard.retain();return this.focusEpoch;}
+  get userIntent(){return this.focusEpoch;}
+  async selectPage(target:TabTarget,viewId:string,focus:'content'|'tab'){
+    const shell=this.targetShell(target);if(!shell||!shell.ui.host!.groups[target.groupId].viewIds.includes(viewId)||this.targetBlocked(shell,target))return;
+    this.noteUserIntent();const epoch=this.focusEpoch;
+    await this.perform(shell,{op:'select',viewId,expectedTabTarget:target});
+    if(this.disposed||this.focusEpoch!==epoch||this.state?.window.activeWorkspace!==target.context.workspaceId)return;
+    this.revealView(shell,viewId);const surface=shell.surfaces.get(viewId);
+    if(focus==='content'){if(surface)this.focusSurface(surface,true);}
+    else{if(surface)this.activateSurface(surface);shell.node.querySelector<HTMLElement>(`[data-view="${CSS.escape(viewId)}"] [role="tab"]`)?.focus({preventScroll:true});}
+  }
+  async createPage(target:TabTarget,expectedActionKey?:string){
+    if(!this.hostVisible||!this.createState(target).enabled||!this.defaultAction||expectedActionKey&&this.defaultAction.key!==expectedActionKey)return;
+    this.noteUserIntent();await this.creation.create(target,this.defaultAction,this.focusEpoch);
+  }
+  focusCurrent(){const shell=this.shells.get(this.state?.window.activeWorkspace??'');if(!shell)return;const target=this.pageTarget(shell);const viewId=target?shell.ui.host?.groups[target.groupId].activeViewId:undefined;const surface=viewId?shell.surfaces.get(viewId):undefined;if(surface&&!surface.readOnly&&!this.closeBlocked.has(viewId!))this.focusSurface(surface);}
+  navigation():PageNavigation {
+    const liveIds=[...this.shells.values()].flatMap(s=>s.ui.views.map(v=>v.id));
+    const shell=this.shells.get(this.state?.window.activeWorkspace??''),target=shell?this.pageTarget(shell):undefined;
+    if(!shell||!target)return {pages:[],liveIds};
+    const group=shell.ui.host!.groups[target.groupId],blocked=this.targetBlocked(shell,target),create=this.createState(target);
+    return {target,liveIds,pages:group.viewIds.flatMap(id=>{const view=shell.ui.views.find(v=>v.id===id);return view?[{id,title:view.title,detail:[view.resourceKey,view.error,view.dirty?'未保存':''].filter(Boolean).join(' · '),selected:group.activeViewId===id,enabled:!blocked,action:{kind:'page' as const,target,viewId:id}}]:[];}),create:{...create,action:{kind:'create',target,actionKey:this.defaultAction?.key??''}}};
+  }
   private async command(args:Record<string,unknown>):Promise<ActionResult> {
     const reply=await this.invoke<{result?:ActionResult;error?:{code:string;message:string}}>('command',args);
     if(reply.error)throw Object.assign(new Error(reply.error.message),{code:reply.error.code});
     const result=reply.result!;
     if(typeof result.error==='object')result.error=(result.error as {message?:string})?.message;
     return result;
-  }
-  private scheduleActionPolling() {
-    clearTimeout(this.actionTimer);
-    if(this.disposed||document.hidden||this.pollingActions||!this.pendingActions.size)return;
-    this.actionTimer=setTimeout(()=>{void this.pollActions();},1000);
-  }
-  private async pollActions() {
-    this.pollingActions=true;
-    try { for(const pending of [...this.pendingActions.values()].slice(0,8)) {
-      if(this.disposed||document.hidden)break;
-      this.pendingActions.delete(pending.requestId);this.pendingActions.set(pending.requestId,pending);
-      try {
-        const result=await this.command({op:'get',expectedContext:pending.context,requestId:pending.requestId,commandId:pending.commandId});
-        result.command=pending.command;
-        if(this.pendingActions.has(pending.requestId))await this.finishAction(result,pending.focusEpoch);
-      } catch(error) {
-        const code=(error as {code?:string}).code;
-        if(code==='notFound'&&pending.submission){
-          try {await this.finishAction(await this.command(pending.submission),pending.focusEpoch);}
-          catch(retryError){if((retryError as {code?:string}).code)this.pendingActions.delete(pending.requestId);}
-          continue;
-        }
-        if(code&&['staleContext','sourceStopped'].includes(code))this.pendingActions.delete(pending.requestId);
-        const message=String(error);if(pending.error!==message){pending.error=message;this.notify(message);}
-      }
-    }} finally {this.pollingActions=false;this.scheduleActionPolling();}
   }
   private focus(shell: Shell, key?: string) {
     const selected = shell.ui.views.find(v => v.definitionKey === key && (this.definitions[v.definitionKey]?.container === "dialog" || [shell.ui.left, shell.ui.right, shell.ui.editor].includes(v.id)));
@@ -895,5 +885,5 @@ export class Components {
   private async run(action: () => Promise<unknown>) { try { await action(); } catch (error) { this.notify(String(error)); } }
   private removeSurface(s: Surface) { if(s.token)void this.invoke("detach",{surfaceId:s.token}).catch(()=>{}); s.deferred.clear();s.flushing?.done("原有界面已卸载，输入无法确认");clearTimeout(s.timeout); if(s.token)this.clipboard.discard(s.token); this.shared.detach(s.token); this.data.detach(s.token); this.post(s, { type: "unmount" }); s.node.remove(); }
   private destroy(shell: Shell) { if(this.drag.source?.workspaceId===shell.workspace.context.workspaceId)void this.drag.cancel();shell.region.dispose(); for(const saved of shell.tabStrips?.values()??[])saved.strip?.dispose(); if (shell.layoutFrame !== undefined) cancelAnimationFrame(shell.layoutFrame); shell.observer.disconnect(); for (const f of shell.surfaces.values()) this.removeSurface(f); shell.node.remove(); }
-  dispose() { this.content.removeEventListener("contextmenu",this.toolMenuEvent);this.content.removeEventListener("keydown",this.toolMenuEvent);this.cancelGestures();window.removeEventListener("blur",this.cancelGestures);this.surfaceLayer.remove(); clearTimeout(this.actionTimer); document.removeEventListener("visibilitychange",this.resumeActionPolling); this.shared.dispose();this.content.removeEventListener("pointerdown",this.dragDown);document.removeEventListener("keydown",this.layoutKey); this.settingsListener?.();this.locateListener?.(); this.fileDrop.dispose(); this.disposed = true; this.closeMenu(); window.removeEventListener("message", this.message); document.removeEventListener("pointerdown", this.outside); document.removeEventListener("pointerdown", this.interaction, true); document.removeEventListener("keydown", this.interaction, true); this.themeUnsubscribe?.(); for (const shell of this.shells.values()) this.destroy(shell); }
+  dispose() { this.content.removeEventListener("contextmenu",this.toolMenuEvent);this.content.removeEventListener("keydown",this.toolMenuEvent);this.cancelGestures();window.removeEventListener("blur",this.cancelGestures);this.surfaceLayer.remove(); this.creation.dispose(); this.shared.dispose();this.content.removeEventListener("pointerdown",this.dragDown);document.removeEventListener("keydown",this.layoutKey); this.settingsListener?.();this.locateListener?.(); this.fileDrop.dispose(); this.disposed = true; this.closeMenu(); window.removeEventListener("message", this.message); document.removeEventListener("pointerdown", this.outside); document.removeEventListener("pointerdown", this.interaction, true); document.removeEventListener("keydown", this.interaction, true); this.themeUnsubscribe?.(); for (const shell of this.shells.values()) this.destroy(shell); }
 }

@@ -610,6 +610,10 @@ impl DesktopShell {
         let mut state = self.state.lock().unwrap();
         let id = state.next();
         state.modals.insert(id, label.into());
+        drop(state);
+        if let Some(touchbar) = handle.try_state::<crate::touchbar::TouchBar>() {
+            touchbar.refresh(handle, label);
+        }
         ModalGuard {
             handle: handle.clone(),
             id,
@@ -676,6 +680,13 @@ impl DesktopShell {
             .values()
             .any(|w| w == label)
     }
+    #[cfg(target_os = "macos")]
+    pub(crate) fn native_interaction_blocked(&self, label: &str) -> bool {
+        self.handed_off()
+            || self.core.is_closing()
+            || self.modal_active(label)
+            || !self.core.close_operations(label).is_empty()
+    }
     pub fn attach_finalizer(handle: &tauri::AppHandle, core: &Arc<AppCore>) {
         let (tx, rx) = std::sync::mpsc::sync_channel::<(
             Target,
@@ -735,7 +746,12 @@ pub struct ModalGuard {
 impl Drop for ModalGuard {
     fn drop(&mut self) {
         if let Some(shell) = self.handle.try_state::<DesktopShell>() {
-            shell.state.lock().unwrap().modals.remove(&self.id);
+            let window = shell.state.lock().unwrap().modals.remove(&self.id);
+            if let (Some(window), Some(touchbar)) =
+                (window, self.handle.try_state::<crate::touchbar::TouchBar>())
+            {
+                touchbar.refresh(&self.handle, &window);
+            }
         }
     }
 }

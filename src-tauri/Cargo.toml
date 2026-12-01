@@ -88,8 +88,8 @@ windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Stor
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "=0.6.5"
-objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSArray", "NSString", "NSURL", "NSGeometry", "NSBundle", "NSError", "NSAppleEventManager", "NSAppleEventDescriptor"] }
-objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "NSApplication", "NSRunningApplication", "NSPasteboard", "NSPasteboardItem", "NSWorkspace", "NSWindow", "NSView", "NSButton", "NSControl", "NSResponder"] }
+objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSArray", "NSSet", "NSString", "NSURL", "NSGeometry", "NSBundle", "NSError", "NSAppleEventManager", "NSAppleEventDescriptor"] }
+objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "NSApplication", "NSRunningApplication", "NSPasteboard", "NSPasteboardItem", "NSWorkspace", "NSWindow", "NSView", "NSButton", "NSControl", "NSResponder", "NSTouchBar", "NSTouchBarItem", "NSCustomTouchBarItem", "NSLayoutConstraint", "NSLayoutAnchor", "NSColor", "NSAccessibilityProtocols", "objc2-core-foundation"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "=0.18.2"

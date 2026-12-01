@@ -45,6 +45,7 @@ export class ServerPicker {
     });
   }
   private get open() { return this.node.matches(":popover-open"); }
+  show() {if(!this.open)this.node.showPopover();}
   setConnections(views: ConnectionView[]) { this.connections = views; if (this.open) this.render(); }
   async refresh() {
     if (!this.open) return;

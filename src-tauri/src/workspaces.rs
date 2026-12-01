@@ -676,6 +676,12 @@ impl AppCore {
     }
     pub fn workspace_projection(&self, window: &str) -> Result<Projection, String> {
         let state = self.workbench_state();
+        Self::workspace_projection_locked(&state, window)
+    }
+    pub(crate) fn workspace_projection_locked(
+        state: &crate::workbench::State,
+        window: &str,
+    ) -> Result<Projection, String> {
         let mut projection = state.workspaces.projection(window)?;
         for w in &mut projection.workspaces {
             w.window_id = window.into();

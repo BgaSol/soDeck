@@ -1,7 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { escape as e, icon } from "./ui";
 import { DomRegion } from "./dom-update";
-import { Components } from "./components";
+import { Components, type WorkbenchSnapshot } from "./components";
+import {projectTabs, sameContext, type TabAction, type TabNavigation} from './tab-navigation';
 import { CloseCoordinator, type HostInputs } from "./close";
 import { attachMenuPosition, type MenuPosition, type MenuReference } from "./menu-position.js";
 import type { PanelSide, PanelWidths } from "./panel-layout";
@@ -43,15 +44,20 @@ export class Workspaces {
   private resizeObserver: ResizeObserver;
   private strip?: TabStrip;
   private picker?: TabPicker;
+  private snapshotValid=false;
+  private closeBlocked=false;
+  onNavigationChanged?:()=>void;
 
   constructor(private tabs: HTMLElement, private content: HTMLElement, private notify: (message: string) => void, private call: Invoke = invoke) {
     this.drag = new WorkbenchDrag(call, notify, preview => this.renderDrop(preview));
     this.tabRegion = new DomRegion(tabs, () => this.render());
     this.closer = new CloseCoordinator(call,()=>this.state?.window.id??"main",async ids=>{this.finishResize(true);await this.flushLayouts().catch(error=>notify(String(error)));return this.components.flush(ids,true);},(ids,blocked,host)=>{
+      this.closeBlocked=blocked;
       if (blocked) {void this.drag.cancel();this.finishResize(true);this.closeMenu();}
       this.components.setCloseBlocked(blocked?ids:[]);
       this.blockHost?.(host);
       this.hostBlock?.(host);
+      this.onNavigationChanged?.();
     },notify);
     this.components = new Components(content, call, notify, () => this.refresh(),async target=>{
       this.finishResize(true);
@@ -59,6 +65,7 @@ export class Workspaces {
       await this.refresh();
       return accepted;
     }, workspace => this.displayWidths(workspace), () => this.finishResize(true), this.drag);
+    this.components.onNavigationChanged=()=>this.onNavigationChanged?.();
     const controls = tabs.parentElement?.querySelector<HTMLElement>('.tab-controls');
     if (controls) {
       this.strip = new TabStrip(tabs, controls, () => { this.paintPreview(); this.report(); });
@@ -105,15 +112,16 @@ export class Workspaces {
     this.refreshing = (async () => {
       do {
         this.again = false;
-        const state = await this.call<Projection>("workspace_snapshot");
+        const ui = await this.call<WorkbenchSnapshot>('component_ui',{operation:'snapshot',args:{}});
+        const state=ui.workspace;
         if(this.disposed)return;
         if (!this.state || state.revision >= this.state.revision) {
           if (this.panelGesture && state.window.activeWorkspace !== this.panelGesture.id) this.finishResize(true);
           for (const [id, widths] of this.widths) if (!state.workspaces.some(w => w.context.workspaceId === id) || (widths.failed && !widths.flight)) this.widths.delete(id);
-          this.state = state; await this.components.sync(state); this.drag.validate(); this.render();
+          this.state = state; await this.components.sync(state,ui); this.drag.validate(); this.snapshotValid=true;this.render();
         }
       } while (this.again);
-    })().finally(() => { this.refreshing = undefined; });
+    })().catch(error=>{this.snapshotValid=false;this.onNavigationChanged?.();throw error;}).finally(() => { this.refreshing = undefined; });
     return this.refreshing;
   }
   private projectionChanged?: (state:Projection)=>void;
@@ -123,6 +131,24 @@ export class Workspaces {
   private blockHost?: (blocked:boolean)=>void;
   setHostCallbacks(changed:(state:Projection)=>void,selected:()=>void,blocked:(blocked:boolean)=>void,selecting:()=>void) {this.projectionChanged=changed;this.selectedHost=selected;this.blockHost=blocked;this.selectingHost=selecting;}
   setHostVisible(visible:boolean) {this.hostVisible=visible;this.drag.setVisible(visible);this.finishResize(true);this.closeMenu();this.components.setHostVisible(visible);if(this.state)this.render();}
+  navigation(management:boolean,enabled:boolean):TabNavigation {
+    const blocked=this.closeBlocked||this.drag.busy||!!this.panelGesture||this.moving.size>0||!!document.querySelector('dialog[open], #overlay:not([hidden]), #server-picker:popover-open');
+    return projectTabs(this.state,management,enabled&&this.snapshotValid&&!blocked,this.components.navigation());
+  }
+  async navigateTabs(action:TabAction){
+    if(action.kind==='workspace')await this.selectWorkspace(action.context,'content');
+    else if(action.kind==='page')await this.components.selectPage(action.target,action.viewId,'content');
+    else if(action.kind==='create')await this.components.createPage(action.target,action.actionKey);
+  }
+  async selectWorkspace(context:Context,focus:'content'|'tab'='tab'){
+    const workspace=this.state?.workspaces.find(w=>sameContext(w.context,context));
+    if(!workspace||this.closeBlocked||this.moving.has(context.workspaceId))return;
+    this.closeMenu();this.finishResize(true);const intent=this.components.noteUserIntent();this.selectingHost?.();
+    await this.call('workspace_activate',{id:context.workspaceId,expectedContext:context});
+    await this.refresh();if(this.components.userIntent!==intent||this.state?.window.activeWorkspace!==context.workspaceId)return;
+    this.selectedHost?.();this.strip?.reveal(context.workspaceId);
+    if(focus==='content')this.components.focusCurrent();
+  }
   get layoutSaveFailed() {return this.components.layoutSaveFailed;}
   async retryLayoutSave() {await this.components.retryLayoutSave();await this.refresh();}
   private current() { return this.state?.workspaces.find(w => w.context.workspaceId === this.state?.window.activeWorkspace); }
@@ -151,12 +177,13 @@ export class Workspaces {
       this.content.inert = this.moving.has(w.context.workspaceId);
     }
     void this.menuPosition?.update(); this.paintPreview(); this.report();
+    this.onNavigationChanged?.();
   }
   private async action(action: string, id: string) {
     if (!this.state?.workspaces.some(w => w.context.workspaceId === id)) return;
     if (action !== 'close') this.closeMenu();
     this.finishResize(true);
-    if (action === "select") { this.selectingHost?.();await this.call("workspace_activate", { id }); await this.refresh(); this.selectedHost?.(); return; }
+    if (action === "select") { await this.selectWorkspace(this.state!.workspaces.find(w=>w.context.workspaceId===id)!.context);return; }
     if (action === "close") { await this.closer.request({kind:"host",id}); return; }
     if (this.moving.has(id)) return;
     this.moving.add(id); this.render();
@@ -243,7 +270,7 @@ export class Workspaces {
     const left = (next?.getBoundingClientRect().left ?? last?.getBoundingClientRect().right ?? rect.left) - rect.left + this.tabs.scrollLeft;
     const line = document.createElement("span"); line.className = "tab-insertion"; line.style.left = `${left}px`; this.tabs.append(line);
   }
-  private report() { if (!this.reportTimer) this.reportTimer = setTimeout(() => { this.reportTimer = undefined; void this.reportNow().catch(() => {}); }, 30); }
+  private report() { this.onNavigationChanged?.();if (!this.reportTimer) this.reportTimer = setTimeout(() => { this.reportTimer = undefined; void this.reportNow().catch(() => {}); }, 30); }
   async settleDrop(event: DragEvent) { this.drag.receive(event); await this.reportNow(event.token); }
   private async reportNow(dragToken?:string) {
     // An empty strip takes no visible space; the title-bar blank area still accepts dragged tabs.

@@ -472,10 +472,20 @@ fn main() {
                 .map(|_| Value::Null)
             })(),
             "workspace_cancel_move" => Ok(Value::Null),
-            "workspace_activate" => core
-                .workspace_state()
-                .activate(args["window"].as_str().unwrap(), args["id"].as_str())
-                .map(|_| Value::Null),
+            "workspace_activate" => {
+                if let Some(expected) = args.get("expectedContext") {
+                    serde_json::from_value(expected.clone())
+                        .map_err(|e| e.to_string())
+                        .and_then(|context| {
+                            core.select_workspace_tab(args["window"].as_str().unwrap(), &context)
+                        })
+                        .map(|_| Value::Null)
+                } else {
+                    core.workspace_state()
+                        .activate(args["window"].as_str().unwrap(), args["id"].as_str())
+                        .map(|_| Value::Null)
+                }
+            }
             "workspace_layout" => core
                 .workspace_resize(
                     args["window"].as_str().unwrap(),
