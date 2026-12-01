@@ -110,7 +110,36 @@ impl CoreUpdater {
             );
             *self.update.lock().unwrap() = Some(update.clone());
             if !path.exists() {
+                let mut raw = update.raw_json.clone();
+                raw["id"] = serde_json::json!(CORE_ID);
+                raw["manifestUrl"] = serde_json::json!(format!(
+                    "https://github.com/{REPOSITORY}/releases/download/v{}/core-update.json",
+                    update.version
+                ));
+                let mut candidate: UpdateManifest =
+                    serde_json::from_value(raw).map_err(|e| e.to_string())?;
+                candidate.source = Some(UpdateSource {
+                    repository: REPOSITORY.into(),
+                    tag_prefix: "v".into(),
+                });
+                {
+                    let mut state = core.updates.lock().unwrap();
+                    state
+                        .candidates
+                        .entry(CORE_ID.into())
+                        .or_insert(candidate.clone());
+                    state
+                        .control
+                        .downloads
+                        .entry(CORE_ID.into())
+                        .or_insert(DownloadIntent {
+                            manifest: candidate,
+                            retry_at: 0,
+                            retries_left: 1,
+                        });
+                }
                 core.update_phase(CORE_ID, "available", None);
+                core.persist_update_cache();
                 return Ok(());
             }
             let bytes = read_package(&path)?;
@@ -733,6 +762,39 @@ mod tests {
         for worker in workers {
             worker.join().unwrap();
         }
+        drop(core);
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn metadata_only_legacy_core_cache_restores_unfinished_intent_without_a_daily_check() {
+        let root = std::env::temp_dir().join(format!(
+            "sodeck-core-metadata-{}-{}",
+            std::process::id(),
+            SEQUENCE.fetch_add(1, Ordering::Relaxed)
+        ));
+        let core = AppCore::open(root.clone(), "0.2.0".into()).unwrap();
+        core.set_automatic_updates(false).unwrap();
+        let cache = root.join("updates/core");
+        fs::create_dir_all(&cache).unwrap();
+        storage::write_json(&cache.join("metadata.json"), &CachedCore {
+            target: TARGET.into(), current_version: "0.2.0".into(), package: None,
+            raw_json: json!({"version":"2.0.0","platforms":{TARGET:{"url":"https://example.invalid/package","signature":SIGNATURE}}}),
+        }).unwrap();
+        let app = app();
+        let updater = CoreUpdater::default();
+        updater.restore_cache(app.handle(), &core).unwrap();
+        assert_eq!(core.update_views()[CORE_ID].phase, "available");
+        assert!(!updater.ready());
+        assert!(!core.snapshot().preferences.automatic_updates);
+        assert_eq!(
+            core.updates.lock().unwrap().control.downloads[CORE_ID]
+                .manifest
+                .version,
+            "2.0.0"
+        );
+        drop(core);
+        let core = AppCore::open(root.clone(), "0.2.0".into()).unwrap();
+        assert_eq!(core.pending_downloads().len(), 1);
         drop(core);
         fs::remove_dir_all(root).unwrap();
     }
