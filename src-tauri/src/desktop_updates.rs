@@ -377,6 +377,7 @@ impl CoreUpdater {
             .as_ref()
             .is_some_and(|(ready, _)| ready.version == update.version)
         {
+            core.update_phase(CORE_ID, "ready", None);
             return Ok(());
         }
         let client = client.for_component(core, CORE_ID);
