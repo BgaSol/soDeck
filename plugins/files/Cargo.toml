@@ -1,7 +1,8 @@
 [package]
 name = "sodeck-files"
-version = "0.14.1"
+version = "0.14.2"
 edition = "2021"
+license = "Apache-2.0"
 publish = false
 
 [dependencies]
