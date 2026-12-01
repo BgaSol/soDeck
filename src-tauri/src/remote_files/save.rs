@@ -157,16 +157,11 @@ async fn save_file(
     cancel: &CancellationToken,
     doc: Document,
 ) -> Result<Value, SaveFailure> {
-    let mut state = State {
-        transports: r.transports.clone(),
-        ..State::default()
-    };
     let s = tokio::select! {
         biased;
         _ = cancel.cancelled() => return Err("保存已取消，草稿保留".into()),
-        session = sftp(core, &mut state, context) => session?,
+        session = Sftp::open(core, context, &r.transports) => session?,
     };
-    drop(state);
     if !s.atomic {
         return Err("服务器不支持原子替换，未修改原文件；请下载后通过其他方式保存".into());
     }
@@ -190,43 +185,10 @@ async fn save_file(
             Ok(())
         };
         verify.await?;
-        let handle = s
-            .raw
-            .open(
-                temporary.clone(),
-                OpenFlags::WRITE | OpenFlags::CREATE | OpenFlags::EXCLUDE,
-                FileAttributes {
-                    permissions: Some(0o600),
-                    ..Default::default()
-                },
-            )
-            .await
-            .map_err(err)?
-            .handle;
-        let written = async {
-            for (i, block) in doc.bytes.chunks(BLOCK).enumerate() {
-                s.raw
-                    .write(handle.clone(), (i * BLOCK) as u64, block.to_vec())
-                    .await
-                    .map_err(err)?;
-                core.record_business(&r.owner, block.len() as u64, 0);
-            }
-            s.raw
-                .fsetstat(
-                    handle.clone(),
-                    FileAttributes {
-                        permissions: doc.attrs.permissions.map(|p| p & 0o7777),
-                        ..Default::default()
-                    },
-                )
-                .await
-                .map_err(err)?;
-            Ok::<_, String>(())
-        }
-        .await;
-        let closed = s.raw.close(handle).await.map_err(err);
-        written?;
-        closed?;
+        write_temporary(&s.raw, &temporary, &doc, |n| {
+            core.record_business(&r.owner, n as u64, 0)
+        })
+        .await?;
         if canonical(&s.raw, &doc.path).await? != doc.resolved {
             return Err("文件链接目标已经变化，未替换原文件".into());
         }
@@ -289,18 +251,58 @@ async fn save_file(
     Ok(result)
 }
 
+async fn write_temporary(
+    raw: &RawSftpSession,
+    temporary: &str,
+    doc: &Document,
+    sent: impl Fn(usize),
+) -> Result<(), String> {
+    let handle = raw
+        .open(
+            temporary,
+            OpenFlags::WRITE | OpenFlags::CREATE | OpenFlags::EXCLUDE,
+            FileAttributes {
+                permissions: Some(0o600),
+                ..Default::default()
+            },
+        )
+        .await
+        .map_err(err)?
+        .handle;
+    let written = async {
+        for (i, block) in doc.bytes.chunks(BLOCK).enumerate() {
+            raw.write(handle.clone(), (i * BLOCK) as u64, block.to_vec())
+                .await
+                .map_err(err)?;
+            sent(block.len());
+        }
+        raw.fsetstat(
+            handle.clone(),
+            FileAttributes {
+                permissions: doc.attrs.permissions.map(|p| p & 0o7777),
+                ..Default::default()
+            },
+        )
+        .await
+        .map_err(err)?;
+        Ok::<_, String>(())
+    }
+    .await;
+    let closed = raw.close(handle).await.map_err(err);
+    written?;
+    closed?;
+    Ok(())
+}
+
 // This phase has no cancellation select: sending a commit cannot be undone locally.
 pub(super) async fn commit_file(
     raw: &RawSftpSession,
     temporary: &str,
     destination: &str,
 ) -> Result<Option<FileAttributes>, SaveFailure> {
-    let mut data = Vec::new();
-    ssh_string(&mut data, temporary).map_err(|e| e.to_string())?;
-    ssh_string(&mut data, destination).map_err(|e| e.to_string())?;
-    match raw.extended("posix-rename@openssh.com", data).await {
-        Ok(Packet::Status(status)) if status.status_code == StatusCode::Ok => (),
-        Ok(Packet::Status(status)) | Err(Error::Status(status))
+    match raw.posix_rename(temporary, destination).await {
+        Ok(_) => (),
+        Err(Error::Status(status))
             if !matches!(
                 status.status_code,
                 StatusCode::NoConnection | StatusCode::ConnectionLost
@@ -319,4 +321,85 @@ pub(super) async fn commit_file(
         }
     }
     Ok(raw.stat(destination).await.ok().map(|r| r.attrs))
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::remote_files::wire_tests::*;
+    #[tokio::test]
+    async fn temporary_write_preserves_opaque_handle_and_closes_on_each_failure() {
+        for failed in [0, 6, 10, 4] {
+            let (session, mut server) = session().await;
+            let peer = tokio::spawn(async move {
+                let open = packet(&mut server).await;
+                assert_eq!(open[0], 3);
+                let mut bytes = vec![102];
+                bytes.extend_from_slice(&open[1..5]);
+                wire_tests::string(&mut bytes, HANDLE);
+                send(&mut server, &bytes).await;
+                let write = packet(&mut server).await;
+                assert_handle(&write, 6, HANDLE);
+                let offset = 9 + HANDLE.len();
+                assert_eq!(&write[offset..offset + 8], &0u64.to_be_bytes());
+                assert_eq!(&write[offset + 12..], b"content");
+                status(
+                    &mut server,
+                    &write,
+                    if failed == 6 {
+                        StatusCode::PermissionDenied
+                    } else {
+                        StatusCode::Ok
+                    },
+                )
+                .await;
+                if failed != 6 {
+                    let metadata = packet(&mut server).await;
+                    assert_handle(&metadata, 10, HANDLE);
+                    status(
+                        &mut server,
+                        &metadata,
+                        if failed == 10 {
+                            StatusCode::PermissionDenied
+                        } else {
+                            StatusCode::Ok
+                        },
+                    )
+                    .await;
+                }
+                let close = packet(&mut server).await;
+                assert_handle(&close, 4, HANDLE);
+                status(
+                    &mut server,
+                    &close,
+                    if failed == 4 {
+                        StatusCode::PermissionDenied
+                    } else {
+                        StatusCode::Ok
+                    },
+                )
+                .await;
+                closed(&mut server).await;
+            });
+            let doc = Document {
+                id: "doc".into(),
+                path: "/file".into(),
+                resolved: "/file".into(),
+                version: "v".into(),
+                attrs: FileAttributes {
+                    permissions: Some(0o644),
+                    ..Default::default()
+                },
+                bytes: Arc::from(b"content".as_slice()),
+                revision: 1,
+            };
+            let result = write_temporary(&session.raw, "/temporary", &doc, |_| {}).await;
+            assert_eq!(
+                result.is_ok(),
+                failed == 0,
+                "failure at {failed}: {result:?}"
+            );
+            drop(session);
+            peer.await.unwrap();
+        }
+    }
 }

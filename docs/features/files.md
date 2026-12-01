@@ -45,7 +45,9 @@ JSON/JSONC 支持字段名与冒号分行，浅色和深色主题继续区分字
 
 ## 维护约束与入口
 
-核心统一管理会话、文件资源、正文传输、本地输入引用和安全提交；插件管理目录 UI、业务批次、编辑器和冲突交互。接口、配额及旧核心拒绝策略见[插件 API](../plugin-api.md)。
+SFTP 4.0 适配与目录资源整改已实现、待发行；本轮五平台候选包和远程组合结果见[验收记录](../releases/sftp-4.md)。
+
+核心统一管理会话、文件资源、正文传输、本地输入引用和安全提交；插件管理目录 UI、业务批次、编辑器和冲突交互。目录游标关闭或批次结束只释放所属目录资源；在途分页不阻止登记退役，迟到结果不能恢复已结束游标。接口、配额及旧核心拒绝策略见[插件 API](../plugin-api.md)。
 
 - 插件：[main.rs](../../plugins/files/src/main.rs)、[tasks.rs](../../plugins/files/src/tasks.rs)、[目录树](../../plugins/files/ui/tree.js)、[传输](../../plugins/files/ui/transfer.js)、[正文同步](../../packages/file-editor/src/draft-sync.js)、[编辑器](../../packages/file-editor/src/editor.ts)、[语言](../../packages/file-editor/src/languages.ts)。
 - 核心：[remote_files.rs](../../src-tauri/src/remote_files.rs)、[批量操作](../../src-tauri/src/remote_files/operations.rs)、[位置解析](../../src-tauri/src/remote_files/location.rs)、[本地文件](../../src-tauri/src/desktop_files.rs)。

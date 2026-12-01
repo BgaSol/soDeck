@@ -484,6 +484,16 @@ async fn openssh_files_plugin() {
         std::fs::write(many.join(format!("{index}.txt")), index.to_string()).unwrap();
     }
     let many_path = many.to_str().unwrap().replace('\\', "/");
+    // Retiring a batch cursor must not close the browser or cached copy channel.
+    let browsing = fd(&f.core, &primitive_token, &primitive_id, json!({"action":"list","path":many_path})).await.unwrap();
+    assert_eq!(browsing["more"], true);
+    let listed = file_operation(&f.core, &primitive_token, &primitive_id, json!({"kind":"list","endpoint":{"side":"remote","path":many_path}})).await;
+    assert_eq!(listed["state"], "completed", "{listed}");
+    assert_eq!(listed["result"]["more"], true);
+    // file_operation ends its batch; browsing remains on a different channel.
+    let continued = fd(&f.core, &primitive_token, &primitive_id, json!({"action":"list","next":true,"cursor":browsing["cursor"]})).await.unwrap();
+    assert_eq!(continued["entries"].as_array().unwrap().len(), 100);
+    fd(&f.core, &primitive_token, &primitive_id, json!({"action":"closeDirectory","cursor":browsing["cursor"]})).await.unwrap();
     let batch=f.core.ui_event("main",token,json!({"action":"startBatch","parameters":{"kind":"copy","roots":[many_path],"targetPath":ops_path}})).unwrap();
     let result = wait_file_batch(&f.core, token, batch["batchId"].as_str().unwrap()).await;
     assert_eq!(result["state"], "completed", "{result}");

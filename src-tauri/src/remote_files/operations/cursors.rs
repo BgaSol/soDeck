@@ -2,26 +2,32 @@ use super::*;
 
 enum Reader {
     Local(tokio::fs::ReadDir),
-    Remote { session: Arc<Sftp>, handle: String },
+    Remote {
+        session: Arc<Sftp>,
+        handle: SftpHandle,
+    },
 }
 pub(super) struct Cursor {
-    pub(super) batch: String,
-    reader: Reader,
+    batch: String,
     context: Context,
+    page: tokio::sync::Mutex<Page>,
+}
+struct Page {
+    reader: Reader,
     pending: VecDeque<Value>,
     eof: bool,
     touched: Instant,
 }
-impl Drop for Cursor {
+impl Drop for Page {
     fn drop(&mut self) {
         if let Reader::Remote { session, .. } = &self.reader {
-            // Each cursor owns its own channel. Closing it also releases the directory handle.
+            // Only this cursor owns the channel, including an interrupted READDIR.
             let _ = session.raw.close_session();
         }
     }
 }
-impl Cursor {
-    async fn page(&mut self) -> Result<Value, OperationError> {
+impl Page {
+    async fn read(&mut self) -> Result<Value, OperationError> {
         self.touched = Instant::now();
         let mut entries = Vec::new();
         let mut bytes = 0;
@@ -44,7 +50,7 @@ impl Cursor {
                         None => self.eof = true,
                     },
                     Reader::Remote { session, handle } => {
-                        match session.raw.readdir(handle.clone()).await {
+                        match session.raw.readdir(&*handle).await {
                             Ok(page) => {
                                 for entry in page.files {
                                     if entry.filename != "." && entry.filename != ".." {
@@ -77,6 +83,53 @@ impl Cursor {
         Ok(json!({"entries":entries,"more":!self.eof || !self.pending.is_empty()}))
     }
 }
+impl Operations {
+    fn register_cursor(
+        &self,
+        id: String,
+        cursor: Cursor,
+        cancel: &CancellationToken,
+    ) -> Result<(), OperationError> {
+        let cancelled = self.cancelled_batches.lock().unwrap();
+        let batches = self.batches.lock().unwrap();
+        if cancel.is_cancelled()
+            || cancelled.contains(&cursor.batch)
+            || batches.get(&cursor.batch) != Some(&cursor.context)
+        {
+            return Err(failure("expired", "文件批次已结束或上下文改变"));
+        }
+        let mut cursors = self.cursors.lock().unwrap();
+        cursors.retain(|_, cursor| {
+            cursor.page.try_lock().map_or(true, |page| {
+                page.touched.elapsed() < Duration::from_secs(120)
+            })
+        });
+        if cursors.len() >= 4 {
+            return Err(failure("busy", "目录游标已满，请关闭已完成的遍历"));
+        }
+        cursors.insert(id, Arc::new(cursor));
+        Ok(())
+    }
+    pub(super) fn end_batch(&self, batch: &str) {
+        let mut cancelled = self.cancelled_batches.lock().unwrap();
+        let mut batches = self.batches.lock().unwrap();
+        batches.remove(batch);
+        self.cursors
+            .lock()
+            .unwrap()
+            .retain(|_, cursor| cursor.batch != batch);
+        cancelled.remove(batch);
+    }
+    pub(super) fn retire_cursor(&self, id: &str, batch: &str, context: &Context) {
+        let mut cursors = self.cursors.lock().unwrap();
+        if cursors
+            .get(id)
+            .is_some_and(|c| c.batch == batch && c.context == *context)
+        {
+            cursors.remove(id);
+        }
+    }
+}
 impl Io {
     pub(super) async fn open_cursor(&self, endpoint: Endpoint) -> Result<Value, OperationError> {
         if self
@@ -86,16 +139,6 @@ impl Io {
         {
             return Err(failure("invalid", "此条目不是普通目录"));
         }
-        {
-            let mut cursors = self.resource.operations.cursors.lock().unwrap();
-            cursors.retain(|_, c| {
-                c.try_lock()
-                    .map_or(true, |c| c.touched.elapsed() < Duration::from_secs(120))
-            });
-            if cursors.len() >= 4 {
-                return Err(failure("busy", "目录游标已满，请关闭已完成的遍历"));
-            }
-        }
         let reader = match endpoint {
             Endpoint::Local(path) => Reader::Local(tokio::fs::read_dir(path).await.map_err(err)?),
             Endpoint::Remote(path) => Reader::Remote {
@@ -103,57 +146,79 @@ impl Io {
                 session: self.session.clone(),
             },
         };
-        let mut cursor = Cursor {
-            batch: self.operation.request["batchId"]
-                .as_str()
-                .unwrap_or("")
-                .into(),
+        let mut page = Page {
             reader,
-            context: self.owner.context.clone(),
             pending: VecDeque::new(),
             eof: false,
             touched: Instant::now(),
         };
-        let mut page = cursor.page().await?;
-        if page["more"] == true {
+        let mut result = page.read().await?;
+        if result["more"] == true {
             let id = self.core.next_id();
-            page["cursor"] = json!(id);
+            let cursor = Cursor {
+                batch: self.operation.request["batchId"].as_str().unwrap().into(),
+                context: self.owner.context.clone(),
+                page: tokio::sync::Mutex::new(page),
+            };
             self.resource
                 .operations
-                .cursors
-                .lock()
-                .unwrap()
-                .insert(id, Arc::new(tokio::sync::Mutex::new(cursor)));
+                .register_cursor(id.clone(), cursor, &self.operation.cancel)?;
+            result["cursor"] = json!(id);
         }
-        Ok(page)
-    }
-    pub(super) async fn cursor_action(&self, p: &Value) -> Result<Value, OperationError> {
-        let id = string(p, "cursor")?;
-        if p["kind"] == "closeCursor" {
-            self.resource.operations.cursors.lock().unwrap().remove(id);
-            return Ok(json!({}));
-        }
-        let cursor = self
-            .resource
-            .operations
-            .cursors
-            .lock()
-            .unwrap()
-            .get(id)
-            .cloned()
-            .ok_or_else(|| failure("expired", "目录游标已失效"))?;
-        let mut cursor = cursor.lock().await;
-        if cursor.context != self.owner.context
-            || cursor.touched.elapsed() > Duration::from_secs(120)
-        {
-            return Err(failure("expired", "目录游标已失效，请重新枚举"));
-        }
-        let mut page = cursor.page().await?;
-        if page["more"] == true {
-            page["cursor"] = json!(id);
-        } else {
-            self.resource.operations.cursors.lock().unwrap().remove(id);
-        }
-        Ok(page)
+        Ok(result)
     }
 }
+pub(super) async fn action(
+    operations: &Operations,
+    context: &Context,
+    batch: &str,
+    p: &Value,
+) -> Result<Value, OperationError> {
+    let id = string(p, "cursor")?;
+    if p["kind"] == "closeCursor" {
+        operations.retire_cursor(id, batch, context);
+        return Ok(json!({}));
+    }
+    let cursor = operations
+        .cursors
+        .lock()
+        .unwrap()
+        .get(id)
+        .cloned()
+        .filter(|c| c.context == *context && c.batch == batch)
+        .ok_or_else(|| failure("expired", "目录游标已失效"))?;
+    let mut page = cursor.page.lock().await;
+    if page.touched.elapsed() > Duration::from_secs(120) {
+        operations.retire_cursor(id, batch, context);
+        return Err(failure("expired", "目录游标已失效，请重新枚举"));
+    }
+    let result = page.read().await;
+    let mut result = match result {
+        Ok(result) => result,
+        Err(error) => {
+            operations.retire_cursor(id, batch, context);
+            return Err(error);
+        }
+    };
+    let cancelled = operations.cancelled_batches.lock().unwrap();
+    let batches = operations.batches.lock().unwrap();
+    let mut cursors = operations.cursors.lock().unwrap();
+    if cancelled.contains(batch)
+        || batches.get(batch) != Some(context)
+        || !cursors
+            .get(id)
+            .is_some_and(|current| Arc::ptr_eq(current, &cursor))
+    {
+        cursors.remove(id);
+        return Err(failure("expired", "文件批次或目录游标已结束"));
+    }
+    if result["more"] == true {
+        result["cursor"] = json!(id);
+    } else {
+        cursors.remove(id);
+    }
+    Ok(result)
+}
+
+#[cfg(test)]
+mod tests;

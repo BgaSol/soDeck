@@ -13,34 +13,17 @@ pub(super) async fn commit_remote(
             .map(|_| ())
             .map_err(mutation_error);
     }
-    let mut data = Vec::new();
-    ssh_string(&mut data, temp).map_err(|e| failure("invalidParams", e))?;
-    ssh_string(&mut data, target).map_err(|e| failure("invalidParams", e))?;
-    match raw.extended("posix-rename@openssh.com", data).await {
-        Ok(Packet::Status(status)) if status.status_code == StatusCode::Ok => Ok(()),
-        Ok(Packet::Status(status)) => Err(mutation_error(Error::Status(status))),
-        Ok(packet) => Err(failure(
-            "unknown",
-            format!("提交响应无效，请核对目标：{packet:?}"),
-        )),
-        Err(error) => Err(mutation_error(error)),
-    }
+    raw.posix_rename(temp, target)
+        .await
+        .map(|_| ())
+        .map_err(mutation_error)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tokio::io::{AsyncReadExt, DuplexStream};
-    async fn packet(s: &mut DuplexStream) -> Vec<u8> {
-        let n = s.read_u32().await.unwrap();
-        let mut p = vec![0; n as usize];
-        s.read_exact(&mut p).await.unwrap();
-        p
-    }
-    async fn send(s: &mut DuplexStream, p: &[u8]) {
-        s.write_u32(p.len() as u32).await.unwrap();
-        s.write_all(p).await.unwrap();
-    }
+    use crate::remote_files::wire_tests::{packet, send};
+    use tokio::io::AsyncReadExt;
     async fn reply(replace: bool, code: Option<StatusCode>) -> Result<(), OperationError> {
         let (client, mut server) = tokio::io::duplex(4096);
         let peer = tokio::spawn(async move {
