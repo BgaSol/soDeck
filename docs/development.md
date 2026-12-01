@@ -114,6 +114,8 @@ Windows 日志专项使用 `node scripts/test-docker.mjs --native <独立核心.
 
 `network:test` 使用测试依赖 `fast-socks5 1.0.0` 和固定 curl 8.21.0。`scripts/network-tools.mjs` 优先复用匹配版本的 curl；缺少时从 curl 官方下载源码，经 SHA-256 核验后用 CMake 和本机 C 工具链编译测试工具。Windows 源码编译还需要 Visual Studio C++ 构建工具，Linux/macOS 需要 `cmake`、`tar` 和 C 编译器；可用 `SODECK_TEST_CURL` 指向已安装的对应版本。工具缓存于 `artifacts/network-tools/`，不进入核心或插件发行包。
 
+网络回归还覆盖慢远端解析与共享会话隔离、跨规则的解析限额、取消及缺少退出证据时保留清理状态、迟到通道关闭、真实 OpenSSH 系统域名解析和有效载荷计量。原生 Rust 测试直接运行本系统的解析控制器，检查参数编码及慢查询子进程回收；模拟 SSH 不代替 Linux/macOS/Windows 原生控制器测试。行为和环境限制见[网络隧道](features/network-proxy.md#域名解析与终端稳定性)。
+
 `network:netem` 仅支持原生 Linux x86_64/ARM64，需要 `iproute2`、root 或无交互 `sudo`，以及允许创建 network namespace 的环境。脚本只修改自建 namespace 的回环接口，结束或失败时删除该 namespace；容器需具备相应网络管理能力。默认执行六组配置并保存 `artifacts/network-netem/report.json`，可用 `SODECK_NETEM_PROFILES=baseline,cross-region` 选择配置，用 `SODECK_NETEM_REPORT=artifacts/network-netem/repeat.json` 指定独立报告路径，避免复测覆盖已有报告。报告在成功或失败时都记录完成状态和资源清理结果。当前拓扑对夹具全部 TCP 段施加同一参数，属于多段叠加测试；协议分片用例与真实丢包结果分别记录。
 
 原生包验收步骤和各类测试的边界见 [分发文档](distribution.md)。

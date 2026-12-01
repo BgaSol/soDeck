@@ -1,4 +1,168 @@
 // Actual external plugin, shared fixture transport, and real client sockets.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires actual network plugin package; npm run network:test"]
+async fn network_dns_isolation() {
+    let f = Fixture::new();
+    let server = SshServer::new().await;
+    let id = f.server("127.0.0.1", server.addr.port(), json!([]));
+    let context = connected(&f, &id).await.context.unwrap();
+    let (echo, task) = network_echo_server().await;
+    server.state.routes.lock().unwrap().insert("127.0.0.1".into(), echo);
+    let (_, token) = network_surface(&f, &context);
+    network_save(&f, &context, &token, json!({"id":"dns","serverId":id,"revision":0,
+        "name":"DNS isolation","type":"socks5","bind":{"host":"127.0.0.1","port":0}}));
+    let address = network_address(&f, "main", &token, "dns").await;
+    let mut slow = TcpStream::connect(address).await.unwrap();
+    slow.write_all(&[5, 1, 0]).await.unwrap();
+    let mut choice = [0; 2]; slow.read_exact(&mut choice).await.unwrap();
+    let host = b"slow.resolve.invalid";
+    let mut request = vec![5, 1, 0, 3, host.len() as u8];
+    request.extend_from_slice(host); request.extend_from_slice(&80u16.to_be_bytes());
+    slow.write_all(&request).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(4), server.state.slow_resolver.notified()).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(2), async {
+        let (echo_result, command) = tokio::join!(
+            network_roundtrip(address, true, "127.0.0.1", echo.port()),
+            f.core.connection_probe(&context, "network-alive")
+        );
+        let _ = echo_result;
+        assert_eq!(command.unwrap().0, b"network-alive");
+    }).await.expect("slow remote DNS blocked IP forwarding and terminal/exec on the shared session");
+    let mut reply = Vec::new();
+    tokio::time::timeout(Duration::from_secs(4), slow.read_to_end(&mut reply)).await.unwrap().unwrap();
+    assert_eq!(reply, [5, 6, 0, 1, 0, 0, 0, 0, 0, 0]);
+    assert!(!server.state.hosts.lock().unwrap().iter().any(|h| h == "slow.resolve.invalid"));
+    assert_eq!(f.core.connection_views()[0].state, "connected");
+    server.state.routes.lock().unwrap().insert("fallback.resolve.invalid".into(),echo);
+    network_roundtrip(address,true,"fallback.resolve.invalid",echo.port()).await;
+    let hosts=server.state.hosts.lock().unwrap();
+    assert_eq!(&hosts[hosts.len()-2..],["127.0.0.2","127.0.0.1"]);
+    task.abort();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires actual network plugin package; npm run network:test"]
+async fn network_dns_limits_and_cleanup() {
+    let f = Fixture::new();
+    let server = SshServer::new().await;
+    let id = f.server("127.0.0.1", server.addr.port(), json!([]));
+    let context = connected(&f, &id).await.context.unwrap();
+    let (_, token) = network_surface(&f, &context);
+    let mut addresses = Vec::new();
+    for name in ["a", "b"] {
+        network_save(&f, &context, &token, json!({"id":name,"serverId":id,"revision":0,
+            "name":name,"type":"socks5","bind":{"host":"127.0.0.1","port":0}}));
+        addresses.push(network_address(&f,"main",&token,name).await);
+    }
+    async fn request(address: SocketAddr, host: &str) -> TcpStream {
+        let mut socket = TcpStream::connect(address).await.unwrap();
+        socket.write_all(&[5,1,0]).await.unwrap();
+        let mut choice=[0;2];socket.read_exact(&mut choice).await.unwrap();
+        assert_eq!(choice,[5,0]);
+        let mut request=vec![5,1,0,3,host.len() as u8];
+        request.extend_from_slice(host.as_bytes());request.extend_from_slice(&80u16.to_be_bytes());
+        socket.write_all(&request).await.unwrap();
+        socket
+    }
+    let mut first = request(addresses[0],"held.resolve.invalid").await;
+    let mut second = request(addresses[1],"held.resolve.invalid").await;
+    until(||server.state.active_resolvers.load(Ordering::Relaxed)==2).await;
+    let mut excess = request(addresses[1],"held.resolve.invalid").await;
+    let mut reply=Vec::new();
+    tokio::time::timeout(Duration::from_secs(2),excess.read_to_end(&mut reply)).await.unwrap().unwrap();
+    assert_eq!(reply,[5,1,0,1,0,0,0,0,0,0]);
+    assert_eq!(server.state.active_resolvers.load(Ordering::Relaxed),2);
+    f.core.ui_event("main",&token,json!({"action":"stop","id":"a"})).unwrap();
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    let row=network_row(&f,"main",&token,"a");
+    assert_eq!(row["run"]["snapshot"]["cleanupComplete"],false,"{row}");
+    assert_eq!(row["run"]["canStart"],false,"{row}");
+    server.state.resolver_gate.notify_waiters();
+    let mut bytes=Vec::new();
+    let _=tokio::time::timeout(Duration::from_secs(3),first.read_to_end(&mut bytes)).await.unwrap();
+    assert!(!bytes.starts_with(&[5,0]),"cancelled lookup succeeded");
+    bytes.clear();
+    tokio::time::timeout(Duration::from_secs(3),second.read_to_end(&mut bytes)).await.unwrap().unwrap();
+    assert_eq!(bytes,[5,6,0,1,0,0,0,0,0,0]);
+    until(||network_row(&f,"main",&token,"a")["run"]["canStart"]==true).await;
+    assert_eq!(server.state.active_resolvers.load(Ordering::Relaxed),0);
+    TcpListener::bind(addresses[0]).await.expect("cancelled DNS retained its listener");
+    // Both permits must become available after real exits, across the same session.
+    let mut first=request(addresses[1],"held.resolve.invalid").await;
+    let mut second=request(addresses[1],"held.resolve.invalid").await;
+    until(||server.state.active_resolvers.load(Ordering::Relaxed)==2).await;
+    server.state.resolver_gate.notify_waiters();
+    until(||server.state.active_resolvers.load(Ordering::Relaxed)==0).await;
+    for socket in [&mut first,&mut second] {
+        let mut reply=Vec::new();
+        tokio::time::timeout(Duration::from_secs(3),socket.read_to_end(&mut reply)).await.unwrap().unwrap();
+        assert_eq!(reply,[5,6,0,1,0,0,0,0,0,0]);
+    }
+    // A closed exec channel without an exit status is not process-exit evidence.
+    let mut first=request(addresses[1],"unknown.resolve.invalid").await;
+    let mut second=request(addresses[1],"unknown.resolve.invalid").await;
+    for socket in [&mut first,&mut second] {
+        let mut reply=Vec::new();
+        tokio::time::timeout(Duration::from_secs(4),socket.read_to_end(&mut reply)).await.unwrap().unwrap();
+        assert_eq!(reply,[5,6,0,1,0,0,0,0,0,0]);
+    }
+    let mut excess=request(addresses[1],"held.resolve.invalid").await;
+    let mut reply=Vec::new();
+    tokio::time::timeout(Duration::from_secs(2),excess.read_to_end(&mut reply)).await.unwrap().unwrap();
+    assert_eq!(reply,[5,1,0,1,0,0,0,0,0,0]);
+    f.core.ui_event("main",&token,json!({"action":"stop","id":"b"})).unwrap();
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert_eq!(network_row(&f,"main",&token,"b")["run"]["snapshot"]["cleanupComplete"],false);
+    server.stop.cancel();
+    until(||network_row(&f,"main",&token,"b")["run"]["canStart"]==true).await;
+}
+
+async fn network_late_close(pending: &Arc<Mutex<Vec<(Channel<server::Msg>, server::ChannelOpenHandle)>>>) {
+    let (mut channel, reply) = pending.lock().unwrap().pop().unwrap();
+    reply.accept().await;
+    tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            match channel.wait().await {
+                Some(russh::ChannelMsg::Close) | None => break,
+                Some(russh::ChannelMsg::Data { .. }) => panic!("late channel relayed payload"),
+                _ => {}
+            }
+        }
+    }).await.expect("late channel was not closed");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires actual network plugin package; npm run network:test"]
+async fn network_dns_late_channel() {
+    let f=Fixture::new();let server=SshServer::new().await;
+    let id=f.server("127.0.0.1",server.addr.port(),json!([]));
+    let context=connected(&f,&id).await.context.unwrap();
+    let (_,token)=network_surface(&f,&context);
+    server.state.hold_session_opens.store(true,Ordering::Relaxed);
+    network_save(&f,&context,&token,json!({"id":"late","serverId":id,"revision":0,
+        "name":"late","type":"socks5","bind":{"host":"127.0.0.1","port":0}}));
+    let address=network_address(&f,"main",&token,"late").await;
+    let mut socket=TcpStream::connect(address).await.unwrap();
+    socket.write_all(&[5,1,0]).await.unwrap();
+    let mut choice=[0;2];socket.read_exact(&mut choice).await.unwrap();
+    socket.write_all(b"\x05\x01\x00\x03\x04name\x00\x50").await.unwrap();
+    let mut reply=Vec::new();
+    tokio::time::timeout(Duration::from_secs(5),socket.read_to_end(&mut reply)).await.unwrap().unwrap();
+    assert_eq!(reply,[5,6,0,1,0,0,0,0,0,0]);
+    assert_eq!(server.state.pending_sessions.lock().unwrap().len(),1);
+    let (echo,task)=network_echo_server().await;
+    network_roundtrip(address,true,"127.0.0.1",echo.port()).await;
+    assert_eq!(server.state.pending_sessions.lock().unwrap().len(),1,"IP opened a resolver channel");
+    task.abort();
+    f.core.ui_event("main",&token,json!({"action":"stop","id":"late"})).unwrap();
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert_eq!(network_row(&f,"main",&token,"late")["run"]["snapshot"]["cleanupComplete"],false);
+    network_late_close(&server.state.pending_sessions).await;
+    until(||network_row(&f,"main",&token,"late")["run"]["canStart"]==true).await;
+    assert!(server.state.executions.lock().unwrap().is_empty(),"late channel launched a resolver");
+    assert_eq!(f.core.connection_views()[0].state,"connected");
+}
+
 fn network_surface(f: &Fixture, context: &sodeck::workspaces::Context) -> (String, String) {
     f.core.workspace_state().ready("main").unwrap();
     f.core
@@ -70,7 +234,10 @@ async fn network_address(f: &Fixture, window: &str, token: &str, id: &str) -> st
 async fn network_echo_server() -> (std::net::SocketAddr, tokio::task::JoinHandle<()>) {
     let socket = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = socket.local_addr().unwrap();
-    let task = tokio::spawn(async move {
+    (addr,network_echo_listener(socket))
+}
+fn network_echo_listener(socket: TcpListener) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
         while let Ok((mut s, _)) = socket.accept().await {
             tokio::spawn(async move {
                 let mut data = Vec::new();
@@ -79,8 +246,7 @@ async fn network_echo_server() -> (std::net::SocketAddr, tokio::task::JoinHandle
                 let _ = s.shutdown().await;
             });
         }
-    });
-    (addr, task)
+    })
 }
 async fn network_curl(address: SocketAddr, server: &SshServer) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -120,14 +286,15 @@ async fn network_curl(address: SocketAddr, server: &SshServer) {
             // CURLE_PROXY confirms SOCKS target failure, rather than local DNS or HTTP failure.
             assert_eq!(result.status.code(), Some(97), "unexpected curl failure: {}", String::from_utf8_lossy(&result.stderr));
             assert!(result.stdout.is_empty(), "rejected target returned HTTP body");
-            assert!(server.state.hosts.lock().unwrap().iter().any(|h| h == rejected_host));
+            assert!(server.state.resolutions.lock().unwrap().iter().any(|h| h.contains(rejected_host)));
         } else {
             assert!(result.status.success(), "curl failed: {}", String::from_utf8_lossy(&result.stderr));
             assert_eq!(result.stdout, b"socks-curl\n");
         }
     }
     tokio::time::timeout(Duration::from_secs(3), http).await.unwrap().unwrap();
-    assert!(server.state.hosts.lock().unwrap().iter().any(|h| h == "curl.only.remote.invalid"));
+    assert!(server.state.resolutions.lock().unwrap().iter().any(|h| h.contains("curl.only.remote.invalid")));
+    assert!(server.state.hosts.lock().unwrap().iter().all(|h| h.parse::<std::net::IpAddr>().is_ok()));
 }
 async fn network_duplex(address: SocketAddr, server: &SshServer) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -672,7 +839,7 @@ async fn network_socks_lifecycle() {
         socket.write_all(&[5, 1, 0]).await.unwrap();
         let mut choice = [0; 2]; socket.read_exact(&mut choice).await.unwrap();
         assert_eq!(choice, [5, 0]);
-        socket.write_all(b"\x05\x01\x00\x03\x07pending\x00\x50").await.unwrap();
+        socket.write_all(b"\x05\x01\x00\x01\x7f\x00\x00\x01\x00\x50").await.unwrap();
         socket
     }
     let mut timed_out = request(address).await;
@@ -680,9 +847,20 @@ async fn network_socks_lifecycle() {
     tokio::time::timeout(Duration::from_secs(16), timed_out.read_to_end(&mut reply)).await
         .expect("target open exceeded its existing deadline").unwrap();
     assert_eq!(reply, [5, 6, 0, 1, 0, 0, 0, 0, 0, 0]);
-    pending.lock().unwrap().clear();
+    network_late_close(&pending).await;
     let mut socket = request(address).await;
     until(|| !pending.lock().unwrap().is_empty()).await;
+    f.core.ui_event("main", &token, json!({"action":"stop","id":"lifecycle"})).unwrap();
+    until(|| network_row(&f,"main",&token,"lifecycle")["run"]["snapshot"]["state"]=="closed").await;
+    let row = network_row(&f,"main",&token,"lifecycle");
+    assert_eq!(row["run"]["snapshot"]["cleanupComplete"],false,"{row}");
+    assert_eq!(row["run"]["canStart"],false,"unconfirmed open released its owner: {row}");
+    network_late_close(&pending).await;
+    tokio::time::timeout(Duration::from_secs(5),async {
+        while network_row(&f,"main",&token,"lifecycle")["run"]["canStart"]!=true {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }).await.unwrap_or_else(|_|panic!("late cleanup did not settle: {}",network_row(&f,"main",&token,"lifecycle")));
     let stop = std::time::Instant::now();
     f.core.unload("sodeck.network-proxy").unwrap();
     let mut reply = Vec::new();
@@ -693,7 +871,6 @@ async fn network_socks_lifecycle() {
     assert!(!reply.starts_with(&[5, 0]), "cancelled target reported success");
     TcpListener::bind(address).await.expect("pending target retained listener");
     assert!(stop.elapsed() < Duration::from_secs(5));
-    pending.lock().unwrap().clear();
     task.abort();
 }
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -729,7 +906,8 @@ async fn network_proxy_plugin() {
         .lock()
         .unwrap()
         .iter()
-        .all(|h| h == "service.only.remote.invalid"));
+        .all(|h| h == "127.0.0.1"));
+    assert!(target.state.resolutions.lock().unwrap().iter().all(|h| h.contains("service.only.remote.invalid")));
     task.abort();
     network_exit_cleanup(false).await;
     network_exit_cleanup(true).await;
@@ -739,10 +917,11 @@ async fn network_proxy_plugin() {
 async fn network_forwarding_denied() {
     let f = Fixture::new();
     let server = SshServer::new().await;
+    server.state.deny_forwarding.store(true, Ordering::Relaxed);
     let id = f.server("127.0.0.1", server.addr.port(), json!([]));
     let context = connected(&f, &id).await.context.unwrap();
     network_surface(&f, &context);
-    network_denied_forwarding(&f, &context, "denied.remote.invalid", 8080).await;
+    network_denied_forwarding(&f, &context, "127.0.0.1", 8080).await;
 }
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "requires isolated OpenSSH with forwarding disabled; npm run network:test"]
@@ -821,6 +1000,9 @@ async fn openssh_network_plugin() {
     f.change(json!({"op":"saveServer","draft":draft}));
     let context = connected(&f, &id).await.context.unwrap();
     let (echo, task) = network_echo_server().await;
-    network_business(&f, &context, "127.0.0.1", echo.port()).await;
+    // localhost can prefer either family; both must serve the same test payload.
+    let ipv6=network_echo_listener(TcpListener::bind((std::net::Ipv6Addr::LOCALHOST,echo.port())).await.unwrap());
+    network_business(&f, &context, "localhost", echo.port()).await;
+    ipv6.abort();
     task.abort();
 }

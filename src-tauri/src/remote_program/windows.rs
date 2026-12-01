@@ -25,7 +25,7 @@ fn quote(value: &str) -> String {
 fn arguments(args: &[String]) -> String {
     args.iter().map(|s| quote(s)).collect::<Vec<_>>().join(" ")
 }
-fn encoded(launcher: &str, script: &str) -> String {
+pub(super) fn encoded(launcher: &str, script: &str) -> String {
     let utf16: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
     format!(
         "{} -NoLogo -NoProfile -NonInteractive -EncodedCommand {}",
