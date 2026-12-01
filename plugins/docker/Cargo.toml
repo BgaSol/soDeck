@@ -1,7 +1,8 @@
 [package]
 name = "sodeck-docker"
-version = "0.13.2"
+version = "0.13.3"
 edition = "2021"
+license = "Apache-2.0"
 publish = false
 
 [dependencies]
