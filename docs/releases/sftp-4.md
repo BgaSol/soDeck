@@ -1,6 +1,6 @@
 # SFTP 4.0 核心候选验收
 
-2026-12-01：[PR #28](https://github.com/BgaSol/soDeck/pull/28) 完成 russh-sftp 4.0.0 适配和目录/文件资源整改。产品源码已实现，尚未发行；不改应用或插件版本，不覆盖已有 2.12.1 Release。行为和职责见[文件功能](../features/files.md)与[架构](../architecture.md)，本文只保存本次候选来源与实际验收范围。
+2026-12-01：[PR #28](https://github.com/BgaSol/soDeck/pull/28) 完成 russh-sftp 4.0.0 适配和目录/文件资源整改。本文保留当时未升版、未发行的 2.12.1 测试候选，不覆盖已有 2.12.1 Release；后续正式交付与本次新包验收见[核心 2.12.2](v2.12.2.md)。行为和职责见[文件功能](../features/files.md)与[架构](../architecture.md)。
 
 ## 来源
 
