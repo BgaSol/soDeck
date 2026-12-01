@@ -231,8 +231,13 @@ impl server::Handler for Ssh {
                 let route = routes
                     .iter()
                     .find(|(host, _)| command.contains(host.as_str()));
-                let body = if let Some((_, address)) = route {
-                    format!("SODECK_RESOLVE_V1\nok\n{}\nEND\n", address.ip())
+                let body = if let Some((host, address)) = route {
+                    let first = if host == "fallback.resolve.invalid" {
+                        "127.0.0.2\n"
+                    } else {
+                        ""
+                    };
+                    format!("SODECK_RESOLVE_V1\nok\n{first}{}\nEND\n", address.ip())
                 } else if command.contains("ready") {
                     "SODECK_RESOLVE_V1\nready\nEND\n".to_owned()
                 } else {

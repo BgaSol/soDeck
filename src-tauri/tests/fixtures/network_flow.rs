@@ -33,6 +33,10 @@ async fn network_dns_isolation() {
     assert_eq!(reply, [5, 6, 0, 1, 0, 0, 0, 0, 0, 0]);
     assert!(!server.state.hosts.lock().unwrap().iter().any(|h| h == "slow.resolve.invalid"));
     assert_eq!(f.core.connection_views()[0].state, "connected");
+    server.state.routes.lock().unwrap().insert("fallback.resolve.invalid".into(),echo);
+    network_roundtrip(address,true,"fallback.resolve.invalid",echo.port()).await;
+    let hosts=server.state.hosts.lock().unwrap();
+    assert_eq!(&hosts[hosts.len()-2..],["127.0.0.2","127.0.0.1"]);
     task.abort();
 }
 
@@ -146,6 +150,10 @@ async fn network_dns_late_channel() {
     tokio::time::timeout(Duration::from_secs(5),socket.read_to_end(&mut reply)).await.unwrap().unwrap();
     assert_eq!(reply,[5,6,0,1,0,0,0,0,0,0]);
     assert_eq!(server.state.pending_sessions.lock().unwrap().len(),1);
+    let (echo,task)=network_echo_server().await;
+    network_roundtrip(address,true,"127.0.0.1",echo.port()).await;
+    assert_eq!(server.state.pending_sessions.lock().unwrap().len(),1,"IP opened a resolver channel");
+    task.abort();
     f.core.ui_event("main",&token,json!({"action":"stop","id":"late"})).unwrap();
     tokio::time::sleep(Duration::from_millis(150)).await;
     assert_eq!(network_row(&f,"main",&token,"late")["run"]["snapshot"]["cleanupComplete"],false);
@@ -226,7 +234,10 @@ async fn network_address(f: &Fixture, window: &str, token: &str, id: &str) -> st
 async fn network_echo_server() -> (std::net::SocketAddr, tokio::task::JoinHandle<()>) {
     let socket = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = socket.local_addr().unwrap();
-    let task = tokio::spawn(async move {
+    (addr,network_echo_listener(socket))
+}
+fn network_echo_listener(socket: TcpListener) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
         while let Ok((mut s, _)) = socket.accept().await {
             tokio::spawn(async move {
                 let mut data = Vec::new();
@@ -235,8 +246,7 @@ async fn network_echo_server() -> (std::net::SocketAddr, tokio::task::JoinHandle
                 let _ = s.shutdown().await;
             });
         }
-    });
-    (addr, task)
+    })
 }
 async fn network_curl(address: SocketAddr, server: &SshServer) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -990,11 +1000,9 @@ async fn openssh_network_plugin() {
     f.change(json!({"op":"saveServer","draft":draft}));
     let context = connected(&f, &id).await.context.unwrap();
     let (echo, task) = network_echo_server().await;
-    network_business(&f, &context, "127.0.0.1", echo.port()).await;
-    let (_, token)=network_surface(&f,&context);
-    network_save(&f,&context,&token,json!({"id":"resolver","serverId":id,"revision":0,
-        "name":"system resolver","type":"socks5","bind":{"host":"127.0.0.1","port":0}}));
-    let address=network_address(&f,"main",&token,"resolver").await;
-    network_roundtrip(address,true,"localhost",echo.port()).await;
+    // localhost can prefer either family; both must serve the same test payload.
+    let ipv6=network_echo_listener(TcpListener::bind((std::net::Ipv6Addr::LOCALHOST,echo.port())).await.unwrap());
+    network_business(&f, &context, "localhost", echo.port()).await;
+    ipv6.abort();
     task.abort();
 }
