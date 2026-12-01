@@ -130,6 +130,8 @@ Windows 登录项复用 winreg 的键生命周期和写入，仅保留单次有�
 
 Linux 登录项平台适配独立位于 `login_startup/linux.rs`，使用已有 GLib KeyFile 处理 Desktop Entry 格式；公共登录服务继续管理串行修改、系统事实读回和退出收束，文件提交复用核心原子写入。
 
+系统状态的 Linux 私有 procfs 适配消费远端有界文本，用 procfs-core 处理网络、磁盘及逐行挂载结构，立即映射回既有 Sample/Counter/MountScan；库类型不进入核心、RPC 或共享状态。单位溢出、路径转义、设备顺序和扫描完整性由适配保留，指标时间、基线与共享发布仍各自只有一份事实。
+
 菜单定位使用已有 Floating UI，Base64/版本/URL/系统打开复用已选标准实现。具体依赖版本以清单和锁文件为准，历史选型记录不作为当前依赖事实。
 
 核心资料的日期换算和 RFC 3339 格式化使用 Rust `time`；宿主界面的日期显示及本地时间输入转换使用 `date-fns`，统一入口为 [datetime.ts](../src/datetime.ts)。超时与耗时计量继续使用标准运行时的时钟和定时器。

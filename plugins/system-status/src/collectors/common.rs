@@ -294,25 +294,6 @@ pub fn ifconfig(text: &str, links: &[Link], mac: bool) -> Result<Vec<Device>, St
     }
     Ok(rows)
 }
-pub fn decode_escape(s: &str) -> Option<String> {
-    let b = s.as_bytes();
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] == b'\\' {
-            if i + 3 >= b.len() {
-                return None;
-            }
-            let n = u8::from_str_radix(std::str::from_utf8(&b[i + 1..i + 4]).ok()?, 8).ok()?;
-            out.push(n);
-            i += 4;
-        } else {
-            out.push(b[i]);
-            i += 1;
-        }
-    }
-    String::from_utf8(out).ok()
-}
 pub fn eligible(kind: &str) -> bool {
     matches!(
         kind,

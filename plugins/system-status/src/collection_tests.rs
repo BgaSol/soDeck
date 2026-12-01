@@ -78,12 +78,14 @@ fn collection_bad_records_still_fail_only_their_source() {
     let mut base = Baseline::default();
     let raw = DYNAMIC.replace("8 0 sda 1 0 100 0 1 0 200 0 0 0 0", "8 0 sda");
     let summary = sample(&mut state, &mut base, "dynamic", &raw, 1000, now);
-    assert_eq!(summary.failures, ["磁盘计数缺项"]);
+    assert_eq!(summary.failures.len(), 1);
+    assert!(summary.failures[0].starts_with("磁盘计数格式无效"));
     assert_eq!(state.memory.state, "ok");
     assert_eq!(state.network_source.state, "ok");
     let blank = DYNAMIC.replace("8 0 sda ", "\n8 0 sda ");
     let summary = sample(&mut state, &mut base, "dynamic", &blank, 1000, now);
-    assert_eq!(summary.failures, ["磁盘计数缺项"]);
+    assert_eq!(summary.failures.len(), 1);
+    assert!(summary.failures[0].starts_with("磁盘计数格式无效"));
     let raw = TOPOLOGY.replace("eno1|2|02:00:00:00:00:01|up|", "eno1");
     let summary = sample(&mut state, &mut base, "topology", &raw, 1000, now);
     assert_eq!(summary.failures, ["接口记录无效"]);
