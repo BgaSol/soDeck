@@ -112,6 +112,19 @@ pub struct TouchBar {
     registry: Mutex<Registry>,
 }
 impl TouchBar {
+    #[cfg(target_os = "macos")]
+    pub fn verify_native(handle: &tauri::AppHandle) -> Result<(), String> {
+        let (send, receive) = std::sync::mpsc::channel();
+        let native = handle.clone();
+        handle
+            .run_on_main_thread(move || {
+                let _ = send.send(macos::verify(&native));
+            })
+            .map_err(|e| e.to_string())?;
+        receive
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .map_err(|_| "Touch Bar 原生验收未返回".to_owned())?
+    }
     pub fn page_started(&self, handle: &tauri::AppHandle, window: &str) {
         self.registry.lock().unwrap().begin(window);
         self.refresh(handle, window);

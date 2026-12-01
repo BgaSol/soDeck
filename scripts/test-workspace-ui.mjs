@@ -49,6 +49,7 @@ const browser = await chromium.launch({ headless: true, ...(process.env.SODECK_B
 const traces = [];
 const pages = [], errors = [], checks = [], dragCalls = [], dropTargets = new Map(), drags = new Map();
 const surfaces = new Map();
+const nativeProjections=new Map();
 const call = (command, args={}) => bridge.call(command,args);
 let createGate,createData,openEditorGate,layoutGate,lostSubmission;
 const actionCalls=[];
@@ -60,6 +61,8 @@ async function makePage(window) {
   traces.push(await recordTrace(page.context(), window));
   page.on("pageerror", error=>errors.push(String(error)));
   await page.exposeBinding("workspaceInvoke",async (_,command,args={})=>{
+    if(command==='touchbar_state')return 1;
+    if(command==='touchbar_publish'){nativeProjections.set(window,args);return null;}
     if(command==='workspace_surface')surfaces.set(window,args.surface);
     if(command==='component_ui'&&args.operation==='command'){
       actionCalls.push(args.args.op);
@@ -88,15 +91,18 @@ async function makePage(window) {
     return route.fulfill({contentType:types[path.extname(file)]||'application/octet-stream',body:fs.readFileSync(file)});
   });
   await page.route(url, route=>route.fulfill({contentType:"text/html",body:`<html lang="zh-CN"><head><meta charset="utf-8"></head><body><div id="app"></div><div id="notice"></div><script type="module">
-import '/style.css';import {Workspaces} from '/workspaces.ts';import {Shell} from '/shell.ts';
-const callbacks=new Map(),listeners=new Map();let nativeId=0;
+import '/style.css';import {Workspaces} from '/workspaces.ts';import {Shell} from '/shell.ts';import {TouchBarUi} from '/touchbar.ts';
+const callbacks=new Map(),listeners=new Map(),events=new Map();let nativeId=0;
 window.__TAURI_EVENT_PLUGIN_INTERNALS__={unregisterListener:(_event,id)=>{callbacks.delete(listeners.get(id));listeners.delete(id);}};
-window.__TAURI_INTERNALS__={convertFileSrc:p=>new URL('/__plugin__/'+p,location.href).href,transformCallback:callback=>{const id=++nativeId;callbacks.set(id,callback);return id;},invoke:async(command,args)=>{if(command==='plugin:event|listen'){const id=++nativeId;listeners.set(id,args.handler);return id;}if(command==='plugin:event|unlisten')return;return window.workspaceInvoke(command,args);}};
+window.__TAURI_INTERNALS__={convertFileSrc:p=>new URL('/__plugin__/'+p,location.href).href,transformCallback:callback=>{const id=++nativeId;callbacks.set(id,callback);return id;},invoke:async(command,args)=>{if(command==='plugin:event|listen'){const id=++nativeId;listeners.set(id,args.handler);events.set(id,args.event);return id;}if(command==='plugin:event|unlisten')return;return window.workspaceInvoke(command,args);}};
+window.emitTouchBar=payload=>{for(const [id,handler]of listeners)if(events.get(id)==='touchbar-action')callbacks.get(handler)?.({payload});};
 document.body.classList.toggle('secondary-window','${window}'!=='main');
 window.shell=new Shell(document.querySelector('#app'),'${window}'==='main');
 shell.catalog.innerHTML='<input id="catalog-draft" value="draft retained">';
 window.manager=new Workspaces(shell.tabs,shell.content,message=>document.querySelector('#notice').textContent=message,window.workspaceInvoke);
-shell.attach(manager,{setNavigation(){}});await manager.start();window.ready=true;
+shell.attach(manager,{setNavigation(){}});await manager.start();
+window.touchbar=new TouchBarUi(()=>manager.navigation(shell.route.kind==='console',shell.navigationVisible),async action=>{if(action.kind==='console')shell.showConsole();else if(action.kind==='connect')shell.navigate('connections');else await manager.navigateTabs(action);},text=>document.querySelector('#notice').textContent=text);
+manager.onNavigationChanged=()=>touchbar.changed();shell.onNavigationChanged=()=>touchbar.changed();await touchbar.start();window.ready=true;
 </script></body></html>`}));
   await page.goto(url); await page.waitForFunction(()=>window.ready); return page;
 }
@@ -139,6 +145,23 @@ try {
   await select(main,aid); assert.equal(await panel(main,"left").getAttribute("aria-expanded"),"false"); assert.equal(await panel(main,"right").getAttribute("aria-expanded"),"true");
   assert((await main.locator("#shell-status .shell-endpoint").innerText()).includes("1.invalid"));
   checks.push("固定上下文、服务器切换与侧栏状态各自保持");
+  await wait(()=>nativeProjections.get('main')?.projection.pages.length>0);
+  const originalNative=nativeProjections.get('main');
+  const nativeClick=async item=>{const projection=nativeProjections.get('main');await main.evaluate(payload=>emitTouchBar(payload),{documentGeneration:projection.documentGeneration,projectionRevision:projection.projectionRevision,action:item.action});};
+  await nativeClick(originalNative.projection.servers.find(item=>item.id===bid));
+  await main.waitForFunction(id=>document.querySelector('.server-tab-select[aria-selected="true"]')?.dataset.id===id,bid);
+  await main.evaluate(payload=>emitTouchBar(payload),{documentGeneration:originalNative.documentGeneration,projectionRevision:originalNative.projectionRevision,action:originalNative.projection.pages[0].action});
+  assert.equal((await projection('main')).window.activeWorkspace,bid,'An old native projection cannot select a page from the previous workspace');
+  await wait(()=>nativeProjections.get('main')?.projection.servers.some(item=>item.id===bid&&item.selected));
+  await nativeClick(nativeProjections.get('main').projection.servers.find(item=>item.id===aid));
+  await main.waitForFunction(id=>document.querySelector('.server-tab-select[aria-selected="true"]')?.dataset.id===id,aid);
+  const published=nativeProjections.get('main');
+  await main.evaluate(()=>{window.touchDialog=document.createElement('dialog');document.body.append(touchDialog);touchDialog.showModal();});
+  await wait(()=>nativeProjections.get('main')?.projection.enabled===false);
+  await main.evaluate(payload=>emitTouchBar(payload),{documentGeneration:published.documentGeneration,projectionRevision:published.projectionRevision,action:published.projection.servers.find(item=>item.id===bid).action});
+  assert.equal((await projection('main')).window.activeWorkspace,aid);
+  await main.evaluate(()=>{touchDialog.close();touchDialog.remove();});await wait(()=>nativeProjections.get('main')?.projection.enabled===true);
+  checks.push('Touch Bar 使用真实核心导航，旧投影与模态期间点击不误操作，关闭模态后恢复');
   const board=main.locator(`.server-workbench[data-id="${aid}"]`);
   const pressRefresh=async locator=>{const rect=await locator.boundingBox();await locator.evaluate(el=>window.pressedChrome=el);await main.mouse.move(rect.x+rect.width/2,rect.y+rect.height/2);await main.mouse.down();await main.evaluate(()=>window.manager.refresh());assert.equal(await locator.evaluate(el=>el===window.pressedChrome&&el.isConnected),true);await main.mouse.up();};
   for(const side of ['left','right']){const toggle=panel(main,side),before=await toggle.getAttribute('aria-expanded');await pressRefresh(toggle);await wait(async()=>await toggle.getAttribute('aria-expanded')!==before);await toggle.click();await wait(async()=>await toggle.getAttribute('aria-expanded')===before);}
@@ -226,6 +249,25 @@ try {
   await board.locator(`[data-component-action="close"][data-key="${added.id}"]`).waitFor({state:"detached"});
   await board.locator(`[data-component-action="select"][data-key="${editorId}"]`).click();
   checks.push('默认终端未加载时禁用；多个创建类型或正在编辑文件时，加号仍只新建一个独立终端并聚焦，保留文件草稿');
+  await wait(()=>nativeProjections.get('main')?.projection.create?.enabled);
+  let nativeRelease;
+  createGate=()=>new Promise(resolve=>{nativeRelease=resolve;});
+  const nativeSubmitStart=actionCalls.filter(op=>op==='submit').length;
+  const createProjection=nativeProjections.get('main');
+  const clickPayload={documentGeneration:createProjection.documentGeneration,projectionRevision:createProjection.projectionRevision,action:createProjection.projection.create.action};
+  await main.evaluate(payload=>{emitTouchBar(payload);emitTouchBar(payload);},clickPayload);
+  await wait(()=>Boolean(nativeRelease));
+  assert(await board.locator('[data-component-action="create"]').isDisabled());
+  await board.locator('[data-component-action="create"]').dispatchEvent('click');
+  nativeRelease();createGate=undefined;
+  await wait(async()=>(await componentState('main')).workspaces[aid].views.length===beforeCreate+1);
+  assert.equal(actionCalls.filter(op=>op==='submit').length-nativeSubmitStart,1,'Native and screen creation share the original pending receipt');
+  const nativeCreated=(await componentState('main')).workspaces[aid].editor;
+  await viewFrame(main,aid,nativeCreated).locator('textarea:focus').waitFor({timeout:5000});
+  await board.locator(`[data-component-action="close"][data-key="${nativeCreated}"]`).click();
+  await board.locator(`[data-component-action="close"][data-key="${nativeCreated}"]`).waitFor({state:'detached'});
+  await board.locator(`[data-component-action="select"][data-key="${editorId}"]`).click();
+  checks.push('Touch Bar 与屏幕同组新建共用等待和原回执，连续点击只创建一页并恢复正文焦点');
   let releaseCreate,createRequests=0;
   const failedCreate=new Promise(resolve=>{releaseCreate=()=>resolve({error:{code:'resourceLimit',message:'隔离测试：终端创建失败'}});});
   createGate=()=>{createRequests++;return failedCreate;};

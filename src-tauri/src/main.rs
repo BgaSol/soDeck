@@ -823,6 +823,8 @@ fn frontend_ready(handle: tauri::AppHandle, window: tauri::WebviewWindow, app: S
                 }
             }
             if package_only {
+                #[cfg(target_os = "macos")]
+                sodeck::touchbar::TouchBar::verify_native(&handle)?;
                 sodeck::login_startup::verify_native(&core.snapshot().data_directory)?;
                 sodeck::desktop_startup::verify_native(&handle, &core)?;
                 DesktopShell::verify_native(&handle)?;

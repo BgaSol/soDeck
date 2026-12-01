@@ -48,7 +48,9 @@ define_class!(
             let Some(current)=service.document(window)else{return;};
             if current.generation!=generation||current.revision!=revision||!current.projection.as_ref().is_some_and(|p|p.enabled){return;}
             if let ControlAction::Host(action)=action{
-                if let Err(error)=service.emit_action(handle,window,generation,revision,action){service.refresh(handle,window);let _=error;}
+                let returns_to_pages=matches!(action,Action::Workspace{..});
+                if service.emit_action(handle,window,generation,revision,action).is_err(){service.refresh(handle,window);}
+                else if returns_to_pages{let mut display=self.ivars().display.borrow_mut();display.servers=false;display.offset=0;display.reveal=true;drop(display);self.render();}
             }else{
                 self.ivars().display.borrow_mut().activate(&action);self.render();
             }
@@ -227,4 +229,49 @@ pub(super) fn update(handle: &tauri::AppHandle, label: &str) {
             let _ = &entry.bar;
         });
     });
+}
+
+/// Checks actual AppKit objects; this does not claim that physical touch input was tested.
+pub(super) fn verify(handle: &tauri::AppHandle) -> Result<(), String> {
+    let document = handle
+        .state::<TouchBar>()
+        .document("main")
+        .ok_or("Touch Bar 主窗口文档未登记")?;
+    if document.projection.is_none() {
+        return Err("Touch Bar 宿主投影未就绪".into());
+    }
+    WINDOWS.with(|windows| {
+        let windows = windows.borrow();
+        let native = windows.get("main").ok_or("Touch Bar 原生提供者未建立")?;
+        if native
+            .bar
+            .itemForIdentifier(&NSString::from_str("com.bgasol.sodeck.tab-navigation"))
+            .is_none()
+        {
+            return Err("Touch Bar 原生条目不存在".into());
+        }
+        native.view.render();
+        let bindings = native.view.ivars().buttons.borrow();
+        if bindings.len() < 2 {
+            return Err("Touch Bar 导航控件未建立".into());
+        }
+        let width = native.view.bounds().size.width;
+        let mut edge = 0.0;
+        for binding in bindings.iter() {
+            let rect = binding.button.frame();
+            if rect.origin.x < edge - 0.5
+                || rect.origin.x + rect.size.width > width + 0.5
+                || rect.size.width <= 0.0
+            {
+                return Err("Touch Bar 原生控件重叠或超出布局".into());
+            }
+            edge = rect.origin.x + rect.size.width;
+        }
+        println!(
+            "Touch Bar AppKit provider: {} controls, {:.1}pt; physical touch not tested",
+            bindings.len(),
+            width
+        );
+        Ok(())
+    })
 }
