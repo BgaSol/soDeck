@@ -147,7 +147,7 @@ try {
   checks.push("固定上下文、服务器切换与侧栏状态各自保持");
   await wait(()=>nativeProjections.get('main')?.projection.pages.length>0);
   const originalNative=nativeProjections.get('main');
-  const nativeClick=async item=>{const projection=nativeProjections.get('main');await main.evaluate(payload=>emitTouchBar(payload),{documentGeneration:projection.documentGeneration,projectionRevision:projection.projectionRevision,action:item.action});};
+  const nativeClick=async item=>{const projection=nativeProjections.get('main');const reorder=value=>Array.isArray(value)?value.map(reorder):value&&typeof value==='object'?Object.fromEntries(Object.keys(value).sort().map(key=>[key,reorder(value[key])])):value;await main.evaluate(payload=>emitTouchBar(payload),{documentGeneration:projection.documentGeneration,projectionRevision:projection.projectionRevision,action:reorder(item.action)});};
   await nativeClick(originalNative.projection.servers.find(item=>item.id===bid));
   await main.waitForFunction(id=>document.querySelector('.server-tab-select[aria-selected="true"]')?.dataset.id===id,bid);
   await main.evaluate(payload=>emitTouchBar(payload),{documentGeneration:originalNative.documentGeneration,projectionRevision:originalNative.projectionRevision,action:originalNative.projection.pages[0].action});
