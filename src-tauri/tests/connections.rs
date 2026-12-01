@@ -15,7 +15,7 @@ use std::{
     net::SocketAddr,
     path::PathBuf,
     sync::{
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         Arc, Mutex,
     },
     time::Duration,
@@ -41,6 +41,13 @@ struct Ssh {
     routes: Arc<Mutex<HashMap<String, SocketAddr>>>,
     environment_response: Arc<Mutex<Option<Vec<u8>>>>,
     environment_probes: Arc<AtomicUsize>,
+    slow_resolver: Arc<tokio::sync::Notify>,
+    resolutions: Arc<Mutex<Vec<String>>>,
+    deny_forwarding: Arc<AtomicBool>,
+    resolver_gate: Arc<tokio::sync::Notify>,
+    active_resolvers: Arc<AtomicUsize>,
+    hold_session_opens: Arc<AtomicBool>,
+    pending_sessions: Arc<Mutex<Vec<(Channel<server::Msg>, server::ChannelOpenHandle)>>>,
 }
 impl server::Handler for Ssh {
     type Error = russh::Error;
@@ -151,10 +158,14 @@ impl server::Handler for Ssh {
     }
     async fn channel_open_session(
         &mut self,
-        _: Channel<server::Msg>,
+        channel: Channel<server::Msg>,
         reply: server::ChannelOpenHandle,
         _: &mut Session,
     ) -> Result<(), Self::Error> {
+        if self.hold_session_opens.load(Ordering::Relaxed) {
+            self.pending_sessions.lock().unwrap().push((channel, reply));
+            return Ok(());
+        }
         reply.accept().await;
         Ok(())
     }
@@ -177,6 +188,62 @@ impl server::Handler for Ssh {
             self.input_channels.insert(id);
             session.data(id, b"prompt> ".to_vec())?;
             return Ok(());
+        }
+        if let Ok(command) = std::str::from_utf8(command) {
+            if command.contains("SODECK_RESOLVE_V1") {
+                if !command.contains("ready") {
+                    self.resolutions.lock().unwrap().push(command.into());
+                }
+                if command.contains("unknown.resolve.invalid") {
+                    session.eof(id)?;
+                    session.close(id)?;
+                    return Ok(());
+                }
+                if command.contains("slow.resolve.invalid")
+                    || command.contains("held.resolve.invalid")
+                {
+                    self.slow_resolver.notify_one();
+                    let held = command.contains("held.resolve.invalid");
+                    let gate = self.resolver_gate.clone();
+                    let active = self.active_resolvers.clone();
+                    let handle = session.handle();
+                    tokio::spawn(async move {
+                        let released = gate.notified();
+                        tokio::pin!(released);
+                        released.as_mut().enable();
+                        active.fetch_add(1, Ordering::Relaxed);
+                        if held {
+                            released.await;
+                        } else {
+                            tokio::time::sleep(Duration::from_secs(2)).await;
+                        }
+                        let _ = handle
+                            .data(id, b"SODECK_RESOLVE_V1\ntimeout\nEND\n".to_vec())
+                            .await;
+                        let _ = handle.exit_status_request(id, 0).await;
+                        let _ = handle.eof(id).await;
+                        let _ = handle.close(id).await;
+                        active.fetch_sub(1, Ordering::Relaxed);
+                    });
+                    return Ok(());
+                }
+                let routes = self.routes.lock().unwrap();
+                let route = routes
+                    .iter()
+                    .find(|(host, _)| command.contains(host.as_str()));
+                let body = if let Some((_, address)) = route {
+                    format!("SODECK_RESOLVE_V1\nok\n{}\nEND\n", address.ip())
+                } else if command.contains("ready") {
+                    "SODECK_RESOLVE_V1\nready\nEND\n".to_owned()
+                } else {
+                    "SODECK_RESOLVE_V1\nnotFound\nEND\n".to_owned()
+                };
+                session.data(id, body.into_bytes())?;
+                session.exit_status_request(id, 0)?;
+                session.eof(id)?;
+                session.close(id)?;
+                return Ok(());
+            }
         }
         let response = self.environment_response.lock().unwrap().clone();
         if let Some(response) = response {
@@ -257,16 +324,36 @@ impl server::Handler for Ssh {
         &mut self,
         channel: Channel<server::Msg>,
         host: &str,
-        _: u32,
+        port: u32,
         _: &str,
         _: u32,
         reply: server::ChannelOpenHandle,
         _: &mut Session,
     ) -> Result<(), Self::Error> {
         self.hosts.lock().unwrap().push(host.into());
-        let dest = self.routes.lock().unwrap().get(host).copied();
+        if host == "slow.resolve.invalid" {
+            self.slow_resolver.notify_one();
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        }
+        if self.deny_forwarding.load(Ordering::Relaxed) {
+            reply
+                .reject(russh::ChannelOpenFailure::AdministrativelyProhibited)
+                .await;
+            return Ok(());
+        }
+        let dest = host
+            .parse::<std::net::IpAddr>()
+            .ok()
+            .map(|ip| SocketAddr::new(ip, port as u16))
+            .or_else(|| self.routes.lock().unwrap().get(host).copied());
         if let Some(dest) = dest {
-            let socket = TcpStream::connect(dest).await?;
+            let socket = match TcpStream::connect(dest).await {
+                Ok(socket) => socket,
+                Err(_) => {
+                    reply.reject(russh::ChannelOpenFailure::ConnectFailed).await;
+                    return Ok(());
+                }
+            };
             reply.accept().await;
             tokio::spawn(async move {
                 let _ = tokio::io::copy_bidirectional(&mut channel.into_stream(), &mut { socket })
