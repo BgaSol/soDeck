@@ -75,3 +75,7 @@ npm run dev
 - [插件 API](docs/plugin-api.md)：核心能力、插件协议和兼容要求。
 - [分发文档](docs/distribution.md)：平台产物、在线更新和发布流程。
 - [文档索引](docs/README.md)：产品、架构、当前功能、临时计划与版本记录。
+
+## 开源协议
+
+本仓库自有代码和文档（包括核心、官方插件及共享 SDK）采用 [Apache License 2.0](LICENSE)，版权声明见 [NOTICE](NOTICE)。第三方依赖、字体及其他引入资源保留各自的许可证。

@@ -49,6 +49,8 @@ export async function buildPlugin({ plugin, target, output, release, installDepe
     cwd: pluginRoot,
   });
   fs.mkdirSync(path.join(directory, "bin"), { recursive: true });
+  fs.copyFileSync("LICENSE", path.join(directory, "LICENSE"));
+  fs.copyFileSync("NOTICE", path.join(directory, "NOTICE"));
   const executable = `${metadata.binary}${target.includes("windows") ? ".exe" : ""}`;
   const destination = path.join(directory, "bin", executable);
   if (fs.existsSync(`${pluginRoot}/ui`)) fs.cpSync(`${pluginRoot}/ui`, path.join(directory, "ui"), { recursive: true });

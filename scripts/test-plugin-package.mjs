@@ -25,6 +25,7 @@ try {
   const mcpUrl=`http://127.0.0.1:${mcpPort}/mcp`;
   for (const file of [metadata.file, `plugin-${target}.json`]) fs.copyFileSync(path.join(input, file), path.join(directory, file));
   const checked = validatePluginArchive(directory, { ...metadata, binary: `sodeck-${plugin}` }, target);
+  for (const file of ["LICENSE", "NOTICE"]) assert.deepEqual(fs.readFileSync(path.join(checked.root, file)), fs.readFileSync(file), `Plugin ${file}`);
   const manifest = JSON.parse(fs.readFileSync(path.join(checked.root, "plugin.json"), "utf8"));
   assert.equal(manifest.apiVersion, "2.2"); assert.equal(manifest.ui.apiVersion, undefined);
   for(const [name,asset] of Object.entries(manifest.icons ?? {})) {

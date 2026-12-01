@@ -1,5 +1,6 @@
 {
   "name": "sodeck",
+  "license": "Apache-2.0",
   "private": true,
   "scripts": {
     "dev": "tauri dev",
