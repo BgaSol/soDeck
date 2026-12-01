@@ -94,7 +94,10 @@ try{
     assert.equal(starts.length,['restore','restore-latest-size','candidate-opening'].includes(scenario)?0:1,scenario+' starts once');
     if(starts.length)assert.equal(starts[0].cols,result.cols);
     if(!scenario.startsWith('restore'))assert.deepEqual(await page.evaluate(()=>window.resizes),[],scenario+' startup requires no corrective resize');
-    if(scenario==='restore-latest-size')await page.waitForFunction(()=>window.resizes.some(size=>size.cols===60));
+    if(scenario==='restore-latest-size'){
+      await page.waitForFunction(()=>window.resizes.length>0);
+      assert.equal((await page.evaluate(()=>window.resizes.at(-1))).cols,result.cols);
+    }
     if(scenario==='lost-receipt')assert(await page.evaluate(()=>window.reads>0));
     assert.deepEqual(errors,[]);releaseFont();await page.close();
     console.log('Terminal startup passed: '+scenario);

@@ -249,7 +249,9 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           hdiutil attach "$SODECK_CORE_PACKAGE" -nobrowse -readonly -mountpoint "$RUNNER_TEMP/SoDeck-remote"
-          trap 'hdiutil detach "$RUNNER_TEMP/SoDeck-remote"' EXIT
+          original_shell="$(dscl . -read "/Users/$USER" UserShell | awk '{print $2}')"
+          trap 'sudo chsh -s "$original_shell" "$USER"; hdiutil detach "$RUNNER_TEMP/SoDeck-remote"' EXIT
+          sudo chsh -s /bin/zsh "$USER"
           node scripts/verify-binary.mjs "$RUNNER_TEMP/SoDeck-remote/SoDeck.app/Contents/MacOS/sodeck" '${{ matrix.target }}'
           node scripts/test-openssh.mjs --packaged "$RUNNER_TEMP/SoDeck-remote/SoDeck.app/Contents/MacOS/sodeck"
           if [ '${{ inputs.desktop_open }}' = 'true' ]; then
