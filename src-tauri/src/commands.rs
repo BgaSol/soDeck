@@ -512,12 +512,23 @@ impl AppCore {
                 return Err(Error::invalid(format!("{key} 必须为有界非空字符串")));
             }
         }
+        let tab_target: Option<crate::tab_navigation::Target> = if process.is_none() {
+            p.get("expectedTabTarget")
+                .map(|v| {
+                    serde_json::from_value(v.clone())
+                        .map_err(|_| Error::invalid("标签操作目标无效"))
+                })
+                .transpose()?
+        } else {
+            None
+        };
         let input = fingerprint(&json!([
             p["name"],
             p.get("payload").cloned().unwrap_or(Value::Null),
             p["groupId"],
             p["startupDefinition"],
-            p["actionKey"]
+            p["actionKey"],
+            tab_target
         ]));
         let context: Context = serde_json::from_value(
             p.get("expectedContext")
@@ -601,6 +612,14 @@ impl AppCore {
             .workspaces
             .validate_context(&context)
             .map_err(|e| Error::new("staleContext", e))?;
+        if let Some(target) = &tab_target {
+            if target.context != context || p["groupId"].as_str() != Some(target.group_id.as_str())
+            {
+                return Err(Error::invalid("标签操作目标与命令不匹配"));
+            }
+            crate::tab_navigation::validate(&state, window.unwrap(), target, None)
+                .map_err(|e| Error::new("targetBusy", e))?;
+        }
         let (host_id, group) = if let Origin::Plugin {
             plugin,
             instance,

@@ -985,6 +985,7 @@ fn run() -> Result<(), String> {
                 smoke_started: AtomicBool::new(false),
             });
             app.manage(DesktopWindows::new(core.clone()));
+            app.manage(sodeck::touchbar::TouchBar::default());
             app.manage(DesktopShell::new(core.clone(), updates.clone()));
             DesktopShell::attach_finalizer(app.handle(), &core);
             if let Err(error) = app.state::<DesktopShell>().install(app.handle()) {
@@ -1019,6 +1020,7 @@ fn run() -> Result<(), String> {
         .on_page_load(|webview, payload| {
             if payload.event() == tauri::webview::PageLoadEvent::Started {
                 if let Some(shell) = webview.try_state::<DesktopShell>() { shell.page_started(webview.label()); }
+                if let Some(touchbar)=webview.try_state::<sodeck::touchbar::TouchBar>(){touchbar.page_started(webview.app_handle(),webview.label());}
             }
         })
         .on_window_event(|window, event| {
@@ -1028,10 +1030,12 @@ fn run() -> Result<(), String> {
             }
             if let tauri::WindowEvent::Focused(true) = event { window.state::<DesktopWindows>().focused(window.label()); }
             if matches!(event, tauri::WindowEvent::Focused(_) | tauri::WindowEvent::Resized(_)) { DesktopShell::changed(window.app_handle()); }
+            if matches!(event,tauri::WindowEvent::Focused(_)|tauri::WindowEvent::Resized(_)){window.state::<sodeck::touchbar::TouchBar>().refresh(window.app_handle(),window.label());}
             if matches!(event, tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_)) {
                 if let Some(webview) = window.app_handle().get_webview_window(window.label()) { window.state::<DesktopWindows>().record_bounds(&webview); }
             }
             if let tauri::WindowEvent::Destroyed = event {
+                window.state::<sodeck::touchbar::TouchBar>().destroyed(window.app_handle(),window.label());
                 shell.page_started(window.label());
                 let desktop = window.state::<DesktopWindows>();
                 desktop.core.close_host_lost(window.label()); desktop.remove_surface(window.app_handle(), window.label()); desktop.core.workspace_changed();
@@ -1045,6 +1049,8 @@ fn run() -> Result<(), String> {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            sodeck::touchbar::touchbar_state,
+            sodeck::touchbar::touchbar_publish,
             clipboard_text,
             settings_catalog,
             settings_page,

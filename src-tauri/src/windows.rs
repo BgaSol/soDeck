@@ -1468,7 +1468,14 @@ pub fn workspace_activate(
     window: WebviewWindow,
     desktop: State<DesktopWindows>,
     id: Option<String>,
+    expected_context: Option<crate::workspaces::Context>,
 ) -> Result<(), String> {
+    if let Some(context) = expected_context {
+        if id.as_deref() != Some(context.workspace_id.as_str()) {
+            return Err("服务器标签目标不匹配".into());
+        }
+        return desktop.core.select_workspace_tab(window.label(), &context);
+    }
     desktop
         .core
         .workspace_state()

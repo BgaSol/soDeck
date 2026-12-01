@@ -14,6 +14,70 @@ static SEQUENCE: AtomicUsize = AtomicUsize::new(0);
 // Calls inside each fixture remain concurrent in the RPC integration tests.
 static STARTUP: Mutex<()> = Mutex::new(());
 #[test]
+fn exact_tab_targets_reject_replaced_hosts_moved_pages_and_changed_request_targets() {
+    let f = Fixture::new();
+    f.commands(false);
+    f.load().unwrap();
+    let w = f.open("Tab navigation");
+    let snapshot = f.core.ui_snapshot("main").unwrap();
+    assert_eq!(
+        snapshot["workspace"]["workspaces"][0]["context"],
+        json!(w.context)
+    );
+    let host = &snapshot["workspaces"][&w.context.workspace_id]["host"];
+    let group = host["focusedGroupId"].as_str().unwrap();
+    let target = json!({"context":w.context,"hostId":host["id"],"groupId":group});
+    let submit = json!({"op":"submit","expectedContext":w.context,"expectedTabTarget":target,"requestId":"exact-tab","name":"terminal.open.v1","groupId":group});
+    let result = f.core.command_host_request("main", &submit).unwrap();
+    let result = f.wait_command("main", &result);
+    let view = result["viewId"].as_str().unwrap();
+    f.core
+        .ui_action(
+            "main",
+            &w.context,
+            json!({"op":"select","viewId":view,"expectedTabTarget":target}),
+        )
+        .unwrap();
+    let mut conflict = submit.clone();
+    conflict["expectedTabTarget"]["hostId"] = json!("replaced-host");
+    assert_eq!(
+        f.core
+            .command_host_request("main", &conflict)
+            .unwrap_err()
+            .code,
+        "requestConflict"
+    );
+    conflict["requestId"] = json!("new-exact-tab");
+    assert!(f.core.command_host_request("main", &conflict).is_err());
+    let split = f
+        .core
+        .ui_action(
+            "main",
+            &w.context,
+            json!({"op":"split","groupId":group,"axis":"x"}),
+        )
+        .unwrap();
+    f.core
+        .ui_action(
+            "main",
+            &w.context,
+            json!({"op":"moveView","viewId":view,"groupId":split["groupId"]}),
+        )
+        .unwrap();
+    assert!(f
+        .core
+        .ui_action(
+            "main",
+            &w.context,
+            json!({"op":"select","viewId":view,"expectedTabTarget":target})
+        )
+        .is_err());
+    let mut old = w.context.clone();
+    old.generation += 1;
+    assert!(f.core.select_workspace_tab("main", &old).is_err());
+    f.core.select_workspace_tab("main", &w.context).unwrap();
+}
+#[test]
 fn shared_state_crosses_two_real_plugin_processes_and_cleans_stopped_sources() {
     let f = Fixture::new();
     f.load().unwrap();

@@ -31,6 +31,7 @@ export class Shell {
   private consolePage: ConsolePage = 'connections';
   onPage?: (page: ConsolePage) => void;
   onConsoleVisibility?: (page: ConsolePage | null) => void;
+  onNavigationChanged?:()=>void;
   readonly catalog: HTMLElement;
   readonly content: HTMLElement;
   readonly tabs: HTMLElement;
@@ -46,7 +47,7 @@ export class Shell {
     this.pickerButton=root.querySelector('#new-workspace')!;
     this.page=root.querySelector('#console-page')!;
     this.settingsNavigation=root.querySelector('#console-settings-nav')!;
-    root.querySelector('#catalog-tab')!.addEventListener('click',()=>this.navigate(this.consolePage));
+    root.querySelector('#catalog-tab')!.addEventListener('click',()=>this.showConsole());
     root.querySelector('#return-workbench')!.addEventListener('click',()=>this.showWorkbench());
     root.querySelector('.console-nav')!.addEventListener('click',event=>{
       const id=(event.target as Element).closest<HTMLElement>('[data-console-page]')?.dataset.consolePage;
@@ -74,6 +75,8 @@ export class Shell {
     if(changed)enterMotion(page==='connections'?this.catalog:this.page,'x');
   }
   selectionChanged(){this.revision++;}
+  showConsole(){this.navigate(this.consolePage);}
+  get navigationVisible(){return this.windowVisible&&!this.disposed;}
   setWindowVisible(visible:boolean) {
     if(this.windowVisible===visible)return;
     if(!visible)this.revision++;
@@ -107,6 +110,7 @@ export class Shell {
     if(this.settingsNavigation.hidden)for(const node of this.settingsNavigation.querySelectorAll('[aria-current]'))node.setAttribute('aria-current','false');
     this.root.querySelector<HTMLElement>('#return-workbench')!.hidden=!this.projection?.window.activeWorkspace;
     this.renderStatus();
+    this.onNavigationChanged?.();
   }
   renderStatus() {
     const w=this.projection?.workspaces.find(w=>w.context.workspaceId===this.projection?.window.activeWorkspace);
