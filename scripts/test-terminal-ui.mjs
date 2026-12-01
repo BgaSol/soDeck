@@ -19,7 +19,7 @@ const vite=await createServer({server:{host:'127.0.0.1',port:0}});await vite.lis
 const browser=await chromium.launch({headless:true});
 let clipboard=process.platform==='win32'?'echo sodeck-ui-command-ok':'printf "sodeck-ui-command-ok\\n"';
 async function pageFor(window){
- const page=await browser.newPage({viewport:{width:1100,height:720}});pages.push(page);traces.push(await recordTrace(page.context(),'terminal-'+window));page.on('pageerror',e=>errors.push(String(e)));
+ const page=await browser.newPage({viewport:{width:process.platform==='darwin'?640:1100,height:720}});pages.push(page);traces.push(await recordTrace(page.context(),'terminal-'+window));page.on('pageerror',e=>errors.push(String(e)));
  await page.addInitScript(()=>addEventListener('sodeck:surfaceReady',()=>{document.documentElement.dataset.testInputReady='true';},{once:true}));
  await page.exposeBinding('testInvoke',async(_,command,args={})=>{if(command==='clipboard_text'){if(args.operation==='read')return clipboard;clipboard=args.text;return null;}if(command==='component_data'&&args.request.op==='attach')routes.set(args.surfaceId,{page,callback:args.callback,index:0});return call(command,{...args,window});});
  await page.route(url+'__plugin__/**',route=>{const relative=new URL(route.request().url()).pathname.split('/').slice(3).join('/');const filename=pluginUiFile(process.env.SODECK_TEST_TERMINAL_PLUGIN,relative);const contentType={'.js':'text/javascript','.css':'text/css','.html':'text/html','.svg':'image/svg+xml'}[path.extname(filename)]||'application/octet-stream';

@@ -30,7 +30,7 @@ try{
     assert.equal(results[3].residual,'%');await page.close();
     console.log(`Actual ${capture.system} ${capture.zsh}: matched dimensions clean; old mismatch reproduced.`);
   }
-  for(const scenario of ['cold-font','font-failure','hidden','candidate','candidate-opening','lost-receipt','silent','restore']){
+  for(const scenario of ['cold-font','font-failure','hidden','candidate','candidate-opening','lost-receipt','silent','restore','restore-latest-size']){
     const page=await browser.newPage({viewport:{width:640,height:650}}),errors=[];
     page.on('pageerror',e=>errors.push(String(e)));page.setDefaultTimeout(8000);
     let releaseFont;
@@ -45,8 +45,9 @@ try{
     });
     await page.route(url,route=>route.fulfill({contentType:'text/html',body:`<!doctype html><style>html,body,iframe{width:100%;height:100%;border:0;margin:0}</style><iframe></iframe><script>
       const scenario=${JSON.stringify(scenario)},iframe=document.querySelector('iframe'),post=m=>iframe.contentWindow.postMessage({channel:'sodeck-ui-v2',surfaceId:'startup-ui',...m},location.origin);
-      let packet=0,offset=0,cols=80,rows=24,opened=scenario==='restore',first=true;window.starts=[];window.resizes=[];window.reads=0;
-      const state=()=>({startup:{state:opened?'opened':scenario==='candidate-opening'?'opening':'waitingSize'},streamId:opened?'pty':null,initialSize:opened?{cols,rows}:null,integration:{mode:'off'},createParams:{}});
+      let packet=0,offset=0,cols=scenario==='restore-latest-size'?60:80,rows=24,opened=scenario.startsWith('restore'),first=true;window.starts=[];window.resizes=[];window.reads=0;
+      const initialCols=cols;
+      const state=()=>({startup:{state:opened?'opened':scenario==='candidate-opening'?'opening':'waitingSize'},streamId:opened?'pty':null,initialSize:opened?{cols:scenario.startsWith('restore')?initialCols:cols,rows}:null,integration:{mode:'off'},createParams:{}});
       const send=(kind,data=[],metadata)=>post({type:'data',data:{kind,data,metadata,packet:++packet,offset:offset+=data.length}});
       window.show=()=>post({type:'visibilityChanged',visible:true});window.own=()=>post({type:'surfaceReady'});
       window.sourceOpened=()=>{cols=61;opened=true;};
@@ -63,7 +64,8 @@ try{
         if(m.method==='data'){
           if(p.op==='resize')window.resizes.push(p);
           if(p.op==='attach'){
-            send('reset');send('restore');
+            if(scenario==='restore-latest-size')cols=80;
+            send('reset',[],scenario==='restore-latest-size'?{cols,rows}:undefined);send('restore');
             if(scenario!=='silent'){
               // zsh PROMPT_SP: marker + (columns - 1) spaces + CR/erase + prompt.
               const text='\u001b[1m\u001b[7m%\u001b[27m\u001b[0m'+' '.repeat(cols-1)+'\\r \\r\\u001b[Jmac> ';
@@ -89,9 +91,10 @@ try{
     assert.equal(result.row,0,scenario+' prompt stays on first line');
     assert.equal(result.first,scenario==='silent'?'':'mac> ',scenario+' preserves zsh bytes without residual marker');
     const starts=await page.evaluate(()=>window.starts);
-    assert.equal(starts.length,['restore','candidate-opening'].includes(scenario)?0:1,scenario+' starts once');
+    assert.equal(starts.length,['restore','restore-latest-size','candidate-opening'].includes(scenario)?0:1,scenario+' starts once');
     if(starts.length)assert.equal(starts[0].cols,result.cols);
-    if(scenario!=='restore')assert.deepEqual(await page.evaluate(()=>window.resizes),[],scenario+' startup requires no corrective resize');
+    if(!scenario.startsWith('restore'))assert.deepEqual(await page.evaluate(()=>window.resizes),[],scenario+' startup requires no corrective resize');
+    if(scenario==='restore-latest-size')await page.waitForFunction(()=>window.resizes.some(size=>size.cols===60));
     if(scenario==='lost-receipt')assert(await page.evaluate(()=>window.reads>0));
     assert.deepEqual(errors,[]);releaseFont();await page.close();
     console.log('Terminal startup passed: '+scenario);

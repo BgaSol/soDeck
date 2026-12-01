@@ -16,7 +16,7 @@ import {createReading} from './reading/view.js';
   let transferFrozen=false,readOnly=false,inputError,restoredDisplay;
   let ended=false,disconnected=false,opening=false,surfaceReady=false,createParams={};
   let snapshotJob,commandTimer,commandPending=false;
-  let mounted,initialSize,startup,prepared=false,startJob,startTimer,startDelay=250,contextInvalid=false;
+  let mounted,initialSize,startup,startedHere=false,prepared=false,startJob,startTimer,startDelay=250,contextInvalid=false;
   async function commandStatus(result) {
     if(disposed)return;
     clearTimeout(commandTimer);
@@ -91,6 +91,7 @@ import {createReading} from './reading/view.js';
       if(startup?.state==='waitingSize'){
         await appearance.apply();size=await enqueueSize(true);
         if(!size||!canStart())return;
+        startedHere=true;
       }else if(startup?.state==='opening'&&startup.confirm)size=initialSize;
       if(!size)return;
       startup={state:'opening'};
@@ -165,7 +166,7 @@ import {createReading} from './reading/view.js';
       reading.frame(frame.kind);
       if(frame.kind==='error'){location.unknown(offset,'终端输出不可用');fail(frame.metadata);return;}
       if(frame.kind==='recovery'){recoveryUnavailable=frame.metadata?.available===false;if(recoveryUnavailable)fail(recoveryNotice);else if(status.textContent===recoveryNotice){status.hidden=true;status.classList.remove('error');}}
-      if(frame.kind==='reset'){location.reset();controls.invalidate();stopSize();restoring=true;enabled=false;terminal.reset();offset=frame.offset;savedOffset=offset;const d=frame.metadata;restoredDisplay=d;const size=d?.cols&&d?.rows?d:initialSize;if(size?.cols&&size?.rows)terminal.resize(size.cols,size.rows);geometry.accepted(size);}
+      if(frame.kind==='reset'){location.reset();controls.invalidate();stopSize();restoring=true;enabled=false;terminal.reset();offset=frame.offset;savedOffset=offset;const d=frame.metadata;restoredDisplay=d;const size=d?.cols&&d?.rows?d:initialSize;if(size?.cols&&size?.rows)terminal.resize(size.cols,size.rows);if(startedHere)geometry.accepted(initialSize);}
       if(frame.kind==='snapshot')await write(Uint8Array.from(frame.data));
       if(frame.kind==='restore')restoring=false;
       if(frame.kind==='data'){const bytes=Uint8Array.from(frame.data);await write(bytes);scan(bytes);offset=frame.offset;location.completed();}

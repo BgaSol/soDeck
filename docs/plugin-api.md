@@ -232,6 +232,8 @@ loginShell 缺省目录策略在创建时读取设置，允许 auto/manual/off�
 
 首次逻辑初始化保存已解析配置，页面完成字体与有效尺寸测量后再创建 PTY；首次隐藏等待可见。已有 PTY 的同 viewId 重挂载继续复用，初始化失败不自动重跑。mount.data.createParams 含可再次使用的配置；command 退出后“重新打开终端”创建新 view/PTY。现有 ui.event 的 `{action:"createTerminal",requestId,params}` 由终端后台保存票据并提交 terminal.open.v1；terminalCommandStatus 查询原票据，Surface 重挂载继续查询。新页面使用当前挂载 Context，不复用原 streamId、输入序号或集成 token。off 不采纳 OSC7/633 的 known 目录，不将嵌套环境路径传给主机文件跟随。
 
+终端包内启动数据含 `startup.state`（waitingSize/opening/opened/failed）、可用时的 `streamId` 和 `initialSize:{cols,rows}`。Active Surface 在 surfaceReady 后发 `ui.event` 的 `startTerminal`（cols/rows）；既有 Surface read 查询同一记录，不执行命令。opening 的 confirm 表示核心回执未知且可以用原完整参数复取，重复确认不改变初始尺寸/命令。opened 只表示核心资源登记，不表示远端启动成功；后者仍由原输出流报告。首次无 PTY 页面可先 prepared；已有资源的候选完成回放后才 prepared。reset 按检查点尺寸、无检查点时按 initialSize 解析，取得输入权后再适配新布局。这些是终端包内部前后端约定，核心 API 2.2 和 terminal.open.v1 的业务输入不变。
+
 ### 网络隧道协作契约
 
 网络隧道提供以下业务契约，使用核心命令、共享状态和后台视图，不新增核心 RPC、权限或直接插件调用。manager 为 sidebar + perWorkspace + backgroundOnWorkspace；后台初始化不启动保存规则。
@@ -428,4 +430,3 @@ read 不修改宿主 metadata、不触发宿主整体刷新；允许已挂载的
 
 ui.views[].entry 可选，使用与 ui.entry 相同的包内相对资源验证；声明时该视图使用自己的入口，省略则沿用 ui.entry。持久安装清单保留此字段，注册投影只输出一个解析后的 entry。旧插件不受影响，新插件通过可选挂载能力检测提示升级；不增加 initialize 字段或历史数据通路。
 
-终端包内启动数据含 `startup.state`（waitingSize/opening/opened/failed）、可用时的 `streamId` 和 `initialSize:{cols,rows}`。Active Surface 在 surfaceReady 后发 `ui.event` 的 `startTerminal`（cols/rows）；既有 Surface read 查询同一记录，不执行命令。opening 的 confirm 表示核心回执未知且可以用原完整参数复取，重复确认不改变初始尺寸/命令。opened 只表示核心资源登记，不表示远端启动成功；后者仍由原输出流报告。首次无 PTY 页面可先 prepared；已有资源的候选完成回放后才 prepared。reset 按检查点尺寸、无检查点时按 initialSize 解析，取得输入权后再适配新布局。这些是终端包内部前后端约定，核心 API 2.2 和 terminal.open.v1 的业务输入不变。
