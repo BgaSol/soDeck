@@ -16,7 +16,6 @@ export interface ViewState {
   busy: Set<string>;
   updates: Record<string, Update>;
   updateOverview: UpdateOverview;
-  excludedUpdates: Set<string>;
   pluginTab: "installed" | "official" | null;
   sourceDrafts: Record<string, NonNullable<Manifest["updateSource"]>>;
   networkDraft?: UpdateNetwork;

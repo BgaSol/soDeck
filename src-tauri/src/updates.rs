@@ -10,6 +10,12 @@ use std::{
     sync::Arc,
 };
 
+mod cache;
+mod state;
+mod workflow;
+pub use state::*;
+pub(crate) use workflow::*;
+
 pub const CORE_ID: &str = "sodeck.core";
 pub const REPOSITORY: &str = "BgaSol/soDeck";
 const MAX_EXPANDED: u64 = 2 * 1024 * 1024 * 1024;
@@ -67,6 +73,11 @@ pub struct UpdateView {
     pub total_bytes: Option<u64>,
     pub error: Option<String>,
     pub error_stage: Option<String>,
+    pub ready_version: Option<String>,
+    pub ready_api: Option<String>,
+    pub retryable: bool,
+    pub retry_at: Option<u64>,
+    pub required_api: Option<String>,
     pub checked_at: Option<u64>,
     #[serde(default)]
     pub network: Option<crate::update_network::Attempt>,
@@ -195,101 +206,7 @@ mod tests {
     }
 }
 
-#[derive(Default)]
-pub struct UpdateState {
-    pub items: HashMap<String, UpdateView>,
-    candidates: HashMap<String, UpdateManifest>,
-    pub(crate) busy: HashSet<String>,
-    pub(crate) checking_all: bool,
-    pub(crate) official_installing: bool,
-    pub(crate) official_preparation: Option<crate::desktop_updates::OfficialPreparation>,
-    last_checked_at: u64,
-    next_check_at: u64,
-    error: Option<String>,
-}
-
-impl UpdateState {
-    pub(crate) fn is_busy(&self) -> bool {
-        self.checking_all || self.official_installing || !self.busy.is_empty()
-    }
-}
-
-#[derive(Default, Deserialize, Serialize)]
-#[serde(default)]
-struct UpdateCache {
-    items: HashMap<String, UpdateView>,
-    candidates: HashMap<String, UpdateManifest>,
-    last_checked_at: u64,
-    next_check_at: u64,
-    error: Option<String>,
-}
-
-#[derive(Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct UpdateOverview {
-    pub checking: bool,
-    pub busy: bool,
-    pub last_checked_at: u64,
-    pub next_check_at: u64,
-    pub error: Option<String>,
-}
-
-#[derive(Clone, Serialize)]
-pub struct UpdateSnapshot {
-    pub items: HashMap<String, UpdateView>,
-    pub overview: UpdateOverview,
-    #[serde(rename = "officialPreparation")]
-    pub official_preparation: Option<crate::desktop_updates::OfficialPreparation>,
-}
-
-pub struct CheckBatch {
-    core: Arc<AppCore>,
-    successes: usize,
-    failures: usize,
-    full: bool,
-    completed: bool,
-}
-impl CheckBatch {
-    pub fn succeeded(&mut self) {
-        self.successes += 1;
-    }
-    pub fn failed(&mut self) {
-        self.failures += 1;
-    }
-    pub fn finish(mut self, error: Option<String>) {
-        self.complete(error);
-    }
-    fn complete(&mut self, error: Option<String>) {
-        self.completed = true;
-        let mut state = self.core.updates.lock().unwrap();
-        state.checking_all = false;
-        if self.full {
-            let time = crate::core::now();
-            if self.successes > 0 {
-                state.last_checked_at = time;
-            }
-            state.next_check_at = time
-                + if self.failures > 0 || error.is_some() {
-                    15 * 60 * 1000
-                } else {
-                    24 * 60 * 60 * 1000
-                };
-        }
-        state.error = error;
-        drop(state);
-        self.core.persist_update_cache();
-        self.core.changed();
-    }
-}
-impl Drop for CheckBatch {
-    fn drop(&mut self) {
-        if !self.completed {
-            self.complete(Some("更新检查已中断，请重试".into()));
-        }
-    }
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub struct PackageAsset {
     pub url: String,
     #[serde(default)]
@@ -541,13 +458,13 @@ impl ReleaseClient {
 
     pub fn for_component(&self, core: &Arc<AppCore>, id: &str) -> Self {
         Self {
-            network: self
-                .network
-                .clone()
-                .observed(core.update_network_observer(Some(id)), {
+            network: self.network.clone().for_attempt().observed(
+                core.update_network_observer(Some(id)),
+                {
                     let weak = Arc::downgrade(core);
                     Arc::new(move || weak.upgrade().is_none_or(|core| core.is_closing()))
-                }),
+                },
+            ),
             api_base: self.api_base.clone(),
             #[cfg(feature = "test-fixtures")]
             pinned: self.pinned.clone(),
@@ -757,14 +674,16 @@ impl ReleaseClient {
         asset: &PackageAsset,
         path: &Path,
         progress: impl FnMut(u64, Option<u64>),
+        verifying: impl Fn(),
     ) -> Result<(), String> {
         if asset.sha256.len() != 64 || !asset.sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err("更新包缺少有效的 SHA-256".into());
         }
         self.network
             .download(&asset.url, path, progress, |_, hash| {
+                verifying();
                 if hash != asset.sha256.to_lowercase() {
-                    Err(crate::update_network::Error::remote(
+                    Err(crate::update_network::Error::integrity(
                         "下载包不完整或 SHA-256 不匹配，旧插件未改变",
                     ))
                 } else {
@@ -778,6 +697,7 @@ impl ReleaseClient {
         update: &tauri_plugin_updater::Update,
         path: &Path,
         progress: impl FnMut(u64, Option<u64>),
+        verifying: impl Fn(),
     ) -> Result<(), String> {
         let fallback = format!(
             "https://github.com/{REPOSITORY}/releases/download/v{}/core-update.json",
@@ -802,10 +722,11 @@ impl ReleaseClient {
         }
         self.network
             .download(update.download_url.as_str(), path, progress, |path, _| {
+                verifying();
                 let bytes = crate::desktop_updates::read_package(path)
                     .map_err(crate::update_network::Error::Local)?;
                 update.verify(&bytes).map_err(|e| {
-                    crate::update_network::Error::remote(format!("核心包签名校验失败：{e}"))
+                    crate::update_network::Error::integrity(format!("核心包签名校验失败：{e}"))
                 })
             })
     }
@@ -940,342 +861,21 @@ impl std::fmt::Display for DiscoveryError {
 }
 impl std::error::Error for DiscoveryError {}
 
-pub struct Operation {
-    core: Arc<AppCore>,
-    id: String,
-}
-impl Drop for Operation {
-    fn drop(&mut self) {
-        let mut state = self.core.updates.lock().unwrap();
-        state.busy.remove(&self.id);
-        if let Some(view) = state.items.get_mut(&self.id) {
-            if ["waiting", "downloading", "preparing", "checking"].contains(&view.phase.as_str()) {
-                view.error_stage = Some(
-                    if view.phase == "checking" {
-                        "check"
-                    } else {
-                        "download"
-                    }
-                    .into(),
-                );
-                view.phase = "error".into();
-                view.error = Some("更新任务已中断，请重试".into());
-            }
-        }
-        drop(state);
-        self.core.changed();
-    }
-}
-
 impl AppCore {
-    pub(crate) fn invalidate_update(&self, id: &str) {
-        let mut state = self.updates.lock().unwrap();
-        state.items.remove(id);
-        state.candidates.remove(id);
-        state.next_check_at = 0;
-        drop(state);
-        self.persist_update_cache();
-    }
-    pub fn fail_update(&self, id: &str, error: String) {
-        self.update_phase(id, "error", Some(error));
-        self.changed();
-    }
-    pub fn fail_check(&self, id: &str, error: String) {
-        if self
-            .updates
-            .lock()
-            .unwrap()
-            .items
-            .get(id)
-            .is_some_and(|v| v.phase == "incompatible")
-        {
-            return;
-        }
-        self.update_phase(id, "checking", None);
-        self.update_phase(id, "error", Some(error));
-    }
-    pub fn failed_core_install(&self, error: String) {
-        if let Some(view) = self.updates.lock().unwrap().items.get_mut(CORE_ID) {
-            view.phase = "ready".into();
-            view.error_stage = Some("install".into());
-            view.error = Some(error);
-        }
-        self.changed();
-    }
-    pub fn updates_busy(&self) -> bool {
+    pub(crate) fn validate_update_candidate(
+        &self,
+        candidate: &UpdateManifest,
+    ) -> Result<(), String> {
         let state = self.updates.lock().unwrap();
-        state.is_busy()
-    }
-    pub fn update_views(&self) -> HashMap<String, UpdateView> {
-        self.update_snapshot().items
-    }
-
-    pub fn update_snapshot(&self) -> UpdateSnapshot {
-        let snapshot = self.snapshot();
-        let state = self.updates.lock().unwrap();
-        let mut items = state.items.clone();
-        let overview = UpdateOverview {
-            checking: state.checking_all,
-            busy: state.official_installing || !state.busy.is_empty(),
-            last_checked_at: state.last_checked_at,
-            next_check_at: state.next_check_at,
-            error: state.error.clone(),
-        };
-        let official_preparation = state.official_preparation.clone();
-        drop(state);
-        for p in snapshot.plugins {
-            if let Some(version) = p.pending_version {
-                let view = items
-                    .entry(p.manifest.id.clone())
-                    .or_insert_with(|| UpdateView {
-                        id: p.manifest.id,
-                        ..Default::default()
-                    });
-                view.phase = "ready".into();
-                view.version = Some(version);
-                view.error = None;
-                view.error_stage = None;
-            } else {
-                items
-                    .entry(p.manifest.id.clone())
-                    .or_insert_with(|| UpdateView {
-                        id: p.manifest.id,
-                        phase: if p.manifest.update_source.is_some() {
-                            "idle"
-                        } else {
-                            "local"
-                        }
-                        .into(),
-                        ..Default::default()
-                    });
-            }
+        if state.candidates.get(&candidate.id).is_some_and(|previous| {
+            previous.version == candidate.version
+                && previous.source == candidate.source
+                && (previous.platforms != candidate.platforms
+                    || previous.api_version != candidate.api_version)
+        }) {
+            return Err("同一发行版本的包身份已改变，请核对发行来源或等待新版本".into());
         }
-        UpdateSnapshot {
-            items,
-            overview,
-            official_preparation,
-        }
-    }
-
-    pub fn update_overview(&self) -> UpdateOverview {
-        let state = self.updates.lock().unwrap();
-        UpdateOverview {
-            checking: state.checking_all,
-            busy: state.official_installing || !state.busy.is_empty(),
-            last_checked_at: state.last_checked_at,
-            next_check_at: state.next_check_at,
-            error: state.error.clone(),
-        }
-    }
-
-    pub fn begin_update_check(self: &Arc<Self>, automatic: bool) -> Option<CheckBatch> {
-        self.begin_check(automatic, true)
-    }
-
-    pub fn begin_component_check(self: &Arc<Self>) -> Option<CheckBatch> {
-        self.begin_check(false, false)
-    }
-
-    fn begin_check(self: &Arc<Self>, automatic: bool, full: bool) -> Option<CheckBatch> {
-        let enabled = self.store.lock().unwrap().preferences.automatic_updates;
-        let mut state = self.updates.lock().unwrap();
-        if self.is_closing()
-            || state.is_busy()
-            || (automatic && (!enabled || state.next_check_at > crate::core::now()))
-        {
-            return None;
-        }
-        state.checking_all = true;
-        state.error = None;
-        drop(state);
-        self.changed();
-        Some(CheckBatch {
-            core: self.clone(),
-            successes: 0,
-            failures: 0,
-            full,
-            completed: false,
-        })
-    }
-
-    pub fn update_check_ids(&self) -> Vec<String> {
-        let mut ids = vec![CORE_ID.to_string()];
-        ids.extend(
-            self.snapshot()
-                .plugins
-                .into_iter()
-                .filter(|p| p.manifest.update_source.is_some() && p.pending_version.is_none())
-                .map(|p| p.manifest.id),
-        );
-        ids
-    }
-
-    pub fn reserve_update_downloads(
-        self: &Arc<Self>,
-        ids: &[String],
-    ) -> Result<Vec<(String, Operation)>, String> {
-        if ids.is_empty() || ids.len() > 200 {
-            return Err("请选择要下载的更新".into());
-        }
-        let snapshot = self.snapshot();
-        let mut state = self.updates.lock().unwrap();
-        if state.is_busy() {
-            return Err("已有更新任务在处理中，请完成后继续".into());
-        }
-        let mut unique = HashSet::new();
-        for id in ids {
-            if self.is_closing() || !unique.insert(id) || state.busy.contains(id) {
-                return Err("更新任务已在处理中".into());
-            }
-            let view = state.items.get(id).ok_or("请先检查更新")?;
-            if !["available", "error"].contains(&view.phase.as_str())
-                || view.version.is_none()
-                || view.error_stage.as_deref() == Some("check")
-                || snapshot
-                    .plugins
-                    .iter()
-                    .any(|p| p.manifest.id == *id && p.pending_version.is_some())
-            {
-                return Err("所选更新的状态已改变，请刷新后重试".into());
-            }
-        }
-        let mut tasks = Vec::new();
-        for id in ids {
-            state.busy.insert(id.clone());
-            let view = state.items.get_mut(id).unwrap();
-            view.phase = "waiting".into();
-            view.error = None;
-            view.error_stage = None;
-            tasks.push((
-                id.clone(),
-                Operation {
-                    core: self.clone(),
-                    id: id.clone(),
-                },
-            ));
-        }
-        drop(state);
-        self.changed();
-        Ok(tasks)
-    }
-
-    pub(crate) fn persist_update_cache(&self) {
-        let _io = self.update_cache_io.lock().unwrap();
-        let root = self.store.lock().unwrap().root.clone();
-        let state = self.updates.lock().unwrap();
-        let cache = UpdateCache {
-            items: state
-                .items
-                .iter()
-                .filter(|(_, v)| {
-                    !["checking", "downloading", "preparing", "waiting"].contains(&v.phase.as_str())
-                })
-                .map(|(k, v)| {
-                    let mut view = v.clone();
-                    view.network = None;
-                    (k.clone(), view)
-                })
-                .collect(),
-            candidates: state.candidates.clone(),
-            last_checked_at: state.last_checked_at,
-            next_check_at: state.next_check_at,
-            error: state.error.clone(),
-        };
-        drop(state);
-        if let Err(error) = crate::storage::write_json(&root.join("updates-cache.json"), &cache) {
-            self.log(None, "warn", &error, None);
-        }
-    }
-
-    pub(crate) fn restore_update_cache(&self) {
-        let snapshot = self.snapshot();
-        let path = snapshot.data_directory.join("updates-cache.json");
-        let Ok(bytes) = fs::read(path) else {
-            return;
-        };
-        let Ok(mut cache) = serde_json::from_slice::<UpdateCache>(&bytes) else {
-            return;
-        };
-        cache.candidates.retain(|id, m| {
-            id != CORE_ID
-                && snapshot.plugins.iter().any(|p| {
-                    p.manifest.id == *id
-                        && p.manifest.update_source == m.source
-                        && p.pending_version.is_none()
-                        && stable_version(&p.manifest.version)
-                            .ok()
-                            .zip(stable_version(&m.version).ok())
-                            .is_some_and(|(old, new)| new > old)
-                        && m.platforms.contains_key(TARGET)
-                        && sodeck_plugin_protocol::supports(&m.api_version)
-                })
-        });
-        cache.items.retain(|id, v| {
-            v.network = None;
-            id != CORE_ID
-                && snapshot
-                    .plugins
-                    .iter()
-                    .any(|p| p.manifest.id == *id && p.manifest.update_source.is_some())
-                && (v.phase == "current"
-                    || (v.error_stage.as_deref() == Some("check")
-                        && ["error", "incompatible"].contains(&v.phase.as_str()))
-                    || cache.candidates.contains_key(id))
-        });
-        let mut state = self.updates.lock().unwrap();
-        state.items = cache.items;
-        state.candidates = cache.candidates;
-        state.last_checked_at = cache.last_checked_at;
-        state.error = cache.error;
-        state.next_check_at = cache
-            .next_check_at
-            .min(crate::core::now() + 24 * 60 * 60 * 1000);
-    }
-
-    pub(crate) fn update_progress(&self, id: &str, downloaded: u64, total: Option<u64>) {
-        if let Some(view) = self.updates.lock().unwrap().items.get_mut(id) {
-            view.downloaded_bytes = downloaded;
-            view.total_bytes = total;
-        }
-        self.changed();
-    }
-    pub(crate) fn update_phase(&self, id: &str, phase: &str, error: Option<String>) {
-        let mut updates = self.updates.lock().unwrap();
-        let view = updates
-            .items
-            .entry(id.into())
-            .or_insert_with(|| UpdateView {
-                id: id.into(),
-                ..Default::default()
-            });
-        view.error_stage = error.as_ref().map(|_| {
-            if view.phase == "checking" {
-                "check"
-            } else {
-                "download"
-            }
-            .into()
-        });
-        view.phase = phase.into();
-        view.error = error.clone();
-        drop(updates);
-        if let Some(error) = error {
-            self.log(None, "error", &format!("更新 {id}：{error}"), None);
-        }
-        self.changed();
-    }
-    pub(crate) fn update_operation(self: &Arc<Self>, id: &str) -> Result<Operation, String> {
-        let mut updates = self.updates.lock().unwrap();
-        if self.is_closing() {
-            return Err("应用正在退出或重启".into());
-        }
-        if !updates.busy.insert(id.into()) {
-            return Err("该组件正在检查或下载更新".into());
-        }
-        Ok(Operation {
-            core: self.clone(),
-            id: id.into(),
-        })
+        Ok(())
     }
     pub fn check_component(
         self: &Arc<Self>,
@@ -1284,22 +884,7 @@ impl AppCore {
     ) -> Result<Option<UpdateManifest>, String> {
         let client = client.for_component(self, id);
         let _operation = self.update_operation(id)?;
-        if self
-            .snapshot()
-            .plugins
-            .iter()
-            .any(|p| p.manifest.id == id && p.pending_version.is_some())
-        {
-            return Ok(None);
-        }
         self.update_phase(id, "checking", None);
-        let previous_version = self
-            .updates
-            .lock()
-            .unwrap()
-            .items
-            .get(id)
-            .and_then(|v| v.version.clone());
         let result = (|| {
             let (source, current) = if id == CORE_ID {
                 (
@@ -1316,16 +901,17 @@ impl AppCore {
                     .iter()
                     .find(|p| p.manifest.id == id)
                     .ok_or("插件记录不存在")?;
-                if record.pending_update.is_some() {
-                    return Err("该插件已准备好更新，请先重启应用".into());
-                }
                 (
                     record
                         .manifest
                         .update_source
                         .clone()
                         .ok_or("本地插件尚未配置更新来源")?,
-                    record.manifest.version.clone(),
+                    record
+                        .pending_update
+                        .as_ref()
+                        .map(|p| p.manifest.version.clone())
+                        .unwrap_or_else(|| record.manifest.version.clone()),
                 )
             };
             let result = client.discover(&source, id, &current);
@@ -1334,9 +920,20 @@ impl AppCore {
             }
             result
         })();
+        let result = result.and_then(|candidate| {
+            if let Some(candidate) = &candidate {
+                self.validate_update_candidate(candidate)?;
+            }
+            Ok(candidate)
+        });
         match &result {
             Ok(candidate) => {
                 let mut updates = self.updates.lock().unwrap();
+                let previous_notes = updates
+                    .items
+                    .get(id)
+                    .map(|view| view.notes.clone())
+                    .unwrap_or_default();
                 updates.items.insert(
                     id.into(),
                     UpdateView {
@@ -1351,31 +948,19 @@ impl AppCore {
                         notes: candidate
                             .as_ref()
                             .map(|m| m.notes.clone())
-                            .unwrap_or_default(),
+                            .unwrap_or(previous_notes),
                         checked_at: Some(crate::core::now()),
                         ..Default::default()
                     },
                 );
                 updates.candidates.remove(id);
+                if candidate.is_none() {
+                    updates.control.downloads.remove(id);
+                }
                 if let Some(candidate) = candidate {
                     updates.candidates.insert(id.into(), candidate.clone());
                 }
                 drop(updates);
-                if let Some(candidate) = candidate
-                    .as_ref()
-                    .filter(|c| previous_version.as_ref() != Some(&c.version))
-                {
-                    let _ = self.publish(
-                        None,
-                        PublishMessage {
-                            title: format!("发现更新：{id} {}", candidate.version),
-                            body: candidate.notes.clone(),
-                            level: "info".into(),
-                            notify: false,
-                            dedupe_key: Some(format!("update:{id}:{}", candidate.version)),
-                        },
-                    );
-                }
                 self.changed();
             }
             Err(error) => self.update_phase(
@@ -1388,6 +973,7 @@ impl AppCore {
                 Some(error.message.clone()),
             ),
         }
+        self.network_failure(id, client.network.retryable_failure());
         self.persist_update_cache();
         result.map_err(Into::into)
     }
@@ -1424,6 +1010,7 @@ impl AppCore {
             Ok(restart) => self.update_phase(id, if *restart { "ready" } else { "current" }, None),
             Err(error) => self.update_phase(id, "error", Some(error.clone())),
         }
+        self.network_failure(id, client.network.retryable_failure());
         self.persist_update_cache();
         result
     }
@@ -1446,9 +1033,29 @@ impl AppCore {
                 .platforms
                 .get(TARGET)
                 .ok_or("更新不支持本机平台")?;
-            client.download(asset, &archive, |n, total| {
-                self.update_progress(id, n, total)
-            })?;
+            let expected_pending = self
+                .store
+                .lock()
+                .unwrap()
+                .plugins
+                .iter()
+                .find(|p| p.manifest.id == id)
+                .and_then(|p| {
+                    p.pending_update
+                        .as_ref()
+                        .map(|pending| pending.manifest.version.clone())
+                });
+            client.download(
+                asset,
+                &archive,
+                |n, total| {
+                    if n == 0 {
+                        self.update_phase(id, "downloading", None);
+                    }
+                    self.update_progress(id, n, total)
+                },
+                || self.update_phase(id, "preparing", None),
+            )?;
             self.update_phase(id, "preparing", None);
             let zip_format = reqwest::Url::parse(&asset.url)
                 .map_err(|e| e.to_string())?
@@ -1463,6 +1070,7 @@ impl AppCore {
                 return Err("下载包的 ID、版本或 API 与更新清单不一致".into());
             }
             let _mutation = self.mutations.lock().unwrap();
+            let admission = self.updates.lock().unwrap();
             if self.is_closing() {
                 return Err("应用正在退出或重启".into());
             }
@@ -1479,6 +1087,7 @@ impl AppCore {
                 package.enabled = true;
                 store.register(package)?;
                 drop(store);
+                drop(admission);
                 self.log(
                     None,
                     "info",
@@ -1497,7 +1106,14 @@ impl AppCore {
                 return Err("更新来源已改变，请重新检查更新".into());
             }
             if stable_version(&record.manifest.version)? >= stable_version(&candidate.version)?
-                || record.pending_update.is_some()
+                || record
+                    .pending_update
+                    .as_ref()
+                    .map(|p| p.manifest.version.clone())
+                    != expected_pending
+                || expected_pending.as_ref().is_some_and(|v| {
+                    stable_version(v).ok() >= stable_version(&candidate.version).ok()
+                })
             {
                 return Err("插件版本已改变，请重新检查更新".into());
             }
@@ -1521,6 +1137,7 @@ impl AppCore {
             }
             store.register(record)?;
             drop(store);
+            drop(admission);
             self.log(
                 None,
                 "info",

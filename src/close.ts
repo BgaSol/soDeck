@@ -3,9 +3,9 @@ import { updateDOM } from './dom-update';
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { escape as e } from "./ui";
 
-export type CloseTarget = {kind:"views";ids:string[]} | {kind:"workspace";id:string} | {kind:"host";id:string} | {kind:"group";id:string;workspaceId:string} | {kind:"window";id:string} | {kind:"application";action:"exit"|"restart"|"installAndRestart"};
+export type CloseTarget = {kind:"views";ids:string[]} | {kind:"workspace";id:string} | {kind:"host";id:string} | {kind:"group";id:string;workspaceId:string} | {kind:"window";id:string} | {kind:"application";action:"exit"|"restart"|"installAndRestart"|"applyUpdates"};
 export interface CloseDraft {id:string;title:string;dirty:boolean;busy:boolean;error?:string}
-interface Operation {id:string;window:string;target:CloseTarget;phase:string;failedStage?:string;revision:number;inputRound:number;decisionRevision:number;decision?:string;workspaces:string[];views:string[];inputs:Record<string,unknown|null>;dirty:CloseDraft[];error?:string;adoptedBy?:string}
+interface Operation {updateSummary?:{prepared:string[];interrupted:string[]};id:string;window:string;target:CloseTarget;phase:string;failedStage?:string;revision:number;inputRound:number;decisionRevision:number;decision?:string;workspaces:string[];views:string[];inputs:Record<string,unknown|null>;dirty:CloseDraft[];error?:string;adoptedBy?:string}
 type Call = <T>(command:string,args?:Record<string,unknown>)=>Promise<T>;
 export type HostInputs = (decision:"collect"|"save"|"discard",operationId:string)=>Promise<CloseDraft[]>;
 
@@ -121,14 +121,17 @@ export class CloseCoordinator {
       });
       document.body.append(this.dialog);this.dialog.showModal();
     }
-    const renderKey=JSON.stringify([op.phase,op.failedStage,op.decision,op.decisionRevision,op.error,op.dirty]);
+    const renderKey=JSON.stringify([op.phase,op.failedStage,op.decision,op.decisionRevision,op.error,op.dirty,op.updateSummary]);
     if(this.dialog.dataset.renderKey===renderKey)return;
     this.dialog.dataset.renderKey=renderKey;
     const focus=(document.activeElement as HTMLElement)?.dataset.decision;
     const labels:Record<string,string>={preparing:"正在同步各窗口的输入…",deciding:"请确认未保存内容和运行任务。",cleaning:"正在停止组件并等待资源释放…",finalizing:"正在完成窗口或应用操作…",failed:"关闭尚未完成，已停止的资源将保持停止。"};
-    const title = op.target.kind === "application" ? "关闭应用" : op.target.kind === "window" ? "关闭窗口" : op.target.kind === "host" ? "关闭服务器标签" : op.target.kind === "workspace" ? "关闭工作区" : "关闭组件页面";
-    updateDOM(this.dialog,`<h2>${title}</h2><p role="status">${labels[op.phase]??"正在关闭…"}</p>${op.error?`<p class="error-box" role="alert">${e(op.error)}</p>`:""}<ul>${op.dirty.map(v=>`<li>${e(v.title)}${v.busy?" · 任务运行中":""}${v.error?` · ${e(v.error)}`:""}</li>`).join("")}</ul><footer>${op.phase==="preparing"||op.phase==="deciding"?`<button data-decision="cancel">取消</button>${op.phase==="deciding"&&!op.decision?`<button data-decision="discard">放弃并关闭</button><button class="primary" data-decision="save" ${op.error?"disabled":""}>保存并关闭</button>`:""}`:op.phase==="failed"?`<button data-decision="retry">继续完成关闭</button>${op.target.kind!=="application"||op.failedStage==="finalizing"?`<button data-decision="exit">退出应用</button>`:""}`:""}</footer>`);if(entering)enterMotion(this.dialog);
-    if(op.phase==="deciding"&&!op.decision&&!op.error&&!op.dirty.length)void this.decide(op,"discard");
+    const restarting = op.target.kind === "application" && op.target.action !== "exit";
+    const interruption = op.updateSummary?.interrupted.length ? `<p>尚未准备好的更新将中断，重新打开后继续：</p><ul>${op.updateSummary.interrupted.map(name=>`<li>${e(name)}</li>`).join("")}</ul>` : "";
+    const prepared = restarting && op.updateSummary?.prepared.length ? `<p>本次应用：</p><ul>${op.updateSummary.prepared.map(name=>`<li>${e(name)}</li>`).join("")}</ul><p>当前连接和任务会结束。</p>` : "";
+    const title = op.target.kind === "application" ? restarting ? "重启并应用" : "关闭应用" : op.target.kind === "window" ? "关闭窗口" : op.target.kind === "host" ? "关闭服务器标签" : op.target.kind === "workspace" ? "关闭工作区" : "关闭组件页面";
+    updateDOM(this.dialog,`<h2>${title}</h2><p role="status">${labels[op.phase]??"正在关闭…"}</p>${prepared}${interruption}${op.error?`<p class="error-box" role="alert">${e(op.error)}</p>`:""}<ul>${op.dirty.map(v=>`<li>${e(v.title)}${v.busy?" · 任务运行中":""}${v.error?` · ${e(v.error)}`:""}</li>`).join("")}</ul><footer>${op.phase==="preparing"||op.phase==="deciding"?`<button data-decision="cancel">取消</button>${op.phase==="deciding"&&!op.decision?`<button data-decision="discard">${op.dirty.length ? "放弃并继续" : restarting ? "重启并应用" : "继续退出"}</button>${op.dirty.length ? `<button class="primary" data-decision="save" ${op.error?"disabled":""}>保存并继续</button>` : ""}`:""}`:op.phase==="failed"?`<button data-decision="retry">继续完成关闭</button>${op.target.kind!=="application"||op.failedStage==="finalizing"?`<button data-decision="exit">退出应用</button>`:""}`:""}</footer>`);if(entering)enterMotion(this.dialog);
+    if(op.phase==="deciding"&&!op.decision&&!op.error&&!op.dirty.length&&!op.updateSummary?.interrupted.length)void this.decide(op,"discard");
     if(focus)this.dialog.querySelector<HTMLButtonElement>(`[data-decision="${CSS.escape(focus)}"]`)?.focus();
   }
   private async decide(op:Operation,decision:string) {

@@ -184,6 +184,12 @@ impl LogFilter {
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub enum MessageAction {
+    OpenUpdates,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Message {
     pub id: String,
     pub plugin_id: Option<String>,
@@ -196,6 +202,8 @@ pub struct Message {
     pub read: bool,
     pub count: u32,
     pub dedupe_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<MessageAction>,
 }
 
 #[derive(Clone, Debug, Deserialize)]

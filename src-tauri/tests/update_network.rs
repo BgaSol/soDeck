@@ -533,3 +533,59 @@ fn disabling_fallback_and_single_endpoint_diagnostics_never_use_alternates() {
         .is_err());
     assert!(alternate.requests.lock().unwrap().is_empty());
 }
+
+#[test]
+fn waiting_for_headers_or_chunks_can_be_stopped_without_a_fallback_or_partial_file() {
+    for send_headers in [false, true] {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let (accepted, received) = std::sync::mpsc::channel();
+        let (release, finish) = std::sync::mpsc::channel();
+        let server = thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            let mut request = [0; 4096];
+            let _ = socket.read(&mut request);
+            if send_headers {
+                socket
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nfirst")
+                    .unwrap();
+            }
+            accepted.send(()).unwrap();
+            let _ = finish.recv_timeout(Duration::from_secs(3));
+        });
+        let path = partial();
+        let output = path.clone();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let signal = cancelled.clone();
+        let fallback = Server::new(failed);
+        let transport = Transport::test_server(
+            &base,
+            vec![(fallback.prefix(), true)],
+            Arc::new(State::default()),
+        )
+        .observed(
+            Arc::new(|_| {}),
+            Arc::new(move || signal.load(Ordering::Acquire)),
+        );
+        let worker = thread::spawn(move || {
+            transport.download(
+                &format!("{base}/package"),
+                &output,
+                |_, _| {},
+                |_, _| Ok(()),
+            )
+        });
+        received.recv_timeout(Duration::from_secs(2)).unwrap();
+        let start = std::time::Instant::now();
+        cancelled.store(true, Ordering::Release);
+        assert!(worker.join().unwrap().unwrap_err().contains("停止"));
+        assert!(start.elapsed() < Duration::from_secs(1));
+        assert!(!path.exists());
+        assert!(fallback.requests.lock().unwrap().is_empty());
+        release.send(()).unwrap();
+        server.join().unwrap();
+    }
+}

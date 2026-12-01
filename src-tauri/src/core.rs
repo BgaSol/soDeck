@@ -39,6 +39,7 @@ pub struct AppCore {
     pub(crate) updates: Mutex<crate::updates::UpdateState>,
     pub(crate) update_network: Arc<crate::update_network::State>,
     pub(crate) official_catalog: Mutex<Option<crate::official_plugins::OfficialCatalog>>,
+    pub(crate) update_wake: Arc<tokio::sync::Notify>,
     pub(crate) update_cache_io: Mutex<()>,
     pub(crate) mutations: Mutex<()>,
     startup_enabled: HashSet<String>,
@@ -123,6 +124,7 @@ impl AppCore {
             updates: Mutex::new(crate::updates::UpdateState::default()),
             update_network: Arc::new(crate::update_network::State::default()),
             official_catalog: Mutex::new(None),
+            update_wake: Arc::default(),
             update_cache_io: Mutex::new(()),
             mutations: Mutex::new(()),
             startup_enabled,
@@ -371,6 +373,7 @@ impl AppCore {
         self.store.lock().unwrap().forget(id)?;
         instances.remove(id);
         drop(instances);
+        self.invalidate_update(id);
         self.changed();
         Ok(())
     }
@@ -522,13 +525,13 @@ impl AppCore {
         source: Option<UpdateSource>,
         expected: Option<crate::model::UpdateSourceBaseline>,
     ) -> Result<(), String> {
-        if self.updates.lock().unwrap().busy.contains(id) {
-            return Err("该插件正在检查或下载，请完成后修改来源".into());
-        }
         if let Some(source) = &source {
             crate::updates::validate_source(source)?;
         }
         let _operation = self.mutations.lock().unwrap();
+        if self.updates.lock().unwrap().busy.contains(id) {
+            return Err("该插件正在检查或下载，请完成后修改来源".into());
+        }
         self.require_official_install_idle()?;
         let mut store = self.store.lock().unwrap();
         let mut record = store
@@ -660,6 +663,7 @@ impl AppCore {
     }
     pub(crate) fn set_closing(&self, value: bool) {
         self.closing.store(value, Ordering::Release);
+        self.update_wake().notify_one();
         self.wake_background();
     }
 
@@ -671,6 +675,7 @@ impl AppCore {
 
     pub fn set_automatic_updates(&self, enabled: bool) -> Result<(), String> {
         self.store.lock().unwrap().set_automatic_updates(enabled)?;
+        self.update_wake().notify_one();
         self.changed();
         Ok(())
     }
@@ -925,11 +930,12 @@ impl AppCore {
             read: false,
             count: 1,
             dedupe_key: input.dedupe_key,
+            action: None,
         };
         self.commit_message(message, input.notify)
     }
 
-    fn commit_message(&self, message: Message, notify: bool) -> Result<Message, String> {
+    pub(crate) fn commit_message(&self, message: Message, notify: bool) -> Result<Message, String> {
         let result = self.store.lock().unwrap().publish(message);
         self.changed();
         let (saved, fresh) = result?;
@@ -962,6 +968,7 @@ impl AppCore {
             read: false,
             count: 1,
             dedupe_key: input.dedupe_key,
+            action: None,
         };
         let _ = self.commit_message(message, true);
     }

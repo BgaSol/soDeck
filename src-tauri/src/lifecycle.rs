@@ -96,6 +96,7 @@ pub enum Action {
     Exit,
     Restart,
     InstallAndRestart,
+    ApplyUpdates,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -115,7 +116,16 @@ impl Phase {
 }
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct UpdateCloseSummary {
+    pub prepared: Vec<String>,
+    pub interrupted: Vec<String>,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Operation {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub update_summary: Option<UpdateCloseSummary>,
     pub id: String,
     pub window: String,
     pub target: Target,
@@ -335,9 +345,18 @@ impl AppCore {
         if matches!(target, Target::Application { .. }) && window != "main" {
             return Err("应用操作须由主窗口发起".into());
         }
+        let update_snapshot =
+            matches!(target, Target::Application { .. }).then(|| self.update_snapshot());
         let updates = self.updates.lock().unwrap();
-        if matches!(target, Target::Application { .. }) && !interrupted && updates.is_busy() {
-            return Err("请等待更新任务完成后关闭或重启".into());
+        if matches!(
+            target,
+            Target::Application {
+                action: Action::Restart | Action::InstallAndRestart | Action::ApplyUpdates
+            }
+        ) && !interrupted
+            && updates.official_installing
+        {
+            return Err("请等待官方插件安装完成后关闭或重启".into());
         }
         let mut _workbench = self.workbench_state();
         let crate::workbench::State {
@@ -632,6 +651,29 @@ impl AppCore {
             window: window.into(),
             request: request.into(),
             target: target.clone(),
+            update_summary: update_snapshot.as_ref().map(|snapshot| UpdateCloseSummary {
+                prepared: snapshot
+                    .items
+                    .values()
+                    .filter_map(|v| {
+                        v.ready_version
+                            .as_ref()
+                            .or_else(|| {
+                                (v.phase == "ready").then_some(v.version.as_ref()).flatten()
+                            })
+                            .map(|version| format!("{} → {version}", v.id))
+                    })
+                    .collect(),
+                interrupted: snapshot
+                    .items
+                    .values()
+                    .filter(|v| {
+                        ["checking", "waiting", "downloading", "preparing"]
+                            .contains(&v.phase.as_str())
+                    })
+                    .map(|v| v.id.clone())
+                    .collect(),
+            }),
             phase: Phase::Preparing,
             revision: 1,
             input_round: 1,
