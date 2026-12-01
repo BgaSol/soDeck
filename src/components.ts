@@ -780,7 +780,8 @@ export class Components {
     return {enabled:!reason,title:action?.title||'新建页面',reason};
   }
   private targetBlocked(shell:Shell,target:TabTarget){return this.transfers.some(t=>t.workspaceId===target.context.workspaceId)||shell.ui.host!.groups[target.groupId].viewIds.some(id=>this.closeBlocked.has(id)||this.movingViews.has(id));}
-  noteUserIntent(){this.focusEpoch++;this.clipboard.retain();}
+  noteUserIntent(){this.focusEpoch++;this.clipboard.retain();return this.focusEpoch;}
+  get userIntent(){return this.focusEpoch;}
   async selectPage(target:TabTarget,viewId:string,focus:'content'|'tab'){
     const shell=this.targetShell(target);if(!shell||!shell.ui.host!.groups[target.groupId].viewIds.includes(viewId)||this.targetBlocked(shell,target))return;
     this.noteUserIntent();const epoch=this.focusEpoch;

@@ -284,10 +284,13 @@ impl Presentation {
     fn controls(&mut self, p: &Projection, width: f64) -> Vec<Control> {
         let servers = self.servers || p.management;
         let items = if servers { &p.servers } else { &p.pages };
-        let count = (((width - 222.0) / 96.0).floor() as usize).clamp(1, 4);
+        let context_width = if width < 480.0 { 76.0 } else { 114.0 };
+        let create_width = if width < 480.0 { 88.0 } else { 100.0 };
+        let count =
+            (((width - context_width - create_width - 18.0) / 96.0).floor() as usize).clamp(1, 4);
         let overflow = items.len() > count;
         let count = if overflow {
-            (((width - 310.0) / 88.0).floor() as usize).clamp(1, 4)
+            (((width - context_width - create_width - 102.0) / 88.0).floor() as usize).clamp(1, 4)
         } else {
             count
         };
@@ -312,11 +315,14 @@ impl Presentation {
             detail: "切换服务器标签或返回页面".into(),
             enabled: p.enabled && !p.management,
             selected: false,
-            width: 114.0,
+            width: context_width,
             action: ControlAction::Toggle,
         }];
-        let pager_width = if overflow { 80.0 } else { 0.0 };
-        let tab_width = ((width - 222.0 - pager_width) / count as f64).clamp(48.0, 150.0);
+        let pager_width = if overflow { 72.0 } else { 0.0 };
+        let gaps = 6.0 * (count + if overflow { 3 } else { 1 }) as f64;
+        let tab_width = ((width - context_width - create_width - pager_width - gaps)
+            / count as f64)
+            .clamp(44.0, 150.0);
         if items.is_empty() {
             controls.push(Control {
                 title: "暂无标签".into(),
@@ -359,7 +365,7 @@ impl Presentation {
                 detail: "查看前一页标签，不切换内容".into(),
                 enabled: p.enabled && self.offset > 0,
                 selected: false,
-                width: 38.0,
+                width: 36.0,
                 action: ControlAction::Previous,
             });
             controls.push(Control {
@@ -367,7 +373,7 @@ impl Presentation {
                 detail: "查看后一页标签，不切换内容".into(),
                 enabled: p.enabled && self.offset + count < items.len(),
                 selected: false,
-                width: 38.0,
+                width: 36.0,
                 action: ControlAction::Next,
             });
         }
@@ -404,7 +410,7 @@ impl Presentation {
             detail,
             enabled,
             selected: false,
-            width: 100.0,
+            width: create_width,
             action: ControlAction::Host(action),
         });
         controls

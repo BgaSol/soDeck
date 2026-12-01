@@ -20,6 +20,10 @@
 
 共享 [plugin-protocol](../crates/plugin-protocol/src/lib.rs) 定义 API 版本、Context、请求和错误，核心与插件客户端使用同一契约。[页面 SDK](../packages/plugin-sdk/src/index.js) 随每个插件独立打包，负责 Surface 身份、等待请求与清理。
 
+核心两级标签从同一次 `component_ui(snapshot)` 读取工作区与组件位置，由原工作台锁提供一致事实；Shell 继续拥有可见路由。屏幕、键盘与 Touch Bar 共用准确 Context/Host/Group 的选择和默认新建入口，[page-creation.ts](../src/page-creation.ts)只观察已有命令回执并派生组级等待，不登记第二套业务资源。核心的[标签目标校验](../src-tauri/src/tab_navigation.rs)在原接纳锁内拒绝已变更的位置。
+
+[标签投影](../src/tab-navigation.ts)与[Touch Bar 前端桥接](../src/touchbar.ts)只发布只读状态和明确动作；[原生适配](../src-tauri/src/touchbar.rs)按真实窗口文档代次、投影 revision 拒绝乱序更新和陈旧点击，macOS 模块在主线程使用 NSTouchBar 和原生控件，管理展开、翻页与显示编号。Tauri 继续拥有窗口/网页和 delegate；插件 API、连接/关闭/迁移服务保持原边界。原生模态创建和释放刷新所属窗口可用性，原生对象与布局烟测不代表实体 Touch Bar 已通过。用户行为见[工作台](features/workbench.md#macos-touch-bar-标签导航)。
+
 原生桌面壳统一托盘、关闭/收起分流、应用收尾、必要交互显示和主文档导航交接；其内部[呈现模块](../src-tauri/src/desktop_shell/presentation.rs)在主线程统一窗口显示与 macOS 应用身份，并读取实际系统策略确认结果。DesktopWindows 保留窗口创建、工作台移窗、坐标与销毁，迁移先取得临时显示回执再提交，失败只回退本次未被新意图接管的显示。主窗口收起意图与准备中的请求分开，文档重载不丢失已完成意图；工作窗口和退出状态复用核心登记，不另存 Dock 配置。主文档代次拒绝旧回执，待导航只保留最新目标，事件用于唤醒而快照用于恢复。原生模态框按窗口保留实际存续保护，取消请求不提前解除。前端 [desktop.ts](../src/desktop.ts) 将原生可见性与 Shell 路由组合，再沿原 `visibilityChanged` 更新插件显示，不改变资源生命周期。消息成功提交释放存储锁后独立通知托盘未读投影，通用日志刷新不触发该投影。具体行为见[桌面设置](features/settings.md#托盘与后台运行)。
 
 [plugin-client](../crates/plugin-client/src/lib.rs) 提供 RPC、命令票据、设置、共享状态和文件编辑生命周期客户端，不保存连接凭据，也不封装插件之间的直接调用。文件编辑的标准 UI 在 [packages/file-editor](../packages/file-editor/)，随使用组件独立打包；[接入与职责](features/file-editor.md)由通用编辑功能说明维护。

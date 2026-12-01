@@ -1,6 +1,6 @@
 import {invoke} from '@tauri-apps/api/core';
 import {listen,type UnlistenFn} from '@tauri-apps/api/event';
-import type {TabAction,TabNavigation} from './tab-navigation';
+import {sameAction,type TabAction,type TabNavigation} from './tab-navigation';
 
 interface Click {documentGeneration:number;projectionRevision:number;action:TabAction}
 /** Latest projection only. Clicks are never queued across a document or target change. */
@@ -49,8 +49,7 @@ export class TouchBarUi {
   private async click(click:Click){
     if(this.disposed||click.documentGeneration!==this.generation||click.projectionRevision!==this.published||this.published!==this.revision)return;
     const latest=this.read();if(!latest.enabled||JSON.stringify(latest)!==this.desired){this.changed();return;}
-    const action=JSON.stringify(click.action);
-    if(click.action.kind!=='connect'&&!latest.servers.concat(latest.pages).some(i=>i.enabled&&JSON.stringify(i.action)===action)&&!(latest.create?.enabled&&JSON.stringify(latest.create.action)===action))return;
+    if(click.action.kind!=='connect'&&!latest.servers.concat(latest.pages).some(i=>i.enabled&&sameAction(i.action,click.action))&&!(latest.create?.enabled&&sameAction(latest.create.action,click.action)))return;
     try{await this.act(click.action);}catch(error){this.notify(String(error));}finally{this.changed();}
   }
   dispose(){this.disposed=true;this.unlisten?.();this.observer?.disconnect();clearTimeout(this.retry);document.removeEventListener('visibilitychange',this.visibility);window.removeEventListener('focus',this.visibility);window.removeEventListener('blur',this.visibility);}

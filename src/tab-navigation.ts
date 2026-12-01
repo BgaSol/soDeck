@@ -12,6 +12,15 @@ export interface TabNavigation {
 }
 export const sameContext=(a:Context,b:Context)=>a.workspaceId===b.workspaceId&&a.serverId===b.serverId&&a.connectionId===b.connectionId&&a.generation===b.generation;
 export const sameTarget=(a:TabTarget,b:TabTarget)=>sameContext(a.context,b.context)&&a.hostId===b.hostId&&a.groupId===b.groupId;
+export function sameAction(a:TabAction,b:TabAction):boolean{
+  if(a.kind!==b.kind)return false;
+  switch(a.kind){
+    case 'console':case 'connect':return true;
+    case 'workspace':return b.kind==='workspace'&&sameContext(a.context,b.context);
+    case 'page':return b.kind==='page'&&sameTarget(a.target,b.target)&&a.viewId===b.viewId;
+    case 'create':return b.kind==='create'&&sameTarget(a.target,b.target)&&a.actionKey===b.actionKey;
+  }
+}
 
 export function projectTabs(state:Projection|undefined,management:boolean,enabled:boolean,pages:PageNavigation):TabNavigation {
   const current=state?.workspaces.find(w=>w.context.workspaceId===state.window.activeWorkspace);

@@ -169,7 +169,6 @@ fn available(handle: &tauri::AppHandle, label: &str) -> bool {
         })
 }
 pub(super) fn update(handle: &tauri::AppHandle, label: &str) {
-    let document = handle.state::<TouchBar>().document(label);
     let Some(window) = handle.get_webview_window(label) else {
         WINDOWS.with(|windows| {
             windows.borrow_mut().remove(label);
@@ -188,6 +187,7 @@ pub(super) fn update(handle: &tauri::AppHandle, label: &str) {
         };
         WINDOWS.with(|windows| {
             let mut windows = windows.borrow_mut();
+            let document = owner.state::<TouchBar>().document(&label);
             let Some(document) = document.filter(|d| d.projection.is_some()) else {
                 native.setTouchBar(None);
                 windows.remove(&label);

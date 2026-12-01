@@ -143,9 +143,10 @@ export class Workspaces {
   async selectWorkspace(context:Context,focus:'content'|'tab'='tab'){
     const workspace=this.state?.workspaces.find(w=>sameContext(w.context,context));
     if(!workspace||this.closeBlocked||this.moving.has(context.workspaceId))return;
-    this.closeMenu();this.finishResize(true);this.components.noteUserIntent();this.selectingHost?.();
+    this.closeMenu();this.finishResize(true);const intent=this.components.noteUserIntent();this.selectingHost?.();
     await this.call('workspace_activate',{id:context.workspaceId,expectedContext:context});
-    await this.refresh();this.selectedHost?.();this.strip?.reveal(context.workspaceId);
+    await this.refresh();if(this.components.userIntent!==intent||this.state?.window.activeWorkspace!==context.workspaceId)return;
+    this.selectedHost?.();this.strip?.reveal(context.workspaceId);
     if(focus==='content')this.components.focusCurrent();
   }
   get layoutSaveFailed() {return this.components.layoutSaveFailed;}
