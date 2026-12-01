@@ -1,5 +1,8 @@
 @layer components {
   #workspace-content { position:relative; }
+  /* Selection belongs to plugin documents or explicit host prose, never an iframe as a whole. */
+  .server-workbench, .component-surfaces, .component-surface iframe { -webkit-user-select:none; user-select:none; }
+  .component-error p, .unavailable-tool > span, #workspace-content .workspace-empty p { -webkit-user-select:text; user-select:text; }
   .server-workbench { position: relative; }
   .server-workbench { --layout-left:0px; --layout-right:0px; grid-template-columns:var(--workbench-rail-width,42px) var(--layout-left) minmax(0,1fr) var(--layout-right) var(--workbench-rail-width,42px); }
   .server-workbench.left-open { --layout-left:var(--effective-left-width,220px); }

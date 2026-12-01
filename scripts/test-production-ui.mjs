@@ -13,6 +13,7 @@ import { chromium } from "playwright";
 import { assertMenuLayout } from "./menu-layout.mjs";
 import { recordTrace } from './ui-trace.mjs';
 import { parseProductionUiTestArgs } from './test-cli-arguments.mjs';
+import { assertWorkbenchSelection } from './workbench-selection-fixture.mjs';
 
 const { updatesOnly } = parseProductionUiTestArgs(process.argv.slice(2));
 const build = spawnSync("cargo", ["build", "--manifest-path", "src-tauri/Cargo.toml", "--features", "test-fixtures", "--bin", "catalog-fixture", "--bin", "plugin-fixture", "--bin", "workspace-ui-fixture", "--locked"], { stdio: "inherit" });
@@ -875,6 +876,7 @@ async function waitUpdate(id,phase) {
   for(const theme of ['light','dark','dopamine'])for(const [width,height]of [[1100,720],[720,480]]){
     await page.setViewportSize({width,height});
     await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
+    await assertWorkbenchSelection(page,board,page.locator('.component-surface:not([hidden]) iframe').first());
     const tabMenu=page.locator(`.server-tab-select[data-id="${workspace.context.workspaceId}"]`);
     const tabBounds=await tabMenu.boundingBox();
     const point={x:Math.round(tabBounds.x+tabBounds.width/2),y:Math.round(tabBounds.y+tabBounds.height/2),width:0,height:0};await page.mouse.click(point.x,point.y,{button:"right"});await assertMenuLayout(page,point,{point:true});await page.keyboard.press("Escape");

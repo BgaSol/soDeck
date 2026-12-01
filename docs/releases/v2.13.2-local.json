@@ -1,0 +1,96 @@
+{
+  "component": "core",
+  "version": "2.13.2",
+  "date": "2026-12-01",
+  "scope": "Windows x86_64 local release build, WebView2 158.0.4370.45; not the five-platform release packages",
+  "baseline": "a975500a0640cc57cc8ed299586ccd7247652bec",
+  "checks": {
+    "typesAndFormatting": true,
+    "scripts": 256,
+    "interactions": 47,
+    "coreCounts": {
+      "passed": 399,
+      "failed": 0,
+      "ignored": 22
+    }
+  },
+  "nativeSelection": {
+    "childField": true,
+    "childText": true,
+    "hostDiagnostic": true,
+    "input": "DOM selection; no physical pointer or clipboard",
+    "ok": true,
+    "styles": {
+      ".component-error p": "text",
+      ".component-surfaces": "none",
+      ".server-workbench": "none",
+      "iframe": "none"
+    }
+  },
+  "nativeClose": {
+    "completed": true,
+    "platform": "win32",
+    "trayOnly": false,
+    "checks": [
+      "titlebar: WebView2 xterm mouse selection and host select-all boundary",
+      "titlebar: native left/right drag, refresh during capture, cancel, saved widths and retained terminal iframe",
+      "native drag: iframe-boundary release/hover stays idle, final local point survives a different system cursor, repeated cleanup is harmless",
+      "titlebar: native nested-layout entry, page tear-out with OS pointer, live PTY input, original-group return and empty-window reclamation",
+      "titlebar: native system-pointer tool docking kept button/panel side, original file/network iframes, draft and live forwarding",
+      "titlebar: background kept original views, unsaved editor and actual tunnel bytes; restored original window",
+      "titlebar: cancel kept original views/draft, PTY and forwarding; discard stopped four plugins, drained SSH/forwarding, released the port and exited",
+      "native: WebView2 xterm mouse selection and host select-all boundary",
+      "native: native left/right drag, refresh during capture, cancel, saved widths and retained terminal iframe",
+      "native: native nested-layout entry, page tear-out via command, live PTY input, original-group return and empty-window reclamation",
+      "native: native system-pointer tool docking kept button/panel side, original file/network iframes, draft and live forwarding",
+      "native: background kept original views, unsaved editor and actual tunnel bytes; restored original window",
+      "native: cancel kept original views/draft, PTY and forwarding; discard stopped four plugins, drained SSH/forwarding, released the port and exited"
+    ],
+    "plugins": [
+      {
+        "id": "sodeck.terminal",
+        "version": "0.12.1"
+      },
+      {
+        "id": "sodeck.files",
+        "version": "0.14.1"
+      },
+      {
+        "id": "sodeck.network-proxy",
+        "version": "0.8.0"
+      },
+      {
+        "id": "sodeck.system-status",
+        "version": "0.7.1"
+      }
+    ]
+  },
+  "nativeEditor": {
+    "platform": "win32",
+    "arch": "x64",
+    "plugin": "0.14.1",
+    "checks": [
+      "local ESM and worker under actual CSP",
+      "syntax",
+      "minimap",
+      "search",
+      "byte limit",
+      "safe SSH save",
+      "mouse selection and local keyboard select-all",
+      "plugin exit"
+    ]
+  },
+  "notes": [
+    "Regression failed before the CSS boundary and passed afterward. Production dist tested across three themes and 1100/720 widths.",
+    "UI suites passed in sections after fixing test geometry synchronization; source CI runs the final complete suite.",
+    "Native pointer fixture rebuilt to match hover_after. Frozen drop uses a visible tab hit point; return polling tolerates intermediate group absence.",
+    "Editor harness explicitly selects exit in its isolated preferences; mouse selection and local keyboard select-all tested under real WebView2.",
+    "Pixel comparison samples a quiet iframe corner after theme and layout synchronization to avoid changing metrics/content."
+  ],
+  "skipped": [
+    "Other platforms physical pointer/clipboard",
+    "Mixed DPI, IME, screen readers",
+    "netem",
+    "Published upgrade"
+  ]
+}

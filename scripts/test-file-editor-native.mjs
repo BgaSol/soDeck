@@ -9,6 +9,7 @@ assert(executable&&fs.existsSync(executable));assert(plugin&&fs.existsSync(path.
 const ssh=JSON.parse(fs.readFileSync(process.env.SODECK_TEST_SSH_CONFIG,'utf8'));
 const directory=fs.mkdtempSync(path.join(os.tmpdir(),'sodeck-file-editor-native-'));
 fs.writeFileSync(path.join(directory,'plugins.json'),JSON.stringify([{directory:path.resolve(plugin),manifest:JSON.parse(fs.readFileSync(path.join(plugin,'plugin.json'),'utf8')),enabled:true}]));
+fs.writeFileSync(path.join(directory,'preferences.json'),JSON.stringify({theme:'system',closeBehavior:'exit',backgroundCloseExplained:true}));
 let child,browser,page,spawnEnvironment,spawnError;const errors=[];let runtimeLog='',probeError='';
 const until=async(fn,message='Native editor condition timed out')=>{const deadline=Date.now()+25000;while(!await fn()){assert(Date.now()<deadline,typeof message==='function'?message():message);await delay(50);}};
 const debuggerReady=port=>new Promise(resolve=>{const request=http.get({hostname:'127.0.0.1',port,path:'/json/version',agent:false,timeout:300},response=>{probeError=`HTTP ${response.statusCode}`;response.resume();resolve(response.statusCode===200);});request.on('timeout',()=>request.destroy(new Error('debugger socket timed out')));request.on('error',error=>{probeError=error.message;resolve(false);});});
@@ -33,8 +34,14 @@ try{
  assert.equal(await host.evaluate(el=>el.sodeckEditor.setText('x'.repeat(1048577))),false);assert.equal(await document.inputValue(),draft);
  await frame.getByRole('button',{name:'保存',exact:true}).click();await frame.getByRole('status').filter({hasText:'已保存到服务器'}).waitFor();assert.equal(fs.readFileSync(ssh.remoteFile,'utf8'),draft);
  await frame.getByRole('button',{name:'关闭搜索'}).click();fs.mkdirSync('artifacts/files-ui',{recursive:true});await page.screenshot({path:'artifacts/files-ui/editor-native.png'});assert.deepEqual(errors,[]);
- const pids=(await invoke('snapshot')).plugins.map(p=>p.pid);await invoke('plugin:window|close',{label:'main'});await until(()=>child.exitCode!==null);assert.equal(child.exitCode,0);await until(()=>pids.every(pid=>{try{process.kill(pid,0);return false;}catch{return true;}}));
- fs.writeFileSync('artifacts/files-ui/native-editor.json',JSON.stringify({platform:process.platform,arch:process.arch,plugin:JSON.parse(fs.readFileSync(path.join(plugin,'plugin.json'),'utf8')).version,executable:path.resolve(executable),checks:['local ESM and worker under actual CSP','syntax','minimap','search','byte limit','safe SSH save','plugin exit']},null,2)+'\n');
+ const line=await host.locator('.view-lines .view-line').first().boundingBox();
+ await page.mouse.move(line.x+2,line.y+line.height/2);await page.mouse.down();await page.mouse.move(line.x+50,line.y+line.height/2,{steps:8});await page.mouse.up();
+ assert(await host.evaluate(el=>el.sodeckEditor.model.getValueInRange(el.sodeckEditor.editor.getSelection()).length)>0,'Monaco mouse selection remains available');
+ assert(await host.evaluate(el=>el.sodeckEditor.editor.hasTextFocus()));await page.keyboard.press('ControlOrMeta+A');
+ assert.equal(await host.evaluate(el=>el.sodeckEditor.model.getValueInRange(el.sodeckEditor.editor.getSelection())),draft,'Monaco keyboard select-all remains local');
+ const pids=(await invoke('snapshot')).plugins.map(p=>p.pid);await invoke('plugin:window|close',{label:'main'});
+ await until(()=>child.exitCode!==null);assert.equal(child.exitCode,0);await until(()=>pids.every(pid=>{try{process.kill(pid,0);return false;}catch{return true;}}));
+ fs.writeFileSync('artifacts/files-ui/native-editor.json',JSON.stringify({platform:process.platform,arch:process.arch,plugin:JSON.parse(fs.readFileSync(path.join(plugin,'plugin.json'),'utf8')).version,executable:path.resolve(executable),checks:['local ESM and worker under actual CSP','syntax','minimap','search','byte limit','safe SSH save','mouse selection and local keyboard select-all','plugin exit']},null,2)+'\n');
  console.log('Native WebView2 file editor passed: local worker/CSP, syntax, minimap, search, byte limit, SSH save and exit');
 }catch(error){
  const escaped=directory.replaceAll("'","''"),processes=child?spawnSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',`Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -eq ${child.pid} -or $_.ParentProcessId -eq ${child.pid} -or ($_.CommandLine -and $_.CommandLine.Contains('${escaped}')) } | Select-Object ProcessId,ParentProcessId,Name,CommandLine | ConvertTo-Json -Depth 2`],{encoding:'utf8',windowsHide:true,timeout:5000}):undefined;

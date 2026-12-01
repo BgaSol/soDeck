@@ -440,6 +440,31 @@ test('preview end before first update, reordered updates and old settle cannot r
   }finally{await page.close();}
 });
 
+test('host selection excludes plugin surfaces while cross-origin text, fields and host diagnostics remain selectable',async()=>{
+  const page=await fixture();
+  try{
+    await page.setViewportSize({width:900,height:650});
+    await page.route('http://selection-plugin.invalid/**',route=>route.fulfill({contentType:'text/html',body:'<body><p>Plugin text stays selectable</p><input value="editable text"></body>'}));
+    await page.evaluate(async()=>{
+      const css=document.createElement('link');css.rel='stylesheet';css.href='/components.css';document.head.append(css);await new Promise(resolve=>css.onload=resolve);
+      const host=document.querySelector('#chrome');host.innerHTML='<section class="server-workbench" style="height:160px"><header class="component-tabs" tabindex="0">Tool title</header><div class="workspace-empty"><p>Readable explanation</p></div><div class="unavailable-tool"><span>Unavailable tool explanation</span></div></section><div class="component-surfaces" style="top:170px;height:240px"><div class="component-surface" style="inset:0"><iframe src="http://selection-plugin.invalid/"></iframe></div></div><p id="host-text" style="position:absolute;top:430px">Host log text stays selectable</p><input id="host-field" value="host editable text" style="position:absolute;top:470px">';
+    });
+    const frame=page.locator('iframe');await frame.contentFrame().locator('p').waitFor();
+    const {assertWorkbenchSelection}=await import('./workbench-selection-fixture.mjs');
+    await assertWorkbenchSelection(page,page.locator('.server-workbench'),frame);
+    const select=async locator=>{const r=await locator.boundingBox();await locator.click();await page.mouse.move(r.x+2,r.y+r.height/2);await page.mouse.down();await page.mouse.move(r.x+160,r.y+r.height/2,{steps:10});await page.mouse.up();};
+    await select(frame.contentFrame().locator('p'));assert.match(await frame.contentFrame().locator('p').evaluate(el=>el.ownerDocument.getSelection().toString()),/Plugin text/);
+    const field=frame.contentFrame().locator('input');await field.click();await page.keyboard.press('ControlOrMeta+A');assert.equal(await field.evaluate(el=>el.selectionEnd-el.selectionStart),13);
+    await select(page.locator('#host-text'));assert.match(await page.evaluate(()=>getSelection().toString()),/Host log text/);
+    await page.locator('#host-field').click();await page.keyboard.press('ControlOrMeta+A');assert.equal(await page.locator('#host-field').evaluate(el=>el.selectionEnd-el.selectionStart),18);
+    for(const selector of ['.workspace-empty p','.unavailable-tool span']){await select(page.locator(selector));assert((await page.evaluate(()=>getSelection().toString())).length>5,selector);}
+    await page.evaluate(()=>{const error=document.createElement('div');error.className='component-error';error.innerHTML='<p>Readable error details</p><button>Retry</button>';document.querySelector('.component-surface').append(error);});
+    await select(page.locator('.component-error p'));assert.match(await page.evaluate(()=>getSelection().toString()),/Readable error/);
+    await page.evaluate(()=>getSelection().removeAllRanges());
+    const r=await page.locator('.component-tabs').boundingBox();await page.mouse.move(r.x+100,r.y+10);await page.mouse.down();await page.mouse.move(r.x+103,r.y+10);await page.mouse.up();assert.equal(await page.evaluate(()=>getSelection().toString()),'');
+  }finally{await page.close();}
+});
+
 test('release over terminal iframe below threshold stays a click and hover cannot start dragging',async()=>{
   const page=await dragFixture();
   try{

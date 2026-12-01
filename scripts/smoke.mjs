@@ -74,6 +74,7 @@ function launch(persisted = false) {
   if(process.env.SODECK_PACKAGE_ONLY==='1' && !actual.pluginIconsNative) throw new Error('Native plugin icon package validation missing');
   if(process.env.SODECK_PACKAGE_ONLY==='1' && !actual.serverSharingNative) throw new Error('Native server sharing package validation missing');
   if(process.env.SODECK_PACKAGE_ONLY==='1' && !actual.logsMessagesNative) throw new Error('Native logs/messages package validation missing');
+  if(process.env.SODECK_PACKAGE_ONLY==='1' && !actual.workbenchSelectionNative) throw new Error('Native workbench selection validation missing');
   if ((process.env.SODECK_EXPECT_CORE_VERSION && actual.version !== process.env.SODECK_EXPECT_CORE_VERSION)
       || (process.env.SODECK_EXPECT_TARGET && actual.target !== process.env.SODECK_EXPECT_TARGET))
     throw new Error(`Packaged application version/target mismatch: ${actual.version ?? "missing"} ${actual.target ?? "missing"}`);

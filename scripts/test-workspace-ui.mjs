@@ -10,6 +10,7 @@ import { createServer } from "vite";
 import { chromium } from "playwright";
 import { assertMenuLayout } from "./menu-layout.mjs";
 import { recordTrace } from "./ui-trace.mjs";
+import { assertWorkbenchSelection } from './workbench-selection-fixture.mjs';
 
 const build = spawnSync("cargo", ["build", "--manifest-path", "src-tauri/Cargo.toml", "--features", "test-fixtures", "--bin", "catalog-fixture", "--bin", "workspace-ui-fixture", "--locked"], { stdio: "inherit" });
 if (build.status !== 0) throw new Error("Catalog test bridge build failed");
@@ -163,7 +164,11 @@ try {
   await main.evaluate(()=>{touchDialog.close();touchDialog.remove();});await wait(()=>nativeProjections.get('main')?.projection.enabled===true);
   checks.push('Touch Bar 使用真实核心导航，旧投影与模态期间点击不误操作，关闭模态后恢复');
   const board=main.locator(`.server-workbench[data-id="${aid}"]`);
-  const pressRefresh=async locator=>{const rect=await locator.boundingBox();await locator.evaluate(el=>window.pressedChrome=el);await main.mouse.move(rect.x+rect.width/2,rect.y+rect.height/2);await main.mouse.down();await main.evaluate(()=>window.manager.refresh());assert.equal(await locator.evaluate(el=>el===window.pressedChrome&&el.isConnected),true);await main.mouse.up();};
+  await assertWorkbenchSelection(main,board,main.locator('.component-surface:not([hidden]) iframe').first());
+  await main.evaluate(()=>manager.refresh());
+  await assertWorkbenchSelection(main,board,main.locator('.component-surface:not([hidden]) iframe').first());
+  checks.push('宿主全选及刷新后不整体选中插件 iframe');
+  const pressRefresh=async locator=>{await main.evaluate(()=>Promise.all(document.getAnimations().map(a=>a.finished.catch(()=>{}))));const rect=await locator.boundingBox();await locator.evaluate(el=>window.pressedChrome=el);await main.mouse.move(rect.x+rect.width/2,rect.y+rect.height/2);await main.mouse.down();await main.evaluate(()=>window.manager.refresh());assert.equal(await locator.evaluate(el=>el===window.pressedChrome&&el.isConnected),true);await main.mouse.up();};
   for(const side of ['left','right']){const toggle=panel(main,side),before=await toggle.getAttribute('aria-expanded');await pressRefresh(toggle);await wait(async()=>await toggle.getAttribute('aria-expanded')!==before);await toggle.click();await wait(async()=>await toggle.getAttribute('aria-expanded')===before);}
   const stableCollapse=board.getByRole('button',{name:'收起网络转发',exact:true});
   await pressRefresh(stableCollapse);await wait(async()=>await panel(main,'right').getAttribute('aria-expanded')==='false');await panel(main,'right').click();

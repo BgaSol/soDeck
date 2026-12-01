@@ -9,6 +9,7 @@ import { spawn } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
 import { chromium } from 'playwright';
 import {fileDocument} from './file-editor-fixture.mjs';
+import {assertWorkbenchSelection} from './workbench-selection-fixture.mjs';
 
 assert.equal(process.platform, 'win32', 'This harness controls native WebView2 on Windows');
 const [executable] = process.argv.slice(2);
@@ -113,6 +114,7 @@ async function verifyPanelResize(workspace, terminalFrame, entry) {
   // Inspector viewport emulation tests the packaged WebView without adding window API permissions.
   await page.setViewportSize({width:1000,height:720});
   const board=page.locator('.server-workbench:visible');
+  await assertWorkbenchSelection(page,board,terminalFrame.owner());
   await until(async()=>board.evaluate(el=>el.classList.contains('left-open')&&el.classList.contains('right-open')), 'Both native sidebars did not open');
   const width=side=>board.evaluate((el,side)=>parseFloat(el.style.getPropertyValue(`--effective-${side}-width`)),side);
   await until(async()=>(await width('left'))===280&&(await width('right'))===280,'Native baseline widths were not applied');
@@ -182,7 +184,7 @@ async function verifyWorkbench(workspace, terminal, marker, entry) {
     assert.equal(await page.locator('.workbench-drag-ghost,.workspace-drag-ghost,[data-drop-edge],[data-dock-preview]').count(),0,'Native release across iframe boundary must not leave a preview');
     assert.equal(await page.locator('body').evaluate(el=>el.classList.contains('workbench-dragging')),false);
     assert((await invoke('component_ui',{operation:'snapshot',args:{}})).workspaces[id].views.some(v=>v.id===terminal.viewId),'Boundary click must not close the terminal');
-    const frozenRect=await page.locator('[data-group="'+originalGroup+'"] .component-tab-list').boundingBox();const frozenToken=crypto.randomUUID(),frozenPoint={x:frozenRect.x+2,y:frozenRect.y+15};
+    const frozenPoint=await page.locator('[data-group="'+originalGroup+'"] .component-tab').first().evaluate(el=>{const r=el.getBoundingClientRect(),v=el.closest('.component-tab-list').getBoundingClientRect();return{x:Math.max(r.left,v.left)+4,y:r.top+r.height/2};}),frozenToken=crypto.randomUUID();
     await invoke('workspace_drag_start',{token:frozenToken,id,offsetX:20,offsetY:10,scope:{kind:'view',id:terminal.viewId}});
     await invoke('workspace_drag_release',{token:frozenToken,localPoint:frozenPoint});
     // The system pointer is restored away from this explicit drop point by the native helper.
@@ -224,7 +226,7 @@ async function verifyWorkbench(workspace, terminal, marker, entry) {
   const returnRequest=crypto.randomUUID();
   await secondary.evaluate(args=>window.__TAURI_INTERNALS__.invoke('workbench_move',args),{id,context:workspace.context,requestId:returnRequest,scope:{kind:'view',id:terminal.viewId},target:null,destination:{returnToSource:true}}).catch(error=>{if(!secondary.isClosed())throw error;});
   await until(async()=>secondary.isClosed(),'Empty detached native window was not reclaimed');
-  await until(async()=>{const state=await invoke('component_ui',{operation:'snapshot',args:{}});return state.transfers.length===0&&state.workspaces[id].host.groups[originalGroup].viewIds.includes(terminal.viewId);},'Native return did not restore the original group');
+  await until(async()=>{const state=await invoke('component_ui',{operation:'snapshot',args:{}});return state.transfers.length===0&&state.workspaces[id].host.groups[originalGroup]?.viewIds.includes(terminal.viewId);},'Native return did not restore the original group');
   await invoke('component_ui',{operation:'action',args:{context:workspace.context,action:{op:'select',viewId:terminal.viewId}}});
   const returned=page.frameLocator(`.component-surface[data-view-id="${terminal.viewId}"] iframe`);
   await until(async()=>(await returned.locator('.xterm-rows').innerText()).replace(/\s+/g,'').split(movedMarker).length>=3,'Native return lost terminal output');
@@ -244,6 +246,10 @@ try {
     await page.keyboard.type(`echo ${marker}`);
     await page.keyboard.press('Enter');
     await until(async () => (await terminalFrame.locator('.xterm-rows').innerText()).replace(/\s+/g, '').split(marker).length >= 3, 'Actual PTY did not echo the command result');
+    const outputRow=terminalFrame.locator('.xterm-rows > div').filter({hasText:marker}).last(),row=await outputRow.boundingBox();
+    await page.mouse.move(row.x+2,row.y+row.height/2);await page.mouse.down();await page.mouse.move(row.x+160,row.y+row.height/2,{steps:10});await page.mouse.up();
+    assert(await terminalFrame.locator('.xterm-selection > div').count()>0,'Real xterm mouse selection survives the host selection boundary');
+    checks.push(`${entry}: WebView2 xterm mouse selection and host select-all boundary`);
     if(!trayOnly){await verifyPanelResize(workspace,terminalFrame,entry);await verifyWorkbench(workspace,terminal,marker,entry);}
     assert((await terminalFrame.locator('.xterm-rows').innerText()).replace(/\s+/g,'').split(marker).length>=3,'Native resize discarded the existing terminal output');
     const networkEntry=page.getByRole('button', { name: '网络隧道', exact: true });
