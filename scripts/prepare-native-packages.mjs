@@ -63,7 +63,7 @@ export async function preparePackages(api, snapshot, target, root = "packages") 
       }
       env.SODECK_CORE_PACKAGE = file;
       if (target.includes("linux")) {
-        const name = coreNames(config.version, target).appimage[0];
+        const name = coreNames(config.version, target, config.rpmRelease).appimage[0];
         const appimage = path.join(path.dirname(file), name);
         if (config.source.kind === "release") {
           const asset = selected.assets.find(item => item.name === name);

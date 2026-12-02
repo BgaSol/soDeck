@@ -171,10 +171,12 @@ docker:windows:test 先运行 test:prepare -- docker；需要本机 Docker Deskt
 | 本机目标 | 核心打包命令 |
 | --- | --- |
 | Windows | `npm run build -- --bundles nsis -- --locked` |
-| Linux | `npm run build -- --bundles deb,appimage -- --locked` |
+| Linux | `npm run build -- --bundles deb,rpm,appimage -- --locked` |
 | macOS | `npm run build -- --bundles dmg,app -- --locked` |
 
 普通本地打包不需要更新签名密钥。正式更新包的签名与发布配置见 [分发文档](distribution.md)。
+
+Linux 两架构的实际包验收由 `node scripts/test-core-package.mjs <包目录> <Rust target> <来源提交>` 运行；其中 RPM 使用 [test-rpm-package.mjs](../scripts/test-rpm-package.mjs) 固定的 Fedora 44 同架构镜像与当前锁定 Node 运行时，要求本机 Docker 可用。容器不编译产品，先由 DNF 安装原始 RPM，再准备桌面验收工具；普通用户执行现有包内烟测，重装后复验资料并卸载，原包摘要和逐项回执进入平台报告。ARM64 必须在原生 ARM64 主机执行，发行版支持及首版范围见[分发文档](distribution.md)。
 
 每个官方插件独立构建。先在仓库根目录执行 `npm ci`，共享菜单脚本使用根目录锁定的 Vite 和 Floating UI 打成插件自带的普通脚本；不依赖核心前端产物。终端与文件入口还会安装各自锁定的 xterm/Monaco 依赖：
 

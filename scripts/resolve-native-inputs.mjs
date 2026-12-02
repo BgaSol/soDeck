@@ -4,7 +4,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
-import { targets, coreNames } from "./core-artifacts.mjs";
+import { targets, coreNames, coreRpmRelease } from "./core-artifacts.mjs";
 import { nativeGithub, assetRecord } from "./native-github.mjs";
 
 export const platforms = Object.fromEntries(targets.map(target => [target, target.includes("windows") ? `windows-${target.startsWith("aarch64") ? "aarch64" : "x86_64"}` : target.includes("linux") ? `linux-${target.startsWith("aarch64") ? "aarch64" : "x86_64"}` : "macos-aarch64"]));
@@ -25,7 +25,7 @@ const downloadUrl = (repository, tag, name) => `https://github.com/${repository}
 export function packageName(config, target) {
   if (!targets.includes(target) || !version(config.version)) throw new Error("Invalid package target or version");
   if (config.id === "sodeck.core") {
-    const names = coreNames(config.version, target);
+    const names = coreNames(config.version, target, config.rpmRelease);
     return target.includes("windows") ? names.nsis[0] : target.includes("linux") ? names.deb[0] : names.dmg[0];
   }
   if (!/^sodeck\.(terminal|files|network-proxy|system-status|docker|mcp)$/.test(config.id) || !/^[a-z][a-z0-9-]*$/.test(config.binary ?? "")) throw new Error("Invalid plugin package identity");
@@ -49,7 +49,8 @@ async function sourceConfig(api, key, commit) {
     const source=entry.includes('sodeck_plugin_protocol::API_VERSION')?await api.text('crates/plugin-protocol/src/lib.rs',commit):entry;
     const apiVersion = source.match(/pub const API_VERSION:\s*&str\s*=\s*"([^"]+)"/)?.[1];
     if (!version(config.version) || !/^\d+(?:\.\d+)*$/.test(apiVersion ?? "")) throw new Error("Invalid core source version/API");
-    return { id: "sodeck.core", version: config.version, apiVersion, commit };
+    const rpmRelease = coreRpmRelease(config);
+    return { id: "sodeck.core", version: config.version, apiVersion, commit, ...(rpmRelease ? { rpmRelease } : {}) };
   }
   const plugin = components[key];
   const metadata = JSON.parse(await api.text(`plugins/${plugin}/release.json`, commit));
@@ -126,7 +127,7 @@ async function releaseComponent(api, key, value, release) {
     const file = packageName(config, target);
     const archive = select(file);
     if (key === "core") {
-      const names = coreNames(value, target);
+      const names = coreNames(value, target, config.rpmRelease);
       const expected = Object.values(names).flat().map(select);
       const updaterName = target.includes("windows") ? names.nsis[0] : target.includes("linux") ? names.appimage[0] : names.macos[0];
       if (item?.url !== downloadUrl(api.repository, tag, updaterName) || typeof item.signature !== "string" || !item.signature.trim()) throw new Error(`Wrong core updater association: ${target}`);
@@ -187,7 +188,7 @@ export async function validatePinned(api, snapshot) {
       if (!Number.isSafeInteger(item.source.id) || item.source.id <= 0 || item.source.tag !== tagName(key, item.version)) throw new Error(`Invalid pinned ${key} Release`);
       fresh = await releaseComponent(api, key, item.version, await api.get(`/releases/${item.source.id}`));
     } else throw new Error(`Invalid pinned ${key} source`);
-    if (!fresh || ["id", "version", "apiVersion", "binary", "commit"].some(field => fresh[field] !== item[field]) || !isDeepStrictEqual(fresh.platforms, item.platforms) || !isDeepStrictEqual(fresh.manifest, item.manifest)) throw new Error(`Pinned ${key} package source changed`);
+    if (!fresh || ["id", "version", "apiVersion", "binary", "commit", "rpmRelease"].some(field => fresh[field] !== item[field]) || !isDeepStrictEqual(fresh.platforms, item.platforms) || !isDeepStrictEqual(fresh.manifest, item.manifest)) throw new Error(`Pinned ${key} package source changed`);
   }
   const major = snapshot.components.core.apiVersion.split(".")[0];
   if (Object.values(snapshot.components).some(item => item && item.apiVersion.split(".")[0] !== major)) throw new Error("Pinned plugin/core API mismatch");

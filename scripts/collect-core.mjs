@@ -1,10 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { artifactMetadata, coreNames } from "./core-artifacts.mjs";
+import { artifactMetadata, coreNames, coreRpmRelease } from "./core-artifacts.mjs";
 const target = process.argv[2];
-const { version } = JSON.parse(fs.readFileSync("src-tauri/tauri.conf.json", "utf8"));
-const names = coreNames(version, target);
+const config = JSON.parse(fs.readFileSync("src-tauri/tauri.conf.json", "utf8"));
+const { version } = config, rpmRelease = coreRpmRelease(config);
+const names = coreNames(version, target, rpmRelease);
 const commit = process.env.GITHUB_SHA ?? spawnSync("git", ["rev-parse", "HEAD"], { encoding: "utf8", windowsHide: true }).stdout?.trim();
 const root = `src-tauri/target/${target}/release/bundle`;
 const output = `artifacts/core/${target}`;
@@ -16,4 +17,4 @@ for (const [kind, files] of Object.entries(names)) {
     fs.copyFileSync(path.join(root, kind, sourceName), path.join(output, name));
   }
 }
-fs.writeFileSync(path.join(output, "core-artifact.json"), JSON.stringify(artifactMetadata(output, version, target, commit), null, 2) + "\n");
+fs.writeFileSync(path.join(output, "core-artifact.json"), JSON.stringify(artifactMetadata(output, version, target, commit, rpmRelease), null, 2) + "\n");

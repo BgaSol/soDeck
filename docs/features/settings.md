@@ -62,7 +62,7 @@ JetBrains Mono、Source Code Pro、IBM Plex Mono 字体随相关插件独立打�
 
 Linux 登录项由 GLib KeyFile 按 `[Desktop Entry]` 分组读取和生成，识别等号两侧空白及合法禁用标记；其他分组不改变主登录项状态。缺组、缺失启动命令、非法值或读取失败显示无法确认并保留原文件。有效但与当前程序不一致的登记提示更新，只有显式开关会重写；启动参数引用与文件值转义分开处理，旧版本正常登记仍可读取。
 
-Windows 使用当前用户 Run 登记，Linux 使用 XDG autostart。核心 2.5.1 起，macOS 13+ 使用系统主应用登录项 `SMAppService.mainApp`，将登记关联到完整 SoDeck.app 的名称与图标；macOS 11/12 保留 LaunchAgent（RunAtLoad，无 KeepAlive），实际验证范围见[2.5.1](../releases/v2.5.1.md)。开启需要稳定的正式程序位置：Windows 已安装目录、Linux DEB 的安装位置或固定目录中的 AppImage、已移出 DMG/临时目录及 App Translocation 的 macOS 应用。AppImage 登记外层文件，不引用临时挂载中的程序。移动程序后按系统实际登记反馈，不扫描磁盘寻找副本。开发和普通隔离验收模式禁止修改真实用户登录项。
+Windows 使用当前用户 Run 登记，Linux 使用 XDG autostart。核心 2.5.1 起，macOS 13+ 使用系统主应用登录项 `SMAppService.mainApp`，将登记关联到完整 SoDeck.app 的名称与图标；macOS 11/12 保留 LaunchAgent（RunAtLoad，无 KeepAlive），实际验证范围见[2.5.1](../releases/v2.5.1.md)。开启需要稳定的正式程序位置：Windows 已安装目录、Linux DEB/RPM 的安装位置或固定目录中的 AppImage、已移出 DMG/临时目录及 App Translocation 的 macOS 应用。AppImage 登记外层文件，不引用临时挂载中的程序。移动程序后按系统实际登记反馈，不扫描磁盘寻找副本。开发和普通隔离验收模式禁止修改真实用户登录项。
 
 macOS 13+ 检测到仍开启的旧 SoDeck 登记时，设置提示“更新登录项”；点击后确认新主应用登记有效，再移除属于当前安装的旧文件。页面刷新和升级启动不自动迁移或重新启用系统禁用项。需要系统允许、旧文件归属不明或清理失败时显示具体原因；失败保留旧项，必要时撤销本次新登记，不声称迁移完成。迁移和关闭登录项均不结束当前进程或已有会话。系统可能保留历史记录及缓存，应用不清空系统登录项数据库。
 

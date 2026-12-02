@@ -6,6 +6,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { validateCoreArtifacts, coreNames, cleanupWindowsUninstaller } from "./core-artifacts.mjs";
 import { verifyBinary } from "./verify-binary.mjs";
+import { verifyRpmPackage } from "./test-rpm-package.mjs";
 
 const [input, target, commit] = process.argv.slice(2);
 assert(input && target && commit, "Provide package directory, native target and source commit");
@@ -21,7 +22,7 @@ try {
   assert.equal(target, `${process.arch === "arm64" ? "aarch64" : "x86_64"}-${{ win32: "pc-windows-msvc", linux: "unknown-linux-gnu", darwin: "apple-darwin" }[process.platform]}`);
   assert.equal(metadata.target, target);
   assert.deepEqual(validateCoreArtifacts(input, metadata, commit).present, [target]);
-  const names = coreNames(metadata.version, target), file = name => path.resolve(input, target, name);
+  const names = coreNames(metadata.version, target, metadata.rpmRelease), file = name => path.resolve(input, target, name);
   const bundle = file(target.includes("windows") ? names.nsis[0] : target.includes("linux") ? names.appimage[0] : names.macos[0]);
   const env = { SODECK_PACKAGE_ONLY: "1", SODECK_TEST_LOGIN_RESTART:"1", SODECK_REQUIRE_DESKTOP_SHELL: "1", SODECK_EXPECT_TARGET: target, SODECK_EXPECT_CORE_VERSION: metadata.version, SODECK_TEST_UPDATE_BUNDLE: bundle, WEBKIT_DISABLE_DMABUF_RENDERER: "1", APPIMAGE_EXTRACT_AND_RUN: "1" };
   function smoke(executable, appimage = false) {
@@ -66,6 +67,7 @@ try {
     run("dpkg-deb", ["-x", file(names.deb[0]), directory]);
     smoke(path.join(directory, "usr/bin/sodeck"));
     fs.chmodSync(bundle, 0o755); smoke(bundle, true);
+    if (names.rpm) report.rpm = verifyRpmPackage(metadata, input);
   } else {
     function identity(app) {
       const result=spawnSync('plutil',['-convert','json','-o','-',path.join(app,'Contents/Info.plist')],{encoding:'utf8'});

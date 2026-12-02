@@ -65,7 +65,7 @@ test("Linux core updates select AppImage signatures alongside DEB and legacy sig
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "sodeck-linux-release-test-"));
   try {
     const directory = path.join(root, "aarch64-unknown-linux-gnu"); fs.mkdirSync(directory);
-    for (const file of ["SoDeck.AppImage", "SoDeck.deb", "SoDeck.AppImage.tar.gz"]) {
+    for (const file of ["SoDeck.AppImage", "SoDeck.deb", "SoDeck.rpm", "SoDeck.AppImage.tar.gz"]) {
       fs.writeFileSync(path.join(directory, file), "package");
       fs.writeFileSync(path.join(directory, `${file}.sig`), `signature:${file}`);
     }

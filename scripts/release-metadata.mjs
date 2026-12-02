@@ -6,7 +6,7 @@ import { parseArgs } from "node:util";
 import { currentPluginApi } from "./plugin-api-version.mjs";
 import { cargoPackageVersion } from "./cargo-package.mjs";
 
-import { targets, validateCoreArtifacts } from "./core-artifacts.mjs";
+import { targets, validateCoreArtifacts, coreRpmRelease } from "./core-artifacts.mjs";
 export { targets };
 export function parseReleaseMetadataArgs(args) {
   const { values } = parseArgs({ args, options: {
@@ -25,11 +25,12 @@ export function pluginConfig(plugin, root = ".") {
   return { ...metadata, version, tag: `${metadata.tagPrefix}${version}`, notes: fs.readFileSync(path.join(directory, "CHANGELOG.md"), "utf8") };
 }
 export function coreConfig(root = ".") {
-  const { version } = JSON.parse(fs.readFileSync(path.join(root, "src-tauri/tauri.conf.json"), "utf8"));
+  const tauri = JSON.parse(fs.readFileSync(path.join(root, "src-tauri/tauri.conf.json"), "utf8"));
+  const { version } = tauri, rpmRelease = coreRpmRelease(tauri);
   if (!/^\d+\.\d+\.\d+$/.test(version ?? "")) throw new Error("Invalid core release version");
   const notes = fs.readFileSync(path.join(root, `docs/releases/v${version}.md`), "utf8");
   if (!notes.trim()) throw new Error("Missing core release notes");
-  return { id: "sodeck.core", apiVersion: currentPluginApi(), version, tag: `v${version}`, notes };
+  return { id: "sodeck.core", apiVersion: currentPluginApi(), version, tag: `v${version}`, notes, ...(rpmRelease ? { rpmRelease } : {}) };
 }
 export function checkTag(config, tag) {
   if (tag !== config.tag) throw new Error(`Tag ${tag} must match ${config.tag}`);

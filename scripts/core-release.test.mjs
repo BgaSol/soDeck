@@ -22,13 +22,13 @@ test('Windows package cleanup accepts an already removed directory and rejects u
   assert.throws(() => cleanupWindowsUninstaller(install), { code: 'ENOTEMPTY' });
   assert.equal(fs.readFileSync(path.join(install, 'unexpected.txt'), 'utf8'), 'keep');
 });
-function fixture(t, selected = targets) {
+function fixture(t, selected = targets, rpmRelease) {
   const input = fs.mkdtempSync(path.join(os.tmpdir(), "sodeck-core-artifact-test-"));
   t.after(() => fs.rmSync(input, { recursive: true, force: true }));
   for (const target of selected) {
     const directory = path.join(input, target); fs.mkdirSync(directory);
-    for (const name of Object.values(coreNames(config.version, target)).flat()) fs.writeFileSync(path.join(directory, name), `bytes:${name}`);
-    fs.writeFileSync(path.join(directory, "core-artifact.json"), JSON.stringify(artifactMetadata(directory, config.version, target, commit)));
+    for (const name of Object.values(coreNames(config.version, target, rpmRelease)).flat()) fs.writeFileSync(path.join(directory, name), `bytes:${name}`);
+    fs.writeFileSync(path.join(directory, "core-artifact.json"), JSON.stringify(artifactMetadata(directory, config.version, target, commit, rpmRelease)));
   }
   return input;
 }
@@ -75,6 +75,23 @@ test("verified five-platform assets retain installer names, AppImage selection a
     if (target.includes("linux")) assert.match(name, /\.AppImage$/);
   }
 });
+test("RPM-enabled sources require both native RPMs and signatures without changing historical inputs", async t => {
+  const next = { ...config, rpmRelease: "1" }, input = fixture(t, targets, "1");
+  assert.equal(validateCoreArtifacts(input, next, commit).assets.length, 19);
+  const { api, state } = fakeGithub();
+  await prepareCoreRelease(api, next, input, commit, "test/repo");
+  assert.equal(state.assets.length, 20);
+  assert.throws(() => validateCoreArtifacts(input, config, commit), /metadata mismatch/);
+  const linux = targets[2], rpm = coreNames(next.version, linux, "1").rpm[0];
+  fs.appendFileSync(path.join(input, linux, rpm), "changed");
+  assert.throws(() => validateCoreArtifacts(input, next, commit), /hash mismatch/);
+  fs.rmSync(path.join(input, linux, `${rpm}.sig`));
+  assert.throws(() => validateCoreArtifacts(input, next, commit), /missing core files/);
+  const historical = fixture(t);
+  assert.equal(validateCoreArtifacts(historical, config, commit).assets.length, 15);
+  assert.throws(() => validateCoreArtifacts(historical, next, commit), /metadata mismatch/);
+});
+
 test("partial builds report missing native platforms and cannot reuse unrecorded files", t => {
   const input = fixture(t, [targets[0]]), verified = validateCoreArtifacts(input, config, commit);
   assert.deepEqual(verified.missing, targets.slice(1));

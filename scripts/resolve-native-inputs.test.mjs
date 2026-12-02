@@ -42,7 +42,7 @@ function fixture() {
     },
     async text(file) {
       if (file.startsWith(".github/workflows/")) return state.splitVerification ? "jobs:\n  verify:\n" : "jobs:\n  package:\n";
-      if (file === "src-tauri/tauri.conf.json") return JSON.stringify({ version: values.core });
+      if (file === "src-tauri/tauri.conf.json") return JSON.stringify({ version: values.core, ...(state.rpmRelease ? { bundle: { linux: { rpm: { release: state.rpmRelease } } } } : {}) });
       if (file === "src-tauri/src/lib.rs") return 'pub const API_VERSION: &str = "1";';
       const key = file.split("/")[1] === "network-proxy" ? "network" : file.split("/")[1];
       if (file.endsWith("Cargo.toml")) return `version = "${values[key]}"`;
@@ -61,7 +61,7 @@ function fixture() {
     for (const target of targets) {
       let updater;
       if (key === "core") {
-        const names = coreNames(values[key], target);
+        const names = coreNames(values[key], target, state.rpmRelease);
         for (const name of Object.values(names).flat()) asset(name);
         updater = target.includes("windows") ? names.nsis[0] : target.includes("linux") ? names.appimage[0] : names.macos[0];
         manifest.platforms[target] = { url: `https://github.com/test/repo/releases/download/${tag}/${updater}`, signature: `${updater}.sig` };
@@ -124,6 +124,21 @@ test("exact formal Releases override newer same-version experimental runs and se
   await validatePinned(f.api, result);
   inputs.files_run_id = "3";
   assert.equal((await resolveInputs(f.api, inputs, scriptCommit)).components.files.source.kind, "artifact");
+});
+
+test("RPM is required only by the pinned package source; legacy Releases and snapshots stay readable", async () => {
+  const f = fixture(); f.state.rpmRelease = "1";
+  for (const key of ["core", "terminal", "files", "network"]) f.release(key);
+  const inputs = Object.fromEntries(Object.entries(f.state.values).map(([key, value]) => [`${key}_version`, value]));
+  const resolved = await resolveInputs(f.api, inputs, scriptCommit);
+  assert.equal(resolved.components.core.rpmRelease, "1");
+  assert.equal(resolved.components.core.platforms[targets[2]].assets.length, 6);
+  await validatePinned(f.api, resolved);
+  const altered = structuredClone(resolved); delete altered.components.core.rpmRelease;
+  await assert.rejects(validatePinned(f.api, altered), /source changed/);
+  const core = f.state.releases.get(resolved.components.core.source.id);
+  core.assets = core.assets.filter(item => !item.name.endsWith(".rpm.sig"));
+  await assert.rejects(resolveInputs(f.api, inputs, scriptCommit), /Missing or duplicate Release asset/);
 });
 
 test("unpublished versions use unique tag-bound packages, reject ambiguity and do not treat metadata-only runs as packages", async () => {

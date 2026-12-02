@@ -136,7 +136,7 @@ pub fn installed(executable: &Path) -> Result<(), String> {
     {
         return Ok(());
     }
-    Err("请先安装 DEB，或把 AppImage 放在固定目录，再开启登录启动。".into())
+    Err("请先安装 DEB/RPM，或把 AppImage 放在固定目录，再开启登录启动。".into())
 }
 
 pub(super) fn verify(directory: &Path) -> Result<(), String> {

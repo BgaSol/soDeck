@@ -18,15 +18,19 @@
 | --- | --- | --- |
 | Windows x86_64 | `x86_64-pc-windows-msvc` | NSIS EXE；应用内下载、安装并重启 |
 | Windows ARM64 | `aarch64-pc-windows-msvc` | 原生 ARM64 NSIS EXE；同上 |
-| Linux x86_64 | `x86_64-unknown-linux-gnu` | DEB 走系统包管理；AppImage 支持应用内升级 |
-| Linux ARM64 | `aarch64-unknown-linux-gnu` | 原生 ARM64 DEB 与 AppImage；同上 |
+| Linux x86_64 | `x86_64-unknown-linux-gnu` | DEB/RPM 走系统包管理；AppImage 支持应用内升级 |
+| Linux ARM64 | `aarch64-unknown-linux-gnu` | 原生 ARM64 DEB/RPM 与 AppImage；同上 |
 | macOS ARM64 | `aarch64-apple-darwin` | DMG 首次安装；app.tar.gz 用于应用内更新 |
 
 版本唯一来源为 [tauri.conf.json](../src-tauri/tauri.conf.json)。构建使用仓库工具链与锁文件，命令统一见[开发指南](development.md#打包)。Linux 运行基线为 Ubuntu 22.04/24.04 LTS。用户运行发行程序无需开发工具链。
 
-系统托盘使用 Tauri 原生 AppIndicator 后端；Linux 构建安装 `libayatana-appindicator3-dev`，实际包运行验收安装 `libayatana-appindicator3-1`。DEB/AppImage 继续由标准 Tauri 打包器处理依赖，不通过开发机手工复制库。图标是否显示仍受桌面环境影响，窗口回退见[桌面行为](features/settings.md#托盘与后台运行)。
+核心 2.14.0 起提供 RPM，首次发行验收以 Fedora 44 x86_64/ARM64 为基线；发行状态见[版本记录](releases/v2.14.0.md)。安装使用 `sudo dnf install ./SoDeck-<版本>-1.<架构>.rpm`，其中架构为 `x86_64` 或 `aarch64`；安装新版同样使用 DNF，卸载使用 `sudo dnf remove sodeck`，用户资料保留在原用户数据目录。当前没有 DNF/APT 软件源，GitHub Release 发布新版不会自动成为系统更新。RHEL、Rocky、AlmaLinux、openSUSE 等未据此声明兼容。
 
-登录启动的安装位置和清理限制见[桌面设置](features/settings.md#登录后自动启动)。Windows 的标准 [NSIS hook](../src-tauri/installer-hooks.nsh)只清理当前用户中与本安装路径匹配的 `com.bgasol.sodeck` Run 值，`/UPDATE` 保留登记；不提升为全机自启。macOS/DEB 解包烟测不将临时运行目录登记为真实登录项，AppImage 登记必须使用外层文件。
+RPM 复用 Tauri 的标准包布局和共享库依赖生成，DNF 按声明解析 GTK/WebKitGTK/托盘运行库。正式构建同时携带 RPM 的 Tauri 分离 `.sig`，它不是 RPM GPG 签名；现有核心在线更新清单仍只为两个 Linux 架构选择 AppImage。包名和期望格式按来源提交的配置确定，旧版本不要求不存在的 RPM，新版本缺失 RPM 或签名则不能发行。
+
+系统托盘使用 Tauri 原生 AppIndicator 后端；Linux 构建安装 `libayatana-appindicator3-dev`，实际包运行验收安装 `libayatana-appindicator3-1`。DEB/RPM/AppImage 继续由标准 Tauri 打包器处理依赖，不通过开发机手工复制库。图标是否显示仍受桌面环境影响，窗口回退见[桌面行为](features/settings.md#托盘与后台运行)。
+
+登录启动的安装位置和清理限制见[桌面设置](features/settings.md#登录后自动启动)。Windows 的标准 [NSIS hook](../src-tauri/installer-hooks.nsh)只清理当前用户中与本安装路径匹配的 `com.bgasol.sodeck` Run 值，`/UPDATE` 保留登记；不提升为全机自启。macOS/DEB/RPM 解包烟测不将临时运行目录登记为真实登录项，AppImage 登记必须使用外层文件。
 
 macOS 实际包额外核对主 bundle 的名称、标识、可执行文件、图标字节与代码签名。干净 macOS CI 用户在自己的 Applications 目录安装同一包后，专项验证原生主应用登记、旧文件迁移、重复开关、关闭不结束当前进程以及原生 Apple Event 传递；专项显式临时登记并在结束时取消，不放开普通开发/隔离设置接口。系统设置截图、系统登记记录与 API 收据分开保存，合成 Apple Event 不等于真实注销登录。
 
@@ -108,7 +112,7 @@ Linux CI 的既有软件源配置入口将 Azure/宿主镜像列表转为 Ubuntu
 | 层次 | 实际范围与限制 |
 | --- | --- |
 | 源码与浏览器 | 格式、类型、脚本、Rust 及相关真实业务；正式前端产物回归不能替代原生 WebView、系统指针/IME/DPI |
-| 核心实际包 | 五原生目标构建、签名，安装/解包 EXE、DEB、DMG 后启动包内程序，AppImage 和 macOS updater tar 另验启动退出；Windows 分别验证当前用户/所有用户安装的默认目录、登记、启动及卸载；保存资料、重开和退出；登录来源后台、第二进程激活、真实关闭协调器重启及隔离系统登记 IO；不运行 SSH/工作台/默认应用业务，也不等同真实注销登录 |
+| 核心实际包 | 五原生目标构建、签名，安装/解包 EXE、DEB、DMG 后启动包内程序，AppImage 和 macOS updater tar 另验启动退出；RPM 在固定 Fedora 同架构容器中通过 DNF 安装、检查依赖/资源、普通用户启动、重装/资料重开及卸载；Windows 分别验证当前用户/所有用户安装的默认目录、登记、启动及卸载；保存资料、重开和退出；登录来源后台、第二进程激活、真实关闭协调器重启及隔离系统登记 IO；不运行 SSH/工作台/默认应用业务，也不等同真实注销登录 |
 | 独立插件包 | 每个插件五平台原生产物及其包内程序启动、生命周期、资源和退出；系统状态/Docker 的进程验收不等于所有真实远端系统或 Engine 验收 |
 | 远程实际包组合 | Verify native remote plugins 核验明确来源的核心、终端、文件及可选网络包，在原生 WebView/Channel 下验证 PTY、读写下载、网络、移窗与重开退出 |
 | 升级 | Verify published release upgrade 使用明确旧/新正式版本，验证生产更新服务、官方 updater、实际安装字节和资料保留；Linux 另验 DEB 系统升级，不代替完整桌面操作 |
