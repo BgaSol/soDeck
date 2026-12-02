@@ -38,7 +38,7 @@ export function verifyRpmPackage(metadata, input) {
   const output = path.resolve("artifacts/verification/rpm", metadata.target);
   fs.mkdirSync(output, { recursive: true });
   const image = rpmImages[metadata.target];
-  run("docker", ["run", "--rm", "--security-opt", "seccomp=unconfined",
+  run("docker", ["run", "--rm", "--init", "--security-opt", "seccomp=unconfined",
     "--mount", `type=bind,src=${root},dst=/work,readonly`,
     "--mount", `type=bind,src=${path.dirname(process.execPath)},dst=/node,readonly`,
     "--mount", `type=bind,src=${output},dst=/results`, "--workdir", "/work", image,
@@ -61,7 +61,7 @@ function inside(input, target) {
   try {
     assert.equal(report.fedora, "44");
     const identity = capture("rpm", ["-qp", "--qf", "%{NAME} %{VERSION} %{RELEASE} %{ARCH}", archive]);
-    assert.equal(identity, `sodeck ${metadata.version} ${metadata.rpmRelease} ${process.arch === "arm64" ? "aarch64" : "x86_64"}`);
+    assert.equal(identity, `so-deck ${metadata.version} ${metadata.rpmRelease} ${process.arch === "arm64" ? "aarch64" : "x86_64"}`);
     report.requires = capture("rpm", ["-qp", "--requires", archive]).split("\n");
     // Install the product before desktop test tools, so their dependencies cannot hide missing RPM requirements.
     run("dnf", ["-y", "install", archive]);
@@ -69,7 +69,7 @@ function inside(input, target) {
     verifyBinary("/usr/bin/sodeck", target);
     const linked = capture("ldd", ["/usr/bin/sodeck"]);
     assert(!linked.includes("not found"), linked); report.linked = true;
-    const installed = capture("rpm", ["-ql", "sodeck"]).split("\n");
+    const installed = capture("rpm", ["-ql", "so-deck"]).split("\n");
     const desktop = installed.find(file => file.endsWith(".desktop"));
     assert(desktop && installed.some(file => file.includes("/icons/hicolor/") && file.endsWith(".png")));
     for (const name of ["LICENSE", "NOTICE"]) {
@@ -96,8 +96,8 @@ function inside(input, target) {
     smoke(); report.launched = true;
     run("dnf", ["-y", "reinstall", archive]); report.reinstalled = true;
     smoke(true); report.persisted = true;
-    run("dnf", ["-y", "remove", "sodeck"]);
-    const query = spawnSync("rpm", ["-q", "sodeck"], { encoding: "utf8" });
+    run("dnf", ["-y", "remove", "so-deck"]);
+    const query = spawnSync("rpm", ["-q", "so-deck"], { encoding: "utf8" });
     assert.equal(query.status, 1);
     assert(!fs.existsSync("/usr/bin/sodeck") && !fs.existsSync(desktop));
     report.uninstalled = true;

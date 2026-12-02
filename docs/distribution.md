@@ -24,7 +24,7 @@
 
 版本唯一来源为 [tauri.conf.json](../src-tauri/tauri.conf.json)。构建使用仓库工具链与锁文件，命令统一见[开发指南](development.md#打包)。Linux 运行基线为 Ubuntu 22.04/24.04 LTS。用户运行发行程序无需开发工具链。
 
-核心 2.14.0 起提供 RPM，首次发行验收以 Fedora 44 x86_64/ARM64 为基线；发行状态见[版本记录](releases/v2.14.0.md)。安装使用 `sudo dnf install ./SoDeck-<版本>-1.<架构>.rpm`，其中架构为 `x86_64` 或 `aarch64`；安装新版同样使用 DNF，卸载使用 `sudo dnf remove sodeck`，用户资料保留在原用户数据目录。当前没有 DNF/APT 软件源，GitHub Release 发布新版不会自动成为系统更新。RHEL、Rocky、AlmaLinux、openSUSE 等未据此声明兼容。
+核心 2.14.0 起提供 RPM，首次发行验收以 Fedora 44 x86_64/ARM64 为基线；发行状态见[版本记录](releases/v2.14.0.md)。安装使用 `sudo dnf install ./SoDeck-<版本>-1.<架构>.rpm`，其中架构为 `x86_64` 或 `aarch64`；安装新版同样使用 DNF，卸载使用 `sudo dnf remove so-deck`，用户资料保留在原用户数据目录。当前没有 DNF/APT 软件源，GitHub Release 发布新版不会自动成为系统更新。RHEL、Rocky、AlmaLinux、openSUSE 等未据此声明兼容。
 
 RPM 复用 Tauri 的标准包布局和共享库依赖生成，DNF 按声明解析 GTK/WebKitGTK/托盘运行库。正式构建同时携带 RPM 的 Tauri 分离 `.sig`，它不是 RPM GPG 签名；现有核心在线更新清单仍只为两个 Linux 架构选择 AppImage。包名和期望格式按来源提交的配置确定，旧版本不要求不存在的 RPM，新版本缺失 RPM 或签名则不能发行。
 
