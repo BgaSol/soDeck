@@ -177,25 +177,6 @@ impl AppCore {
         self.event("core-locale-changed", serde_json::json!(state));
         Ok(state)
     }
-    pub fn refresh_system_language(&self) {
-        let changed = {
-            let _commit = self.locale_commit.lock().unwrap();
-            if self.locale().preference != Preference::System {
-                return;
-            }
-            let next = detected("system");
-            let mut locale = self.locale.lock().unwrap();
-            let changed = Self::replace_locale(&mut locale, next).then(|| locale.clone());
-            drop(locale);
-            if let Some(state) = &changed {
-                self.update_language_owners(state.language);
-            }
-            changed
-        };
-        if let Some(state) = changed {
-            self.event("core-locale-changed", serde_json::json!(state));
-        }
-    }
     fn replace_locale(current: &mut LocaleState, mut next: LocaleState) -> bool {
         if current.preference == next.preference
             && current.language == next.language
@@ -311,7 +292,6 @@ mod tests {
         let second = AppCore::open(b.path().to_owned(), "test".into()).unwrap();
         first.set_language("zh-CN").unwrap();
         second.set_language("en").unwrap();
-        first.refresh_system_language();
         assert_eq!(first.locale().language, Language::ZhCn);
         assert_eq!(second.locale().language, Language::En);
         let value: Value =

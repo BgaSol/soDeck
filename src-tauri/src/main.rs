@@ -811,11 +811,14 @@ fn get_locale(app: State<Application>) -> sodeck::localization::LocaleState {
     app.core.locale()
 }
 #[tauri::command]
-fn set_language(
-    app: State<Application>,
+async fn set_language(
+    app: State<'_, Application>,
     language: String,
 ) -> Result<sodeck::localization::LocaleState, String> {
-    app.core.set_language(&language)
+    let core = app.core.clone();
+    tauri::async_runtime::spawn_blocking(move || core.set_language(&language))
+        .await
+        .map_err(|error| error.to_string())?
 }
 #[tauri::command]
 async fn read_logs(
@@ -1133,7 +1136,7 @@ fn run() -> Result<(), String> {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if !shell.handed_off() { api.prevent_close(); shell.close_requested(window.app_handle(), window.label()); }
             }
-            if let tauri::WindowEvent::Focused(true) = event { window.state::<Application>().core.refresh_system_language(); window.state::<DesktopWindows>().focused(window.label()); }
+            if let tauri::WindowEvent::Focused(true) = event { window.state::<DesktopWindows>().focused(window.label()); }
             if matches!(event, tauri::WindowEvent::Focused(_) | tauri::WindowEvent::Resized(_)) { DesktopShell::changed(window.app_handle()); }
             if matches!(event,tauri::WindowEvent::Focused(_)|tauri::WindowEvent::Resized(_)){window.state::<sodeck::touchbar::TouchBar>().refresh(window.app_handle(),window.label());}
             if matches!(event, tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_)) {

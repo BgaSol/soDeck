@@ -58,7 +58,7 @@ export function updateDOM(element: HTMLElement, html: string, motion = true) {
 export class DomRegion {
   private events = new AbortController();
   private pointer?: number;
-  private pending = new Map<HTMLElement, {html:string;motion:boolean}>();
+  private pending = new Map<HTMLElement, {html:string;motion:boolean;language:boolean}>();
   private timer?: ReturnType<typeof setTimeout>;
   private disposed = false;
   constructor(private root: HTMLElement, private updated?: () => void) {
@@ -74,7 +74,10 @@ export class DomRegion {
         this.pointer = undefined;
         const pending = [...this.pending]; this.pending.clear();
         if (this.disposed || !root.isConnected) return;
-        for (const [element, {html,motion}] of pending) if (root.contains(element)) updateDOM(element, html, motion);
+        for (const [element, {html,motion,language}] of pending) if (root.contains(element)) {
+          if(language)withLanguageUpdate(()=>updateDOM(element,html,motion));
+          else updateDOM(element,html,motion);
+        }
         if (pending.length) this.updated?.();
       }, 0);
     };
@@ -83,7 +86,7 @@ export class DomRegion {
   }
   update(element: HTMLElement, html: string, motion = true) {
     if (this.disposed) return;
-    if (this.pointer !== undefined) { this.pending.set(element, {html,motion}); return; }
+    if (this.pointer !== undefined) { this.pending.set(element, {html,motion,language:languageUpdate}); return; }
     this.pending.delete(element);
     updateDOM(element, html, motion);
   }

@@ -58,6 +58,20 @@ try{
  assert.equal(await input.inputValue(),'草稿 <>&');assert.equal(await page.locator('#settings-save').isEnabled(),true);
  await page.evaluate(()=>{component.dispose();document.querySelector('#component-test')?.remove();settings.mount(true);paint();});
  await captureLanguageLayouts('general');
+ await page.evaluate(async()=>{
+  const {DomRegion,withLanguageUpdate}=await import('/dom-update.ts');
+  const root=document.createElement('section');document.body.append(root);
+  root.innerHTML='<input id="queued-language-input" value="draft"><button id="queued-language-button">中文</button>';
+  window.queuedLanguageRegion=new DomRegion(root);
+  root.querySelector('button').dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,button:0,pointerId:61}));
+  withLanguageUpdate(()=>queuedLanguageRegion.update(root,'<input id="queued-language-input" value="draft"><button id="queued-language-button">English</button>'));
+  const field=root.querySelector('input');field.focus();field.value='draft continued';field.setSelectionRange(3,7);
+  document.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,pointerId:61}));
+ });
+ await page.waitForFunction(()=>document.querySelector('#queued-language-button').textContent==='English');
+ assert.equal(await page.locator('#queued-language-input').inputValue(),'draft continued','Deferred language repaint preserves input received during a held pointer');
+ assert.equal(await page.locator('#queued-language-input').evaluate(node=>node.selectionEnd),7);
+ await page.evaluate(()=>{queuedLanguageRegion.dispose();document.querySelector('#queued-language-input').parentElement.remove();});
  await page.evaluate(async()=>{const {CloseCoordinator}=await import('/close.ts');window.closer=new CloseCoordinator(async()=>{throw Error('Unexpected close mutation');},()=> 'main',async()=>[],()=>{},()=>{});window.closeOp={id:'language-close',window:'main',target:{kind:'application',action:'exit'},phase:'deciding',revision:7,inputRound:1,decisionRevision:4,workspaces:[],views:[],inputs:{main:{}},dirty:[{id:'draft',title:'用户标题',dirty:true,busy:false}]};closer.receive(closeOp);window.originalClose=document.querySelector('dialog[open]');accept({preference:'en',language:'en',revision:String(BigInt(locale().revision)+1n)});});
  await page.getByRole('heading',{name:'Close application',exact:true}).waitFor();
  assert.equal(await page.locator('dialog[open] [data-decision="save"]').textContent(),'Save and close');
