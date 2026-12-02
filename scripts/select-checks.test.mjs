@@ -5,6 +5,17 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { changedFiles, selectChecks, checkResults, targets, selectionSummary } from './select-checks.mjs';
+
+test('core package tooling selects scripts and workflow lint; product changes retain native coverage', () => {
+  const files = ['.github/workflows/build.yml', ...['core-artifacts','core-release','release-metadata','collect-core','resolve-native-inputs','prepare-native-packages','verification-report','test-core-package','test-rpm-package','test-macos-login-package'].map(name => `scripts/${name}.mjs`)];
+  for (const file of files) {
+    const plan = selectChecks([file]);
+    assert(plan.scripts); assert.equal(plan.workflow, file.startsWith('.github/'));
+    assert.deepEqual(plan.native, []); assert.deepEqual(plan.integration, []); assert(!plan.browser);
+  }
+  const mixed = selectChecks([...files, 'src-tauri/tauri.conf.json']);
+  assert.equal(mixed.native.length, 5); assert(mixed.browser && mixed.workflow && mixed.scripts);
+});
 test('network presentation stays with network business checks',()=>{
   const p=selectChecks(['scripts/network-presentation.test.mjs']);
   assert(p.scripts);assert(!p.core);assert.deepEqual(p.plugins,[]);

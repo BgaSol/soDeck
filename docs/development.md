@@ -237,6 +237,8 @@ Check 始终响应 main push/PR，不使用 workflow 级 `paths` 跳过。`selec
 
 已知 UI 测试入口也按组件路由：`test-terminal-ui`/`test-files-ui` 仅运行对应普通业务，`test-terminal-input` 与终端 history/search-ui/benchmark 入口走终端输入、历史与脚本回归，核心 UI 测试脚本走前端和完整 desktop。共享 OpenSSH/打包脚本和未映射脚本继续扩大范围。
 
+核心包收集、元数据、发行/输入解析、报告及包验收脚本使用工程脚本回归；`Package SoDeck` 工作流改动额外执行 actionlint。真实五平台安装包验收仍由 package/verify 完成。此映射不替代产品源码、核心配置和版本变化原本选择的五平台原生核心及 UI 检查，混合改动按范围合并。
+
 正式版升级夹具、脚本及其工作流变化选择五平台核心与工程脚本，工作流另做 actionlint；升级测试输入解析只选择脚本回归。精确版本对的线上升级仍在独立工作流显式执行。
 
 Check 的 **Run workflow** 先选择需要验证的分支或标签，再选择 `suite`，手动选择覆盖自动判定。检查结果只适用于该次运行的确切提交；打包工作流不等待 Check。
