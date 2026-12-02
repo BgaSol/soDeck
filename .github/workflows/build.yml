@@ -12,6 +12,11 @@ on:
         description: Original package run ID; reuse its verified Artifacts and skip all builds
         type: string
         default: ""
+      macos_verify_runner:
+        description: Native ARM64 macOS verification image; select 26 if the 15 pool has no capacity
+        type: choice
+        options: [macos-15, macos-26]
+        default: macos-15
   push:
     tags: ["v*"]
 
@@ -134,7 +139,7 @@ jobs:
             target: aarch64-unknown-linux-gnu
             bundle: deb,rpm,appimage
           - name: macos-aarch64
-            runner: macos-15
+            runner: ${{ inputs.macos_verify_runner || 'macos-15' }}
             target: aarch64-apple-darwin
             bundle: dmg,app
     name: verify-${{ matrix.name }}

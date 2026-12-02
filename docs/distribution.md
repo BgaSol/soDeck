@@ -74,6 +74,8 @@ Windows 插件在自身工程目录运行 Cargo，以应用静态运行库配置
 
 优先在 main 手动打包。成功的 main 运行保存各平台 core-release-v2 依赖缓存，适用分支或标签恢复同引用/默认分支缓存；该键不随版本、提交或 run ID 改名。缓存仍按工具链、系统和架构隔离，只缓存依赖，不缓存 workspace crate 或 incremental；恢复后照常安装锁定依赖、构建本次前端与核心。失效或容量清理导致未命中时按固定输入正常编译。日常检查缓存规则见[开发指南](development.md#版本与持续集成)。
 
+macOS ARM64 实际包验收默认使用 `macos-15`。该托管池容量不足时，可复用原始 `core_run_id` 并将 `macos_verify_runner` 选择为标准原生 ARM64 `macos-26`，仍执行完整包验收并记录实际系统；不使用付费 large/xlarge runner，不改变 package 的编译环境、产物来源和 macOS 最低版本声明。
+
 Linux CI 的既有软件源配置入口将 Azure/宿主镜像列表转为 Ubuntu 官方标准 HTTP 仓库，保留 APT 元数据与包签名校验；ARM ports 和独立供应商源沿用原配置。源不可达时依赖安装失败，不跳过原生验收或以旧包结果替代。
 
 ### 一次打包完成核心发布
