@@ -1,10 +1,12 @@
+import {t,ht,subscribeLocale} from './localization.ts';
 import { icon } from './ui';
 import { updateDOM } from './dom-update';
 
-export const tabControls = (label: string) => `<div class="tab-controls" data-tauri-drag-region="false"><span class="tab-arrows" hidden><button class="sd-icon" data-tab-action="back" aria-label="向左滚动${label}">${icon('chevron-left')}</button><button class="sd-icon" data-tab-action="forward" aria-label="向右滚动${label}">${icon('chevron-right')}</button></span><button class="tab-picker-button sd-icon" data-tab-action="pick" aria-label="${label}列表" aria-haspopup="dialog" aria-expanded="false" hidden>${icon('list')}<span class="tab-count"></span></button></div>`;
+export const tabControls = (label: string,labelKey='') => `<div data-label-key="${labelKey}" class="tab-controls" data-tauri-drag-region="false"><span class="tab-arrows" hidden><button class="sd-icon" data-tab-action="back" aria-label="${ht("tab.strip.scroll.left",{value0:(label)},"向左滚动{value0}")}">${icon('chevron-left')}</button><button class="sd-icon" data-tab-action="forward" aria-label="${ht("tab.strip.scroll.right",{value2:(label)},"向右滚动{value2}")}">${icon('chevron-right')}</button></span><button class="tab-picker-button sd-icon" data-tab-action="pick" aria-label="${ht("tab.strip.list",{value4:(label)},"{value4}列表")}" aria-haspopup="dialog" aria-expanded="false" hidden>${icon('list')}<span class="tab-count"></span></button></div>`;
 
 /** Position only; selection and close lifecycles belong to the two existing hosts. */
 export class TabStrip {
+  private stopLocale=subscribeLocale(()=>{const label=this.controls.dataset.labelKey?t(this.controls.dataset.labelKey):'';if(!label)return;for(const [action,key]of [['back','tab.strip.scroll.left'],['forward','tab.strip.scroll.right'],['pick','tab.strip.list']])this.controls.querySelector('[data-tab-action="'+action+'"]')?.setAttribute('aria-label',t(key,{value0:label,value2:label,value4:label}));});
   private events = new AbortController();
   private observer: ResizeObserver;
   private motion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -68,7 +70,7 @@ export class TabStrip {
   }
   private buttons() {
     const arrows = this.controls.querySelector<HTMLElement>('.tab-arrows'); if (!arrows) return;
-    updateDOM(arrows, `<button class="sd-icon" data-tab-action="back" aria-label="向左滚动标签" ${this.viewport.scrollLeft <= 1 ? 'disabled' : ''}>${icon('chevron-left')}</button><button class="sd-icon" data-tab-action="forward" aria-label="向右滚动标签" ${this.viewport.scrollLeft >= this.max() - 1 ? 'disabled' : ''}>${icon('chevron-right')}</button>`);
+    updateDOM(arrows, `<button class="sd-icon" data-tab-action="back" aria-label="${ht("tab.strip.scroll.tabs.left",{},"向左滚动标签")}" ${this.viewport.scrollLeft <= 1 ? 'disabled' : ''}>${icon('chevron-left')}</button><button class="sd-icon" data-tab-action="forward" aria-label="${ht("tab.strip.scroll.tabs.right",{},"向右滚动标签")}" ${this.viewport.scrollLeft >= this.max() - 1 ? 'disabled' : ''}>${icon('chevron-right')}</button>`);
   }
   scroll(distance: number, smooth = true) {
     this.edge = undefined;
@@ -134,5 +136,5 @@ export class TabStrip {
   }
   stop() { cancelAnimationFrame(this.frame); this.frame = 0; this.target = undefined; this.edge = undefined; }
   pause(value: boolean) { this.suspended = value; if (value) this.stop(); else this.measure(); }
-  dispose() { this.stop(); this.events.abort(); this.observer.disconnect(); }
+  dispose() {this.stopLocale(); this.stop(); this.events.abort(); this.observer.disconnect(); }
 }

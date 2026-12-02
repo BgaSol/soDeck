@@ -75,15 +75,32 @@ fn hash(value: &Value) -> String {
 }
 impl ServerStore {
     pub(crate) fn connection_snapshot(&self, id: &str) -> Result<Profile, String> {
+        self.connection_snapshot_localized(Language::ZhCn, id)
+    }
+    pub(crate) fn connection_snapshot_localized(
+        &self,
+        language: Language,
+        id: &str,
+    ) -> Result<Profile, String> {
         if self.error.is_some() {
-            return Err("请先恢复服务器目录".into());
+            return Err(text(
+                language,
+                "connection.recover",
+                json!({}),
+                "请先恢复服务器目录",
+            ));
         }
         let target = self
             .catalog
             .servers
             .iter()
             .find(|s| s.id == id)
-            .ok_or("服务器资料已不存在")?;
+            .ok_or(text(
+                language,
+                "connection.serverMissing",
+                json!({}),
+                "服务器资料已不存在",
+            ))?;
         let ssh = |s: &Server| -> Result<Node, String> {
             let secret = effective_secret(&self.sessions, &s.id, &s.authentication);
             let auth = match &s.authentication {
@@ -94,7 +111,14 @@ impl ServerStore {
                     path: private_key_path.clone(),
                     passphrase: secret,
                 },
-                _ => return Err("SSH 认证方式无效".into()),
+                _ => {
+                    return Err(text(
+                        language,
+                        "connection.sshAuth",
+                        json!({}),
+                        "SSH 认证方式无效",
+                    ))
+                }
             };
             Ok(Node {
                 record_id: s.id.clone(),
@@ -117,21 +141,38 @@ impl ServerStore {
                     .servers
                     .iter()
                     .find(|s| &s.id == server_id)
-                    .ok_or("SSH 跳板资料已不存在")?)?,
+                    .ok_or(text(
+                        language,
+                        "connection.gatewayMissing",
+                        json!({}),
+                        "SSH 跳板资料已不存在",
+                    ))?)?,
                 RouteStep::Socks5 { proxy_id, .. } => {
                     let p = self
                         .catalog
                         .proxies
                         .iter()
                         .find(|p| &p.id == proxy_id)
-                        .ok_or("SOCKS5 代理资料已不存在")?;
+                        .ok_or(text(
+                            language,
+                            "connection.proxyMissing",
+                            json!({}),
+                            "SOCKS5 代理资料已不存在",
+                        ))?;
                     let (username, password) = match &p.authentication {
                         Authentication::None => (None, None),
                         Authentication::UsernamePassword { username, .. } => (
                             Some(username.clone()),
                             effective_secret(&self.sessions, proxy_id, &p.authentication),
                         ),
-                        _ => return Err("SOCKS5 认证方式无效".into()),
+                        _ => {
+                            return Err(text(
+                                language,
+                                "connection.proxyAuth",
+                                json!({}),
+                                "SOCKS5 认证方式无效",
+                            ))
+                        }
                     };
                     Node {
                         record_id: p.id.clone(),
@@ -167,8 +208,9 @@ impl ServerStore {
     }
 
     // Called only after the whole route authenticates and admission validates its original snapshot.
-    pub(crate) fn save_connection_credentials(
+    pub(crate) fn save_connection_credentials_localized(
         &mut self,
+        language: Language,
         profile: &Profile,
     ) -> Result<bool, String> {
         if !profile
@@ -180,7 +222,7 @@ impl ServerStore {
         }
         let mut catalog = self.catalog.clone();
         let mut sessions = self.sessions.clone();
-        let time = timestamp(now())?;
+        let time = timestamp(language, now())?;
         for node in profile
             .nodes
             .iter()
@@ -191,14 +233,24 @@ impl ServerStore {
                     .servers
                     .iter_mut()
                     .find(|s| s.id == node.record_id)
-                    .ok_or("服务器资料已不存在")?;
+                    .ok_or(text(
+                        language,
+                        "connection.serverMissing",
+                        json!({}),
+                        "服务器资料已不存在",
+                    ))?;
                 (&mut record.authentication, &mut record.updated_at)
             } else {
                 let record = catalog
                     .proxies
                     .iter_mut()
                     .find(|p| p.id == node.record_id)
-                    .ok_or("代理资料已不存在")?;
+                    .ok_or(text(
+                        language,
+                        "connection.savedProxyMissing",
+                        json!({}),
+                        "代理资料已不存在",
+                    ))?;
                 (&mut record.authentication, &mut record.updated_at)
             };
             let secret = match &node.auth {
@@ -220,7 +272,7 @@ impl ServerStore {
             *updated_at = time.clone();
             sessions.remove(&node.record_id);
         }
-        self.commit(catalog, sessions)?;
+        self.commit(language, catalog, sessions)?;
         Ok(true)
     }
 }

@@ -15,6 +15,7 @@ use std::{
 use tokio::io::AsyncWriteExt;
 use tokio_util::sync::CancellationToken;
 
+mod localization;
 mod session;
 use session::Sftp;
 mod data;
@@ -170,10 +171,12 @@ impl Resource {
 fn string<'a>(p: &'a Value, name: &str) -> Result<&'a str, String> {
     p[name].as_str().ok_or_else(|| format!("缺少 {name}"))
 }
-fn path(p: &Value) -> Result<&str, String> {
+fn path(language: crate::localization::Language, p: &Value) -> Result<&str, String> {
     let s = string(p, "path")?;
     if s.is_empty() || s.len() > 4096 || s.contains('\0') {
-        return Err("远端路径无效".into());
+        return Err(
+            localization::text(language, "files.pathInvalid", &json!({}), "远端路径无效").into(),
+        );
     }
     Ok(s)
 }
@@ -256,7 +259,13 @@ impl AppCore {
             return Ok(json!({"id":id}));
         }
         if all.len() >= 64 {
-            return Err("文件视图已达上限，请关闭不用的页面".into());
+            return Err(localization::text(
+                self.locale().language,
+                "files.viewLimit",
+                &json!({}),
+                "文件视图已达上限，请关闭不用的页面",
+            )
+            .into());
         }
         let id = self.next_id();
         let transports = Arc::new(crate::resource_tasks::Tasks::default());
@@ -302,7 +311,15 @@ impl AppCore {
             .get(id)
             .filter(|r| r.owner.plugin == plugin && r.owner.instance == instance)
             .cloned()
-            .ok_or("文件资源已关闭或不属于此插件".into())
+            .ok_or(
+                localization::text(
+                    self.locale().language,
+                    "files.resourceClosed",
+                    &json!({}),
+                    "文件资源已关闭或不属于此插件",
+                )
+                .into(),
+            )
     }
     pub fn files_control(
         self: &Arc<Self>,
@@ -345,7 +362,7 @@ async fn sftp(core: &AppCore, s: &mut State, context: &Context) -> Result<Arc<Sf
     }
     Ok(s.session.as_ref().unwrap().clone())
 }
-async fn canonical(raw: &RawSftpSession, path: &str) -> Result<String, String> {
+async fn canonical(core: &AppCore, raw: &RawSftpSession, path: &str) -> Result<String, String> {
     raw.realpath(path)
         .await
         .map_err(err)?
@@ -353,7 +370,15 @@ async fn canonical(raw: &RawSftpSession, path: &str) -> Result<String, String> {
         .into_iter()
         .next()
         .map(|f| f.filename)
-        .ok_or("服务器没有返回规范路径".into())
+        .ok_or(
+            localization::text(
+                core.locale().language,
+                "read.canonicalMissing",
+                &json!({}),
+                "服务器没有返回规范路径",
+            )
+            .into(),
+        )
 }
 fn version(a: &FileAttributes, bytes: &[u8]) -> String {
     format!(
@@ -365,13 +390,20 @@ fn version(a: &FileAttributes, bytes: &[u8]) -> String {
     )
 }
 async fn read_small(
+    core: &AppCore,
     raw: &RawSftpSession,
     path: &str,
     a: &FileAttributes,
     received: impl Fn(usize),
 ) -> Result<Vec<u8>, String> {
     if a.size.is_some_and(|s| s > LIMIT as u64) {
-        return Err("文件超过 1 MiB，请下载后查看".into());
+        return Err(localization::text(
+            core.locale().language,
+            "read.tooLarge",
+            &json!({}),
+            "文件超过 1 MiB，请下载后查看",
+        )
+        .into());
     }
     let handle = raw
         .open(path, OpenFlags::READ, FileAttributes::default())
@@ -388,11 +420,23 @@ async fn read_small(
                 Ok(data) => {
                     received(data.data.len());
                     if data.data.is_empty() {
-                        return Err("服务器返回空数据而未结束读取".into());
+                        return Err(localization::text(
+                            core.locale().language,
+                            "read.emptyBlock",
+                            &json!({}),
+                            "服务器返回空数据而未结束读取",
+                        )
+                        .into());
                     }
                     bytes.extend_from_slice(&data.data);
                     if bytes.len() > LIMIT {
-                        return Err("文件超过 1 MiB，请下载后查看".into());
+                        return Err(localization::text(
+                            core.locale().language,
+                            "read.tooLarge",
+                            &json!({}),
+                            "文件超过 1 MiB，请下载后查看",
+                        )
+                        .into());
                     }
                 }
                 Err(e) if eof(&e) => break,
@@ -401,7 +445,13 @@ async fn read_small(
         }
         let after = raw.stat(path).await.map_err(err)?.attrs;
         if a.size != after.size || a.mtime != after.mtime || a.permissions != after.permissions {
-            return Err("读取期间文件发生变化，请重新打开".into());
+            return Err(localization::text(
+                core.locale().language,
+                "read.changed",
+                &json!({}),
+                "读取期间文件发生变化，请重新打开",
+            )
+            .into());
         }
         Ok(bytes)
     }

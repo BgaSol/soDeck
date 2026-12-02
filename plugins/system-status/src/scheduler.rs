@@ -62,6 +62,7 @@ struct Ticket {
     poll_due: Instant,
 }
 pub struct App {
+    pub language: sodeck_plugin_client::protocol::localization::Language,
     pub views: BTreeMap<String, View>,
     pub interval: u64,
     pub settings_revision: u64,
@@ -102,6 +103,7 @@ impl App {
         Self {
             views: BTreeMap::new(),
             interval,
+            language: sodeck_plugin_client::protocol::localization::Language::ZhCn,
             settings_revision: 0,
             round: 0,
             last_tick: Instant::now(),
@@ -131,6 +133,7 @@ impl App {
         }
     }
     pub fn mount(&mut self, id: &str, context: &Value) -> std::result::Result<(), String> {
+        let language = self.language;
         if let Some(v) = self.views.get_mut(id).filter(|v| v.context != *context) {
             // Reconnection reuses the logical view; target.describe requires the new exact Context.
             v.context = context.clone();
@@ -149,7 +152,13 @@ impl App {
         }
         if !self.views.contains_key(id) {
             if self.views.len() >= 128 {
-                return Err("系统状态工作区已达上限".into());
+                return Err(crate::localization::in_language(
+                    language,
+                    "backend.system.status.workspace.limit.reached",
+                    json!({}),
+                    "系统状态工作区已达上限",
+                )
+                .into());
             }
             self.views.insert(
                 id.into(),
@@ -179,7 +188,13 @@ impl App {
         Ok(())
     }
     pub fn snapshot(&self, id: &str, known: Option<u64>) -> std::result::Result<Value, String> {
-        let v = self.views.get(id).ok_or("视图已关闭")?;
+        let language = self.language;
+        let v = self.views.get(id).ok_or(crate::localization::in_language(
+            language,
+            "backend.view.is.closed",
+            json!({}),
+            "视图已关闭",
+        ))?;
         // Age changes independently of data revision; a visible page derives fresh/stale locally.
         if known == Some(v.revision) {
             return Ok(json!({"revision":v.revision,"unchanged":true}));
@@ -193,11 +208,13 @@ impl App {
         };
         data["sources"]["interfaces"] = interfaces.meta();
         let network = selected_device(
+            self.language,
             interfaces.value.as_deref().unwrap_or(&[]),
             v.navigation["interfaceId"].as_str(),
             true,
         );
         let disk = selected_device(
+            self.language,
             v.data.disks.value.as_deref().unwrap_or(&[]),
             v.navigation["diskId"].as_str(),
             false,
@@ -217,7 +234,16 @@ impl App {
         action: &str,
         p: &Value,
     ) -> std::result::Result<Value, String> {
-        let v = self.views.get_mut(id).ok_or("视图已关闭")?;
+        let language = self.language;
+        let v = self
+            .views
+            .get_mut(id)
+            .ok_or(crate::localization::in_language(
+                language,
+                "backend.view.is.closed",
+                json!({}),
+                "视图已关闭",
+            ))?;
         match action {
             "refresh" => {
                 v.manual = true;
@@ -251,12 +277,24 @@ impl App {
             "navigation" => {
                 let n = &p["state"];
                 if !n.is_object() || serde_json::to_vec(n).unwrap().len() > 2048 {
-                    return Err("导航状态无效".into());
+                    return Err(crate::localization::in_language(
+                        language,
+                        "backend.invalid.navigation.state",
+                        json!({}),
+                        "导航状态无效",
+                    )
+                    .into());
                 }
                 for key in ["interfaceId", "diskId"] {
                     if let Some(id) = n[key].as_str() {
                         if id.len() > 256 {
-                            return Err("设备标识过长".into());
+                            return Err(crate::localization::in_language(
+                                language,
+                                "backend.device.identifier.is.too.long",
+                                json!({}),
+                                "设备标识过长",
+                            )
+                            .into());
                         }
                         v.navigation[key] = json!(id);
                     }
@@ -281,7 +319,15 @@ impl App {
                         .collect::<Vec<_>>());
                 }
             }
-            _ => return Err("未知系统状态操作".into()),
+            _ => {
+                return Err(crate::localization::in_language(
+                    language,
+                    "backend.unknown.system.status.action",
+                    json!({}),
+                    "未知系统状态操作",
+                )
+                .into())
+            }
         }
         v.revision += 1;
         if ["pause", "resume"].contains(&action) {
@@ -294,23 +340,52 @@ impl App {
         }
         Ok(json!({"accepted":true,"revision":v.revision}))
     }
-    pub fn list(&self, id: &str, p: &Value) -> std::result::Result<Value, String> {
-        let v = self.views.get(id).ok_or("视图已关闭")?;
+    pub fn list(
+        &self,
+        id: &str,
+        p: &Value,
+    ) -> std::result::Result<Value, sodeck_plugin_client::RpcError> {
+        let language = self.language;
+        let v = self.views.get(id).ok_or(crate::localization::in_language(
+            language,
+            "backend.view.is.closed",
+            json!({}),
+            "视图已关闭",
+        ))?;
         let kind = p["kind"]
             .as_str()
             .filter(|s| ["interfaces", "disks", "filesystems"].contains(s))
-            .ok_or("未知列表")?;
+            .ok_or(crate::localization::in_language(
+                language,
+                "backend.unknown.list",
+                json!({}),
+                "未知列表",
+            ))?;
         if p["expectedRevision"]
             .as_u64()
             .is_some_and(|r| r != v.revision)
         {
-            return Err("列表修订已过期".into());
+            return Err(sodeck_plugin_client::RpcError::session(
+                "revisionExpired",
+                crate::localization::in_language(
+                    language,
+                    "backend.list.revision.expired",
+                    json!({}),
+                    "列表修订已过期",
+                )
+                .into(),
+            ));
         }
         let rows = if kind == "filesystems" && !p["group"].is_null() {
             let group = p["group"]
                 .as_str()
                 .filter(|g| ["overview", "primary", "auxiliary", "system"].contains(g))
-                .ok_or("未知文件系统分组")?;
+                .ok_or(crate::localization::in_language(
+                    language,
+                    "backend.unknown.filesystem.group",
+                    json!({}),
+                    "未知文件系统分组",
+                ))?;
             crate::filesystem::select(crate::filesystem::project(&v.data.mounts), group)
         } else {
             match kind {
@@ -339,7 +414,16 @@ impl App {
         };
         let start = p["offset"].as_u64().unwrap_or(0) as usize;
         if start > rows.len() {
-            return Err("列表游标已过期".into());
+            return Err(sodeck_plugin_client::RpcError::session(
+                "cursorExpired",
+                crate::localization::in_language(
+                    language,
+                    "backend.list.cursor.expired",
+                    json!({}),
+                    "列表游标已过期",
+                )
+                .into(),
+            ));
         }
         let mut page = Vec::new();
         let mut bytes = 0;
@@ -347,7 +431,13 @@ impl App {
             let n = serde_json::to_vec(row).unwrap().len();
             if bytes + n > 20000 {
                 if page.is_empty() {
-                    return Err("单项列表超过响应预算".into());
+                    return Err(crate::localization::in_language(
+                        language,
+                        "backend.list.item.exceeds.the.response.budget",
+                        json!({}),
+                        "单项列表超过响应预算",
+                    )
+                    .into());
                 }
                 break;
             }
@@ -359,6 +449,7 @@ impl App {
         )
     }
     fn take_work(&mut self) -> Option<Work> {
+        let language = self.language;
         let now = Instant::now();
         let wall = SystemTime::now();
         let mono = now.duration_since(self.last_tick).as_secs_f64();
@@ -503,7 +594,15 @@ impl App {
             if v.family == Some(Family::Unix) && matches!(group, 1 | 3) {
                 v.groups[group].due = None;
                 v.groups[group].manual_pending = false;
-                v.groups[group].error = Some("此系统暂未提供可靠的数据源".into());
+                v.groups[group].error = Some(
+                    crate::localization::in_language(
+                        language,
+                        "backend.no.reliable.data.source.is.available.for.this.system",
+                        json!({}),
+                        "此系统暂未提供可靠的数据源",
+                    )
+                    .into(),
+                );
                 v.revision += 1;
                 continue;
             }
@@ -555,6 +654,7 @@ impl App {
         None
     }
     fn complete(&mut self, result: Result, cleanup: &mut VecDeque<Work>) {
+        let language = self.language;
         let Result { work, result } = result;
         if matches!(work.kind, Kind::Release) {
             return;
@@ -674,7 +774,16 @@ impl App {
             Kind::Poll => match result {
                 Err(e) => {
                     if e.data["code"] == "taskExpired" {
-                        fail_ticket(v, "采集任务已回收，刷新可重试", true);
+                        fail_ticket(
+                            v,
+                            &crate::localization::in_language(
+                                language,
+                                "backend.collection.task.was.released.refresh.to.retry",
+                                json!({}),
+                                "采集任务已回收，刷新可重试",
+                            ),
+                            true,
+                        );
                     } else if let Some(t) = &mut v.ticket {
                         t.poll_due = Instant::now() + Duration::from_millis(500);
                     }
@@ -686,12 +795,30 @@ impl App {
                     );
                     if let Ok(bytes) = bytes {
                         if t.stdout.len() + bytes.len() > 262144 {
-                            fail_ticket(v, "采集输出超过限制", true);
+                            fail_ticket(
+                                v,
+                                &crate::localization::in_language(
+                                    language,
+                                    "backend.collection.output.exceeds.the.limit",
+                                    json!({}),
+                                    "采集输出超过限制",
+                                ),
+                                true,
+                            );
                             return;
                         }
                         t.stdout.extend(bytes);
                     } else {
-                        fail_ticket(v, "采集输出编码无效", true);
+                        fail_ticket(
+                            v,
+                            &crate::localization::in_language(
+                                language,
+                                "backend.invalid.collection.output.encoding",
+                                json!({}),
+                                "采集输出编码无效",
+                            ),
+                            true,
+                        );
                         return;
                     }
                     t.stderr += r["stderr"]["nextOffset"]
@@ -709,8 +836,15 @@ impl App {
                     if let Some(id) = &t.id {
                         cleanup.push_back(release(&work.view, v.epoch, id));
                     }
-                    let text =
-                        String::from_utf8(t.stdout).map_err(|_| "采集输出不是 UTF-8".to_string());
+                    let text = String::from_utf8(t.stdout).map_err(|_| {
+                        crate::localization::in_language(
+                            language,
+                            "backend.collection.output.is.not.utf.8",
+                            json!({}),
+                            "采集输出不是 UTF-8",
+                        )
+                        .to_string()
+                    });
                     if t.group == 5 {
                         let family = text
                             .as_ref()
@@ -737,12 +871,12 @@ impl App {
                                     g.manual_pending = true;
                                 }
                             }
-                            cleanup.push_back(Work{view:work.view.clone(),epoch:v.epoch,kind:Kind::Release,method:"logging.write",params:json!({"level":"info","message":format!("系统状态采用 {} 采集路径",family.name())})});
+                            cleanup.push_back(Work{view:work.view.clone(),epoch:v.epoch,kind:Kind::Release,method:"logging.write",params:json!({"level":"info","message":crate::localization::in_language(language,"backend.collectionFamily",json!({"family":family.name()}),"系统状态采用 {family} 采集路径")})});
                         } else {
                             v.probe += 1;
                             if v.probe >= 3 {
                                 v.data.collection_error =
-                                    Some("此登录环境不支持只读命令采集，可刷新重试".into());
+                                    Some(crate::localization::in_language(language,"backend.read.only.command.collection.is.unsupported.in.this.login.environment.refresh.to.retry",json!({}),"此登录环境不支持只读命令采集，可刷新重试").into());
                             }
                         }
                         v.revision += 1;
@@ -758,6 +892,7 @@ impl App {
                                 &text,
                                 &t.nonce,
                                 &collectors::DecodeContext {
+                                    language: self.language,
                                     total: v.data.identity.value.as_ref().and_then(|v| v.total),
                                     interfaces: v.data.interfaces.value.as_deref().unwrap_or(&[]),
                                     paths: &t.paths,
@@ -765,10 +900,19 @@ impl App {
                             )
                         })
                     } else {
-                        Err(r["error"]["message"].as_str().unwrap_or("采集失败").into())
+                        Err(r["error"]["message"]
+                            .as_str()
+                            .unwrap_or(&crate::localization::in_language(
+                                language,
+                                "backend.collectionFailed",
+                                serde_json::json!({}),
+                                "采集失败",
+                            ))
+                            .into())
                     };
                     let (parsed, summary) = match decoded {
                         Ok(sample) => {
+                            v.data.language = language;
                             let summary = metrics::apply(
                                 &mut v.data,
                                 &mut v.baseline,
@@ -781,11 +925,15 @@ impl App {
                             let status = if summary.successes > 0 {
                                 Ok(())
                             } else {
-                                Err(summary
-                                    .failures
-                                    .first()
-                                    .cloned()
-                                    .unwrap_or("此数据组没有可用的数据源".into()))
+                                Err(summary.failures.first().cloned().unwrap_or(
+                                    crate::localization::in_language(
+                                        language,
+                                        "backend.no.data.source.is.available.for.this.group",
+                                        json!({}),
+                                        "此数据组没有可用的数据源",
+                                    )
+                                    .into(),
+                                ))
                             };
                             (status, summary)
                         }
@@ -844,13 +992,18 @@ impl App {
         }
     }
 }
-fn selected_device(rows: &[crate::model::Device], selected: Option<&str>, network: bool) -> Value {
+fn selected_device(
+    language: sodeck_plugin_client::protocol::localization::Language,
+    rows: &[crate::model::Device],
+    selected: Option<&str>,
+    network: bool,
+) -> Value {
     if let Some(id) = selected {
         return rows
             .iter()
             .find(|d| d.id == id)
             .map(|d| json!(d))
-            .unwrap_or_else(|| json!({"id":id,"name":"已移除的设备","removed":true}));
+            .unwrap_or_else(|| json!({"id":id,"name":crate::localization::in_language(language, "backend.deviceRemoved", serde_json::json!({}), "已移除的设备"),"removed":true}));
     }
     let rank = |d: &crate::model::Device| {
         if !network {
@@ -1065,7 +1218,14 @@ pub fn start(app: Arc<Mutex<App>>, client: Client) {
                 break;
             };
             let result = (|| {
-                let invalid = |_| RpcError::invalid("状态采集请求参数无效");
+                let invalid = |_| {
+                    RpcError::invalid(crate::localization::t(
+                        &c,
+                        "backend.collectionParams",
+                        json!({}),
+                        "状态采集请求参数无效",
+                    ))
+                };
                 let params = work.params.clone();
                 match work.method {
                     "session.target.describe" => c
@@ -1111,6 +1271,7 @@ pub fn start(app: Arc<Mutex<App>>, client: Client) {
         while !client.is_closed() {
             {
                 let mut a = app.lock().unwrap();
+                a.language = client.locale().language;
                 while let Ok(r) = results.try_recv() {
                     a.complete(r, &mut cleanup);
                 }
@@ -1139,6 +1300,29 @@ pub fn start(app: Arc<Mutex<App>>, client: Client) {
 mod tests {
     use super::*;
     #[test]
+    fn list_expiry_codes_do_not_depend_on_display_language() {
+        let mut app = App::new(5);
+        app.mount("view", &json!({})).unwrap();
+        app.language = sodeck_plugin_client::protocol::localization::Language::En;
+        let error = app
+            .list("view", &json!({"kind":"filesystems","expectedRevision":0}))
+            .unwrap_err();
+        assert_eq!(error.data["code"], "revisionExpired");
+        assert_eq!(error.message, "List revision expired");
+        let error = app
+            .list("view", &json!({"kind":"filesystems","offset":100}))
+            .unwrap_err();
+        assert_eq!(error.data["code"], "cursorExpired");
+        assert_eq!(error.message, "List cursor expired");
+        app.language = sodeck_plugin_client::protocol::localization::Language::ZhCn;
+        let error = app
+            .list("view", &json!({"kind":"filesystems","offset":100}))
+            .unwrap_err();
+        assert_eq!(error.data["code"], "cursorExpired");
+        assert_eq!(error.message, "列表游标已过期");
+    }
+
+    #[test]
     fn network_selection_prefers_active_routable_addresses_and_keeps_explicit_identity() {
         use crate::model::Device;
         let rows = vec![
@@ -1163,10 +1347,31 @@ mod tests {
                 ..Device::default()
             },
         ];
-        assert_eq!(selected_device(&rows, None, true)["id"], "en");
-        assert_eq!(selected_device(&rows, Some("gif"), true)["id"], "gif");
         assert_eq!(
-            selected_device(&rows, Some("removed"), true)["removed"],
+            selected_device(
+                sodeck_plugin_client::protocol::localization::Language::ZhCn,
+                &rows,
+                None,
+                true
+            )["id"],
+            "en"
+        );
+        assert_eq!(
+            selected_device(
+                sodeck_plugin_client::protocol::localization::Language::ZhCn,
+                &rows,
+                Some("gif"),
+                true
+            )["id"],
+            "gif"
+        );
+        assert_eq!(
+            selected_device(
+                sodeck_plugin_client::protocol::localization::Language::ZhCn,
+                &rows,
+                Some("removed"),
+                true
+            )["removed"],
             true
         );
     }

@@ -1,4 +1,5 @@
 use super::CoreUpdater;
+use crate::updates::localization::text as update_text;
 use crate::{updates::*, AppCore};
 use std::{
     sync::{
@@ -70,8 +71,12 @@ impl UpdateService {
                 })
                 .await;
                 if let Err(error) = result {
-                    self.core
-                        .update_run_failed(format!("更新初始化中断：{error}"));
+                    self.core.update_run_failed(update_text(
+                        self.core.locale().language,
+                        "core.initializeInterrupted",
+                        &serde_json::json!({"error":error.to_string()}),
+                        "Update initialization was interrupted",
+                    ));
                 }
             })
             .await;
@@ -240,7 +245,14 @@ impl UpdateService {
             service.run_checks_blocking(&handle, ids, full, retry)
         })
         .await
-        .map_err(|e| format!("更新任务中断：{e}"))
+        .map_err(|e| {
+            update_text(
+                self.core.locale().language,
+                "core.runInterrupted",
+                &serde_json::json!({"error":e.to_string()}),
+                "The update task was interrupted",
+            )
+        })
         .and_then(|v| v);
         if let Err(error) = &result {
             self.core.update_run_failed(error.clone());

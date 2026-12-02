@@ -1,6 +1,7 @@
 use super::*;
 
 pub(super) async fn commit_remote(
+    core: &AppCore,
     raw: &RawSftpSession,
     temp: &str,
     target: &str,
@@ -11,12 +12,12 @@ pub(super) async fn commit_remote(
             .rename(temp, target)
             .await
             .map(|_| ())
-            .map_err(mutation_error);
+            .map_err(|e| mutation_error(core.locale().language, e));
     }
     raw.posix_rename(temp, target)
         .await
         .map(|_| ())
-        .map_err(mutation_error)
+        .map_err(|e| mutation_error(core.locale().language, e))
 }
 
 #[cfg(test)]
@@ -25,6 +26,7 @@ mod tests {
     use crate::remote_files::wire_tests::{packet, send};
     use tokio::io::AsyncReadExt;
     async fn reply(replace: bool, code: Option<StatusCode>) -> Result<(), OperationError> {
+        let (_root, core) = crate::remote_files::wire_tests::test_core("zh-CN");
         let (client, mut server) = tokio::io::duplex(4096);
         let peer = tokio::spawn(async move {
             assert_eq!(packet(&mut server).await[0], 1);
@@ -61,7 +63,7 @@ mod tests {
             },
         );
         raw.init().await.unwrap();
-        let result = commit_remote(&raw, "/temp", "/target", replace).await;
+        let result = commit_remote(&core, &raw, "/temp", "/target", replace).await;
         let _ = raw.close_session();
         drop(raw);
         peer.await.unwrap();

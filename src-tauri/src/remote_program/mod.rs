@@ -2,8 +2,10 @@
 mod posix;
 pub(crate) mod resolve;
 mod windows;
+use crate::terminal::localization::text as execution_text;
 use crate::{session_exec::Error, AppCore};
 use serde_json::{json, Value};
+use sodeck_plugin_protocol::localization::Language;
 
 pub(crate) const ENVIRONMENT_OUTPUT_BUDGET: usize = 16 * 1024;
 
@@ -24,7 +26,16 @@ fn variable(name: &str) -> bool {
             .enumerate()
             .all(|(i, b)| b == b'_' || b.is_ascii_alphabetic() || i > 0 && b.is_ascii_digit())
 }
+#[cfg(test)]
 pub(crate) fn encode(
+    environment: &Environment,
+    mode: Mode,
+    program: &Program,
+) -> Result<String, Error> {
+    encode_localized(Language::ZhCn, environment, mode, program)
+}
+fn encode_localized(
+    language: Language,
     environment: &Environment,
     mode: Mode,
     program: &Program,
@@ -86,7 +97,15 @@ pub(crate) fn encode(
         || matches!(environment, Environment::Windows { .. })
             && command.encode_utf16().count() > 7900
     {
-        return Err(error("commandTooLong", "程序启动命令超过远端预算"));
+        return Err(error(
+            "commandTooLong",
+            execution_text(
+                language,
+                "commandBudget",
+                &json!({}),
+                "程序启动命令超过远端预算",
+            ),
+        ));
     }
     Ok(command)
 }
@@ -103,11 +122,19 @@ impl AppCore {
             .resource_owner(plugin, instance, &r.view_id)
             .map_err(|e| error("staleContext", e))?;
         if owner.context != r.expected_context {
-            return Err(error("staleContext", "连接代次已改变"));
+            return Err(error(
+                "staleContext",
+                execution_text(
+                    self.locale().language,
+                    "staleContext",
+                    &json!({}),
+                    "连接代次已改变",
+                ),
+            ));
         }
         self.connection_session(&owner.context)
             .map_err(|e| error("staleContext", e))?;
-        let command = encode(&r.environment, r.mode, &r.program)?;
+        let command = encode_localized(self.locale().language, &r.environment, r.mode, &r.program)?;
         Ok(
             json!({"length":command.len(),"command":command,"mode":if r.mode==Mode::Terminal{"terminal"}else{"nonInteractive"},
             "programOutput":if r.mode==Mode::NonInteractive{json!("startup-v1")}else{Value::Null}}),
@@ -128,7 +155,16 @@ pub(crate) fn validate_keys(keys: &[String]) -> Result<(), Error> {
         Ok(())
     }
 }
+#[cfg(test)]
 pub(crate) fn parse_environment(
+    bytes: &[u8],
+    keys: &[String],
+    exit_code: u32,
+) -> Result<Value, String> {
+    parse_environment_localized(Language::ZhCn, bytes, keys, exit_code)
+}
+pub(crate) fn parse_environment_localized(
+    language: Language,
     bytes: &[u8],
     keys: &[String],
     exit_code: u32,
@@ -176,7 +212,15 @@ pub(crate) fn parse_environment(
     }
     let result = json!({"environment":environment,"values":values});
     if serde_json::to_vec(&result).unwrap().len() > ENVIRONMENT_OUTPUT_BUDGET {
-        return Err("outputLimit:环境探测结果输出超限".into());
+        return Err(format!(
+            "outputLimit:{}",
+            execution_text(
+                language,
+                "environmentOutput",
+                &json!({}),
+                "环境探测结果输出超限"
+            )
+        ));
     }
     Ok(result)
 }
@@ -224,7 +268,16 @@ impl Decoder {
             json!({"programStarted":self.started,"checkFailure":self.failure.as_ref().filter(|v|v.get("index").is_some()),"programError":self.failure.as_ref().filter(|v|v.get("index").is_none())})
         }
     }
+    #[cfg(test)]
     pub fn push(&mut self, stderr: bool, bytes: &[u8]) -> Result<Vec<(bool, Vec<u8>)>, String> {
+        self.push_localized(Language::ZhCn, stderr, bytes)
+    }
+    pub fn push_localized(
+        &mut self,
+        language: Language,
+        stderr: bool,
+        bytes: &[u8],
+    ) -> Result<Vec<(bool, Vec<u8>)>, String> {
         if self.done {
             if self.started == Some(false) && !bytes.is_empty() {
                 return Err("unexpectedProgramOutput".into());
@@ -233,7 +286,15 @@ impl Decoder {
         }
         if !stderr {
             if self.pending.len() + bytes.len() > self.budget {
-                return Err("outputLimit:启动结果等待缓冲超限".into());
+                return Err(format!(
+                    "outputLimit:{}",
+                    execution_text(
+                        language,
+                        "startupBuffer",
+                        &json!({}),
+                        "启动结果等待缓冲超限"
+                    )
+                ));
             }
             self.pending.extend(bytes);
             return Ok(vec![]);
@@ -271,12 +332,23 @@ impl Decoder {
                     .as_str()
                     .filter(|s| s.len() <= 768)
                     .ok_or("invalidProgramStartup")?;
+                let message = execution_text(language, "programCheck", &json!({}), message);
                 self.failure = Some(json!({"index":index,"message":message}));
             } else {
                 let message = body["error"]["message"]
                     .as_str()
                     .filter(|s| s.len() <= 768)
                     .ok_or("invalidProgramStartup")?;
+                let message = if body["error"]["code"] == "programUnavailable" {
+                    execution_text(
+                        language,
+                        "programUnavailable",
+                        &json!({}),
+                        "Program executable unavailable",
+                    )
+                } else {
+                    message.to_owned()
+                };
                 self.failure = Some(json!({"message":message}));
             }
         }
@@ -289,23 +361,44 @@ impl Decoder {
         }
         Ok(vec![(false, pending), (true, rest)])
     }
+    #[cfg(test)]
     pub fn finish(&self) -> Result<(), String> {
+        self.finish_localized(Language::ZhCn)
+    }
+    pub fn finish_localized(&self, language: Language) -> Result<(), String> {
         if !self.done {
-            Err("missingProgramStartup".into())
+            Err(format!(
+                "missingProgramStartup:{}",
+                execution_text(
+                    language,
+                    "startupMissing",
+                    &json!({}),
+                    "远端未返回程序启动结果"
+                )
+            ))
         } else if self.started == Some(false) {
             if self
                 .failure
                 .as_ref()
                 .is_some_and(|v| v.get("index").is_some())
             {
-                Err("programCheckFailed:启动前身份检查失败".into())
+                Err(format!(
+                    "programCheckFailed:{}",
+                    execution_text(language, "programCheck", &json!({}), "启动前身份检查失败")
+                ))
             } else {
                 Err(format!(
                     "programStartFailed:{}",
                     self.failure
                         .as_ref()
                         .and_then(|v| v["message"].as_str())
-                        .unwrap_or("程序未启动")
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| execution_text(
+                            language,
+                            "programNotStarted",
+                            &json!({}),
+                            "程序未启动"
+                        ))
                 ))
             }
         } else {
@@ -316,6 +409,41 @@ impl Decoder {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn generated_startup_codes_localize_without_rewriting_remote_messages() {
+        fn frame(body: Value) -> Vec<u8> {
+            let body = body.to_string();
+            format!("SDP1 {}\n{body}", body.len()).into_bytes()
+        }
+        for (language, expected) in [
+            (
+                Language::En,
+                "The program is unavailable or cannot be executed.",
+            ),
+            (Language::ZhCn, "程序不可用或没有执行权限"),
+        ] {
+            let mut decoder = Decoder::new(true, 4096);
+            decoder.push_localized(language,true,&frame(json!({"v":1,"started":false,"error":{"code":"programUnavailable","message":"Program executable unavailable"}}))).unwrap();
+            assert_eq!(decoder.metadata()["programError"]["message"], expected);
+            assert_eq!(
+                decoder.finish_localized(language).unwrap_err(),
+                format!("programStartFailed:{expected}")
+            );
+            let raw = "remote 原文 <>& {count}";
+            let mut decoder = Decoder::new(true, 4096);
+            decoder
+                .push_localized(
+                    language,
+                    true,
+                    &frame(json!({"v":1,"started":false,"error":{"message":raw}})),
+                )
+                .unwrap();
+            assert_eq!(
+                decoder.finish_localized(language).unwrap_err(),
+                format!("programStartFailed:{raw}")
+            );
+        }
+    }
     #[test]
     fn environment_json_escaping_obeys_the_output_budget() {
         use base64::{engine::general_purpose::STANDARD, Engine};

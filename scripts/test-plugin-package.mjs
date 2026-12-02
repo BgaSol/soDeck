@@ -7,6 +7,7 @@ import { spawnSync } from "node:child_process";
 import { validatePluginArchive } from "./prepare-native-packages.mjs";
 import { pluginPeer } from "./plugin-peer.mjs";
 import { sha256 } from "./core-artifacts.mjs";
+import {compatiblePluginApi,currentPluginApi} from './plugin-api-version.mjs';
 
 const [input, target, commit, plugin] = process.argv.slice(2);
 assert(input && target && /^[a-f0-9]{40}$/.test(commit ?? ""), "Provide input, native target, source commit and plugin");
@@ -27,7 +28,13 @@ try {
   const checked = validatePluginArchive(directory, { ...metadata, binary: `sodeck-${plugin}` }, target);
   for (const file of ["LICENSE", "NOTICE"]) assert.deepEqual(fs.readFileSync(path.join(checked.root, file)), fs.readFileSync(file), `Plugin ${file}`);
   const manifest = JSON.parse(fs.readFileSync(path.join(checked.root, "plugin.json"), "utf8"));
-  assert.equal(manifest.apiVersion, "2.2"); assert.equal(manifest.ui.apiVersion, undefined);
+  assert(compatiblePluginApi(currentPluginApi(),manifest.apiVersion)); assert.equal(manifest.ui.apiVersion, undefined);
+  const localized=compatiblePluginApi(manifest.apiVersion,'2.3');
+  if(localized){
+    assert(fs.statSync(path.join(checked.root,'ui/locales.js')).size>0,'Independent translation resources');
+    assert.equal(typeof manifest.localizations.en['plugin.name'],'string');
+    assert.equal(typeof manifest.localizations['zh-CN']['plugin.name'],'string');
+  }
   for(const [name,asset] of Object.entries(manifest.icons ?? {})) {
     assert(/^[a-zA-Z0-9-]{1,64}$/.test(name));
     const root=fs.realpathSync(checked.root), file=fs.realpathSync(path.join(root,asset));
@@ -85,9 +92,9 @@ try {
   });
   const dataDirectory=path.toNamespacedPath(path.join(directory,'data 中文','segment'.repeat(13),'segment'.repeat(13),'segment'.repeat(13)));
   fs.mkdirSync(dataDirectory,{recursive:true});
-  const initialized = await peer.initialize({dataDirectory});
+  const initialized = await peer.initialize({dataDirectory,coreApiVersion:manifest.apiVersion});
   report.dataDirectory={unicode:true,extended:process.platform==='win32',length:dataDirectory.length};
-  assert.equal(initialized.apiVersion, "2.2");
+  assert.equal(initialized.apiVersion, manifest.apiVersion);
   if (manifest.commands) {
     assert.deepEqual([...initialized.commandHandlers].sort(), [...manifest.commands.handlers].sort());
   }
@@ -95,6 +102,26 @@ try {
   const view = { viewId: "package-view", viewType, context };
   await peer.request("ui.createView", view);
   const mounted = await peer.request("ui.getView", view);
+  const verifyTitle = response => {
+    const message=response.metadata?.titleMessage;
+    if(message==null)return;
+    assert(typeof message.key==='string'&&message.key.startsWith('titles.')&&message.key.length<=128,'Generated titles use the host title-message namespace');
+    assert(message.args&&typeof message.args==='object'&&!Array.isArray(message.args),'Generated titles keep named arguments');
+    assert(Buffer.byteLength(JSON.stringify(message))<=2048,'Generated title descriptions are bounded');
+    for(const language of ['en','zh-CN'])assert.equal(typeof manifest.localizations?.[language]?.[message.key],'string',`The package owns ${language} generated title resources`);
+  };
+  verifyTitle(mounted);
+  if(localized){
+    const opens=calls.filter(method=>['terminal.open','files.open','session.process.start','net.listen'].includes(method)).length;
+    for(const [language,revision]of [['en','2'],['zh-CN','3']]){
+      await peer.request('locale.changed',{preference:language,language,revision});
+      const current=await peer.request('ui.getView',view);
+      verifyTitle(current);
+      assert.deepEqual(current.data.context,mounted.data.context,'Language keeps the view context');
+    }
+    assert.equal(calls.filter(method=>['terminal.open','files.open','session.process.start','net.listen'].includes(method)).length,opens,'Language callbacks do not open business resources');
+    report.localization={independentResources:true,orderedProcessCallbacks:true,viewContextPreserved:true};
+  }
   if(plugin==='terminal'){
     assert.equal(mounted.data.startup.state,'waitingSize');
     assert.equal(resources.size,0,'Logical initialization must not start the PTY');

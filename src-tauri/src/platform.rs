@@ -1,3 +1,4 @@
+pub(crate) mod locale;
 #[path = "platform/private_files.rs"]
 mod private_files;
 pub(crate) use private_files::secure_directory;

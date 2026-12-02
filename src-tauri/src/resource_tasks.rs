@@ -12,9 +12,20 @@ struct State {
 pub(crate) struct Task(Arc<Tasks>);
 impl Tasks {
     pub(crate) fn enter(self: &Arc<Self>) -> Result<Task, String> {
+        self.enter_localized(crate::localization::Language::ZhCn)
+    }
+    pub(crate) fn enter_localized(
+        self: &Arc<Self>,
+        language: crate::localization::Language,
+    ) -> Result<Task, String> {
         let mut state = self.0.lock().unwrap();
         if state.closing {
-            return Err("资源正在关闭".into());
+            return Err(crate::localization::text(
+                language,
+                "resources.closing",
+                &serde_json::json!({}),
+                "资源正在关闭",
+            ));
         }
         state.active += 1;
         Ok(Task(self.clone()))
@@ -86,6 +97,30 @@ mod tests {
         drop(parent);
         assert!(!tasks.finished());
         drop(child);
+        assert!(tasks.finished());
+    }
+    #[test]
+    fn closing_feedback_uses_current_language_without_accepting_new_tasks() {
+        let tasks = Arc::new(Tasks::default());
+        let task = tasks.enter().unwrap();
+        tasks.close();
+        assert_eq!(
+            tasks
+                .enter_localized(crate::localization::Language::En)
+                .err()
+                .unwrap(),
+            "The resource is closing"
+        );
+        assert_eq!(
+            tasks
+                .enter_localized(crate::localization::Language::ZhCn)
+                .err()
+                .unwrap(),
+            "资源正在关闭"
+        );
+        assert_eq!(tasks.active(), 1);
+        assert!(!tasks.finished());
+        drop(task);
         assert!(tasks.finished());
     }
 }

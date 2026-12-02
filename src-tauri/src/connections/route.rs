@@ -6,12 +6,16 @@ use super::{
 use crate::servers::connection_profile::{Auth, Profile};
 use crate::workspaces::ConnectionTarget;
 use sodeck_plugin_protocol::network::{FailureStage, NetworkFailure};
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{Arc, Weak},
+    time::Duration,
+};
 use tokio::net::TcpStream;
 use tokio::sync::{OnceCell, Semaphore};
 use tokio_util::sync::CancellationToken;
 
 pub(crate) struct Session {
+    core: Weak<crate::AppCore>,
     pub(super) chain: Vec<russh::client::Handle<ssh::Client>>,
     cancel: CancellationToken,
     pub(crate) path: serde_json::Value,
@@ -20,21 +24,33 @@ pub(crate) struct Session {
     pub(crate) resolver: OnceCell<Option<crate::remote_program::resolve::Adapter>>,
 }
 impl Session {
+    fn language(&self) -> crate::localization::Language {
+        self.core
+            .upgrade()
+            .map(|core| core.locale().language)
+            .unwrap_or(crate::localization::Language::En)
+    }
+    fn text(&self, key: &str, fallback: &str) -> String {
+        super::localization::text(self.language(), key, &serde_json::json!({}), fallback)
+    }
     pub(crate) fn cancellation(&self) -> CancellationToken {
         self.cancel.clone()
     }
     pub(crate) async fn open_channel(&self) -> Result<russh::Channel<russh::client::Msg>, String> {
         if self.is_closed() {
-            return Err("服务器连接已断开".into());
+            return Err(self.text("disconnected", "服务器连接已断开"));
         }
         self.chain
             .last()
-            .ok_or("SSH 会话不存在")?
+            .ok_or_else(|| self.text("sshSessionMissing", "SSH 会话不存在"))?
             .channel_open_session()
             .await
             .map_err(|e| match e {
                 russh::Error::ChannelOpenFailure(russh::ChannelOpenFailure::ResourceShortage) => {
-                    "resourceLimit:SSH 通道资源不足".into()
+                    format!(
+                        "resourceLimit:{}",
+                        self.text("sshChannelLimit", "SSH 通道资源不足")
+                    )
                 }
                 e => e.to_string(),
             })
@@ -45,14 +61,24 @@ impl Session {
         port: u16,
     ) -> Result<russh::Channel<russh::client::Msg>, NetworkFailure> {
         if self.is_closed() {
-            return Err(NetworkFailure::session_lost(FailureStage::TargetConnect));
+            return Err(NetworkFailure::new(
+                sodeck_plugin_protocol::network::FailureCode::SessionLost,
+                FailureStage::TargetConnect,
+                &self.text("disconnected", "服务器连接已断开"),
+            ));
         }
         self.chain
             .last()
-            .ok_or_else(|| NetworkFailure::session_lost(FailureStage::TargetConnect))?
+            .ok_or_else(|| {
+                NetworkFailure::new(
+                    sodeck_plugin_protocol::network::FailureCode::SessionLost,
+                    FailureStage::TargetConnect,
+                    &self.text("disconnected", "服务器连接已断开"),
+                )
+            })?
             .channel_open_direct_tcpip(ip.to_string(), port as u32, "127.0.0.1", 0)
             .await
-            .map_err(ssh::tcp_failure)
+            .map_err(|error| ssh::tcp_failure(error, self.language()))
     }
     pub(crate) async fn close_unused_channel(&self, channel: russh::Channel<russh::client::Msg>) {
         let closing = async {
@@ -104,10 +130,22 @@ pub(super) async fn connect(
         .wait("dns", 0, async {
             let addresses = tokio::net::lookup_host((first.host.as_str(), first.port))
                 .await
-                .map_err(|_| Error::new("dnsFailed", "第一站地址无法解析，请检查主机名或本机 DNS"))?
+                .map_err(|_| {
+                    Error::source(
+                        "dnsFailed",
+                        "dnsFailed",
+                        serde_json::json!({}),
+                        "第一站地址无法解析，请检查主机名或本机 DNS",
+                    )
+                })?
                 .collect::<Vec<_>>();
             if addresses.is_empty() {
-                return Err(Error::new("dnsFailed", "第一站地址没有可用的 IP"));
+                return Err(Error::source(
+                    "dnsFailed",
+                    "dnsEmpty",
+                    serde_json::json!({}),
+                    "第一站地址没有可用的 IP",
+                ));
             }
             Ok(addresses)
         })
@@ -128,8 +166,9 @@ pub(super) async fn connect(
     let target = profile
         .nodes
         .last()
-        .ok_or_else(|| Error::new("route", "连接链为空"))?;
+        .ok_or_else(|| Error::source("route", "routeEmpty", serde_json::json!({}), "连接链为空"))?;
     let mut session = Session {
+        core: a.core.clone(),
         resolve_slots: Arc::new(Semaphore::new(2)),
         resolver: OnceCell::new(),
         chain: vec![],
@@ -167,15 +206,28 @@ pub(super) async fn connect(
                 stream = Some(Box::new(channel.into_stream()));
             }
         } else {
-            let (host, port) =
-                next.ok_or_else(|| Error::new("route", "连接链最后一站必须为 SSH"))?;
+            let (host, port) = next.ok_or_else(|| {
+                Error::source(
+                    "route",
+                    "routeLastHop",
+                    serde_json::json!({}),
+                    "连接链最后一站必须为 SSH",
+                )
+            })?;
             let credentials = match &node.auth {
                 Auth::Socks {
                     username: Some(u),
                     password: Some(p),
                 } => Some((u.as_str(), p.as_str())),
                 Auth::Socks { username: None, .. } => None,
-                _ => return Err(Error::new("credentials", "缺少 SOCKS5 认证资料")),
+                _ => {
+                    return Err(Error::source(
+                        "credentials",
+                        "socksCredentialsMissing",
+                        serde_json::json!({}),
+                        "缺少 SOCKS5 认证资料",
+                    ))
+                }
             };
             a.wait(
                 "socks5",

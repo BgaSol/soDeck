@@ -19,16 +19,37 @@ impl ShareError {
         }
     }
 }
-fn invalid() -> ShareError {
-    ShareError::new("invalidShare", "分享码不完整或资料无效，请重新复制")
+fn invalid(language: Language) -> ShareError {
+    ShareError::new(
+        "invalidShare",
+        text(
+            language,
+            "share.invalid",
+            json!({}),
+            "分享码不完整或资料无效，请重新复制",
+        ),
+    )
 }
-fn too_large() -> ShareError {
-    ShareError::new("shareTooLarge", "分享内容超过 8 MiB，请改为逐台分享")
+fn too_large(language: Language) -> ShareError {
+    ShareError::new(
+        "shareTooLarge",
+        text(
+            language,
+            "share.limit",
+            json!({}),
+            "分享内容超过 8 MiB，请改为逐台分享",
+        ),
+    )
 }
-fn changed() -> ShareError {
+fn changed(language: Language) -> ShareError {
     ShareError::new(
         "catalogChanged",
-        "目录已更新，请重新预览后再导入。分享码仍保留。",
+        text(
+            language,
+            "share.changed",
+            json!({}),
+            "目录已更新，请重新预览后再导入。分享码仍保留。",
+        ),
     )
 }
 
@@ -106,30 +127,35 @@ enum Scope {
     All,
 }
 
-fn decode(code: &str) -> Result<Bundle, ShareError> {
+fn decode(language: Language, code: &str) -> Result<Bundle, ShareError> {
     if code.len() > SHARE_LIMIT {
-        return Err(too_large());
+        return Err(too_large(language));
     }
     let code: String = code.chars().filter(|c| !c.is_ascii_whitespace()).collect();
     if !code.starts_with(PREFIX) {
         return Err(if code.starts_with("SODECK") {
             ShareError::new(
                 "unsupportedVersion",
-                "分享码版本不支持，请更新 SoDeck 后再导入",
+                text(
+                    language,
+                    "share.version",
+                    json!({}),
+                    "分享码版本不支持，请更新 SoDeck 后再导入",
+                ),
             )
         } else {
-            invalid()
+            invalid(language)
         });
     }
     let bytes = STANDARD
         .decode(&code[PREFIX.len()..])
-        .map_err(|_| invalid())?;
-    let b: Bundle = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
-    b.validate()?;
+        .map_err(|_| invalid(language))?;
+    let b: Bundle = serde_json::from_slice(&bytes).map_err(|_| invalid(language))?;
+    b.validate(language)?;
     Ok(b)
 }
 impl Bundle {
-    fn validate(&self) -> Result<(), ShareError> {
+    fn validate(&self, language: Language) -> Result<(), ShareError> {
         let mut ids = HashSet::new();
         for id in self
             .servers
@@ -138,7 +164,7 @@ impl Bundle {
             .chain(self.proxies.iter().map(|p| &p.id))
         {
             if id.is_empty() || id.len() > 256 || !ids.insert(id) {
-                return Err(invalid());
+                return Err(invalid(language));
             }
         }
         let servers: HashSet<_> = self.servers.iter().map(|s| &s.id).collect();
@@ -150,7 +176,7 @@ impl Bundle {
             || (self.scope == Scope::Single && targets.len() != 1)
             || (self.scope == Scope::All && targets.len() != servers.len())
         {
-            return Err(invalid());
+            return Err(invalid(language));
         }
         let mut needed = targets.clone();
         for s in self.servers.iter().filter(|s| targets.contains(&s.id)) {
@@ -161,7 +187,7 @@ impl Bundle {
             }
         }
         if needed != ids {
-            return Err(invalid());
+            return Err(invalid(language));
         }
         let mut keys = HashMap::new();
         for k in &self.keys {
@@ -170,7 +196,7 @@ impl Bundle {
                 || keys.insert(&k.id, &k.content).is_some()
                 || private_key::inspect(&k.content).is_err()
             {
-                return Err(invalid());
+                return Err(invalid(language));
             }
         }
         let mut used_keys = HashSet::new();
@@ -211,13 +237,13 @@ impl Bundle {
                     .iter()
                     .any(|t| t.trim().is_empty() || t.contains('\0'))
             {
-                return Err(invalid());
+                return Err(invalid(language));
             }
             for step in &s.route {
                 match step {
                     Step::Ssh { id } if id != &s.id && servers.contains(id) && ssh.insert(id) => (),
                     Step::Socks5 { id } if proxies.contains(id) => (),
-                    _ => return Err(invalid()),
+                    _ => return Err(invalid(language)),
                 }
             }
         }
@@ -228,17 +254,17 @@ impl Bundle {
                 || p.port == 0
                 || !valid_auth(&p.authentication, false, &mut used_keys)
             {
-                return Err(invalid());
+                return Err(invalid(language));
             }
         }
         if used_keys.len() != keys.len() {
-            return Err(invalid());
+            return Err(invalid(language));
         }
         Ok(())
     }
 }
 
-fn unique_name(original: &str, names: &mut HashSet<String>) -> String {
+fn unique_name(language: Language, original: &str, names: &mut HashSet<String>) -> String {
     let name = original.trim();
     if names.insert(name.into()) {
         return name.into();
@@ -246,9 +272,19 @@ fn unique_name(original: &str, names: &mut HashSet<String>) -> String {
     let mut n = 1;
     loop {
         let candidate = if n == 1 {
-            format!("{name}（导入）")
+            text(
+                language,
+                "share.importName",
+                json!({"name":name}),
+                "{name}（导入）",
+            )
         } else {
-            format!("{name}（导入 {n}）")
+            text(
+                language,
+                "share.importNumberedName",
+                json!({"name":name,"number":n}),
+                "{name}（导入 {number}）",
+            )
         };
         if names.insert(candidate.clone()) {
             return candidate;
@@ -264,6 +300,7 @@ struct Candidate {
     summary: Value,
 }
 fn candidate(
+    language: Language,
     base: &Catalog,
     b: &Bundle,
     mut next: impl FnMut() -> String,
@@ -288,7 +325,7 @@ fn candidate(
         .iter()
         .map(|t| (t.name.to_lowercase(), t.id.clone()))
         .collect();
-    let time = timestamp(now()).map_err(|_| invalid())?;
+    let time = timestamp(language, now()).map_err(|_| invalid(language))?;
     let auth = |a: &ShareAuth| match a {
         ShareAuth::Password { password } => Authentication::Password {
             saved_password: password.clone(),
@@ -312,10 +349,10 @@ fn candidate(
     let mut rows = Vec::new();
     let mut display: HashMap<_, _> = HashMap::new();
     for s in &b.servers {
-        display.insert(s.id.clone(), unique_name(&s.name, &mut names));
+        display.insert(s.id.clone(), unique_name(language, &s.name, &mut names));
     }
     for p in &b.proxies {
-        display.insert(p.id.clone(), unique_name(&p.name, &mut names));
+        display.insert(p.id.clone(), unique_name(language, &p.name, &mut names));
     }
     for s in &b.servers {
         let mut tags = Vec::new();
@@ -345,7 +382,7 @@ fn candidate(
         c.servers.push(Server {
             id: ids[&s.id].clone(),
             name: display[&s.id].clone(),
-            host: validation::host(&s.host).map_err(|_| invalid())?,
+            host: validation::host(&s.host).map_err(|_| invalid(language))?,
             port: s.port,
             username: s.username.trim().into(),
             tag_ids: tags,
@@ -378,7 +415,7 @@ fn candidate(
         c.proxies.push(Proxy {
             id: ids[&p.id].clone(),
             name: display[&p.id].clone(),
-            host: validation::host(&p.host).map_err(|_| invalid())?,
+            host: validation::host(&p.host).map_err(|_| invalid(language))?,
             port: p.port,
             protocol: "socks5".into(),
             authentication: auth(&p.authentication),
@@ -386,7 +423,7 @@ fn candidate(
             updated_at: time.clone(),
         });
     }
-    validate(&c).map_err(|_| invalid())?;
+    validate(&c).map_err(|_| invalid(language))?;
     let targets = b.targets.iter().map(|id| ids[id].clone()).collect();
     let added = b
         .servers
@@ -408,13 +445,17 @@ impl AppCore {
         revision: u64,
         server_id: Option<String>,
     ) -> Result<Value, ShareError> {
+        let language = self.locale().language;
         let (catalog, sessions) = {
             let store = self.servers.lock().unwrap();
             if store.error.is_some() {
-                return Err(ShareError::new("catalogUnavailable", "请先恢复服务器目录"));
+                return Err(ShareError::new(
+                    "catalogUnavailable",
+                    text(language, "share.recover", json!({}), "请先恢复服务器目录"),
+                ));
             }
             if store.catalog.revision != revision {
-                return Err(changed());
+                return Err(changed(language));
             }
             (store.catalog.clone(), store.sessions.clone())
         };
@@ -423,10 +464,13 @@ impl AppCore {
         let targets = match server_id {
             Some(id) if source.contains_key(&id) => vec![id],
             None => catalog.servers.iter().map(|s| s.id.clone()).collect(),
-            _ => return Err(invalid()),
+            _ => return Err(invalid(language)),
         };
         if targets.is_empty() {
-            return Err(ShareError::new("emptyShare", "暂无可分享的服务器"));
+            return Err(ShareError::new(
+                "emptyShare",
+                text(language, "share.empty", json!({}), "暂无可分享的服务器"),
+            ));
         }
         let scope = if all { Scope::All } else { Scope::Single };
         let mut selected: Vec<(String, Vec<RouteStep>)> = Vec::new();
@@ -490,19 +534,29 @@ impl AppCore {
                             let content = private_key::read(Path::new(path)).map_err(|_| {
                                 ShareError::new(
                                     "keyReadFailed",
-                                    "无法读取私钥文件或文件超过 1 MiB，请检查服务器私钥配置",
+                                    text(
+                                        language,
+                                        "share.keyRead",
+                                        json!({}),
+                                        "无法读取私钥文件或文件超过 1 MiB，请检查服务器私钥配置",
+                                    ),
                                 )
                             })?;
                             private_key::inspect(&content).map_err(|_| {
                                 ShareError::new(
                                     "keyReadFailed",
-                                    "私钥格式无效或不受支持，请检查服务器私钥配置",
+                                    text(
+                                        language,
+                                        "share.keyFormat",
+                                        json!({}),
+                                        "私钥格式无效或不受支持，请检查服务器私钥配置",
+                                    ),
                                 )
                             })?;
                             if !content_ids.contains_key(&content)
                                 && key_bytes + content.len() > SHARE_LIMIT * 3 / 4
                             {
-                                return Err(too_large());
+                                return Err(too_large(language));
                             }
                             let id = content_ids
                                 .entry(content.clone())
@@ -545,7 +599,12 @@ impl AppCore {
                 username: s.username.clone(),
                 tags: s.tag_ids.iter().map(|id| tag_names[id].clone()).collect(),
                 authentication: export_auth(&id, &s.authentication).map_err(|mut e| {
-                    e.message = format!("「{}」：{}", s.name, e.message);
+                    e.message = text(
+                        language,
+                        "share.profileError",
+                        json!({"name":s.name,"detail":e.message}),
+                        "「{name}」：{detail}",
+                    );
                     e
                 })?,
                 route: route
@@ -570,42 +629,48 @@ impl AppCore {
                 authentication: export_auth(&p.id, &p.authentication)?,
             });
         }
-        b.validate()?;
-        let bytes = serde_json::to_vec(&b).map_err(|_| invalid())?;
+        b.validate(language)?;
+        let bytes = serde_json::to_vec(&b).map_err(|_| invalid(language))?;
         if bytes.len().div_ceil(3) * 4 + PREFIX.len() > SHARE_LIMIT {
-            return Err(too_large());
+            return Err(too_large(language));
         }
         let code = format!("{PREFIX}{}", STANDARD.encode(bytes));
         let store = self.servers.lock().unwrap();
         if store.error.is_some() || store.catalog.revision != revision || store.sessions != sessions
         {
-            return Err(changed());
+            return Err(changed(language));
         }
         let paths = b
             .keys
             .iter()
             .map(|k| (k.id.clone(), String::new()))
             .collect();
-        let summary = candidate(&Catalog::default(), &b, || self.next_id(), &paths)?.summary;
+        let summary =
+            candidate(language, &Catalog::default(), &b, || self.next_id(), &paths)?.summary;
         Ok(json!({"code":code,"summary":summary}))
     }
 
     pub fn preview_server_share(&self, code: &str) -> Result<Value, ShareError> {
-        let b = decode(code)?;
+        let language = self.locale().language;
+        let b = decode(language, code)?;
         let store = self.servers.lock().unwrap();
         if store.error.is_some() {
-            return Err(ShareError::new("catalogUnavailable", "请先恢复服务器目录"));
+            return Err(ShareError::new(
+                "catalogUnavailable",
+                text(language, "share.recover", json!({}), "请先恢复服务器目录"),
+            ));
         }
         let paths = b
             .keys
             .iter()
             .map(|k| (k.id.clone(), String::new()))
             .collect();
-        Ok(candidate(&store.catalog, &b, || self.next_id(), &paths)?.summary)
+        Ok(candidate(language, &store.catalog, &b, || self.next_id(), &paths)?.summary)
     }
 
     pub fn import_server_share(&self, revision: u64, code: &str) -> Result<Value, ShareError> {
-        let b = decode(code)?;
+        let language = self.locale().language;
+        let b = decode(language, code)?;
         let root = self
             .servers
             .lock()
@@ -615,8 +680,16 @@ impl AppCore {
             .unwrap()
             .to_path_buf();
         let contents: Vec<_> = b.keys.iter().map(|k| k.content.as_str()).collect();
-        let mut keys = managed_keys::Prepared::new(&root, &contents).map_err(|_| {
-            ShareError::new("persistenceFailed", "无法准备本机私钥文件，本次未导入")
+        let mut keys = managed_keys::Prepared::new(language, &root, &contents).map_err(|_| {
+            ShareError::new(
+                "persistenceFailed",
+                text(
+                    language,
+                    "share.prepareKeys",
+                    json!({}),
+                    "无法准备本机私钥文件，本次未导入",
+                ),
+            )
         })?;
         let paths = b
             .keys
@@ -626,25 +699,53 @@ impl AppCore {
             .collect();
         let operation = self.mutations.lock().unwrap();
         if self.is_closing() {
-            return Err(ShareError::new("closing", "应用正在退出，请稍后导入"));
+            return Err(ShareError::new(
+                "closing",
+                text(
+                    language,
+                    "share.exiting",
+                    json!({}),
+                    "应用正在退出，请稍后导入",
+                ),
+            ));
         }
         let mut store = self.servers.lock().unwrap();
         if store.error.is_some() {
-            return Err(ShareError::new("catalogUnavailable", "请先恢复服务器目录"));
+            return Err(ShareError::new(
+                "catalogUnavailable",
+                text(language, "share.recover", json!({}), "请先恢复服务器目录"),
+            ));
         }
         if store.catalog.revision != revision {
-            return Err(changed());
+            return Err(changed(language));
         }
-        let c = candidate(&store.catalog, &b, || self.next_id(), &paths)?;
-        keys.publish()
-            .map_err(|_| ShareError::new("persistenceFailed", "无法保存本机私钥，本次未导入"))?;
+        let c = candidate(language, &store.catalog, &b, || self.next_id(), &paths)?;
+        keys.publish().map_err(|_| {
+            ShareError::new(
+                "persistenceFailed",
+                text(
+                    language,
+                    "share.saveKeys",
+                    json!({}),
+                    "无法保存本机私钥，本次未导入",
+                ),
+            )
+        })?;
         let sessions = store.sessions.clone();
-        store
-            .commit(c.catalog, sessions)
-            .map_err(|_| ShareError::new("persistenceFailed", "无法保存服务器目录，本次未导入"))?;
+        store.commit(language, c.catalog, sessions).map_err(|_| {
+            ShareError::new(
+                "persistenceFailed",
+                text(
+                    language,
+                    "share.saveCatalog",
+                    json!({}),
+                    "无法保存服务器目录，本次未导入",
+                ),
+            )
+        })?;
         keys.accept();
         self.catalog_committed(&store);
-        let result = json!({"catalog":store.view(),"targetIds":c.targets,"addedIds":c.added,"summary":c.summary});
+        let result = json!({"catalog":store.view(language),"targetIds":c.targets,"addedIds":c.added,"summary":c.summary});
         drop(store);
         drop(operation);
         self.publish_catalog_changed();

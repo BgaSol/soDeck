@@ -1,5 +1,7 @@
+use crate::updates::localization::text as update_text;
 use crate::{model::*, storage, updates::*, AppCore, TARGET};
 use serde::{Deserialize, Serialize};
+use sodeck_plugin_protocol::localization::Language;
 use std::{
     fs,
     path::PathBuf,
@@ -31,10 +33,17 @@ impl PreparedCore {
                 .map(str::to_owned),
         }
     }
-    fn verify(&self) -> Result<(), String> {
+    fn verify(&self, language: Language) -> Result<(), String> {
         self.update
-            .verify(&read_package(&self.path)?)
-            .map_err(|e| format!("缓存包校验失败，请重新下载：{e}"))
+            .verify(&read_package(&self.path, language)?)
+            .map_err(|e| {
+                update_text(
+                    language,
+                    "core.cacheVerify",
+                    &serde_json::json!({"error":e.to_string()}),
+                    "Cached package verification failed",
+                )
+            })
     }
 }
 #[derive(Default)]
@@ -131,14 +140,24 @@ impl CoreUpdater {
             return Ok(Some(CoreCheck::default()));
         };
         if update.download_url.scheme() != "https" {
-            return Err("核心缓存的下载地址无效，请重新检查更新".into());
+            return Err(update_text(
+                core.locale().language,
+                "core.cacheDownloadUrl",
+                &serde_json::json!({}),
+                "Invalid cached core download address",
+            ));
         }
         let relative = cached.package.as_deref().unwrap_or("package.bin");
         if std::path::Path::new(relative)
             .components()
             .any(|p| !matches!(p, std::path::Component::Normal(_)))
         {
-            return Err("核心缓存路径无效".into());
+            return Err(update_text(
+                core.locale().language,
+                "core.cachePath",
+                &serde_json::json!({}),
+                "Invalid cached core path",
+            ));
         }
         let path = root.join(relative);
         if !path.exists() {
@@ -160,7 +179,7 @@ impl CoreUpdater {
             }));
         }
         let prepared = PreparedCore { update, path };
-        prepared.verify()?;
+        prepared.verify(core.locale().language)?;
         let info = prepared.info();
         self.packages.lock().unwrap().prepared = Some(prepared);
         Ok(Some(CoreCheck {
@@ -220,10 +239,15 @@ impl CoreUpdater {
             current,
         )?;
         if core.is_closing() {
-            return Err("应用正在退出或重启".into());
+            return Err(update_text(
+                core.locale().language,
+                "app.closing",
+                &serde_json::json!({}),
+                "The application is quitting or restarting",
+            ));
         }
         if let Some(candidate) = &candidate {
-            self.update_for(handle, candidate)?;
+            self.update_for(handle, candidate, core.locale().language)?;
         }
         Ok(CoreCheck {
             candidate,
@@ -235,22 +259,39 @@ impl CoreUpdater {
         &self,
         handle: &tauri::AppHandle<R>,
         candidate: &UpdateManifest,
+        language: Language,
     ) -> Result<Update, String> {
         let update = handle
             .updater_builder()
             .target(TARGET)
-            .endpoints(vec![candidate
-                .manifest_url
-                .parse()
-                .map_err(|_| "核心更新地址无效")?])
+            .endpoints(vec![candidate.manifest_url.parse().map_err(|_| {
+                update_text(
+                    language,
+                    "core.updateUrl",
+                    &serde_json::json!({}),
+                    "Invalid core update address",
+                )
+            })?])
             .map_err(|e| e.to_string())?
             .build()
             .map_err(|e| e.to_string())?
             .restore_update(serde_json::to_value(candidate).map_err(|e| e.to_string())?)
             .map_err(|e| e.to_string())?
-            .ok_or("核心候选已失效，请重新检查")?;
+            .ok_or_else(|| {
+                update_text(
+                    language,
+                    "core.candidateExpired",
+                    &serde_json::json!({}),
+                    "The core update candidate expired",
+                )
+            })?;
         if update.version != candidate.version || update.download_url.scheme() != "https" {
-            return Err("核心更新信息不一致或未使用 HTTPS".into());
+            return Err(update_text(
+                language,
+                "core.inconsistent",
+                &serde_json::json!({}),
+                "Invalid core update information",
+            ));
         }
         Ok(update)
     }
@@ -262,7 +303,7 @@ impl CoreUpdater {
         _operation: Operation,
         client: &ReleaseClient,
     ) -> Result<(), String> {
-        let update = self.update_for(handle, &manifest)?;
+        let update = self.update_for(handle, &manifest, core.locale().language)?;
         self.download_update(core, manifest, update, _operation, client)
     }
     fn download_update(
@@ -304,7 +345,8 @@ impl CoreUpdater {
             core.validate_core_commit(&manifest)?;
             let path = directory.join("package.bin");
             fs::rename(&temporary, &path).map_err(|e| e.to_string())?;
-            storage::write_json(
+            storage::write_json_localized(
+                core.locale().language,
                 &root.join("metadata.json"),
                 &CachedCore {
                     target: TARGET.into(),
@@ -328,8 +370,17 @@ impl CoreUpdater {
         }
         result
     }
-    pub fn verify_ready(&self) -> Result<(), String> {
-        self.prepared().ok_or("请先下载核心更新")?.verify()
+    pub fn verify_ready(&self, language: Language) -> Result<(), String> {
+        self.prepared()
+            .ok_or_else(|| {
+                update_text(
+                    language,
+                    "core.downloadFirst",
+                    &serde_json::json!({}),
+                    "Download the core update first",
+                )
+            })?
+            .verify(language)
     }
     pub(crate) fn verify_for_close(
         &self,
@@ -340,16 +391,28 @@ impl CoreUpdater {
             let mut packages = self.packages.lock().unwrap();
             if let Some((owner, package)) = &packages.frozen {
                 if owner != request {
-                    return Err("另一关闭请求已固定核心更新".into());
+                    return Err(update_text(
+                        core.locale().language,
+                        "core.otherClose",
+                        &serde_json::json!({}),
+                        "Another close request reserved this core update",
+                    ));
                 }
                 package.clone()
             } else {
-                let prepared = packages.prepared.clone().ok_or("请先下载核心更新")?;
+                let prepared = packages.prepared.clone().ok_or_else(|| {
+                    update_text(
+                        core.locale().language,
+                        "core.downloadFirst",
+                        &serde_json::json!({}),
+                        "Download the core update first",
+                    )
+                })?;
                 packages.frozen = Some((request.into(), prepared.clone()));
                 prepared
             }
         };
-        if let Err(error) = prepared.verify() {
+        if let Err(error) = prepared.verify(core.locale().language) {
             let remaining = {
                 let mut packages = self.packages.lock().unwrap();
                 if packages
@@ -381,7 +444,12 @@ impl CoreUpdater {
             .as_ref()
             .is_some_and(|(owner, _)| owner == request)
         {
-            return Err("关闭请求已取消".into());
+            return Err(update_text(
+                core.locale().language,
+                "core.closeCancelled",
+                &serde_json::json!({}),
+                "The close request was cancelled",
+            ));
         }
         Ok(prepared.info())
     }
@@ -405,7 +473,7 @@ impl CoreUpdater {
             .filter(|(owner, _)| owner == request)
             .map(|(_, p)| p.info())
     }
-    pub fn install(&self) -> Result<(), String> {
+    pub fn install(&self, language: Language) -> Result<(), String> {
         let prepared = self
             .packages
             .lock()
@@ -413,11 +481,25 @@ impl CoreUpdater {
             .frozen
             .as_ref()
             .map(|(_, p)| p.clone())
-            .ok_or("请先确认要安装的核心更新")?;
+            .ok_or_else(|| {
+                update_text(
+                    language,
+                    "core.confirmFirst",
+                    &serde_json::json!({}),
+                    "Confirm the core update to install first",
+                )
+            })?;
         prepared
             .update
-            .install(read_package(&prepared.path)?)
-            .map_err(|e| e.to_string())?;
+            .install(read_package(&prepared.path, language)?)
+            .map_err(|e| {
+                update_text(
+                    language,
+                    "core.installFailed",
+                    &serde_json::json!({"error":e.to_string()}),
+                    "Core installation failed",
+                )
+            })?;
         let mut packages = self.packages.lock().unwrap();
         if packages
             .prepared
@@ -436,15 +518,34 @@ impl CoreUpdater {
         self.packages.lock().unwrap().prepared = None;
     }
 }
-pub(crate) fn read_package(path: &std::path::Path) -> Result<Vec<u8>, String> {
+pub(crate) fn read_package(path: &std::path::Path, language: Language) -> Result<Vec<u8>, String> {
     if fs::metadata(path)
-        .map_err(|e| format!("无法读取核心缓存：{e}"))?
+        .map_err(|e| {
+            update_text(
+                language,
+                "core.cacheRead",
+                &serde_json::json!({"error":e.to_string()}),
+                "Unable to read the cached core package",
+            )
+        })?
         .len()
         > 512 * 1024 * 1024
     {
-        return Err("核心缓存包过大，请重新下载".into());
+        return Err(update_text(
+            language,
+            "core.cacheLarge",
+            &serde_json::json!({}),
+            "The cached core package is too large",
+        ));
     }
-    fs::read(path).map_err(|e| e.to_string())
+    fs::read(path).map_err(|e| {
+        update_text(
+            language,
+            "core.cacheRead",
+            &serde_json::json!({"error":e.to_string()}),
+            "Unable to read the cached core package",
+        )
+    })
 }
 
 #[cfg(all(test, feature = "test-fixtures"))]
@@ -510,6 +611,45 @@ mod tests {
             .unwrap()
     }
     #[test]
+    fn core_update_validation_uses_the_selected_language_without_reserving_an_install() {
+        let root = tempfile::tempdir().unwrap();
+        let core = AppCore::open(root.path().to_owned(), "0.2.0".into()).unwrap();
+        let updater = CoreUpdater::default();
+        let app = app();
+        let candidate: UpdateManifest = serde_json::from_value(json!({
+            "id":CORE_ID,"version":"2.0.0","manifestUrl":"relative/path",
+            "platforms":{TARGET:{"url":"https://example.invalid/package","signature":SIGNATURE}}
+        }))
+        .unwrap();
+        assert_eq!(
+            updater
+                .update_for(app.handle(), &candidate, Language::En)
+                .err()
+                .unwrap(),
+            "Invalid core update address"
+        );
+        assert_eq!(
+            updater.verify_ready(Language::En).unwrap_err(),
+            "Download the core update first."
+        );
+        assert_eq!(
+            updater.install(Language::En).unwrap_err(),
+            "Confirm the core update to install first."
+        );
+        core.set_language("zh-CN").unwrap();
+        assert_eq!(
+            updater.verify_for_close(&core, "empty-close").unwrap_err(),
+            "请先下载核心更新"
+        );
+        assert!(updater.packages.lock().unwrap().frozen.is_none());
+        assert!(!updater.ready());
+        let error = read_package(&root.path().join("missing.bin"), Language::En).unwrap_err();
+        assert!(
+            error.starts_with("Unable to read the cached core package: "),
+            "{error}"
+        );
+    }
+    #[test]
     fn discovery_preserves_ready_package_and_freeze_is_owned_by_the_close_request() {
         let root = std::env::temp_dir().join(format!(
             "sodeck-core-freeze-{}-{}",
@@ -521,7 +661,11 @@ mod tests {
         let updater = CoreUpdater::default();
         let raw = json!({"id":CORE_ID,"version":"2.0.0","apiVersion":"2.1","manifestUrl":"https://example.invalid/core-update.json","source":{"repository":REPOSITORY,"tagPrefix":"v"},"platforms":{TARGET:{"url":"https://example.invalid/package","signature":SIGNATURE}}});
         let update = updater
-            .update_for(app.handle(), &serde_json::from_value(raw.clone()).unwrap())
+            .update_for(
+                app.handle(),
+                &serde_json::from_value(raw.clone()).unwrap(),
+                core.locale().language,
+            )
             .unwrap();
         let path = root.join("prepared-a.bin");
         fs::write(&path, b"test").unwrap();
@@ -568,7 +712,7 @@ mod tests {
         fs::write(updater.prepared().unwrap().path, b"damaged").unwrap();
         assert!(updater.verify_for_close(&core, "close-b").is_err());
         assert!(!updater.ready());
-        assert!(updater.install().is_err());
+        assert!(updater.install(core.locale().language).is_err());
         drop(core);
         fs::remove_dir_all(root).unwrap();
     }
@@ -617,7 +761,7 @@ mod tests {
 
         let operation = core.update_operation(CORE_ID).unwrap();
         download_test(&updater, update, &core, operation, client.clone()).unwrap();
-        updater.verify_ready().unwrap();
+        updater.verify_ready(core.locale().language).unwrap();
         assert_eq!(core.update_views()[CORE_ID].phase, "ready");
         println!("Core {} {} real package downloaded, verified with configured public key and prepared; installer not run",candidate.version,TARGET);
         for log in core
@@ -720,7 +864,7 @@ mod tests {
         ));
         let operation = core.update_operation(CORE_ID).unwrap();
         download_test(&updater, update, &core, operation, client.clone()).unwrap();
-        updater.verify_ready().unwrap();
+        updater.verify_ready(core.locale().language).unwrap();
         assert_eq!(core.update_views()[CORE_ID].phase, "ready");
         assert_eq!(fs::read(updater.prepared().unwrap().path).unwrap(), b"test");
         assert!(!root.join("updates/core/package.part").exists());
@@ -760,7 +904,7 @@ mod tests {
         let operation = core.update_operation(CORE_ID).unwrap();
         assert!(download_test(&updater, update, &core, operation, client.clone()).is_err());
         assert!(updater.ready());
-        updater.verify_ready().unwrap();
+        updater.verify_ready(core.locale().language).unwrap();
         assert_eq!(
             fs::read(root.join("updates/core/metadata.json")).unwrap(),
             before
@@ -845,9 +989,9 @@ mod tests {
             if valid {
                 assert_eq!(core.update_views()[CORE_ID].phase, "ready");
                 assert_eq!(core.update_views()[CORE_ID].notes, "cached notes");
-                updater.verify_ready().unwrap();
+                updater.verify_ready(core.locale().language).unwrap();
                 fs::write(cache.join("package.bin"), b"corrupt after restore").unwrap();
-                assert!(updater.verify_ready().is_err());
+                assert!(updater.verify_ready(core.locale().language).is_err());
                 drop(core);
                 let upgraded = AppCore::open(root.clone(), "2.0.0".into()).unwrap();
                 let updater = CoreUpdater::default();

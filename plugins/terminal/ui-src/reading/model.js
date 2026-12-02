@@ -1,3 +1,4 @@
+const t=(key,args={},fallback='')=>globalThis.pluginT?.(key,args,fallback)??fallback.replace(/\{([A-Za-z][A-Za-z0-9_]*)\}/g,(token,name)=>Object.hasOwn(args,name)?String(args[name]):token);
 // Reading owns semantic records; xterm owns row movement and rendering.
 export function createReadingModel(terminal,buffers,changed){
   let entries=[],prompt,input,running,sequence=-1,nextId=0,revision=0,available=false,reason='',suspended=false;
@@ -20,7 +21,7 @@ export function createReadingModel(terminal,buffers,changed){
   }
   function clearPending(){prompt?.dispose();input?.marker?.dispose();prompt=input=undefined;}
   function event(event){
-    if(event.kind==='unavailable'){finishUnknown();clearPending();available=false;reason='命令识别暂不可用，可手动添加阅读标记';touch();return;}
+    if(event.kind==='unavailable'){finishUnknown();clearPending();available=false;reason=t("reading.unavailable", {}, "命令识别暂不可用，可手动添加阅读标记");touch();return;}
     if(!normal()||suspended)return;
     if(event.kind==='prompt'){
       if(event.sequence<sequence)return;
@@ -45,7 +46,7 @@ export function createReadingModel(terminal,buffers,changed){
   }
   function reset(){for(const e of entries){release(e);e.output?.dispose();}entries=[];running=undefined;clearPending();sequence=-1;available=false;reason='';touch();}
   function restore(data){
-    reset();if(!data||data.version!==1||!Array.isArray(data.entries)||data.entries.length>100500){reason='阅读标记恢复不完整';touch();return;}
+    reset();if(!data||data.version!==1||!Array.isArray(data.entries)||data.entries.length>100500){reason=t("reading.incomplete", {}, "阅读标记恢复不完整");touch();return;}
     for(const e of data.entries){
       if(!['command','manual','input'].includes(e.kind)||!Number.isSafeInteger(e.id)||!['running','ended','unknown'].includes(e.status))continue;
       const start=anchor(e.start),end=anchor(e.end),output=anchor(e.output);
@@ -61,7 +62,7 @@ export function createReadingModel(terminal,buffers,changed){
     positions(){prune();const byRow=new Map();for(const e of entries)if(valid(e)){const y=e.start.line;const position=byRow.get(y)||{row:y,entries:[]};position.entries.push(e);byRow.set(y,position);}return [...byRow.values()].sort((a,b)=>a.row-b.row);},
     remove(id){const target=entries.find(e=>e.id===id&&e.kind!=='command');if(target){release(target);entries=entries.filter(e=>e!==target);touch();}},
     clearInputs(){for(const e of entries.filter(e=>e.kind==='input'))release(e);entries=entries.filter(e=>e.kind!=='input');touch();},
-    interrupt(message='结束未确认'){finishUnknown();clearPending();available=false;reason=message;touch();},
+    interrupt(message=t("reading.unconfirmed", {}, "结束未确认")){finishUnknown();clearPending();available=false;reason=message;touch();},
     suspend(value){suspended=value;if(value){finishUnknown();clearPending();touch();}},
     dispose(){reset();}
   };

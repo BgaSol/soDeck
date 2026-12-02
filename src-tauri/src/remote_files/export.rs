@@ -27,11 +27,23 @@ impl AppCore {
             return Ok((e.export.clone(), None));
         }
         if !e.export.is_null() {
-            return Err("请先确认并释放上次导出回执".into());
+            return Err(localization::text(
+                self.locale().language,
+                "export.previousReceipt",
+                &json!({}),
+                "请先确认并释放上次导出回执",
+            )
+            .into());
         }
         let sequence = number(p, "sequence")?;
         if sequence <= e.export_sequence {
-            return Err("expired: 导出序号已退役".into());
+            return Err(localization::text(
+                self.locale().language,
+                "export.expired",
+                &json!({}),
+                "expired: 导出序号已退役",
+            )
+            .into());
         }
         if p["requestId"]
             .as_str()
@@ -39,12 +51,23 @@ impl AppCore {
         {
             return Err("导出身份无效".into());
         }
-        let doc = e.document.as_ref().ok_or("尚未打开文件")?;
+        let doc = e.document.as_ref().ok_or(localization::text(
+            self.locale().language,
+            "document.notOpen",
+            &json!({}),
+            "尚未打开文件",
+        ))?;
         if p["expectedDraftRef"] != reference(doc) {
-            return Err("revisionConflict: 草稿版本已变化".into());
+            return Err(localization::text(
+                self.locale().language,
+                "save.draftChanged",
+                &json!({}),
+                "revisionConflict: 草稿版本已变化",
+            )
+            .into());
         }
         let bytes = doc.bytes.clone();
-        let task = r.tasks.enter()?;
+        let task = r.tasks.enter_localized(self.locale().language)?;
         e.export_cancel = r.cancel.child_token();
         let cancel = e.export_cancel.clone();
         e.export_sequence = sequence;
@@ -105,7 +128,13 @@ impl AppCore {
                 .map(|m| (m.len(), m.modified().ok()))
                 != before
             {
-                return Err("本地目标已变化，未覆盖".to_string());
+                return Err(localization::text(
+                    self.locale().language,
+                    "export.targetChanged",
+                    &json!({}),
+                    "本地目标已变化，未覆盖",
+                )
+                .to_string());
             }
             std::fs::rename(&temporary.0, &local).map_err(err)?;
             Ok(json!({"state":"completed", "path":local, "size":task.bytes.len()}))

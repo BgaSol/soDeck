@@ -1,10 +1,11 @@
+import {t,htmlT} from './localization.js';
 import { escape, icon } from './tree.js';
 import { PortController } from './ports.js';
 import { ResourceDetailsData } from './resource-details-data.js';
 
-const status = { running:'运行中', paused:'已暂停', exited:'已停止', created:'未启动', restarting:'重启中', dead:'异常' };
-const health = { healthy:'健康', unhealthy:'健康检查未通过', starting:'健康检查中' };
-const labels = { ports:'端口', mounts:'挂载', networks:'网络', aliases:'别名', subnets:'子网', references:'引用容器' };
+const status = { get running(){return t("ui.running.2",{},"运行中");}, get paused(){return t("ui.paused",{},"已暂停");}, get exited(){return t("ui.stopped",{},"已停止");}, get created(){return t("ui.not.started",{},"未启动");}, get restarting(){return t("ui.restarting",{},"重启中");}, get dead(){return t("ui.abnormal",{},"异常");} };
+const health = { get healthy(){return t("ui.healthy",{},"健康");}, get unhealthy(){return t("ui.health.check.failed",{},"健康检查未通过");}, get starting(){return t("ui.health.check.running",{},"健康检查中");} };
+const labels = { get ports(){return t("ui.port",{},"端口");}, get mounts(){return t("ui.mounts",{},"挂载");}, get networks(){return t("ui.network",{},"网络");}, get aliases(){return t("ui.aliases",{},"别名");}, get subnets(){return t("ui.subnets",{},"子网");}, get references(){return t("ui.container.references",{},"引用容器");} };
 const field = (label, value, mono=false) => value == null || value === '' ? '' : `<div class="details-field"><span class="details-label">${label}</span><span class="details-value ${mono?'mono':''}">${escape(value)}</span></div>`;
 const reference = (label, resource) => `<button type="button" class="details-reference" data-inline-action="locate" data-resource="${escape(JSON.stringify(resource))}">${escape(label)}</button>`;
 const collection = name => `<section class="details-collection" data-collection="${name}"><div class="details-collection-title">${labels[name]}</div><p class="details-error" role="status" hidden></p><div class="details-items"></div><div class="details-pager"></div></section>`;
@@ -15,18 +16,18 @@ export class ResourceDetails {
     this.callbacks = callbacks;
     this.data = new ResourceDetailsData(callbacks.request, () => this.render());
     root.innerHTML = `<div class="details-actions"><div data-action-group="read"></div><div data-action-group="maintain"></div></div>
-      <div class="details-tabs" role="tablist" aria-label="容器详情">${['overview','ports','mounts','networks'].map(tab => `<button type="button" role="tab" id="docker-details-${tab}-tab" aria-controls="docker-details-${tab}" aria-selected="${tab==='overview'}" tabindex="${tab==='overview'?0:-1}" data-details-tab="${tab}"><span>${tab==='overview'?'概览':labels[tab]}</span>${tab==='overview'?'':' <span class="details-tab-count">—</span>'}</button>`).join('')}</div>
+      <div class="details-tabs" role="tablist" aria-label="${htmlT("ui.container.details",{},"容器详情")}">${['overview','ports','mounts','networks'].map(tab => `<button type="button" role="tab" id="docker-details-${tab}-tab" aria-controls="docker-details-${tab}" aria-selected="${tab==='overview'}" tabindex="${tab==='overview'?0:-1}" data-details-tab="${tab}"><span>${tab==='overview'?t("ui.overview",{},"概览"):labels[tab]}</span>${tab==='overview'?'':' <span class="details-tab-count">—</span>'}</button>`).join('')}</div>
       <p class="details-observation" role="status" hidden></p>
       <div class="details-panels">
-        <section id="docker-details-overview" role="tabpanel" aria-labelledby="docker-details-overview-tab"><div class="details-summary"></div><details class="details-more"><summary>更多信息</summary><div class="details-identity"></div><div class="details-stats"></div></details></section>
+        <section id="docker-details-overview" role="tabpanel" aria-labelledby="docker-details-overview-tab"><div class="details-summary"></div><details class="details-more"><summary>${htmlT("ui.more.information",{},"更多信息")}</summary><div class="details-identity"></div><div class="details-stats"></div></details></section>
         ${['ports','mounts','networks'].map(name=>`<section id="docker-details-${name}" role="tabpanel" aria-labelledby="docker-details-${name}-tab" hidden>${collection(name)}</section>`).join('')}
         <div class="details-other"></div>
       </div>
-      <div class="details-feedback"><p class="details-result" role="status" hidden></p><button type="button" data-inline-action="query-tunnel" hidden>查询原请求</button></div><div class="details-confirmation"></div>`;
+      <div class="details-feedback"><p class="details-result" role="status" hidden></p><button type="button" data-inline-action="query-tunnel" hidden>${htmlT("ui.query.original.request",{},"查询原请求")}</button></div><div class="details-confirmation"></div>`;
     this.region = new SoDeckDOM.DomRegion(root);
     this.portRoot = document.createElement('section');
     this.portRoot.id = 'port-tunnels';
-    this.portRoot.setAttribute('aria-label', '容器端口隧道');
+    this.portRoot.setAttribute('aria-label', t("ui.container.port.tunnels",{},"容器端口隧道"));
     root.querySelector('[data-collection=ports] .details-items').append(this.portRoot);
     this.ports = new PortController(this.portRoot, data => callbacks.send({...data, scopeEpoch:this.snapshot.scopeEpoch}), callbacks.copy);
     root.addEventListener('click', event => {
@@ -71,6 +72,7 @@ export class ResourceDetails {
     this.node = node;this.snapshot = snapshot;this.data.update(node, snapshot);
     this.render();void this.data.refresh();
   }
+  localize(){this.root.querySelector('.details-tabs').setAttribute('aria-label',t('ui.container.details',{},'容器详情'));for(const tab of this.root.querySelectorAll('[data-details-tab]'))tab.firstElementChild.textContent=tab.dataset.detailsTab==='overview'?t('ui.overview',{},'概览'):labels[tab.dataset.detailsTab];this.root.querySelector('.details-more summary').textContent=t('ui.more.information',{},'更多信息');this.root.querySelector('[data-inline-action=query-tunnel]').textContent=t('ui.query.original.request',{},'查询原请求');for(const section of this.root.querySelectorAll('[data-collection]'))section.querySelector('.details-collection-title').textContent=labels[section.dataset.collection];this.portRoot.setAttribute('aria-label',t('ui.container.port.tunnels',{},'容器端口隧道'));this.render();}
   navigation() { return this.data.navigation(); }
   attachConfirmation(panel) { this.root.querySelector('.details-confirmation').append(panel); }
   selectTab(tab) { if (this.ready && this.data.select(tab)) this.changedNavigation(); }
@@ -101,17 +103,17 @@ export class ResourceDetails {
       this.root.querySelector('#'+tab.getAttribute('aria-controls')).hidden=this.container&&!selected || !this.container&&tab.dataset.detailsTab!=='overview';
     }
     const notice=this.root.querySelector('.details-observation');
-    notice.textContent=[this.data.error,observation?.error,!info?'正在读取对象信息…':observation?.relation?.phase!=='ready'?'对象信息待更新':'',info?.partial?'部分信息已截断，数字为已保留条目。':''].filter(Boolean).join(' · ');
+    notice.textContent=[this.data.error,observation?.error,!info?t("ui.reading.object.information",{},"正在读取对象信息…"):observation?.relation?.phase!=='ready'?t("ui.object.information.needs.updating",{},"对象信息待更新"):'',info?.partial?t("ui.some.information.was.truncated.counts.refer.to.retained.entries",{},"部分信息已截断，数字为已保留条目。"):''].filter(Boolean).join(' · ');
     notice.hidden=!notice.textContent;
     let summary='';
-    if (info?.kind==='container') summary=`<div class="details-field"><span class="details-label">镜像</span><div class="details-value">${info.imageId?reference(info.image,{kind:'image',id:info.imageId}):escape(info.image)}</div></div>`+
-      field('状态',`${status[info.status]||info.status}${info.exitCode!=null&&['exited','dead'].includes(info.status)?' · 退出码 '+info.exitCode:''}`)+field('健康',health[info.health]||'未配置健康检查')+field('启动',info.started)+field('退出',info.finished)+field('重启策略',info.restart);
-    if (info?.kind==='image') summary=field('大小',info.size==null?'未读取':(info.size/1024/1024).toFixed(1)+' MiB')+field('平台',info.platform);
-    if (['network','volume'].includes(info?.kind)) summary=field('驱动',info.driver)+field('范围',info.scope)+field('位置',info.mountpoint,true);
+    if (info?.kind==='container') summary=`<div class="details-field"><span class="details-label">${htmlT("ui.image",{},"镜像")}</span><div class="details-value">${info.imageId?reference(info.image,{kind:'image',id:info.imageId}):escape(info.image)}</div></div>`+
+      field(t("ui.state",{},"状态"),`${status[info.status]||info.status}${info.exitCode!=null&&['exited','dead'].includes(info.status)?t("ui.exit.code",{}," · 退出码 ")+info.exitCode:''}`)+field(t("ui.healthy",{},"健康"),health[info.health]||t("ui.no.health.check.configured",{},"未配置健康检查"))+field(t("ui.start",{},"启动"),info.started)+field(t("ui.exit",{},"退出"),info.finished)+field(t("ui.restart.policy",{},"重启策略"),info.restart);
+    if (info?.kind==='image') summary=field(t("ui.size",{},"大小"),info.size==null?t("ui.not.read",{},"未读取"):(info.size/1024/1024).toFixed(1)+' MiB')+field(t("ui.platform",{},"平台"),info.platform);
+    if (['network','volume'].includes(info?.kind)) summary=field(t("ui.driver",{},"驱动"),info.driver)+field(t("ui.scope",{},"范围"),info.scope)+field(t("ui.location",{},"位置"),info.mountpoint,true);
     this.region.update(this.root.querySelector('.details-summary'),summary,false);
-    this.region.update(this.root.querySelector('.details-identity'),field('ID',n.resource.id,true)+`<button type="button" data-inline-action="copy-id" ${!this.ready?'disabled':''}>复制${n.resource.kind==='volume'?'名称':'完整 ID'}</button>${this.container?`<button type="button" data-inline-action="stats" ${!this.ready||this.snapshot.state!=='ready'?'disabled':''}>读取资源快照</button>`:''}`,false);
+    this.region.update(this.root.querySelector('.details-identity'),field('ID',n.resource.id,true)+`<button type="button" data-inline-action="copy-id" ${!this.ready?'disabled':''}>${htmlT("ui.copy",{},"复制")}${n.resource.kind==='volume'?t("ui.name",{},"名称"):t("ui.full.id",{},"完整 ID")}</button>${this.container?`<button type="button" data-inline-action="stats" ${!this.ready||this.snapshot.state!=='ready'?'disabled':''}>${htmlT("ui.read.resource.snapshot",{},"读取资源快照")}</button>`:''}`,false);
     const stats=observation?.stats||{};
-    this.region.update(this.root.querySelector('.details-stats'),Object.entries({CPUPerc:'CPU',MemUsage:'内存 / 限制',NetIO:'网络接收 / 发送',BlockIO:'块读取 / 写入',PIDs:'进程数',unavailable:'状态'}).map(([key,label])=>field(label,stats[key])).join(''),false);
+    this.region.update(this.root.querySelector('.details-stats'),Object.entries({CPUPerc:'CPU',get MemUsage(){return t("ui.memory.limit",{},"内存 / 限制");},get NetIO(){return t("ui.network.receive.send",{},"网络接收 / 发送");},get BlockIO(){return t("ui.block.read.write",{},"块读取 / 写入");},get PIDs(){return t("ui.processes",{},"进程数");},get unavailable(){return t("ui.state",{},"状态");}}).map(([key,label])=>field(label,stats[key])).join(''),false);
     if (this.container) {
       if (this.data.tab!=='overview') this.renderCollection(this.data.tab,this.root.querySelector(`[data-collection=${this.data.tab}]`));
     } else {
@@ -131,22 +133,22 @@ export class ResourceDetails {
       const rows=(page?.rows||[]).map((row,index)=>{
         const key=escape(row.key||row.resource?.id||[name,page.offset,index].join(':'));
         let content;
-        if (name==='mounts') content=`<div class="details-mount"><div>${row.resource?reference(row.source,row.resource):`<span class="mono">${escape(row.source)}</span>`}</div><div class="mono details-destination">→ ${escape(row.destination)}${row.readOnly?' · 只读':''}</div></div>`;
+        if (name==='mounts') content=`<div class="details-mount"><div>${row.resource?reference(row.source,row.resource):`<span class="mono">${escape(row.source)}</span>`}</div><div class="mono details-destination">→ ${escape(row.destination)}${row.readOnly?t("ui.read.only",{}," · 只读"):''}</div></div>`;
         else if (name==='networks') content=`<div class="details-network">${row.resource?reference(row.name,row.resource):escape(row.name)}<span class="mono">${escape([row.address,row.ipv6].filter(Boolean).join(' · '))}</span></div>`;
         else {const label=name==='subnets'?`${row.subnet}${row.gateway?' · '+row.gateway:''}`:name==='references'?row.label:String(row);content=row.resource?reference(label,row.resource):`<span class="${name==='subnets'?'mono':''}">${escape(label)}</span>`;}
         return `<div class="details-item" data-dom-key="${key}">${content}</div>`;
       }).join('');
-      this.region.update(section.querySelector('.details-items'),rows||`<p class="muted">${!page?'正在读取…':name==='references'&&this.data.observation?.relation?.complete!==true?'引用尚未完整读取':'无'}</p>`,false);
+      this.region.update(section.querySelector('.details-items'),rows||`<p class="muted">${!page?t("ui.reading",{},"正在读取…"):name==='references'&&this.data.observation?.relation?.complete!==true?t("ui.references.have.not.been.fully.read",{},"引用尚未完整读取"):t("ui.none",{},"无")}</p>`,false);
     }
     const offset=page?.offset||0;
-    this.region.update(section.querySelector('.details-pager'),page?`${offset?`<button type="button" data-details-page="previous" data-collection="${name}">上一页</button>`:''}${page.nextOffset!=null||offset?`<span>${offset+1}–${offset+page.rows.length} / ${page.total}</span>`:''}${page.nextOffset!=null?`<button type="button" data-details-page="next" data-collection="${name}">更多</button>`:''}`:'',false);
+    this.region.update(section.querySelector('.details-pager'),page?`${offset?`<button type="button" data-details-page="previous" data-collection="${name}">${htmlT("ui.previous.page",{},"上一页")}</button>`:''}${page.nextOffset!=null||offset?`<span>${offset+1}–${offset+page.rows.length} / ${page.total}</span>`:''}${page.nextOffset!=null?`<button type="button" data-details-page="next" data-collection="${name}">${htmlT("ui.more",{},"更多")}</button>`:''}`:'',false);
   }
   renderFeedback() {
     const n=this.node, feedback=[], op=this.snapshot.operation, terminal=this.snapshot.terminal, tunnel=this.snapshot.tunnel;
     if (op&&(op.containerId===n.resource.id||op.resource?.id===n.resource.id)) feedback.push(`${this.callbacks.phase(op.state)}：${op.message||''}`);
-    if (terminal?.containerId===n.resource.id) feedback.push(({pending:'终端请求待确认',completed:'终端页面已创建',failed:'终端请求失败',unknown:'终端结果未确认'}[terminal.status]||'')+(terminal.error?.message?'：'+terminal.error.message:''));
+    if (terminal?.containerId===n.resource.id) feedback.push(({get pending(){return t("ui.terminal.request.unconfirmed",{},"终端请求待确认");},get completed(){return t("ui.terminal.page.created",{},"终端页面已创建");},get failed(){return t("ui.terminal.request.failed",{},"终端请求失败");},get unknown(){return t("ui.terminal.result.unconfirmed",{},"终端结果未确认");}}[terminal.status]||'')+(terminal.error?.message?'：'+terminal.error.message:''));
     const own=tunnel?.containerId===n.resource.id;
-    if (own) feedback.push(({pending:'隧道请求办理中',completed:'隧道请求已办理',failed:'隧道请求失败',unknown:'隧道结果未确认'}[tunnel.status]||'')+(tunnel.error?.message?'：'+tunnel.error.message:''));
+    if (own) feedback.push(({get pending(){return t("ui.processing.tunnel.request",{},"隧道请求办理中");},get completed(){return t("ui.tunnel.request.processed",{},"隧道请求已办理");},get failed(){return t("ui.tunnel.request.failed",{},"隧道请求失败");},get unknown(){return t("ui.tunnel.result.unconfirmed",{},"隧道结果未确认");}}[tunnel.status]||'')+(tunnel.error?.message?'：'+tunnel.error.message:''));
     const result=this.root.querySelector('.details-result');result.textContent=feedback.filter(Boolean).join('\n');result.hidden=!result.textContent;
     const query=this.root.querySelector('[data-inline-action=query-tunnel]');query.hidden=!own||!['pending','unknown'].includes(tunnel.status);query.disabled=!this.ready;
   }

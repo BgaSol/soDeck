@@ -1,3 +1,4 @@
+use crate::localization::{text, Language};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
@@ -119,6 +120,9 @@ impl Page {
         self.groups.iter().flat_map(|g| &g.fields)
     }
     pub fn validate(&self) -> Result<(), String> {
+        self.validate_localized(Language::ZhCn)
+    }
+    pub fn validate_localized(&self, language: Language) -> Result<(), String> {
         if !identifier(&self.id)
             || !title(&self.title)
             || self.icon.len() > 80
@@ -128,7 +132,12 @@ impl Page {
             || self.view_types.len() > 64
             || self.view_types.iter().any(|v| !identifier(v))
         {
-            return Err("设置页面声明无效".into());
+            return Err(text(
+                language,
+                "settings.validation.page",
+                &serde_json::json!({}),
+                "设置页面声明无效",
+            ));
         }
         let mut groups = HashSet::new();
         let mut keys = HashSet::new();
@@ -138,7 +147,12 @@ impl Page {
                 || !title(&g.title)
                 || g.fields.is_empty()
             {
-                return Err("设置分组无效或重复".into());
+                return Err(text(
+                    language,
+                    "settings.validation.groups",
+                    &serde_json::json!({}),
+                    "设置分组无效或重复",
+                ));
             }
             for f in &g.fields {
                 if !identifier(&f.key)
@@ -148,17 +162,32 @@ impl Page {
                     || !["live", "newInstance"].contains(&f.apply.as_str())
                     || !["boolean", "number", "string", "select", "font"].contains(&f.kind.as_str())
                 {
-                    return Err(format!("字段 {} 的类型或声明不受支持", f.key));
+                    return Err(text(
+                        language,
+                        "settings.validation.unsupportedField",
+                        &serde_json::json!({"field":f.key}),
+                        "字段 {field} 的类型或声明不受支持",
+                    ));
                 }
                 if f.kind == "number"
                     && !(matches!((f.min, f.max, f.step), (Some(a), Some(b), Some(c)) if a.is_finite() && b.is_finite() && c.is_finite() && a <= b && c > 0.0))
                 {
-                    return Err(format!("字段 {} 数字范围无效", f.key));
+                    return Err(text(
+                        language,
+                        "settings.validation.numberRange",
+                        &serde_json::json!({"field":f.key}),
+                        "字段 {field} 数字范围无效",
+                    ));
                 }
                 if f.max_length.is_some_and(|n| n > 1024)
                     || f.unit.as_ref().is_some_and(|s| s.len() > 32)
                 {
-                    return Err("字段长度限制无效".into());
+                    return Err(text(
+                        language,
+                        "settings.validation.lengthLimit",
+                        &serde_json::json!({}),
+                        "字段长度限制无效",
+                    ));
                 }
                 if f.kind == "select" {
                     let mut values = HashSet::new();
@@ -170,7 +199,12 @@ impl Page {
                                 || !values.insert(c.value.to_string())
                         })
                     {
-                        return Err("设置选项无效或重复".into());
+                        return Err(text(
+                            language,
+                            "settings.validation.options",
+                            &serde_json::json!({}),
+                            "设置选项无效或重复",
+                        ));
                     }
                 }
                 if f.kind == "font" {
@@ -185,16 +219,31 @@ impl Page {
                                 || !asset(&p.bold)
                         })
                     {
-                        return Err("预置字体声明无效".into());
+                        return Err(text(
+                            language,
+                            "settings.validation.font",
+                            &serde_json::json!({}),
+                            "预置字体声明无效",
+                        ));
                     }
                 }
                 if !f.accepts(&f.default) {
-                    return Err(format!("字段 {} 默认值无效", f.key));
+                    return Err(text(
+                        language,
+                        "settings.validation.default",
+                        &serde_json::json!({"field":f.key}),
+                        "字段 {field} 默认值无效",
+                    ));
                 }
             }
         }
         if keys.len() > 64 {
-            return Err("设置页超过 64 个字段".into());
+            return Err(text(
+                language,
+                "settings.validation.fieldLimit",
+                &serde_json::json!({}),
+                "设置页超过 64 个字段",
+            ));
         }
         for f in self.fields() {
             if let Some(c) = &f.visible_when {
@@ -206,11 +255,16 @@ impl Page {
                             && other.accepts(&c.equals)
                     })
                 {
-                    return Err("字段显示条件无效或循环".into());
+                    return Err(text(
+                        language,
+                        "settings.validation.visibility",
+                        &serde_json::json!({}),
+                        "字段显示条件无效或循环",
+                    ));
                 }
             }
         }
-        self.validate_values(&self.defaults())?;
+        self.validate_values_localized(language, &self.defaults())?;
         Ok(())
     }
     pub fn defaults(&self) -> Map<String, Value> {
@@ -231,20 +285,49 @@ impl Page {
         )
     }
     pub fn validate_values(&self, values: &Map<String, Value>) -> Result<(), String> {
+        self.validate_values_localized(Language::ZhCn, values)
+    }
+    pub fn validate_values_localized(
+        &self,
+        language: Language,
+        values: &Map<String, Value>,
+    ) -> Result<(), String> {
         if serde_json::to_vec(values).map_err(|e| e.to_string())?.len() > PAGE_BYTES {
-            return Err("设置值超过 24 KiB".into());
+            return Err(text(
+                language,
+                "settings.validation.valuesLimit",
+                &serde_json::json!({}),
+                "设置值超过 24 KiB",
+            ));
         }
         if values.len() != self.fields().count() {
-            return Err("设置字段不完整或包含未知字段".into());
+            return Err(text(
+                language,
+                "settings.validation.valuesShape",
+                &serde_json::json!({}),
+                "设置字段不完整或包含未知字段",
+            ));
         }
         for f in self.fields() {
             if !values.get(&f.key).is_some_and(|v| f.accepts(v)) {
-                return Err(format!("{}：值不符合字段约束", f.title));
+                return Err(text(
+                    language,
+                    "settings.validation.constraint",
+                    &serde_json::json!({"field":f.title}),
+                    "{field}：值不符合字段约束",
+                ));
             }
         }
         Ok(())
     }
     pub fn effective(&self, saved: &Map<String, Value>) -> (Map<String, Value>, Vec<String>) {
+        self.effective_localized(Language::ZhCn, saved)
+    }
+    pub fn effective_localized(
+        &self,
+        language: Language,
+        saved: &Map<String, Value>,
+    ) -> (Map<String, Value>, Vec<String>) {
         let mut warnings = Vec::new();
         let values = self
             .fields()
@@ -252,7 +335,12 @@ impl Page {
                 let value = match saved.get(&f.key) {
                     Some(v) if f.accepts(v) => v.clone(),
                     Some(_) => {
-                        warnings.push(format!("{}：旧值已保留，当前使用默认值", f.title));
+                        warnings.push(text(
+                            language,
+                            "settings.validation.fallback",
+                            &serde_json::json!({"field":f.title}),
+                            "{field}：旧值已保留，当前使用默认值",
+                        ));
                         f.default.clone()
                     }
                     None => f.default.clone(),

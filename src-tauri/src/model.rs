@@ -17,6 +17,8 @@ pub struct UpdateSourceBaseline {
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Manifest {
+    #[serde(default)]
+    pub localizations: Value,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub commands: Option<crate::commands::Declaration>,
     pub id: String,
@@ -44,6 +46,8 @@ impl<'de> Deserialize<'de> for Manifest {
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
         struct Metadata {
+            #[serde(default)]
+            localizations: Value,
             id: String,
             name: String,
             version: String,
@@ -78,6 +82,7 @@ impl<'de> Deserialize<'de> for Manifest {
             None
         };
         Ok(Self {
+            localizations: raw.localizations,
             id: raw.id,
             name: raw.name,
             version: raw.version,
@@ -221,6 +226,8 @@ pub struct PublishMessage {
 #[serde(rename_all = "camelCase")]
 pub struct Preferences {
     pub theme: String,
+    #[serde(default = "default_language", deserialize_with = "read_language")]
+    pub language: String,
     #[serde(default)]
     pub close_behavior: CloseBehavior,
     #[serde(default)]
@@ -242,11 +249,21 @@ pub enum CloseBehavior {
 fn automatic_updates_default() -> bool {
     true
 }
+fn default_language() -> String {
+    "system".into()
+}
+fn read_language<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    Ok(Value::deserialize(deserializer)?
+        .as_str()
+        .unwrap_or("system")
+        .to_owned())
+}
 
 impl Default for Preferences {
     fn default() -> Self {
         Self {
             theme: "system".into(),
+            language: default_language(),
             close_behavior: CloseBehavior::Background,
             background_close_explained: false,
             automatic_updates: true,
@@ -258,6 +275,7 @@ impl Default for Preferences {
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
+    pub locale: crate::localization::LocaleState,
     pub connected_servers: usize,
     pub connecting_servers: usize,
     pub version: String,

@@ -40,10 +40,10 @@ impl Plugin {
         plugin.request(
             "init",
             "initialize",
-            json!({"coreApiVersion":"2.2","coreVersion":"2.0.0","dataDirectory":".","settings":[]}),
+            json!({"coreApiVersion":"2.3","coreVersion":"2.0.0","dataDirectory":".","settings":[],"locale":{"preference":"zh-CN","language":"zh-CN","revision":"1"}}),
         );
         let initialized = plugin.next();
-        assert_eq!(initialized["result"]["apiVersion"], "2.2");
+        assert_eq!(initialized["result"]["apiVersion"], "2.3");
         assert_eq!(
             initialized["result"]["commandHandlers"],
             json!(["terminal.open.v1"])
@@ -351,4 +351,37 @@ fn explicit_off_opens_a_plain_shell_when_reading_integration_is_manual() {
     assert!(launch["params"].get("command").is_none());
     p.reply(&launch, json!({"id":"host-pty"}));
     assert_eq!(p.next()["result"]["data"]["integration"]["mode"], "off");
+}
+
+#[test]
+fn locale_callback_changes_new_validation_without_recreating_existing_pages() {
+    let mut p = Plugin::new();
+    p.create("existing");
+    p.request(
+        "locale",
+        "locale.changed",
+        json!({"preference":"en","language":"en","revision":"2"}),
+    );
+    assert_eq!(p.next()["id"], "locale");
+    p.request(
+        "invalid-en",
+        "ui.createView",
+        mount("invalid-en", json!({"title":1})),
+    );
+    assert_eq!(
+        p.next()["error"]["message"],
+        "The terminal title must be a string."
+    );
+    p.request("read", "ui.getView", mount("existing", config()));
+    let result = p.next();
+    assert_eq!(result["result"]["data"]["startup"]["state"], "waitingSize");
+    assert_eq!(result["result"]["metadata"]["title"], "container shell");
+    assert!(result["result"]["metadata"]["titleMessage"].is_null());
+    let mut generated = config();
+    generated.as_object_mut().unwrap().remove("title");
+    p.request("generated", "ui.createView", mount("generated", generated));
+    assert_eq!(
+        p.next()["result"]["metadata"]["titleMessage"]["key"],
+        "titles.terminal"
+    );
 }

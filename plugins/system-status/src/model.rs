@@ -90,6 +90,7 @@ pub struct Memory {
     pub estimated: bool,
     pub source: String,
     pub details: String,
+    pub details_message: Option<Value>,
 }
 #[derive(Clone, Debug)]
 pub struct Gauge {
@@ -159,6 +160,7 @@ pub enum Sample {
 
 #[derive(Clone, Default)]
 pub struct StatusState {
+    pub language: sodeck_plugin_client::protocol::localization::Language,
     pub identity: Observed<Identity>,
     pub cpu: Observed<Gauge>,
     pub memory: Observed<Memory>,
@@ -224,7 +226,7 @@ impl StatusState {
                 errors[group][name] = meta["reason"].clone();
             }
         }
-        json!({"identity":self.identity.value,"cpu":cpu,"memory":memory,"memoryTotal":total.map(|v|v.to_string()),"memoryDetails":self.memory.value.as_ref().map(|v|v.details.as_str()).unwrap_or(""),"load":load,"loadText":load_text,"uptime":uptime,"capabilities":self.family.map(crate::collectors::initial_capabilities),"sourceErrors":errors,"sources":{"interfaces":self.interfaces.meta(),"disks":self.disks.meta(),"network":self.network_source.meta(),"disk":self.disk_source.meta(),"load":self.load.meta()},"collectionError":self.collection_error,"cacheLimited":self.cache_limited,"swap":self.swap.map(|(a,b)|json!({"total":a.map(|v|v.to_string()),"available":b.map(|v|v.to_string())}))})
+        json!({"identity":self.identity.value,"cpu":cpu,"memory":memory,"memoryTotal":total.map(|v|v.to_string()),"memoryDetails":self.memory.value.as_ref().map(|v|v.details.as_str()).unwrap_or(""),"memoryDetailsMessage":self.memory.value.as_ref().and_then(|v|v.details_message.as_ref()),"load":load,"loadText":load_text,"uptime":uptime,"capabilities":self.family.map(crate::collectors::initial_capabilities),"sourceErrors":errors,"sources":{"interfaces":self.interfaces.meta(),"disks":self.disks.meta(),"network":self.network_source.meta(),"disk":self.disk_source.meta(),"load":self.load.meta()},"collectionError":self.collection_error,"cacheLimited":self.cache_limited,"swap":self.swap.map(|(a,b)|json!({"total":a.map(|v|v.to_string()),"available":b.map(|v|v.to_string())}))})
     }
     pub fn rate(&self, key: &str) -> Value {
         let Some(v) = self.rates.get(key) else {

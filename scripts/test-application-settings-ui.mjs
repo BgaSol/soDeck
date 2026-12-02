@@ -6,7 +6,7 @@ import {chromium} from 'playwright';
 const server=await createServer({server:{host:'127.0.0.1',port:0}});await server.listen();
 const browser=await chromium.launch({headless:true});const page=await browser.newPage({viewport:{width:720,height:480}});
 const url=server.resolvedUrls.local[0],errors=[];page.on('pageerror',error=>errors.push(String(error)));
-await page.route(url,route=>route.fulfill({contentType:'text/html; charset=utf-8',body:`<html><head><meta charset="utf-8"><link rel="stylesheet" href="/style.css"></head><body><div id="app"></div><script type="module">
+await page.route(url,route=>route.fulfill({contentType:'text/html; charset=utf-8',body:`<html><head><meta charset="utf-8"><link rel="stylesheet" href="/style.css"></head><body><div id="app"></div><script type="module">import {acceptLocale as fixtureLocale} from '/localization.ts';fixtureLocale({preference:'zh-CN',language:'zh-CN',revision:'1'});
 import {GeneralSettings} from '/general-settings.ts';import {settings as settingsView,settingsNavigation} from '/settings-views.ts';import {updateDOM} from '/dom-update.ts';import {Shell} from '/shell.ts';
 window.calls=[];window.state={enabled:false,state:'disabled',reason:null};window.os='windows';window.pending=null;window.fail=false;window.holdReads=false;window.reads=[];window.readFail=false;window.holdTheme=false;window.paints=0;
 window.snapshot={os,preferences:{theme:'system',closeBehavior:'background'},version:'test',target:'test',dataDirectory:'data',logDirectory:'logs'};

@@ -13,12 +13,26 @@ const SEGMENT: u64 = 1024 * 1024;
 const LIMIT: usize = 128 * 1024 * 1024;
 const GLOBAL: usize = 1024 * 1024 * 1024;
 static USED: AtomicUsize = AtomicUsize::new(0);
-pub(crate) fn reserve(bytes: usize) -> Result<(), String> {
+pub(crate) struct JournalError {
+    key: &'static str,
+    args: serde_json::Value,
+    fallback: &'static str,
+}
+impl JournalError {
+    pub(crate) fn render(&self, language: crate::localization::Language) -> String {
+        crate::terminal::localization::text(language, self.key, &self.args, self.fallback)
+    }
+}
+pub(crate) fn reserve_source(bytes: usize) -> Result<(), JournalError> {
     USED.try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
         n.checked_add(bytes).filter(|v| *v <= GLOBAL)
     })
     .map(|_| ())
-    .map_err(|_| "终端恢复资源总额度已用完".into())
+    .map_err(|_| JournalError {
+        key: "recoveryGlobalLimit",
+        args: serde_json::json!({}),
+        fallback: "终端恢复资源总额度已用完",
+    })
 }
 pub(crate) fn release(bytes: usize) {
     USED.fetch_sub(bytes, Ordering::AcqRel);
@@ -32,13 +46,22 @@ pub(crate) struct Journal {
     reader: Mutex<Option<(u64, File)>>,
 }
 impl Journal {
-    pub(crate) fn new(root: PathBuf) -> Result<Self, String> {
-        fs::create_dir_all(&root).map_err(|e| format!("无法创建终端恢复目录：{e}"))?;
+    pub(crate) fn new_source(root: PathBuf) -> Result<Self, JournalError> {
+        fs::create_dir_all(&root).map_err(|e| JournalError {
+            key: "recoveryDirectory",
+            args: serde_json::json!({"error":e.to_string()}),
+            fallback: "无法创建终端恢复目录：{error}",
+        })?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&root, fs::Permissions::from_mode(0o700))
-                .map_err(|e| e.to_string())?;
+            fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).map_err(|e| {
+                JournalError {
+                    key: "recoveryDirectory",
+                    args: serde_json::json!({"error":e.to_string()}),
+                    fallback: "无法创建终端恢复目录：{error}",
+                }
+            })?;
         }
         Ok(Self {
             root,
@@ -48,7 +71,7 @@ impl Journal {
             reader: Mutex::new(None),
         })
     }
-    pub(crate) fn append(&mut self, offset: u64, bytes: &[u8]) -> Result<(), String> {
+    pub(crate) fn append_source(&mut self, offset: u64, bytes: &[u8]) -> Result<(), JournalError> {
         for (start, data) in split(offset, bytes) {
             let segment = start / SEGMENT;
             let previous = *self.segments.get(&segment).unwrap_or(&0);
@@ -61,7 +84,11 @@ impl Journal {
                     })
                     .is_err()
             {
-                return Err("终端恢复存储额度已用完".into());
+                return Err(JournalError {
+                    key: "recoveryStorageLimit",
+                    args: serde_json::json!({}),
+                    fallback: "终端恢复存储额度已用完",
+                });
             }
             let result = (|| {
                 let mut options = OpenOptions::new();
@@ -95,7 +122,11 @@ impl Journal {
                     self.segments.insert(segment, actual);
                 }
                 USED.fetch_sub(extra - retained, Ordering::AcqRel);
-                return Err(format!("无法写入终端恢复数据：{e}"));
+                return Err(JournalError {
+                    key: "recoveryWrite",
+                    args: serde_json::json!({"error":e.to_string()}),
+                    fallback: "无法写入终端恢复数据：{error}",
+                });
             }
             self.segments.insert(segment, next);
             self.size += extra;

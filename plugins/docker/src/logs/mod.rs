@@ -19,8 +19,11 @@ use std::{
     time::{Duration, Instant},
 };
 use store::{Budget, Record, Store};
-fn cli_error(status: &Value) -> Option<String> {
-    crate::cli::startup_error(status)
+fn cli_error(
+    language: sodeck_plugin_client::protocol::localization::Language,
+    status: &Value,
+) -> Option<String> {
+    crate::cli::startup_error(language, status)
 }
 
 enum Work {
@@ -36,6 +39,7 @@ struct ViewState {
     meta: Option<Metadata>,
     selection: Option<Selection>,
     error: Option<String>,
+    error_is_transient: bool,
     coverage: Value,
     navigation: Value,
     next_intent: u64,
@@ -103,7 +107,13 @@ impl Logs {
             return Ok(s.clone());
         }
         if !self.app.lock().unwrap().views.contains_key(view) {
-            return Err("日志页已关闭".into());
+            return Err(crate::localization::t(
+                &self.client,
+                "logs.log.page.is.closed",
+                json!({}),
+                "日志页已关闭",
+            )
+            .into());
         }
         let (tx, rx) = mpsc::sync_channel(8);
         let session = Arc::new(Session {
@@ -112,6 +122,7 @@ impl Logs {
                 meta: None,
                 selection: None,
                 error: None,
+                error_is_transient: false,
                 coverage: json!({"state":"waiting"}),
                 navigation: json!({}),
                 next_intent: 1,
@@ -140,10 +151,17 @@ impl Logs {
         _target: Value,
         input: &Value,
     ) -> Result<Value, String> {
-        let command: Command =
-            serde_json::from_value(input.clone()).map_err(|e| format!("日志请求无效：{e}"))?;
+        let command: Command = serde_json::from_value(input.clone()).map_err(|e| {
+            crate::localization::t(
+                &self.client,
+                "logs.invalidRequest",
+                json!({"detail":e.to_string()}),
+                "日志请求无效：{detail}",
+            )
+        })?;
         let session = self.session(view)?;
         let mut state = session.state.lock().unwrap();
+        state.store.language = self.client.locale().language;
         let request = match &command {
             Command::Open {
                 request_id,
@@ -168,20 +186,50 @@ impl Logs {
         let mut next_intent = None;
         if let Some((request, sequence)) = &request {
             if request.is_empty() || request.len() > 128 {
-                return Err("日志请求ID无效".into());
+                return Err(crate::localization::t(
+                    &self.client,
+                    "logs.invalid.log.request.id",
+                    json!({}),
+                    "日志请求ID无效",
+                )
+                .into());
             }
             if let Some((_, old)) = state.receipts.iter().find(|(id, _)| id == request) {
                 return if old == input {
                     Ok(json!({"accepted":true,"replayed":true}))
                 } else {
-                    Err("同一日志请求参数不同".into())
+                    Err(crate::localization::t(
+                        &self.client,
+                        "logs.parameters.differ.for.the.same.log.request",
+                        json!({}),
+                        "同一日志请求参数不同",
+                    )
+                    .into())
                 };
             }
-            let sequence = sequence.parse::<u64>().map_err(|_| "日志请求序号无效")?;
+            let sequence = sequence.parse::<u64>().map_err(|_| {
+                crate::localization::t(
+                    &self.client,
+                    "logs.invalid.log.request.sequence",
+                    json!({}),
+                    "日志请求序号无效",
+                )
+            })?;
             if sequence < state.next_intent {
-                return Err("旧日志请求已过期".into());
+                return Err(crate::localization::t(
+                    &self.client,
+                    "logs.original.log.request.expired",
+                    json!({}),
+                    "旧日志请求已过期",
+                )
+                .into());
             }
-            next_intent = Some(sequence.checked_add(1).ok_or("日志请求序号耗尽")?);
+            next_intent = Some(sequence.checked_add(1).ok_or(crate::localization::t(
+                &self.client,
+                "logs.log.request.sequence.exhausted",
+                json!({}),
+                "日志请求序号耗尽",
+            ))?);
         }
         let work = match command {
             Command::Open { range, .. } => Some(Work::Open(range)),
@@ -193,9 +241,15 @@ impl Logs {
                 resume,
                 ..
             } => {
-                conditions.validate()?;
+                conditions.validate(self.client.locale().language)?;
                 if conditions.query.is_empty() {
-                    return Err("请先输入历史搜索关键词".into());
+                    return Err(crate::localization::t(
+                        &self.client,
+                        "logs.enter.a.history.search.query.first",
+                        json!({}),
+                        "请先输入历史搜索关键词",
+                    )
+                    .into());
                 }
                 Some(Work::Search(range, conditions, resume))
             }
@@ -207,7 +261,7 @@ impl Logs {
             Command::Previous => Some(Work::Previous),
             Command::Stop { all } => Some(Work::Stop(all)),
             Command::Query { conditions } => {
-                conditions.validate()?;
+                conditions.validate(self.client.locale().language)?;
                 state.store.query(conditions);
                 None
             }
@@ -217,7 +271,13 @@ impl Logs {
             }
             Command::Navigation { state: navigation } => {
                 if serde_json::to_vec(&navigation).unwrap().len() > 8192 {
-                    return Err("日志阅读状态超过上限".into());
+                    return Err(crate::localization::t(
+                        &self.client,
+                        "logs.log.reading.state.exceeds.the.limit",
+                        json!({}),
+                        "日志阅读状态超过上限",
+                    )
+                    .into());
                 }
                 state.navigation = navigation;
                 None
@@ -228,25 +288,27 @@ impl Logs {
                 header,
             } => {
                 if header.len() > 8192 {
-                    return Err("导出说明超过上限".into());
+                    return Err(crate::localization::t(
+                        &self.client,
+                        "logs.export.description.exceeds.the.limit",
+                        json!({}),
+                        "导出说明超过上限",
+                    )
+                    .into());
                 }
                 state.store.hold();
                 state.store.refresh();
-                let header = format!(
-                    "{header}\n身份：{}\n时段：{}\n覆盖：{}\n条件：{}",
+                let header = crate::localization::t(&self.client,"logs.exportHeader", json!({"header":header,"identity":
                     state
                         .meta
                         .as_ref()
                         .map(Metadata::value)
-                        .unwrap_or(Value::Null),
-                    state
+                        .unwrap_or(Value::Null),"range":state
                         .selection
                         .as_ref()
                         .map(Selection::value)
                         .unwrap_or(Value::Null),
-                    state.coverage,
-                    serde_json::to_string(&state.store.conditions).unwrap()
-                );
+                    "coverage":state.coverage,"conditions":serde_json::to_string(&state.store.conditions).unwrap()}),"{header}\n身份：{identity}\n时段：{range}\n覆盖：{coverage}\n条件：{conditions}");
                 return state.store.export_begin(record.as_deref(), context, header);
             }
             Command::ExportEnd { token } => {
@@ -256,13 +318,18 @@ impl Logs {
         };
         if let Some(work) = work {
             if matches!(work, Work::Earlier(_)) && state.active {
-                return Err("历史读取尚未结束，请等待或停止后补读".into());
+                return Err(crate::localization::t(&self.client,"logs.history.reading.has.not.finished.wait.or.stop.it.before.reading.adjacent.logs",json!({}),"历史读取尚未结束，请等待或停止后补读").into());
             }
             let generation = session
                 .intent
                 .load(Ordering::Acquire)
                 .checked_add(1)
-                .ok_or("日志任务代次耗尽")?;
+                .ok_or(crate::localization::t(
+                    &self.client,
+                    "logs.log.task.generation.exhausted",
+                    json!({}),
+                    "日志任务代次耗尽",
+                ))?;
             session.intent.store(generation, Ordering::Release);
             if session.sender.try_send((generation, work)).is_err() {
                 let _ = session.intent.compare_exchange(
@@ -271,13 +338,20 @@ impl Logs {
                     Ordering::AcqRel,
                     Ordering::Acquire,
                 );
-                return Err("日志任务队列已满，请稍后重试".into());
+                return Err(crate::localization::t(
+                    &self.client,
+                    "logs.log.task.queue.is.full.retry.later",
+                    json!({}),
+                    "日志任务队列已满，请稍后重试",
+                )
+                .into());
             }
             if let Some(next) = next_intent {
                 state.next_intent = next;
             }
             state.loading = true;
             state.error = None;
+            state.error_is_transient = false;
             if let Some((request, _)) = request {
                 state.receipts.push_back((request.clone(), input.clone()));
                 while state.receipts.len() > 32 {
@@ -288,8 +362,14 @@ impl Logs {
         Ok(json!({"accepted":true}))
     }
     pub fn read(&self, view: &str, query: &Value) -> Result<Value, String> {
-        let read: Read =
-            serde_json::from_value(query.clone()).map_err(|e| format!("日志只读查询无效：{e}"))?;
+        let read: Read = serde_json::from_value(query.clone()).map_err(|e| {
+            crate::localization::t(
+                &self.client,
+                "logs.invalidQuery",
+                json!({"detail":e.to_string()}),
+                "日志只读查询无效：{detail}",
+            )
+        })?;
         let target = self.app.lock().unwrap().snapshot(view)?;
         let sessions = self.sessions.lock().unwrap();
         if !sessions.contains_key(view) && matches!(read, Read::Status) {
@@ -297,7 +377,12 @@ impl Logs {
                 json!({"version":2,"ready":false,"nextIntent":"1","total":0,"navigation":{},"targetState":target["state"],"targetError":target["error"]}),
             );
         }
-        let session = sessions.get(view).ok_or("日志会话尚未开始")?;
+        let session = sessions.get(view).ok_or(crate::localization::t(
+            &self.client,
+            "logs.log.session.has.not.started",
+            json!({}),
+            "日志会话尚未开始",
+        ))?;
         let state = session.state.lock().unwrap();
         match read {
             Read::Status => {
@@ -340,7 +425,14 @@ impl Logs {
             .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
                 (n < 2).then_some(n + 1)
             })
-            .map_err(|_| "同时最多读取两个日志历史任务，请等待其他页面完成")?;
+            .map_err(|_| {
+                crate::localization::t(
+                    &self.client,
+                    "logs.at.most.two.log.history.tasks.can.run.wait.for.other.pages.to.finish",
+                    json!({}),
+                    "同时最多读取两个日志历史任务，请等待其他页面完成",
+                )
+            })?;
         Ok(HistoryPermit(self.history.clone()))
     }
     fn batch(
@@ -399,6 +491,7 @@ impl Logs {
             let page = batch.reader.poll(&self.client)?;
             activity |= !page.waiting;
             let mut state = session.state.lock().unwrap();
+            state.store.language = self.client.locale().language;
             let records = state.store.ingest(page.rows, false)?;
             for record in records {
                 if let Some(conditions) = &batch.conditions {
@@ -458,10 +551,22 @@ impl Logs {
                     while batch.rows.len() > ROW_LIMIT || batch.bytes > READING_BYTES {
                         batch.bytes -= batch.rows.pop().unwrap().cost();
                     }
-                    return Err("当前阅读结果达到容量，请缩小时间范围".into());
+                    return Err(crate::localization::t(
+                        &self.client,
+                        "logs.reading.results.reached.the.capacity.limit.narrow.the.time.range",
+                        json!({}),
+                        "当前阅读结果达到容量，请缩小时间范围",
+                    )
+                    .into());
                 }
                 if batch.matches >= 500 {
-                    return Err("历史搜索已保留500条命中，搜索未完成".into());
+                    return Err(crate::localization::t(
+                        &self.client,
+                        "logs.history.search.retained.500.matches.search.is.incomplete",
+                        json!({}),
+                        "历史搜索已保留500条命中，搜索未完成",
+                    )
+                    .into());
                 }
             }
             if batch.matches >= 500
@@ -469,9 +574,19 @@ impl Logs {
                 || batch.started.elapsed() > Duration::from_secs(120)
             {
                 return Err(if batch.matches >= 500 {
-                    "历史搜索已保留500条命中，搜索未完成"
+                    crate::localization::t(
+                        &self.client,
+                        "logs.history.search.retained.500.matches.search.is.incomplete",
+                        json!({}),
+                        "历史搜索已保留500条命中，搜索未完成",
+                    )
                 } else {
-                    "日志扫描达到时间或字节上限，读取未完成"
+                    crate::localization::t(
+                        &self.client,
+                        "logs.log.scan.reached.its.time.or.byte.limit.reading.is.incomplete",
+                        json!({}),
+                        "日志扫描达到时间或字节上限，读取未完成",
+                    )
                 }
                 .into());
             }
@@ -500,9 +615,14 @@ impl Logs {
                 let reason = page.status["error"]["message"]
                     .as_str()
                     .map(str::to_owned)
-                    .or_else(|| cli_error(&page.status))
+                    .or_else(|| cli_error(self.client.locale().language, &page.status))
                     .unwrap_or_else(|| {
-                        format!("日志读取未完成（退出码 {}）", page.status["exitCode"])
+                        crate::localization::t(
+                            &self.client,
+                            "logs.readIncomplete",
+                            json!({"code":page.status["exitCode"]}),
+                            "日志读取未完成（退出码 {code}）",
+                        )
                     });
                 return Err(reason);
             }
@@ -542,7 +662,7 @@ impl Logs {
                     batch.bytes = 0;
                     batch.segment_start = start.unwrap_or(Stamp::seconds(0));
                     batch.segment_end = end;
-                    state.coverage = json!({"state":"reading","reason":"正在补读相邻日志"});
+                    state.coverage = json!({"state":"reading","reason":crate::localization::t(&self.client,"logs.reading.adjacent.logs",json!({}),"正在补读相邻日志")});
                     return Ok((false, true));
                 }
                 Purpose::Search => {
@@ -585,14 +705,14 @@ impl Logs {
                 Purpose::Earlier => {
                     let empty = batch.rows.is_empty();
                     state.store.prepend(std::mem::take(&mut batch.rows))?;
-                    state.coverage = json!({"state":"preview","earlierAvailable":!empty,"reason":if empty{"没有更多可读日志"}else{"已补读更早内容；所选历史尚未全部加载"},"retainedPartial":batch.reader.clipped});
+                    state.coverage = json!({"state":"preview","earlierAvailable":!empty,"reason":if empty{crate::localization::t(&self.client,"logs.no.more.readable.logs",json!({}),"没有更多可读日志")}else{crate::localization::t(&self.client,"logs.earlier.content.loaded.the.selected.history.is.not.fully.loaded",json!({}),"已补读更早内容；所选历史尚未全部加载")},"retainedPartial":batch.reader.clipped});
                 }
                 Purpose::Later => {
                     let empty = batch.rows.is_empty();
                     state
                         .store
                         .append_history(std::mem::take(&mut batch.rows))?;
-                    state.coverage = json!({"state":"preview","laterAvailable":!empty,"reason":if empty{"相邻时段没有可读输出，可选择时间定位"}else{"已补读更晚内容"}});
+                    state.coverage = json!({"state":"preview","laterAvailable":!empty,"reason":if empty{crate::localization::t(&self.client,"logs.no.readable.output.in.adjacent.ranges.try.locating.a.time",json!({}),"相邻时段没有可读输出，可选择时间定位")}else{crate::localization::t(&self.client,"logs.later.content.loaded",json!({}),"已补读更晚内容")}});
                 }
                 Purpose::Preview => {
                     if let Some(bookmark) = batch.bookmark.take() {
@@ -613,12 +733,13 @@ impl Logs {
                     }
                     state.selection = Some(batch.selection.clone());
                     state.focus = batch.selection.focus;
-                    state.coverage = json!({"state":"preview","from":batch.selection.from.map(Stamp::text),"to":batch.selection.end.text(),"reason":"当前显示有限尾部，尚未读取更早历史","retainedPartial":batch.reader.clipped});
+                    state.coverage = json!({"state":"preview","from":batch.selection.from.map(Stamp::text),"to":batch.selection.end.text(),"reason":crate::localization::t(&self.client,"logs.a.limited.tail.is.shown.earlier.history.has.not.been.read",json!({}),"当前显示有限尾部，尚未读取更早历史"),"retainedPartial":batch.reader.clipped});
                 }
                 Purpose::Follow => {}
             }
             state.loading = false;
             state.error = None;
+            state.error_is_transient = false;
             state.store.refresh();
             return Ok((true, true));
         }
@@ -626,6 +747,7 @@ impl Logs {
     }
     fn keep_partial(&self, session: &Session, batch: &mut Batch, reason: &str) {
         let mut state = session.state.lock().unwrap();
+        state.store.language = self.client.locale().language;
         if let Some(bookmark) = batch.bookmark.take() {
             state.store.remember(bookmark);
         }
@@ -664,7 +786,16 @@ impl Logs {
                 automatic = !matches!(work, Work::Stop(true));
                 if let Some(mut old) = batch.take() {
                     if matches!(work, Work::Stop(_)) && old.conditions.is_some() {
-                        self.keep_partial(&session, &mut old, "搜索已停止");
+                        self.keep_partial(
+                            &session,
+                            &mut old,
+                            &crate::localization::t(
+                                &self.client,
+                                "logs.search.stopped",
+                                json!({}),
+                                "搜索已停止",
+                            ),
+                        );
                     }
                     old.reader.cancel(&self.client);
                     retired.push(old.reader);
@@ -677,7 +808,8 @@ impl Logs {
                                 retired.push(old);
                             }
                             let meta = Metadata::read(&self.app, &self.client, &view)?;
-                            let selection = meta.selection(&range)?;
+                            let selection =
+                                meta.selection(self.client.locale().language, &range)?;
                             if selection.live {
                                 follow = Some(Reader::open(
                                     &self.app,
@@ -716,7 +848,8 @@ impl Logs {
                                 session.state.lock().unwrap().store.latest();
                             } else {
                                 let meta = Metadata::read(&self.app, &self.client, &view)?;
-                                let selection = meta.selection(&Range::Latest)?;
+                                let selection =
+                                    meta.selection(self.client.locale().language, &Range::Latest)?;
                                 if selection.live {
                                     follow = Some(Reader::open(
                                         &self.app,
@@ -746,23 +879,43 @@ impl Logs {
                         }
                         Work::Previous => {
                             let mut state = session.state.lock().unwrap();
+                            state.store.language = self.client.locale().language;
                             if !state.store.restore_previous() {
-                                return Err("没有可以返回的历史位置".into());
+                                return Err(crate::localization::t(
+                                    &self.client,
+                                    "logs.no.previous.history.position",
+                                    json!({}),
+                                    "没有可以返回的历史位置",
+                                )
+                                .into());
                             }
                         }
                         Work::Earlier(earlier) => {
                             let meta = Metadata::read(&self.app, &self.client, &view)?;
                             let mut state = session.state.lock().unwrap();
+                            state.store.language = self.client.locale().language;
                             state.store.hold();
-                            let selection = state.selection.clone().ok_or("请先打开日志")?;
+                            let selection =
+                                state.selection.clone().ok_or(crate::localization::t(
+                                    &self.client,
+                                    "logs.open.logs.first",
+                                    json!({}),
+                                    "请先打开日志",
+                                ))?;
                             let (first, last) = state.store.bounds();
                             let boundary = if earlier { first } else { last }
-                                .ok_or("当前内容没有可靠的源时间，请选择其他时段")?;
+                                .ok_or(crate::localization::t(&self.client,"logs.current.content.has.no.reliable.source.time.choose.another.range",json!({}),"当前内容没有可靠的源时间，请选择其他时段"))?;
                             if earlier && selection.lower.is_some_and(|start| boundary <= start) {
-                                return Err("已到所选时段起点，请扩大时间范围".into());
+                                return Err(crate::localization::t(&self.client,"logs.reached.the.beginning.of.the.selected.range.expand.the.range",json!({}),"已到所选时段起点，请扩大时间范围").into());
                             }
                             if !earlier && boundary >= selection.upper {
-                                return Err("已到所选时段终点".into());
+                                return Err(crate::localization::t(
+                                    &self.client,
+                                    "logs.reached.the.end.of.the.selected.range",
+                                    json!({}),
+                                    "已到所选时段终点",
+                                )
+                                .into());
                             }
                             drop(state);
                             batch = Some(self.batch(
@@ -788,16 +941,21 @@ impl Logs {
                                 retired.push(old);
                             }
                             let meta = Metadata::read(&self.app, &self.client, &view)?;
-                            let mut selection = meta.selection(&range)?;
+                            let mut selection =
+                                meta.selection(self.client.locale().language, &range)?;
                             if matches!(range, Range::Latest) {
-                                selection = meta.selection(&Range::Recent { seconds: 86400 })?;
+                                selection = meta.selection(
+                                    self.client.locale().language,
+                                    &Range::Recent { seconds: 86400 },
+                                )?;
                             }
                             let mut state = session.state.lock().unwrap();
+                            state.store.language = self.client.locale().language;
                             let end = if resume {
                                 state.coverage["resumeBefore"]
                                     .as_str()
-                                    .and_then(|t| Stamp::parse(t).ok())
-                                    .ok_or("当前搜索没有可靠的继续位置，请缩小时段重新搜索")?
+                                    .and_then(|t| Stamp::parse(self.client.locale().language, t).ok())
+                                    .ok_or(crate::localization::t(&self.client,"logs.no.reliable.search.continuation.position.narrow.the.range.and.search.again",json!({}),"当前搜索没有可靠的继续位置，请缩小时段重新搜索"))?
                             } else {
                                 selection.end
                             };
@@ -807,7 +965,13 @@ impl Logs {
                                     || state.store.conditions.levels != conditions.levels
                                     || state.store.conditions.sources != conditions.sources
                                 {
-                                    return Err("继续搜索前条件已改变，请重新搜索".into());
+                                    return Err(crate::localization::t(
+                                        &self.client,
+                                        "logs.conditions.changed.before.resuming.search.again",
+                                        json!({}),
+                                        "继续搜索前条件已改变，请重新搜索",
+                                    )
+                                    .into());
                                 }
                                 state
                                     .store
@@ -864,13 +1028,20 @@ impl Logs {
                                 }
                             }
                             let mut state = session.state.lock().unwrap();
+                            state.store.language = self.client.locale().language;
                             state.coverage["state"] = json!("partial");
-                            state.coverage["reason"] = json!("读取已停止");
+                            state.coverage["reason"] = json!(crate::localization::t(
+                                &self.client,
+                                "logs.reading.stopped",
+                                json!({}),
+                                "读取已停止"
+                            ));
                         }
                     }
                     Ok(())
                 })();
                 let mut state = session.state.lock().unwrap();
+                state.store.language = self.client.locale().language;
                 state.loading = false;
                 state.active = batch.is_some();
                 state.follow = follow.is_some();
@@ -878,6 +1049,7 @@ impl Logs {
                     state.meta = Some(meta.clone());
                 }
                 if let Err(error) = result {
+                    state.error_is_transient = false;
                     state.error = Some(error);
                 }
                 state.store.refresh();
@@ -891,17 +1063,16 @@ impl Logs {
                         Ok(page) => {
                             busy |= !page.waiting;
                             let mut state = session.state.lock().unwrap();
-                            if state
-                                .error
-                                .as_ref()
-                                .is_some_and(|e| e.starts_with("日志状态暂时不可用"))
-                            {
+                            state.store.language = self.client.locale().language;
+                            if state.error_is_transient {
                                 state.error = None;
+                                state.error_is_transient = false;
                             }
                             if !page.rows.is_empty() {
                                 match state.store.ingest(page.rows, true) {
                                     Ok(rows) => state.store.append_recent(rows),
                                     Err(error) => {
+                                        state.error_is_transient = false;
                                         state.error = Some(error);
                                         reader.cancel(&self.client);
                                     }
@@ -910,14 +1081,14 @@ impl Logs {
                             if page.finished {
                                 if !page.complete {
                                     state.error = Some(
-                                        cli_error(&page.status)
+                                        cli_error(self.client.locale().language, &page.status)
                                             .or_else(|| {
                                                 page.status["error"]["message"]
                                                     .as_str()
                                                     .map(str::to_owned)
                                             })
                                             .unwrap_or_else(|| {
-                                                "日志接收已结束，结束结果未确认".into()
+                                                crate::localization::t(&self.client,"logs.log.reception.ended.final.result.is.unconfirmed",json!({}),"日志接收已结束，结束结果未确认").into()
                                             }),
                                     );
                                 }
@@ -932,11 +1103,16 @@ impl Logs {
                             }
                         }
                         Err(error) => {
-                            if error.starts_with("日志状态暂时不可用") {
-                                session.state.lock().unwrap().error = Some(error);
+                            if reader.status_unavailable {
+                                let mut state = session.state.lock().unwrap();
+                                state.store.language = self.client.locale().language;
+                                state.error_is_transient = true;
+                                state.error = Some(error);
                                 break;
                             }
                             let mut state = session.state.lock().unwrap();
+                            state.store.language = self.client.locale().language;
+                            state.error_is_transient = false;
                             state.error = Some(error);
                             state.store.count_known = false;
                             reader.cancel(&self.client);
@@ -963,8 +1139,15 @@ impl Logs {
                             retired.push(old.reader);
                         }
                     }
-                    Err(error) if error.starts_with("日志状态暂时不可用") => {
-                        session.state.lock().unwrap().error = Some(error);
+                    Err(error)
+                        if batch
+                            .as_ref()
+                            .is_some_and(|batch| batch.reader.status_unavailable) =>
+                    {
+                        let mut state = session.state.lock().unwrap();
+                        state.store.language = self.client.locale().language;
+                        state.error_is_transient = true;
+                        state.error = Some(error);
                     }
                     Err(error) => {
                         let mut old = batch.take().unwrap();
@@ -973,6 +1156,8 @@ impl Logs {
                         }
                         old.reader.cancel(&self.client);
                         let mut state = session.state.lock().unwrap();
+                        state.store.language = self.client.locale().language;
+                        state.error_is_transient = false;
                         state.error = Some(error.clone());
                         if old.conditions.is_none() {
                             state.coverage = json!({"state":"partial","reason":error,"searched":false,"from":old.selection.from.map(Stamp::text),"to":old.selection.end.text(),"checkedFrom":old.segment_end.text()});
@@ -993,9 +1178,18 @@ impl Logs {
                         .as_ref()
                         .is_some_and(|old| old.started != meta.started);
                     let mut state = session.state.lock().unwrap();
+                    state.store.language = self.client.locale().language;
                     state.meta = Some(meta.clone());
                     if restarted {
-                        state.error = Some("容器重新启动；已保留当前阅读内容".into());
+                        state.error = Some(
+                            crate::localization::t(
+                                &self.client,
+                                "logs.container.restarted.current.reading.content.is.kept",
+                                json!({}),
+                                "容器重新启动；已保留当前阅读内容",
+                            )
+                            .into(),
+                        );
                     }
                     let wants = state.store.mode == Mode::Latest;
                     drop(state);
@@ -1025,8 +1219,9 @@ impl Logs {
                             Ok(reader) => {
                                 follow = Some(reader);
                                 let mut state = session.state.lock().unwrap();
+                                state.store.language = self.client.locale().language;
                                 state.error =
-                                    Some("日志接收已恢复；断开区间可能存在缺口或重复".into());
+                                    Some(crate::localization::t(&self.client,"logs.log.reception.resumed.the.disconnected.interval.may.have.gaps.or.duplicates",json!({}),"日志接收已恢复；断开区间可能存在缺口或重复").into());
                                 state.store.count_known = false;
                             }
                             Err(error) => session.state.lock().unwrap().error = Some(error),
@@ -1038,6 +1233,7 @@ impl Logs {
             }
             if last_refresh.elapsed() > Duration::from_millis(120) {
                 let mut state = session.state.lock().unwrap();
+                state.store.language = self.client.locale().language;
                 state.store.refresh();
                 state.active = batch.is_some();
                 state.follow = follow.is_some();

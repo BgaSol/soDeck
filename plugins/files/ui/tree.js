@@ -1,5 +1,6 @@
 /* Navigation belongs to the file plugin; only directory pages cross the data bridge. */
 (() => {
+ const t=(key,args={},fallback='')=>globalThis.pluginT?.(key,args,fallback)??fallback.replace(/\{([A-Za-z][A-Za-z0-9_]*)\}/g,(token,name)=>Object.hasOwn(args,name)?String(args[name]):token);
   const join = (parent, name) => parent.replace(/\/$/, '') + '/' + name;
   const parentOf = path => path.replace(/\/$/, '').slice(0, path.replace(/\/$/, '').lastIndexOf('/')) || '/';
   const bytes = value => {
@@ -42,21 +43,21 @@
       this.navigationEpoch=0;this.contextEpoch=0;this.mounts=new Map();this.disposed=false;
       host.className = 'file-browser';
       const pathbar = document.createElement('div'); pathbar.className = 'pathbar sd-control';
-      this.input = document.createElement('input'); this.input.setAttribute('aria-label', '远端路径'); this.input.placeholder = '输入路径并回车定位'; this.input.disabled = true;
+      this.input = document.createElement('input'); this.input.setAttribute('aria-label', t("browser.path", {}, "远端路径")); this.input.placeholder = t("browser.pathPlaceholder", {}, "输入路径并回车定位"); this.input.disabled = true;
       this.input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); void this.run(() => this.locate(this.input.value)); } });
       pathbar.append(icon('folder'), this.input);
       const toolbar = document.createElement('div'); toolbar.className = 'tree-toolbar';
-      this.caption = document.createElement('span'); this.caption.textContent = '服务器文件'; this.caption.title = '当前已展开并加载的条目数';
-      toolbar.append(this.caption, this.tool('home', '主目录', () => this.locate(this.home)), this.tool('up', '上一级', () => this.locate(this.selected === this.rootPath ? this.rootPath : parentOf(this.selected))), this.tool('refresh', '刷新选中目录', () => this.refresh()), this.tool('collapse', '全部折叠', () => this.collapseAll()));
+      this.caption = document.createElement('span'); this.caption.textContent = t("browser.title", {}, "服务器文件"); this.caption.title = t("browser.loadedHint", {}, "当前已展开并加载的条目数");
+      toolbar.append(this.caption, this.tool('home', 'browser.home', () => this.locate(this.home)), this.tool('up', 'browser.parent', () => this.locate(this.selected === this.rootPath ? this.rootPath : parentOf(this.selected))), this.tool('refresh', 'browser.refreshSelected', () => this.refresh()), this.tool('collapse', 'browser.collapse', () => this.collapseAll()));
       this.toolbar=toolbar;
       if (transfers) {
-        const upload = this.tool('upload', '上传文件', () => transfers.upload());
-        toolbar.append(upload, this.tool('download', '下载选中条目', () => transfers.download(this.selectedPaths())));
+        const upload = this.tool('upload', 'browser.upload', () => transfers.upload());
+        toolbar.append(upload, this.tool('download', 'browser.download', () => transfers.download(this.selectedPaths())));
         upload.addEventListener('contextmenu', e => { e.preventDefault(); void this.run(() => transfers.upload(true)); });
       }
       const columns = document.createElement('div'); columns.className = 'tree-columns';
-      columns.innerHTML = '<span>名称</span><span>大小</span>';
-      this.tree = document.createElement('div'); this.tree.className = 'file-tree'; this.tree.tabIndex = 0; this.tree.setAttribute('role', 'tree'); this.tree.setAttribute('aria-label', '服务器文件');
+      const nameHeading=document.createElement('span'),sizeHeading=document.createElement('span');globalThis.pluginBind?.(nameHeading,'field.name');globalThis.pluginBind?.(sizeHeading,'browser.size');columns.append(nameHeading,sizeHeading);
+      this.tree = document.createElement('div'); this.tree.className = 'file-tree'; this.tree.tabIndex = 0; this.tree.setAttribute('role', 'tree'); this.tree.setAttribute('aria-label', t("browser.title", {}, "服务器文件"));
       this.tree.addEventListener('keydown', e => this.key(e));
       this.tree.addEventListener('scroll', () => { if (!this.restoring) this.persist(); });
       this.tree.addEventListener('pointerdown',e=>this.pointerStart(e));
@@ -69,16 +70,17 @@
       host.append(pathbar, toolbar, columns, this.tree);
       document.addEventListener('pointerdown', e => { if (!this.menu?.contains(e.target)) this.closeMenu(); });
       document.addEventListener('keydown', e => { if (e.key === 'Escape') {this.closeMenu(true);this.pointerEnd(null);this.clearDrop();} });
+      globalThis.pluginBind?.(this.input,'browser.path','@aria-label');globalThis.pluginBind?.(this.input,'browser.pathPlaceholder','placeholder');globalThis.pluginBind?.(this.caption,'browser.loadedHint','title');globalThis.pluginBind?.(this.tree,'browser.title','@aria-label');this.localeListener=()=>{for(const node of this.nodes.values())this.sort(node);this.render(false);this.localizeMenu?.();};addEventListener('sodeck:localeChanged',this.localeListener);
       this.menuRefresh=()=>this.readMenuState?.();
       addEventListener('focus',this.menuRefresh);
       addEventListener('sodeck:fileClipboardChanged',this.menuRefresh);
     }
     tool(name, label, fn) {
-      const b = document.createElement('button'); b.className='sd-icon'; b.type = 'button'; b.title = label; b.setAttribute('aria-label', label); b.append(icon(name)); b.addEventListener('click', () => void this.run(fn)); return b;
+      const b = document.createElement('button'); b.className='sd-icon'; b.type = 'button'; globalThis.pluginBind?.(b,label,'title');globalThis.pluginBind?.(b,label,'@aria-label'); b.append(icon(name)); b.addEventListener('click', () => void this.run(fn)); return b;
     }
     async run(fn) { try { await fn(); } catch (error) { if(error.code!=='cancelled')this.message(error.message, true); } }
     cancelNavigation(manual=false){++this.navigationEpoch;if(manual)this.onManualNavigation?.();}
-    navigation(){const navigation=this.navigationEpoch,context=this.contextEpoch;return()=>{if(this.disposed||navigation!==this.navigationEpoch||context!==this.contextEpoch)throw Object.assign(new Error('定位已取消'),{code:'cancelled'});};}
+    navigation(){const navigation=this.navigationEpoch,context=this.contextEpoch;return()=>{if(this.disposed||navigation!==this.navigationEpoch||context!==this.contextEpoch)throw Object.assign(new Error(t("navigation.cancelled", {}, "定位已取消")),{code:'cancelled'});};}
     node(path, attrs = { kind: 'directory' }, name = path.split('/').pop() || path) {
       let n = this.nodes.get(path);
       if (!n) { n = { path, name, attrs, children: [], pages: 0, loaded: false, more: false, cursor: null, error: '', loading: null, key: 'node-' + ++this.counter }; this.nodes.set(path, n); }
@@ -88,11 +90,11 @@
     sort(n) {
       n.children.sort((a, b) => {
         const x = this.nodes.get(a), y = this.nodes.get(b);
-        return Number(y.attrs.kind === 'directory') - Number(x.attrs.kind === 'directory') || (x.name < y.name ? -1 : x.name > y.name ? 1 : 0);
+        return Number(y.attrs.kind === 'directory') - Number(x.attrs.kind === 'directory') || new Intl.Collator(globalThis.sodeck?.locale?.language==='zh-CN'?'zh-CN':'en',{numeric:true}).compare(x.name,y.name);
       });
     }
     expand(path) {
-      if (this.expanded.size >= 128 && !this.expanded.has(path)) throw new Error('已保留 128 个展开目录，请先收起部分目录');
+      if (this.expanded.size >= 128 && !this.expanded.has(path)) throw new Error(t("browser.expandedLimit", {}, "已保留 128 个展开目录，请先收起部分目录"));
       this.expanded.add(path);
     }
     async start() {
@@ -159,7 +161,7 @@
     }
     async reveal(path, expandTarget = false, check=()=>{}) {
       check();
-      if (path !== this.rootPath && !path.startsWith(this.rootPath.replace(/\/$/, '') + '/')) throw new Error('路径不在当前根目录中');
+      if (path !== this.rootPath && !path.startsWith(this.rootPath.replace(/\/$/, '') + '/')) throw new Error(t("browser.outsideRoot", {}, "路径不在当前根目录中"));
       const relative = path.slice(this.rootPath === '/' ? 1 : this.rootPath.length + 1);
       let current = this.nodes.get(this.rootPath);
       const parts = path === this.rootPath ? [] : relative.split('/').filter(Boolean);
@@ -255,7 +257,7 @@
     nativeDrop(event) {
       if (event.dropType === 'leave') {this.clearDrop();return;}
       const path=this.markDrop(event);if(!path)return;
-      this.message(`上传到 ${path}`);
+      this.message(t('browser.uploadTo',{path}, "上传到 {path}"));
       if (event.dropType === 'drop') void this.run(async () => {
         this.clearDrop();
         const input = await this.transfers.input('input.drop', { dropId: event.dropId });
@@ -273,7 +275,7 @@
       e.preventDefault();this.suppressClick=Date.now()+300;
       const path=this.markDrop({x:e.clientX,y:e.clientY});
       const copy=/Mac/.test(navigator.platform)?e.altKey:e.ctrlKey;
-      this.message(path?`${copy?'复制':'移动'} ${drag.roots.length} 项到 ${path}`:'请选择目标文件夹');
+      this.message(path?t(copy?'browser.copyTo':'browser.moveTo',{count:drag.roots.length,path}):t("browser.chooseDestination", {}, "请选择目标文件夹"));
     }
     pointerEnd(e) {
       const drag=this.drag;this.drag=null;
@@ -288,8 +290,8 @@
         // Keep a symlink's logical path so its place in the tree stays predictable.
         n.attrs = info.attrs; return this.toggle(n);
       }
-      if (info.attrs.kind !== 'file') throw new Error('此条目不是普通文件或目录');
-      if (Number(info.attrs.size)>1048576) throw new Error('文件超过 1 MiB，无法编辑，请下载后查看');
+      if (info.attrs.kind !== 'file') throw new Error(t("browser.unsupportedEntry", {}, "此条目不是普通文件或目录"));
+      if (Number(info.attrs.size)>1048576) throw new Error(t("browser.editorLimit", {}, "文件超过 1 MiB，无法编辑，请下载后查看"));
       await this.openFile(info.path);
     }
     async refresh(path = this.selected) {
@@ -336,11 +338,11 @@
         for (const [index, child] of children.entries()) visit(this.nodes.get(child), level + 1, index + 1, children.length);
         if (n.loading || n.error || n.more || !children.length) {
           const item = document.createElement('div'); item.className = 'branch-state'; item.style.setProperty('--depth', level);
-          if (n.loading) item.textContent = '读取目录…';
+          if (n.loading) item.textContent = t("browser.loading", {}, "读取目录…");
           else if (n.error || n.more) {
-            const b = document.createElement('button'); b.dataset.directory = n.path; b.textContent = n.error ? '读取失败 · 重试' : !children.length?'暂无可见条目 · 加载更多':'加载更多'; b.title = n.error || '继续读取此目录';
+            const b = document.createElement('button'); b.dataset.directory = n.path; b.textContent = n.error ? t("browser.retry", {}, "读取失败 · 重试") : !children.length?t("browser.hiddenMore", {}, "暂无可见条目 · 加载更多"):t("action.more", {}, "加载更多"); b.title = n.error || t("browser.continue", {}, "继续读取此目录");
             b.addEventListener('click', () => void this.run(() => this.load(n, !n.error))); item.append(b);
-          } else item.textContent = n.children.length?'暂无可见条目':'空目录';
+          } else item.textContent = n.children.length?t("browser.noVisible", {}, "暂无可见条目"):t("browser.empty", {}, "空目录");
           ordered.push(item);
         }
       };
@@ -363,7 +365,7 @@
         this.select(this.visible.find(n => n.path === path) || root, false,null,true);
       }
       if (this.nodes.has(this.selected)) this.tree.setAttribute('aria-activedescendant', this.nodes.get(this.selected).key);
-      this.caption.textContent = `${this.visible.length} 项`;
+      this.caption.textContent = t('browser.count',{count:this.visible.length}, "{count} 项");
       if(this.menu?.dataset.path&&!visible.has(this.menu.dataset.path))this.closeMenu(this.menu.contains(document.activeElement));
     }
     indent() {
@@ -378,7 +380,7 @@
       if (this.transfers && !e.isComposing && (e.ctrlKey || e.metaKey)) {
         if (['c','x'].includes(e.key.toLowerCase())) { e.preventDefault(); void this.run(() => this.transfers.copy(this.selectedPaths(),e.key.toLowerCase()==='x')); return; }
         if (e.key.toLowerCase() === 'v') { e.preventDefault(); void this.run(() => this.transfers.paste()); return; }
-        if (e.key.toLowerCase() === 'a') { e.preventDefault(); this.selection = new Set(this.visible.filter(v=>v.path!==this.rootPath).map(v => v.path)); this.render(); this.message(`已选择当前已加载可见的 ${this.selection.size} 项`); return; }
+        if (e.key.toLowerCase() === 'a') { e.preventDefault(); this.selection = new Set(this.visible.filter(v=>v.path!==this.rootPath).map(v => v.path)); this.render(); this.message(t('browser.selected',{count:this.selection.size}, "已选择当前已加载可见的 {count} 项")); return; }
       }
       if (this.transfers && e.key === 'Delete') { e.preventDefault(); void this.run(() => this.transfers.mutate('delete', this.selectedPaths())); return; }
       if (this.transfers && e.key === 'F2') { e.preventDefault(); void this.run(() => this.transfers.mutate('rename', [n.path])); return; }
@@ -395,13 +397,14 @@
       else return;
       e.preventDefault();
     }
-    closeMenu(focus = false) { clearTimeout(this.menuTimer);this.menuCleanup?.();this.menuCleanup=null;this.readMenuState=null;this.menu?.remove();this.menu = null; if (focus) this.tree.focus(); }
+    closeMenu(focus = false) { clearTimeout(this.menuTimer);this.menuCleanup?.();this.menuCleanup=null;this.readMenuState=null;this.menu?.remove();this.menu = null;this.localizeMenu=null; if (focus) this.tree.focus(); }
     showMenu(n, x, y, keyboard = false) {
       this.closeMenu();
       const paths=n?[...this.selectedPaths()]:[],multiple=paths.length>1,directory=n?.attrs.kind==='directory';
       const target=!n?this.rootPath:directory&&!multiple?n.path:null;
       const mutable=paths.length>0&&paths.every(path=>path!=='/'&&path!==this.rootPath);
-      const menu = document.createElement('div'); menu.className = 'tree-menu sd-menu'+(keyboard?'':' pointer-pending'); menu.setAttribute('role', 'menu');menu.setAttribute('aria-label','文件操作');menu.tabIndex=-1;
+      const menu = document.createElement('div'); menu.className = 'tree-menu sd-menu'+(keyboard?'':' pointer-pending'); menu.setAttribute('role', 'menu');menu.setAttribute('aria-label',t('browser.actions'));
+      const labels=[];const labelText=(node,key)=>{const text=document.createTextNode(t(key));node.append(text);labels.push(()=>{text.textContent=t(key);});};menu.tabIndex=-1;
       if(n)menu.dataset.path=n.path;
       const list=document.createElement('div');list.className='tree-menu-list sd-menu-list';menu.append(list);
       let submenu,submenuAnchor,subPosition,hoverTimer,paste,pasteState,reading=false,validateTarget=true;
@@ -409,15 +412,15 @@
       const hideSub=()=>{cancelHover();subPosition?.dispose();subPosition=null;if(submenu){submenu.hidden=true;submenuAnchor.setAttribute('aria-expanded','false');submenu=null;submenuAnchor=null;}};
       const later=action=>{cancelHover();hoverTimer=setTimeout(()=>{if(this.menu===menu)action();},180);};
       const add=(name,label,action,parent=list)=>{
-        const b=document.createElement('button');b.type='button';b.setAttribute('role','menuitem');b.append(icon(name),document.createTextNode(label));
+        const b=document.createElement('button');b.type='button';b.setAttribute('role','menuitem');b.append(icon(name));labelText(b,label);
         b.addEventListener('click',()=>{if(b.disabled)return;this.closeMenu(true);void this.run(action);});
         b.addEventListener('pointerenter',e=>{if(e.pointerType==='mouse'&&parent===list)later(hideSub);});parent.append(b);return b;
       };
       const separator=()=>{if(list.childNodes.length&&list.lastChild.tagName!=='HR')list.append(document.createElement('hr'));};
       const addSub=(name,label,entries)=>{
-        const b=document.createElement('button');b.type='button';b.setAttribute('role','menuitem');b.setAttribute('aria-haspopup','menu');b.setAttribute('aria-expanded','false');b.append(icon(name),document.createTextNode(label));
+        const b=document.createElement('button');b.type='button';b.setAttribute('role','menuitem');b.setAttribute('aria-haspopup','menu');b.setAttribute('aria-expanded','false');b.append(icon(name));labelText(b,label);
         const arrow=icon('chevron');arrow.classList.add('submenu-arrow');b.append(arrow);list.append(b);
-        const sub=document.createElement('div');sub.className='tree-submenu sd-menu';sub.setAttribute('role','menu');sub.setAttribute('aria-label',label);sub.hidden=true;
+        const sub=document.createElement('div');sub.className='tree-submenu sd-menu';sub.setAttribute('role','menu');sub.setAttribute('aria-label',t(label));labels.push(()=>sub.setAttribute('aria-label',t(label)));sub.hidden=true;
         const subList=document.createElement('div');subList.className='tree-menu-list sd-menu-list';sub.append(subList);menu.append(sub);
         for(const [glyph,text,action]of entries)add(glyph,text,action,subList);
         const open=()=>{cancelHover();if(submenu===sub)return subPosition;hideSub();submenu=sub;submenuAnchor=b;sub.hidden=false;b.setAttribute('aria-expanded','true');subPosition=window.SoDeckMenuPosition.attachMenuPosition(sub,b,{kind:'submenu',isValid:()=>this.menu===menu&&submenu===sub,onInvalid:hideSub});return subPosition;};
@@ -427,19 +430,19 @@
         sub.addEventListener('pointerenter',cancelHover);sub.addEventListener('pointerleave',e=>{if(e.pointerType==='mouse')later(hideSub);});
         b.addEventListener('keydown',e=>{if(e.key==='ArrowRight'){e.preventDefault();e.stopPropagation();const position=open();void position.ready.then(ready=>{if(ready&&this.menu===menu&&submenu===sub)sub.querySelector('button:not(:disabled)')?.focus();});}});
       };
-      if(n&&!multiple&&!directory)add('file','打开',()=>this.open(n));
-      if(n&&(this.transfers||!directory))add('download','下载',()=>this.transfers?this.transfers.download(paths):this.download(n.path));
+      if(n&&!multiple&&!directory)add('file',"action.open",()=>this.open(n));
+      if(n&&(this.transfers||!directory))add('download',"action.download",()=>this.transfers?this.transfers.download(paths):this.download(n.path));
       separator();
-      if(this.transfers&&mutable){const cut=add('cut','剪切（当前后端不支持）',()=>{});cut.disabled=true;add('copy','复制',()=>this.transfers.copy(paths));}
-      if(this.transfers&&target){paste=add('paste','粘贴',()=>this.transfers.paste(target,pasteState));paste.disabled=true;paste.title='正在读取剪贴板';}
-      if(n)add('copy','复制路径',async()=>{if(await sodeckClipboard.writeText(paths.join('\n'))===false)return;this.message('路径已复制');dispatchEvent(new Event('sodeck:fileClipboardChanged'));});
+      if(this.transfers&&mutable){const cut=add('cut',"action.cutUnavailable",()=>{});cut.disabled=true;add('copy',"action.copy",()=>this.transfers.copy(paths));}
+      if(this.transfers&&target){paste=add('paste',"action.paste",()=>this.transfers.paste(target,pasteState));paste.disabled=true;paste.title=t("clipboard.reading");}
+      if(n)add('copy',"browser.copyPath",async()=>{if(await sodeckClipboard.writeText(paths.join('\n'))===false)return;this.message(t("browser.pathCopied"));dispatchEvent(new Event('sodeck:fileClipboardChanged'));});
       separator();
       if(this.transfers&&target){
-        addSub('file','新建',[['file','文件…',()=>this.transfers.mutate('createEmpty',[],target)],['folder','文件夹…',()=>this.transfers.mutate('mkdir',[],target)]]);
-        addSub('upload','上传',[['file','文件…',()=>this.transfers.upload(false,null,target)],['folder','文件夹…',()=>this.transfers.upload(true,null,target)]]);
+        addSub('file',"action.new",[['file',"action.file",()=>this.transfers.mutate('createEmpty',[],target)],['folder',"action.folder",()=>this.transfers.mutate('mkdir',[],target)]]);
+        addSub('upload',"action.upload",[['file',"action.file",()=>this.transfers.upload(false,null,target)],['folder',"action.folder",()=>this.transfers.upload(true,null,target)]]);
       }
-      if(!multiple)add('refresh','刷新',()=>this.refresh(n?(directory?n.path:parentOf(n.path)):this.rootPath));
-      if(this.transfers&&mutable){separator();if(!multiple){const rename=add('rename','重命名（当前后端不支持）',()=>{});rename.disabled=true;}add('delete','删除',()=>this.transfers.mutate('delete',paths)).classList.add('danger');}
+      if(!multiple)add('refresh',"action.refresh",()=>this.refresh(n?(directory?n.path:parentOf(n.path)):this.rootPath));
+      if(this.transfers&&mutable){separator();if(!multiple){const rename=add('rename',"action.renameUnavailable",()=>{});rename.disabled=true;}add('delete',"action.delete",()=>this.transfers.mutate('delete',paths)).classList.add('danger');}
       menu.addEventListener('keydown', e => {
         if(e.key==='Escape'||e.key==='ArrowLeft'){
           if(submenu){e.preventDefault();e.stopPropagation();const anchor=submenuAnchor;hideSub();anchor.focus();}
@@ -456,12 +459,13 @@
       const rootPath=this.rootPath;
       const position=window.SoDeckMenuPosition.attachMenuPosition(menu,keyboard?this.row(n.path):{x,y,contextElement:this.tree},{isValid:()=>this.menu===menu&&this.rootPath===rootPath,onInvalid:()=>{if(this.menu===menu)this.closeMenu();}});
       this.menuCleanup=()=>{position.dispose();hideSub();};
+      this.localizeMenu=()=>{menu.setAttribute('aria-label',t('browser.actions'));for(const update of labels)update();if(paste&&!pasteState)paste.title=t('clipboard.reading');void position.update();void subPosition?.update();};
       void position.ready.then(ready=>{if(ready&&this.menu===menu)(keyboard?list.querySelector('button:not(:disabled)'):menu)?.focus({preventScroll:true});});
       if(paste){
         const read=async()=>{
           if(this.menu!==menu||reading)return;reading=true;clearTimeout(this.menuTimer);
           try{const state=await this.transfers.pasteState(target,validateTarget);if(this.menu!==menu)return;validateTarget=false;pasteState=state;paste.disabled=!state.canPaste;paste.title=state.canPaste?'':state.reason;}
-          catch(error){if(this.menu===menu){paste.disabled=true;paste.title=error.message||'无法读取剪贴板';}}
+          catch(error){if(this.menu===menu){paste.disabled=true;paste.title=error.message||t("clipboard.unavailable");}}
           finally{reading=false;if(this.menu===menu)this.menuTimer=setTimeout(read,1000);}
         };
         this.readMenuState=read;void read();
@@ -489,9 +493,9 @@
       this.closeMenu();
       this.pointerEnd(null);
       // Loaded rows are useful while offline; refresh reopens cursors on the new session.
-      for (const n of this.nodes.values()) { n.cursor = null; if (n.more) n.error = '连接已更换，请刷新目录'; }
+      for (const n of this.nodes.values()) { n.cursor = null; if (n.more) n.error = t("browser.connectionChanged",{},"连接已更换，请刷新目录"); }
       this.render();
     }
-    dispose(){this.disposed=true;++this.contextEpoch;this.cancelNavigation();this.closeMenu();removeEventListener('focus',this.menuRefresh);removeEventListener('sodeck:fileClipboardChanged',this.menuRefresh);}
+    dispose(){removeEventListener('sodeck:localeChanged',this.localeListener);this.disposed=true;++this.contextEpoch;this.cancelNavigation();this.closeMenu();removeEventListener('focus',this.menuRefresh);removeEventListener('sodeck:fileClipboardChanged',this.menuRefresh);}
   };
 })();

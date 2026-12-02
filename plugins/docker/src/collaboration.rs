@@ -42,14 +42,38 @@ pub fn prepare(
     kind: Kind,
     input: &Value,
 ) -> Result<Ticket, String> {
+    let language = client.locale().language;
     let (name, payload) = match kind {
         Kind::Terminal => {
             if container["State"]["Running"] != true || container["State"]["Paused"] == true {
-                return Err("容器当前不能接受交互终端，请刷新状态".into());
+                return Err(crate::localization::in_language(
+                    language,
+                    "collaboration.notInteractive",
+                    serde_json::json!({}),
+                    "容器当前不能接受交互终端，请刷新状态",
+                ));
             }
-            let id = container["Id"].as_str().ok_or("缺少容器 ID")?;
-            let args =
-                cli::terminal_args(target, id, input["shell"].as_str().ok_or("缺少容器程序")?)?;
+            let id = container["Id"]
+                .as_str()
+                .ok_or(crate::localization::in_language(
+                    language,
+                    "collaboration.idMissing",
+                    serde_json::json!({}),
+                    "缺少容器 ID",
+                ))?;
+            let args = cli::terminal_args(
+                client.locale().language,
+                target,
+                id,
+                input["shell"]
+                    .as_str()
+                    .ok_or(crate::localization::in_language(
+                        language,
+                        "collaboration.programMissing",
+                        serde_json::json!({}),
+                        "缺少容器程序",
+                    ))?,
+            )?;
             let prepared = cli::prepare(
                 client,
                 view,
@@ -61,18 +85,25 @@ pub fn prepare(
             .map_err(|e| e.message)?;
             (
                 "terminal.open.v1",
-                json!({"version":1,"title":format!("{} · 容器",crate::commands::text(container["Name"].as_str().unwrap_or("Docker").trim_start_matches('/'),100)),"launch":{"kind":"command","command":prepared.terminal_command()?},"directoryIntegration":"off"}),
+                json!({"version":1,"title":crate::localization::in_language(language,"collaboration.terminalTitle",json!({"name":crate::commands::text(container["Name"].as_str().unwrap_or("Docker").trim_start_matches('/'),100)}),"{name} · 容器"),"launch":{"kind":"command","command":prepared.terminal_command()?},"directoryIntegration":"off"}),
             )
         }
         Kind::Tunnel => {
             let binding: Binding =
-                serde_json::from_value(input["binding"].clone()).map_err(|_| "端口绑定身份无效")?;
-            let destination = ports::verify(container, &binding)?;
+                serde_json::from_value(input["binding"].clone()).map_err(|_| {
+                    crate::localization::in_language(
+                        language,
+                        "collaboration.bindingInvalid",
+                        serde_json::json!({}),
+                        "端口绑定身份无效",
+                    )
+                })?;
+            let destination = ports::verify(language, container, &binding)?;
             let name = format!(
                 "Docker · {} · {}/tcp → {}",
                 container["Name"]
                     .as_str()
-                    .unwrap_or("容器")
+                    .unwrap_or("Docker")
                     .trim_start_matches('/'),
                 binding.container_port,
                 binding.host_port
@@ -89,12 +120,20 @@ pub fn prepare(
     Ok(Ticket::new(
         context.clone(),
         view,
-        input["requestId"].as_str().ok_or("缺少请求 ID")?,
+        input["requestId"]
+            .as_str()
+            .ok_or(crate::localization::in_language(
+                language,
+                "collaboration.requestIdMissing",
+                serde_json::json!({}),
+                "缺少请求 ID",
+            ))?,
         name,
         payload,
     ))
 }
 pub fn dispatch(client: &Client, ticket: &Ticket, submit: bool) -> Result<Value, String> {
+    let language = client.locale().language;
     let result = if submit {
         ticket.resolve(client).map_err(|e| e.message)?;
         ticket.submit(client)
@@ -103,9 +142,9 @@ pub fn dispatch(client: &Client, ticket: &Ticket, submit: bool) -> Result<Value,
     };
     match result {
         Ok(receipt) => Ok(receipt),
-        Err(e) if e.code == -32003 => {
-            Ok(json!({"status":"pending","message":"请求回执待确认，保留原编号继续查询"}))
-        }
+        Err(e) if e.code == -32003 => Ok(
+            json!({"status":"pending","message":crate::localization::in_language(language, "collaboration.pending", serde_json::json!({}), "请求回执待确认，保留原编号继续查询")}),
+        ),
         Err(e) if e.data["code"] == "notFound" => ticket
             .submit(client)
             .or_else(|e| {

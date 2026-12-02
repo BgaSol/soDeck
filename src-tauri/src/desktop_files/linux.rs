@@ -21,18 +21,22 @@ fn revision() -> String {
     REVISION.load(Ordering::SeqCst).to_string()
 }
 
-fn clipboard() -> Result<gtk::Clipboard, String> {
+fn clipboard() -> Result<gtk::Clipboard, SourceText> {
     let existing = BACKEND.with(|state| {
         let state = state.borrow();
         if state.closed {
-            return Err("文件剪贴板读取已结束".to_string());
+            return Err(source(
+                "desktop.files.clipboardEnded",
+                "文件剪贴板读取已结束",
+            ));
         }
         Ok(state.clipboard.clone())
     })?;
     if let Some(clipboard) = existing {
         return Ok(clipboard);
     }
-    let display = gdk::Display::default().ok_or("当前桌面无法访问文件剪贴板")?;
+    let display = gdk::Display::default()
+        .ok_or_else(|| source("desktop.files.unavailable", "当前桌面无法访问文件剪贴板"))?;
     let clipboard = gtk::Clipboard::for_display(&display, &gdk::SELECTION_CLIPBOARD);
     // gtk 0.18 has no typed owner-change convenience method; GLib owns the closure.
     let subscription = clipboard.connect_local("owner-change", false, |_| {
@@ -50,7 +54,7 @@ fn clipboard() -> Result<gtk::Clipboard, String> {
 pub(super) fn read(
     id: u64,
     files: bool,
-    sender: tokio::sync::oneshot::Sender<Result<Clipboard, String>>,
+    sender: tokio::sync::oneshot::Sender<Result<Clipboard, SourceText>>,
 ) {
     if sender.is_closed() {
         return;
@@ -67,7 +71,10 @@ pub(super) fn read(
         sender: Some(sender),
     };
     if let Err(request) = BACKEND.with(|state| state.borrow_mut().pending.insert(id, request)) {
-        request.finish(Err("文件剪贴板正忙，请稍后重试".into()));
+        request.finish(Err(source(
+            "desktop.files.busy",
+            "文件剪贴板正忙，请稍后重试",
+        )));
         return;
     }
     issue(&clipboard, id, files, false);
@@ -89,7 +96,7 @@ fn issue(clipboard: &gtk::Clipboard, id: u64, files: bool, fallback: bool) {
         .is_err()
         {
             if let Some(request) = BACKEND.with(|state| state.borrow_mut().pending.take(id)) {
-                request.finish(Err("文件剪贴板回调异常".into()));
+                request.finish(Err(source("desktop.files.callback", "文件剪贴板回调异常")));
             }
             eprintln!("文件剪贴板回调异常");
         }
@@ -110,12 +117,18 @@ fn received(
         return;
     }
     if request.revision != revision() {
-        request.finish(Err("系统文件剪贴板在读取期间变化".into()));
+        request.finish(Err(source(
+            "desktop.files.changed",
+            "系统文件剪贴板在读取期间变化",
+        )));
         return;
     }
     if files && data.length() < 0 && !fallback {
         if let Err(request) = BACKEND.with(|state| state.borrow_mut().pending.insert(id, request)) {
-            request.finish(Err("文件剪贴板正忙，请稍后重试".into()));
+            request.finish(Err(source(
+                "desktop.files.busy",
+                "文件剪贴板正忙，请稍后重试",
+            )));
             return;
         }
         issue(clipboard, id, files, true);
@@ -123,7 +136,10 @@ fn received(
     }
     let result = read_selection(data, files, &request.revision);
     let result = if request.revision != revision() {
-        Err("系统文件剪贴板在读取期间变化".into())
+        Err(source(
+            "desktop.files.changed",
+            "系统文件剪贴板在读取期间变化",
+        ))
     } else {
         result
     };
@@ -134,10 +150,10 @@ fn read_selection(
     data: &gtk::SelectionData,
     files: bool,
     revision: &str,
-) -> Result<Clipboard, String> {
+) -> Result<Clipboard, SourceText> {
     let length = data.length();
     if length > 4 * 1024 * 1024 {
-        return Err("文件剪贴板内容过大".into());
+        return Err(source("desktop.files.contentLimit", "文件剪贴板内容过大"));
     }
     let mut paths = Vec::new();
     let has_files = if length < 0 {
@@ -156,7 +172,7 @@ fn read_selection(
             // Borrow only after checking length; SelectionData remains alive for this callback.
             let pointer = unsafe { gtk::ffi::gtk_selection_data_get_data(data.to_glib_none().0) };
             if pointer.is_null() {
-                return Err("无法读取文件剪贴板".into());
+                return Err(source("desktop.files.readFailed", "无法读取文件剪贴板"));
             }
             unsafe { std::slice::from_raw_parts(pointer, length as usize) }
         };

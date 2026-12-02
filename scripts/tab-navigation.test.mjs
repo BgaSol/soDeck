@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {stripTypeScriptTypes} from 'node:module';
 
-const {sameAction,projectTabs}=await import('data:text/javascript;base64,'+Buffer.from(stripTypeScriptTypes(fs.readFileSync('src/tab-navigation.ts','utf8'))).toString('base64'));
+const {sameAction,projectTabs}=await import('../src/tab-navigation.ts');
 const context={workspaceId:'w',serverId:'s',connectionId:'c',generation:1};
 const target={context,hostId:'h',groupId:'g'};
 

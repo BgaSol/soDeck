@@ -41,6 +41,7 @@ impl Editor {
     }
     pub fn draft(
         &mut self,
+        language: crate::localization::Language,
         surface: &str,
         p: &Value,
     ) -> Result<Value, sodeck_plugin_protocol::ApiError> {
@@ -48,12 +49,23 @@ impl Editor {
         if action == "draft.describe" {
             return Ok(self.describe());
         }
-        let doc = self.document.as_ref().ok_or("尚未打开文件")?;
+        let doc = self.document.as_ref().ok_or(localization::text(
+            language,
+            "document.notOpen",
+            &json!({}),
+            "尚未打开文件",
+        ))?;
         if action == "draft.chunk" {
             if p["draftRef"] != reference(doc) {
                 return Err(sodeck_plugin_protocol::ApiError::session(
                     "revisionConflict",
-                    "草稿版本已变化".into(),
+                    localization::text(
+                        language,
+                        "draft.revisionChanged",
+                        &json!({}),
+                        "草稿版本已变化",
+                    )
+                    .into(),
                 ));
             }
             let offset = number(p, "offset")? as usize;
@@ -78,7 +90,13 @@ impl Editor {
         if p["documentId"] != doc.id {
             return Err(sodeck_plugin_protocol::ApiError::session(
                 "revisionConflict",
-                "文档身份已变化".into(),
+                localization::text(
+                    language,
+                    "draft.documentChanged",
+                    &json!({}),
+                    "文档身份已变化",
+                )
+                .into(),
             ));
         }
         let id = string(p, "uploadId")?;
@@ -131,7 +149,13 @@ impl Editor {
             let hash = string(p, "sha256")?;
             let revision = number(p, "editRevision")?;
             if size > LIMIT || hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
-                return Err("草稿超过 1 MiB 或摘要无效".into());
+                return Err(localization::text(
+                    language,
+                    "draft.tooLarge",
+                    &json!({}),
+                    "草稿超过 1 MiB 或摘要无效",
+                )
+                .into());
             }
             if let Some(u) = self.upload.as_ref().filter(|u| u.id == id) {
                 if u.sequence != sequence
@@ -144,7 +168,13 @@ impl Editor {
                 return Ok(json!({"state":"pending","nextOffset":u.bytes.len()}));
             }
             if sequence <= self.sequence {
-                return Err("expired: 上传序号已退役".into());
+                return Err(localization::text(
+                    language,
+                    "draft.sequenceExpired",
+                    &json!({}),
+                    "expired: 上传序号已退役",
+                )
+                .into());
             }
             self.sequence = sequence;
             self.upload = Some(Upload {
@@ -161,7 +191,12 @@ impl Editor {
             .upload
             .as_mut()
             .filter(|u| u.id == id && u.sequence == sequence)
-            .ok_or("expired: 上传已失效")?;
+            .ok_or(localization::text(
+                language,
+                "draft.uploadExpired",
+                &json!({}),
+                "expired: 上传已失效",
+            ))?;
         if action == "draft.append" {
             let bytes: Vec<u8> = serde_json::from_value(p["data"].clone()).map_err(err)?;
             let offset = number(p, "offset")? as usize;
@@ -182,7 +217,12 @@ impl Editor {
         if u.bytes.len() != u.size || digest(&u.bytes) != u.digest {
             return Err("草稿大小或摘要不匹配".into());
         }
-        let revision = doc.revision.checked_add(1).ok_or("草稿修订已用尽")?;
+        let revision = doc.revision.checked_add(1).ok_or(localization::text(
+            language,
+            "draft.revisionLimit",
+            &json!({}),
+            "草稿修订已用尽",
+        ))?;
         let u = self.upload.take().unwrap();
         let d = self.document.as_mut().unwrap();
         d.bytes = u.bytes.into();
@@ -231,9 +271,9 @@ impl AppCore {
                     .context
                     .clone();
                 self.start_save(r.clone(), context, p)?;
-                editor_status(&r, p)
+                editor_status(self.locale().language, &r, p)
             }
-            "save.status" => editor_status(&r, p),
+            "save.status" => editor_status(self.locale().language, &r, p),
             "save.cancel" => {
                 let context = self
                     .ui_state()
@@ -249,10 +289,9 @@ impl AppCore {
                     cancellation_draft(p)?;
                     e.save_sequence = number(p, "sequence")?;
                     e.save_request = p.clone();
-                    e.save_result =
-                        json!({"state":"notCommitted","error":"保存已取消；请求未被接纳"});
+                    e.save_result = json!({"state":"notCommitted","error":localization::text(self.locale().language, "save.cancelledBeforeAccept", &json!({}), "保存已取消；请求未被接纳")});
                 }
-                verify_receipt(&e.save_request, p)?;
+                verify_receipt(self.locale().language, &e.save_request, p)?;
                 if pending(&e.save_result) {
                     r.job_cancel.lock().unwrap().cancel();
                 }
@@ -260,9 +299,15 @@ impl AppCore {
             }
             "save.release" => {
                 let mut e = r.editor.lock().unwrap();
-                verify_receipt(&e.save_request, p)?;
+                verify_receipt(self.locale().language, &e.save_request, p)?;
                 if pending(&e.save_result) {
-                    return Err("保存尚未结束".into());
+                    return Err(localization::text(
+                        self.locale().language,
+                        "save.notFinished",
+                        &json!({}),
+                        "保存尚未结束",
+                    )
+                    .into());
                 }
                 e.save_request = Value::Null;
                 e.save_result = Value::Null;
@@ -279,13 +324,19 @@ impl AppCore {
                     e.export_sequence = number(p, "sequence")?;
                     e.export = json!({"state":"cancelled","request":p});
                 }
-                verify_receipt(&e.export["request"], p)?;
+                verify_receipt(self.locale().language, &e.export["request"], p)?;
                 if p["action"] == "export.cancel" {
                     e.export_cancel.cancel();
                 }
                 if p["action"] == "export.release" {
                     if pending(&e.export) {
-                        return Err("导出对话框或写入尚未结束".into());
+                        return Err(localization::text(
+                            self.locale().language,
+                            "export.notFinished",
+                            &json!({}),
+                            "导出对话框或写入尚未结束",
+                        )
+                        .into());
                     }
                     e.export = Value::Null;
                     return Ok(json!({"released":true}));
@@ -297,9 +348,19 @@ impl AppCore {
     }
 }
 
-fn verify_receipt(saved: &Value, p: &Value) -> Result<(), String> {
+fn verify_receipt(
+    language: crate::localization::Language,
+    saved: &Value,
+    p: &Value,
+) -> Result<(), String> {
     if !p["requestId"].is_string() || saved["requestId"] != p["requestId"] {
-        return Err("expired: 回执不存在或已退役".into());
+        return Err(localization::text(
+            language,
+            "editor.receiptExpired",
+            &json!({}),
+            "expired: 回执不存在或已退役",
+        )
+        .into());
     }
     Ok(())
 }
@@ -312,10 +373,14 @@ fn cancellation_draft(p: &Value) -> Result<(), String> {
     }
     Ok(())
 }
-pub(super) fn editor_status(r: &Resource, p: &Value) -> Result<Value, String> {
+pub(super) fn editor_status(
+    language: crate::localization::Language,
+    r: &Resource,
+    p: &Value,
+) -> Result<Value, String> {
     let e = r.editor.lock().unwrap();
     if p["requestId"].is_string() {
-        verify_receipt(&e.save_request, p)?;
+        verify_receipt(language, &e.save_request, p)?;
     }
     editor_status_locked(&e)
 }
@@ -338,12 +403,20 @@ mod tests {
         let mut editor = Editor::default();
         assert_eq!(
             editor
-                .draft("surface", &json!({"action":"draft.describe"}))
+                .draft(
+                    crate::localization::Language::ZhCn,
+                    "surface",
+                    &json!({"action":"draft.describe"})
+                )
                 .unwrap(),
             json!({})
         );
         assert!(editor
-            .draft("surface", &json!({"action":"draft.chunk","offset":0}))
+            .draft(
+                crate::localization::Language::ZhCn,
+                "surface",
+                &json!({"action":"draft.chunk","offset":0})
+            )
             .is_err());
         assert!(editor.document.is_none());
     }
@@ -367,27 +440,67 @@ mod tests {
     #[test]
     fn retry_commit_preserves_exact_revision_and_rejects_mixed_chunks() {
         let mut e = editor();
-        e.draft("surface", &request("draft.begin")).unwrap();
+        e.draft(
+            crate::localization::Language::ZhCn,
+            "surface",
+            &request("draft.begin"),
+        )
+        .unwrap();
         let mut chunk = request("draft.append");
         chunk["offset"] = json!(0);
         chunk["data"] = json!([110, 101, 119]);
-        e.draft("surface", &chunk).unwrap();
-        e.draft("surface", &chunk).unwrap();
+        e.draft(crate::localization::Language::ZhCn, "surface", &chunk)
+            .unwrap();
+        e.draft(crate::localization::Language::ZhCn, "surface", &chunk)
+            .unwrap();
         chunk["data"] = json!([111, 108, 100]);
-        assert!(e.draft("surface", &chunk).is_err());
-        let first = e.draft("surface", &request("draft.commit")).unwrap();
-        assert!(e.draft("surface", &chunk).is_err());
+        assert!(e
+            .draft(crate::localization::Language::ZhCn, "surface", &chunk)
+            .is_err());
+        let first = e
+            .draft(
+                crate::localization::Language::ZhCn,
+                "surface",
+                &request("draft.commit"),
+            )
+            .unwrap();
+        assert!(e
+            .draft(crate::localization::Language::ZhCn, "surface", &chunk)
+            .is_err());
         chunk["data"] = json!([110, 101, 119]);
-        assert_eq!(first, e.draft("surface", &chunk).unwrap());
-        assert_eq!(first, e.draft("surface", &request("draft.commit")).unwrap());
+        assert_eq!(
+            first,
+            e.draft(crate::localization::Language::ZhCn, "surface", &chunk)
+                .unwrap()
+        );
+        assert_eq!(
+            first,
+            e.draft(
+                crate::localization::Language::ZhCn,
+                "surface",
+                &request("draft.commit")
+            )
+            .unwrap()
+        );
         assert_eq!(e.document.unwrap().revision, 1);
     }
     #[test]
     fn cancelled_upload_never_restarts_and_snapshot_is_immutable() {
         let mut e = editor();
         let before = e.document.as_ref().unwrap().clone();
-        e.draft("surface", &request("draft.abort")).unwrap();
-        assert!(e.draft("surface", &request("draft.begin")).is_err());
+        e.draft(
+            crate::localization::Language::ZhCn,
+            "surface",
+            &request("draft.abort"),
+        )
+        .unwrap();
+        assert!(e
+            .draft(
+                crate::localization::Language::ZhCn,
+                "surface",
+                &request("draft.begin")
+            )
+            .is_err());
         assert_eq!(&*before.bytes, b"old");
     }
 }

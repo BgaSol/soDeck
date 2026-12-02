@@ -1,3 +1,4 @@
+import {t,ht,locale} from './localization.ts';
 import type {Catalog, Server, Proxy, RouteStep} from './server-api';
 
 export interface ConnectionNode {
@@ -25,9 +26,9 @@ export function connectionTree(catalog:Catalog):ConnectionTree {
       siblings=node.children;parent=key;
     });
   }
-  const sort=(nodes:ConnectionNode[])=>{nodes.sort((a,b)=>(a.record?.name??a.recordId).localeCompare(b.record?.name??b.recordId,'zh-CN',{numeric:true}));nodes.forEach(n=>sort(n.children));};
+  const sort=(nodes:ConnectionNode[])=>{nodes.sort((a,b)=>(a.record?.name??a.recordId).localeCompare(b.record?.name??b.recordId,locale().language,{numeric:true}));nodes.forEach(n=>sort(n.children));};
   sort(roots);
-  const standalone=catalog.proxies.filter(p=>!referencedProxies.has(p.id)).sort((a,b)=>a.name.localeCompare(b.name,'zh-CN',{numeric:true}));
+  const standalone=catalog.proxies.filter(p=>!referencedProxies.has(p.id)).sort((a,b)=>a.name.localeCompare(b.name,locale().language,{numeric:true}));
   for(const record of standalone){const key=pathKey([['socks5',record.id]]),node:ConnectionNode={key,parent:null,recordId:record.id,kind:'socks5',record,target:false,children:[],depth:0};roots.push(node);index.set(key,node);}
   return {roots,index,matches};
 }
@@ -51,9 +52,9 @@ export function ancestors(node:ConnectionNode|undefined,index:ReadonlyMap<string
   const keys=new Set<string>();while(node){keys.add(node.key);node=node.parent?index.get(node.parent):undefined;}return keys;
 }
 export function routeTo(tree:ConnectionTree,key:string):RouteStep[] {
-  const node=tree.index.get(key);if(!node)throw new Error('节点位置已变化，请重新打开菜单');
+  const node=tree.index.get(key);if(!node)throw new Error(t("connection.tree.node.position.changed.reopen.the.menu",{},"节点位置已变化，请重新打开菜单"));
   return [...ancestors(node,tree.index)].reverse().map(key=>{
-    const step=tree.index.get(key)!;if(!step.record)throw new Error('路径资料已不存在，请移除或重选');
+    const step=tree.index.get(key)!;if(!step.record)throw new Error(t("connection.tree.path.entry.no.longer.exists.remove.it.or",{},"路径资料已不存在，请移除或重选"));
     return step.kind==='ssh'?{id:'',kind:'ssh',serverId:step.recordId}:{id:'',kind:'socks5',proxyId:step.recordId};
   });
 }

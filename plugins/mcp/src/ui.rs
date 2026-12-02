@@ -11,7 +11,15 @@ use std::sync::Arc;
 
 fn current(app: &App, view: &str, target: &Arc<Target>) -> Result<(), Value> {
     if !Arc::ptr_eq(&app.view_target(view)?, target) {
-        return Err(failure("staleContext", "读取期间连接代次已改变"));
+        return Err(failure(
+            "staleContext",
+            crate::localization::t(
+                &app.client,
+                "mcp.connection.generation.changed.while.reading",
+                json!({}),
+                "读取期间连接代次已改变",
+            ),
+        ));
     }
     Ok(())
 }
@@ -52,14 +60,19 @@ pub fn snapshot(app: &App, view: &str) -> Result<Value, Value> {
 pub fn task(app: &App, view: &str, p: &Value) -> Result<Value, Value> {
     let target = app.view_target(view)?;
     let task = app.resolve(p, Some(&target.id))?;
-    let options = query::parse_ui_read(p)?;
+    let options = query::parse_ui_read(app.client.locale().language, p)?;
     let read = query::ui_read(app, task, options).map_err(response::ui_read_error)?;
     current(app, view, &target)?;
     let value = response::ui_task(&read);
     if serde_json::to_vec(&value).unwrap().len() > 56 * 1024 {
         return Err(failure(
             "resourceLimit",
-            "详情超过界面传输大小，请使用本地证据或 MCP 读取",
+            crate::localization::t(
+                &app.client,
+                "mcp.details.exceed.the.ui.transfer.limit.read.local.evidence.or.use.mcp",
+                json!({}),
+                "详情超过界面传输大小，请使用本地证据或 MCP 读取",
+            ),
         ));
     }
     Ok(value)

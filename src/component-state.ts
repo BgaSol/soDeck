@@ -1,3 +1,4 @@
+import {t,ht} from './localization.ts';
 import {listen, type UnlistenFn} from '@tauri-apps/api/event';
 import type {Context} from './workspaces';
 type Call = <T>(command:string,args?:Record<string,unknown>)=>Promise<T>;
@@ -14,10 +15,10 @@ export class ComponentState {
   }
   attach(token:string,context:Context,post:Binding['post']){this.bindings.set(token,{context,post,clients:new Set()});}
   async request(token:string,input:Record<string,unknown>){
-    const binding=this.bindings.get(token);if(!binding)throw new Error('共享状态挂载已失效');
+    const binding=this.bindings.get(token);if(!binding)throw new Error(t("component.state.shared.state.mount.has.expired",{},"共享状态挂载已失效"));
     if(input.op==='subscribe' && typeof input.clientSubscriptionId==='string')binding.clients.add(input.clientSubscriptionId);
     const result=await this.call('component_ui',{operation:'state',args:{surfaceId:token,input:{...input,expectedContext:binding.context}}});
-    if(this.disposed || this.bindings.get(token)!==binding)throw new Error('共享状态返回时挂载已改变');
+    if(this.disposed || this.bindings.get(token)!==binding)throw new Error(t("component.state.mount.changed.before.shared.state.returned",{},"共享状态返回时挂载已改变"));
     if(input.op==='unsubscribe' && typeof input.clientSubscriptionId==='string')binding.clients.delete(input.clientSubscriptionId);
     return result;
   }

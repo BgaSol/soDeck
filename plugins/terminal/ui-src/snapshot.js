@@ -1,3 +1,4 @@
+const t=(key,args={},fallback='')=>globalThis.pluginT?.(key,args,fallback)??fallback.replace(/\{([A-Za-z][A-Za-z0-9_]*)\}/g,(token,name)=>Object.hasOwn(args,name)?String(args[name]):token);
 // xterm 6.0.0 / SerializeAddon 0.14.0 adapter. No live buffer or addon is mutated.
 // Historical rows are immutable except ring recycling; copy only recycled pending rows and the screen.
 function capture(terminal){
@@ -5,13 +6,13 @@ function capture(terminal){
   const copy=view=>{const result=Object.create(Object.getPrototypeOf(view));result._line=view._line.clone();return result;};
   function buffer(source){
     const rows=[],pending=new WeakMap();
-    for(let i=0;i<source.length;i++){const row=source.getLine(i);if(!row?._line?.clone)throw new Error('当前 xterm 版本无法生成一致的历史快照');rows.push(i>=source.baseY?copy(row):row);if(i<source.baseY)pending.set(row._line,i);}
+    for(let i=0;i<source.length;i++){const row=source.getLine(i);if(!row?._line?.clone)throw new Error(t("history.snapshotUnsupported", {}, "当前 xterm 版本无法生成一致的历史快照"));rows.push(i>=source.baseY?copy(row):row);if(i<source.baseY)pending.set(row._line,i);}
     const lines=source._buffer.lines;
     subscriptions.push(lines.onTrim(()=>{const recycled=lines.get(lines.length-1),index=pending.get(recycled);if(index!==undefined){if(index>=processed)rows[index]=copy(rows[index]);pending.delete(recycled);}}));
     return {type:source.type,baseY:source.baseY,cursorX:source.cursorX,cursorY:source.cursorY,viewportY:source.viewportY,length:source.length,getLine:y=>rows[y],getNullCell:()=>source.getNullCell()};
   }
   const normal=buffer(terminal.buffer.normal),alternate=buffer(terminal.buffer.alternate),attr=terminal._core?._inputHandler?._curAttrData;
-  if(!attr?.clone){subscriptions.forEach(s=>s.dispose());throw new Error('当前 xterm 版本无法保存终端样式');}
+  if(!attr?.clone){subscriptions.forEach(s=>s.dispose());throw new Error(t("history.stylesUnsupported", {}, "当前 xterm 版本无法保存终端样式"));}
   const frozen={cols:terminal.cols,rows:terminal.rows,modes:{...terminal.modes},buffer:{normal,alternate,active:terminal.buffer.active.type==='alternate'?alternate:normal},_core:{_inputHandler:{_curAttrData:attr.clone()}}};
   return {terminal:frozen,processed(value){processed=value;},dispose(){subscriptions.forEach(s=>s.dispose());}};
 }

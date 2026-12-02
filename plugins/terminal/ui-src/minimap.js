@@ -1,9 +1,11 @@
+const t=(key,args={},fallback='')=>globalThis.pluginT?.(key,args,fallback)??fallback.replace(/\{([A-Za-z][A-Za-z0-9_]*)\}/g,(token,name)=>Object.hasOwn(args,name)?String(args[name]):token);
 import {resolveScrollRailMode} from './scroll-rail.js';
 
 export function createMinimap(terminal,host,find,visible=()=>true,resized=()=>{},reading){
-  const rail=document.createElement('div');rail.className='terminal-minimap';rail.setAttribute('aria-label','终端历史预览');
+  const rail=document.createElement('div');rail.className='terminal-minimap';rail.setAttribute('aria-label',t("history.preview", {}, "终端历史预览"));
   const canvas=document.createElement('canvas'),marks=document.createElement('canvas'),thumb=document.createElement('div');
-  canvas.className='minimap-content';marks.className='minimap-search';thumb.className='minimap-viewport';thumb.tabIndex=0;thumb.setAttribute('role','slider');thumb.setAttribute('aria-label','终端历史阅读位置');thumb.setAttribute('aria-valuemin','1');rail.append(canvas,marks,thumb);host.after(rail);
+  canvas.className='minimap-content';marks.className='minimap-search';thumb.className='minimap-viewport';thumb.tabIndex=0;thumb.setAttribute('role','slider');thumb.setAttribute('aria-label',t("history.position", {}, "终端历史阅读位置"));thumb.setAttribute('aria-valuemin','1');rail.append(canvas,marks,thumb);host.after(rail);
+  globalThis.pluginBind?.(rail,'history.preview','@aria-label');globalThis.pluginBind?.(thumb,'history.position','@aria-label');
   let data,current,searching=false,drag,disposed=false,paused=false,frame;
   const contrast=matchMedia('(forced-colors: active)');
   thumb.setAttribute('aria-orientation','vertical');
@@ -18,7 +20,7 @@ export function createMinimap(terminal,host,find,visible=()=>true,resized=()=>{}
     syncRail();if(!active())return;const height=rail.clientHeight,buffer=terminal.buffer.active,length=Math.max(1,buffer.length);
     const size=Math.min(height,Math.max(16,height*terminal.rows/length)),top=length>terminal.rows?buffer.viewportY/(length-terminal.rows)*(height-size):0;
     rail.classList.toggle('is-idle',buffer.baseY===0);
-    thumb.style.height=size+'px';thumb.style.top=top+'px';thumb.setAttribute('aria-valuemax',String(Math.max(1,buffer.baseY+1)));thumb.setAttribute('aria-valuenow',String(buffer.viewportY+1));thumb.setAttribute('aria-valuetext',`第 ${buffer.viewportY+1} 行，共 ${buffer.length} 行`);
+    thumb.style.height=size+'px';thumb.style.top=top+'px';thumb.setAttribute('aria-valuemax',String(Math.max(1,buffer.baseY+1)));thumb.setAttribute('aria-valuenow',String(buffer.viewportY+1));thumb.setAttribute('aria-valuetext',t('history.line',{line:buffer.viewportY+1,count:buffer.length}, "第 {line} 行，共 {count} 行"));
   }
   function paint(){
     if(!data||!active())return;const ctx=canvas.getContext('2d'),overlay=marks.getContext('2d'),scale=devicePixelRatio||1;

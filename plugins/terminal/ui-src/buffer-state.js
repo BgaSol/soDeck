@@ -1,9 +1,10 @@
+const t=(key,args={},fallback='')=>globalThis.pluginT?.(key,args,fallback)??fallback.replace(/\{([A-Za-z][A-Za-z0-9_]*)\}/g,(token,name)=>Object.hasOwn(args,name)?String(args[name]):token);
 // xterm 6.0.0 adapter: keep ring/structural observation shared by search and reading.
 export function createBufferState(terminal) {
   let head=0,revision=0,structural=false,list,subscriptions=[];
   const bind=()=>{
     const next=terminal.buffer.active._buffer?.lines;
-    if(!next?.onTrim||!next.onInsert||!next.onDelete)throw new Error('当前 xterm 版本不支持历史变化观察');
+    if(!next?.onTrim||!next.onInsert||!next.onDelete)throw new Error(t("history.unsupported", {}, "当前 xterm 版本不支持历史变化观察"));
     if(next===list)return false;
     subscriptions.forEach(s=>s.dispose());list=next;
     subscriptions=[list.onTrim(n=>{head+=n;}),list.onInsert(()=>{structural=true;}),list.onDelete(()=>{structural=true;})];return true;

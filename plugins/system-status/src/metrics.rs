@@ -101,6 +101,7 @@ pub fn apply(
     interval: u64,
 ) -> ApplySummary {
     let mut out = ApplySummary::default();
+    state.mounts.language = state.language;
     match sample {
         Sample::Identity(v) => record(&mut state.identity, v, at, &mut out),
         Sample::Uptime(v) => record(&mut state.uptime, v, at, &mut out),
@@ -145,7 +146,12 @@ pub fn apply(
                         &mut state.cpu,
                         Read::Value(Gauge {
                             value,
-                            source: "top · 1 秒观察窗口".into(),
+                            source: crate::localization::in_language(
+                                state.language,
+                                "collector.cpuDirectSource",
+                                serde_json::json!({}),
+                                "top · 1 秒观察窗口",
+                            ),
                             window_ms: Some(1000.0),
                         }),
                         at,
@@ -165,7 +171,12 @@ pub fn apply(
                         state.cpu.apply(
                             Read::Value(Gauge {
                                 value,
-                                source: "累计 CPU 时间".into(),
+                                source: crate::localization::in_language(
+                                    state.language,
+                                    "collector.cpuCounterSource",
+                                    serde_json::json!({}),
+                                    "累计 CPU 时间",
+                                ),
                                 window_ms: Some(seconds * 1000.0),
                             }),
                             at,
@@ -442,14 +453,17 @@ mod tests {
         collectors::test_meminfo(s)
     }
     fn netstat(s: &str) -> Vec<(String, u64, u64)> {
-        collectors::common::links(s)
-            .unwrap()
-            .into_iter()
-            .map(|r| (r.name, r.first, r.second))
-            .collect()
+        collectors::common::links(
+            sodeck_plugin_client::protocol::localization::Language::ZhCn,
+            s,
+        )
+        .unwrap()
+        .into_iter()
+        .map(|r| (r.name, r.first, r.second))
+        .collect()
     }
     fn df(s: &str, _: Option<&String>) -> Option<Value> {
-        collectors::common::capacities(s).ok()?.first().map(|r|json!({"id":r.device,"path":r.path,"total":r.total.to_string(),"used":r.used.map(|v|v.to_string()),"available":r.available.to_string()}))
+        collectors::common::capacities(sodeck_plugin_client::protocol::localization::Language::ZhCn, s).ok()?.first().map(|r|json!({"id":r.device,"path":r.path,"total":r.total.to_string(),"used":r.used.map(|v|v.to_string()),"available":r.available.to_string()}))
     }
     fn apply(
         family: Family,
@@ -470,6 +484,7 @@ mod tests {
             text,
             nonce,
             &collectors::DecodeContext {
+                language: sodeck_plugin_client::protocol::localization::Language::ZhCn,
                 total: state.identity.value.as_ref().and_then(|v| v.total),
                 interfaces: state.interfaces.value.as_deref().unwrap_or(&[]),
                 paths,

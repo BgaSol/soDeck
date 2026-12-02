@@ -18,6 +18,8 @@ use std::{
 type Listener = Arc<dyn Fn(&str, Value) + Send + Sync>;
 
 pub struct AppCore {
+    pub(crate) locale: Mutex<crate::localization::LocaleState>,
+    pub(crate) locale_commit: Mutex<()>,
     pub(crate) finalizer:
         Mutex<Option<Arc<dyn Fn(crate::lifecycle::Target) -> Result<(), String> + Send + Sync>>>,
     pub(crate) executions: crate::session_exec::Executions,
@@ -78,7 +80,14 @@ impl AppCore {
                 {
                     std::thread::sleep(Duration::from_millis(25))
                 }
-                Err(error) => return Err(format!("无法取得应用数据锁：{error}")),
+                Err(error) => {
+                    return Err(crate::localization::text(
+                        crate::localization::detected("system").language,
+                        "backend.core.dataLock",
+                        &json!({"error":error.to_string()}),
+                        "无法取得应用数据锁：{error}",
+                    ))
+                }
             }
         };
         Self::open_locked(lease, version)
@@ -90,6 +99,11 @@ impl AppCore {
     ) -> Result<Arc<Self>, String> {
         let directory = lease.root.clone();
         let store = Store::open_locked(lease)?;
+        let locale = crate::localization::detected(&store.preferences.language);
+        let language = locale.language;
+        let mut workbench = crate::workbench::State::open(&directory)?;
+        workbench.workspaces.set_ui_language(language);
+        workbench.ui.set_ui_language(language);
         let recovery = directory.join("terminal-recovery");
         std::thread::spawn(move || crate::streams::cleanup(&recovery));
         let recovery = directory.join("command-output");
@@ -104,6 +118,8 @@ impl AppCore {
             .collect();
         let (shared_state, state_wake) = crate::shared_state::StateHub::new();
         let core = Arc::new(Self {
+            locale: Mutex::new(locale),
+            locale_commit: Mutex::new(()),
             finalizer: Mutex::new(None),
             executions: crate::session_exec::Executions::default(),
             command_processes: crate::session_process::Processes::default(),
@@ -116,11 +132,13 @@ impl AppCore {
             terminals: crate::terminal::Terminals::default(),
             connections: crate::connections::Connections::open(&directory),
             shared_state: Arc::new(shared_state),
-            workbench: Mutex::new(crate::workbench::State::open(&directory)?),
+            workbench: Mutex::new(workbench),
             layout_io: Mutex::new(()),
             servers: Mutex::new(servers),
             store: Mutex::new(store),
-            settings: Mutex::new(crate::settings::store::SettingsStore::open(&directory)),
+            settings: Mutex::new(crate::settings::store::SettingsStore::open_localized(
+                &directory, language,
+            )),
             updates: crate::updates::Updates::default(),
             update_network: Arc::new(crate::update_network::State::default()),
             official_catalog: Mutex::new(None),
@@ -141,7 +159,12 @@ impl AppCore {
         core.restore_update_cache();
         crate::component_ui::start_background(&core);
         crate::shared_state::delivery::start(&core, state_wake);
-        core.log(None, "info", "SoDeck 已启动", None);
+        core.log(
+            None,
+            "info",
+            &core.text("backend.core.started", &json!({}), "SoDeck 已启动"),
+            None,
+        );
         Ok(core)
     }
 
@@ -183,10 +206,13 @@ impl AppCore {
     }
 
     pub fn snapshot(&self) -> Snapshot {
+        let locale = self.locale();
+        let language = locale.language;
         let connections = self.connection_views();
         let store = self.store.lock().unwrap();
         let records = store.plugins.clone();
         let mut snapshot = Snapshot {
+            locale,
             connected_servers: connections
                 .iter()
                 .filter(|v| v.state == "connected")
@@ -207,16 +233,26 @@ impl AppCore {
             update_mirrors: crate::update_network::BUILTIN_MIRRORS.to_vec(),
             plugins: Vec::new(),
             unread_count: store.messages.iter().filter(|m| !m.read).count(),
-            storage_errors: store.errors.iter().flatten().cloned().collect(),
+            storage_errors: store.error_messages(language),
             restart_required: false,
             started_without_plugins: self.started_without_plugins,
         };
         drop(store);
-        if let Some(error) = &self.settings.lock().unwrap().error {
-            snapshot.storage_errors.push(error.clone());
+        if let Some(error) = self
+            .settings
+            .lock()
+            .unwrap()
+            .error_message(self.locale().language)
+        {
+            snapshot.storage_errors.push(error);
         }
-        if let Some(error) = &self.servers.lock().unwrap().error {
-            snapshot.storage_errors.push(error.clone());
+        if let Some(error) = self
+            .servers
+            .lock()
+            .unwrap()
+            .error_message(self.locale().language)
+        {
+            snapshot.storage_errors.push(error);
         }
         let instances = self.instances.lock().unwrap();
         for record in records {
@@ -238,7 +274,13 @@ impl AppCore {
                         instance_id: None,
                         pid: None,
                         started_at: None,
-                        error: missing.then(|| "插件目录不存在，请重新选择目录".into()),
+                        error: missing.then(|| {
+                            self.text(
+                                "backend.core.pluginDirectoryMissing",
+                                &json!({}),
+                                "插件目录不存在，请重新选择目录",
+                            )
+                        }),
                         cleanup_complete: true,
                         enabled: record.enabled,
                         pending_restart: false,
@@ -258,14 +300,17 @@ impl AppCore {
             }
             if !sodeck_plugin_protocol::supports(&view.manifest.api_version) {
                 view.status = PluginStatus::Failed;
-                view.error = Some(format!(
-                    "插件要求核心 API {}，当前为 {}；请升级插件",
-                    view.manifest.api_version,
-                    crate::API_VERSION
-                ));
+                view.error = Some(self.text("backend.core.plugin.requires.core.api.current.api.is.update",&serde_json::json!({"value0":(view.manifest.api_version).to_string(),"value1":(crate::API_VERSION).to_string()}),"插件要求核心 API {value0}，当前为 {value1}；请升级插件"));
             }
             view.enabled = record.enabled;
             view.manifest.update_source = update_source;
+            view.manifest.name = sodeck_plugin_protocol::localization::translate(
+                &view.manifest.localizations,
+                snapshot.locale.language,
+                "plugin.name",
+                &json!({}),
+                &view.manifest.name,
+            );
             view.pending_restart = record.enabled
                 != self.startup_enabled.contains(&view.manifest.id)
                 || record.pending_update.is_some();
@@ -285,9 +330,15 @@ impl AppCore {
 
     pub fn load(self: &Arc<Self>, directory: &Path) -> Result<PluginView, String> {
         if self.closing.load(Ordering::Acquire) {
-            return Err("应用正在退出".into());
+            return Err(self
+                .text(
+                    "backend.core.the.application.is.quitting",
+                    &serde_json::json!({}),
+                    "应用正在退出",
+                )
+                .into());
         }
-        let mut record = plugins::read_manifest(directory)?;
+        let mut record = plugins::read_manifest_localized(directory, self.locale().language)?;
         if let Some(saved) = self
             .store
             .lock()
@@ -303,18 +354,26 @@ impl AppCore {
             record.manifest.update_source = saved.manifest.update_source.clone();
         }
         let id = record.manifest.id.clone();
-        let (instance, control, ready, ready_rx) = Instance::new(record.clone(), self.next_id());
+        let (instance, control, ready, ready_rx) =
+            Instance::new(record.clone(), self.next_id(), Arc::downgrade(self));
         {
             let mut instances = self.instances.lock().unwrap();
             if self.closing.load(Ordering::Acquire) {
-                return Err("应用正在退出".into());
+                return Err(self
+                    .text(
+                        "backend.core.the.application.is.quitting",
+                        &serde_json::json!({}),
+                        "应用正在退出",
+                    )
+                    .into());
             }
             if let Some(existing) = instances.get(&id) {
                 let view = existing.view();
                 if !view.cleanup_complete {
-                    return Err(format!(
-                        "插件已在加载、运行或停止中：{}",
-                        view.directory.display()
+                    return Err(self.text(
+                        "backend.core.plugin.is.already.loading.running.or.stopping",
+                        &serde_json::json!({"value0":(view.directory.display()).to_string()}),
+                        "插件已在加载、运行或停止中：{value0}",
                     ));
                 }
             }
@@ -327,7 +386,13 @@ impl AppCore {
         std::thread::spawn(move || plugins::supervise(core, running, control, ready));
         ready_rx
             .recv_timeout(Duration::from_secs(7))
-            .map_err(|_| "等待插件初始化结果超时，请查看插件状态与日志".to_string())??;
+            .map_err(|_| {
+                self.text(
+                    "backend.core.plugin.initialization.timed.out.check.plugin.status.and",
+                    &serde_json::json!({}),
+                    "等待插件初始化结果超时，请查看插件状态与日志",
+                )
+            })??;
         Ok(instance.view())
     }
 
@@ -338,15 +403,33 @@ impl AppCore {
             .unwrap()
             .get(id)
             .cloned()
-            .ok_or("插件未运行")?;
+            .ok_or_else(|| {
+                self.text(
+                    "backend.core.plugin.is.not.running",
+                    &serde_json::json!({}),
+                    "插件未运行",
+                )
+            })?;
         if instance.view().status == PluginStatus::Stopping {
-            return Err("插件正在卸载，请等待完成".into());
+            return Err(self
+                .text(
+                    "backend.core.plugin.is.stopping.wait.for.it.to.finish",
+                    &serde_json::json!({}),
+                    "插件正在卸载，请等待完成",
+                )
+                .into());
         }
         let receiver = instance.stop()?;
         self.changed();
         receiver
             .recv_timeout(Duration::from_millis(6000))
-            .map_err(|_| "停止尚未完成，请查看实际运行状态并重试停止".to_string())??;
+            .map_err(|_| {
+                self.text(
+                    "backend.core.stopping.is.incomplete.check.the.current.state.and",
+                    &serde_json::json!({}),
+                    "停止尚未完成，请查看实际运行状态并重试停止",
+                )
+            })??;
         Ok(instance.view())
     }
 
@@ -361,14 +444,26 @@ impl AppCore {
             .iter()
             .any(|p| p.manifest.id == id && p.enabled)
         {
-            return Err("请先关闭插件并重启，再移除记录".into());
+            return Err(self
+                .text(
+                    "backend.core.turn.off.the.plugin.and.restart.before.removing",
+                    &serde_json::json!({}),
+                    "请先关闭插件并重启，再移除记录",
+                )
+                .into());
         }
         let mut instances = self.instances.lock().unwrap();
         if instances
             .get(id)
             .is_some_and(|i| !i.view().cleanup_complete)
         {
-            return Err("请先卸载插件再移除记录".into());
+            return Err(self
+                .text(
+                    "backend.core.stop.the.plugin.before.removing.its.record",
+                    &serde_json::json!({}),
+                    "请先卸载插件再移除记录",
+                )
+                .into());
         }
         self.store.lock().unwrap().forget(id)?;
         instances.remove(id);
@@ -417,7 +512,14 @@ impl AppCore {
                 {
                     Ok(Ok(())) => (),
                     Ok(Err(error)) => errors.push(error),
-                    Err(_) => errors.push("插件退出超时，请重试关闭".into()),
+                    Err(_) => errors.push(
+                        self.text(
+                            "backend.core.plugin.exit.timed.out.retry.closing",
+                            &serde_json::json!({}),
+                            "插件退出超时，请重试关闭",
+                        )
+                        .into(),
+                    ),
                 },
                 Err(error) => errors.push(error),
             }
@@ -432,7 +534,14 @@ impl AppCore {
             std::thread::sleep(Duration::from_millis(10));
         }
         if self.updates_busy() {
-            errors.push("已接受的更新任务仍在收尾，请继续完成关闭".into());
+            errors.push(
+                self.text(
+                    "backend.core.accepted.update.tasks.are.still.finishing.continue.closing",
+                    &serde_json::json!({}),
+                    "已接受的更新任务仍在收尾，请继续完成关闭",
+                )
+                .into(),
+            );
         }
         if errors.is_empty() {
             let deadline = Instant::now() + Duration::from_secs(3);
@@ -440,7 +549,13 @@ impl AppCore {
                 std::thread::sleep(Duration::from_millis(10));
             }
             if connections.iter().any(|t| !t.is_cancelled()) {
-                return Err("连接资源仍在收尾，请重试退出".into());
+                return Err(self
+                    .text(
+                        "backend.core.connection.resources.are.still.finishing.retry.quitting",
+                        &serde_json::json!({}),
+                        "连接资源仍在收尾，请重试退出",
+                    )
+                    .into());
             }
             Ok(())
         } else {
@@ -473,10 +588,7 @@ impl AppCore {
                 return Ok(());
             }
             if Instant::now() >= deadline {
-                return Err(format!(
-                    "资源仍在收尾：终端 {}，文件 {}，网络 {}，命令 {}，命令流 {}，导出 {}",
-                    counts[0], counts[1], counts[2], counts[3], counts[4], counts[5]
-                ));
+                return Err(self.text("backend.core.resources.are.still.finishing.terminals.files.network.commands",&serde_json::json!({"value0":(counts[0]).to_string(),"value1":(counts[1]).to_string(),"value2":(counts[2]).to_string(),"value3":(counts[3]).to_string(),"value4":(counts[4]).to_string(),"value5":(counts[5]).to_string()}),"资源仍在收尾：终端 {value0}，文件 {value1}，网络 {value2}，命令 {value3}，命令流 {value4}，导出 {value5}"));
             }
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -485,11 +597,17 @@ impl AppCore {
     pub fn add_plugin(&self, directory: &Path) -> Result<String, String> {
         let _operation = self.mutations.lock().unwrap();
         self.require_official_install_idle()?;
-        let mut record = plugins::read_manifest(directory)?;
+        let mut record = plugins::read_manifest_localized(directory, self.locale().language)?;
         let id = record.manifest.id.clone();
         let mut store = self.store.lock().unwrap();
         if store.plugins.iter().any(|p| p.manifest.id == id) {
-            return Err("该插件已有记录，请在详情中管理或移除旧记录后再添加".into());
+            return Err(self
+                .text(
+                    "backend.core.this.plugin.already.has.a.record.manage.it",
+                    &serde_json::json!({}),
+                    "该插件已有记录，请在详情中管理或移除旧记录后再添加",
+                )
+                .into());
         }
         record.enabled = true;
         store.register(record)?;
@@ -507,7 +625,13 @@ impl AppCore {
             .iter()
             .find(|p| p.manifest.id == id)
             .cloned()
-            .ok_or("插件记录不存在")?;
+            .ok_or_else(|| {
+                self.text(
+                    "backend.core.plugin.record.does.not.exist",
+                    &serde_json::json!({}),
+                    "插件记录不存在",
+                )
+            })?;
         record.enabled = enabled;
         store.register(record)?;
         drop(store);
@@ -530,7 +654,13 @@ impl AppCore {
         }
         let _operation = self.mutations.lock().unwrap();
         if self.update_component_busy(id) {
-            return Err("该插件正在检查或下载，请完成后修改来源".into());
+            return Err(self
+                .text(
+                    "backend.core.this.plugin.is.checking.or.downloading.wait.before",
+                    &serde_json::json!({}),
+                    "该插件正在检查或下载，请完成后修改来源",
+                )
+                .into());
         }
         self.require_official_install_idle()?;
         let mut store = self.store.lock().unwrap();
@@ -539,9 +669,21 @@ impl AppCore {
             .iter()
             .find(|p| p.manifest.id == id)
             .cloned()
-            .ok_or("插件记录不存在")?;
+            .ok_or_else(|| {
+                self.text(
+                    "backend.core.plugin.record.does.not.exist",
+                    &serde_json::json!({}),
+                    "插件记录不存在",
+                )
+            })?;
         if expected.is_some_and(|base| base.source != record.manifest.update_source) {
-            return Err("更新来源已被另一窗口修改，草稿已保留；请重新读取后保存".into());
+            return Err(self
+                .text(
+                    "backend.core.another.window.changed.the.update.source.your.draft",
+                    &serde_json::json!({}),
+                    "更新来源已被另一窗口修改，草稿已保留；请重新读取后保存",
+                )
+                .into());
         }
         record.manifest.update_source = source.clone();
         // Update sources are user settings and must survive switching program versions.
@@ -565,14 +707,22 @@ impl AppCore {
         let records = self.store.lock().unwrap().plugins.clone();
         for mut record in records {
             if let Some(pending) = record.pending_update.take() {
-                let checked = plugins::read_manifest(&pending.directory).and_then(|candidate| {
-                    if candidate.manifest.id != record.manifest.id
-                        || candidate.manifest.version != pending.manifest.version
-                    {
-                        return Err("待更新插件的 ID 或版本已改变".into());
-                    }
-                    Ok(())
-                });
+                let checked =
+                    plugins::read_manifest_localized(&pending.directory, self.locale().language)
+                        .and_then(|candidate| {
+                            if candidate.manifest.id != record.manifest.id
+                                || candidate.manifest.version != pending.manifest.version
+                            {
+                                return Err(self
+                            .text(
+                                "backend.core.the.pending.plugin.update.id.or.version.changed",
+                                &serde_json::json!({}),
+                                "待更新插件的 ID 或版本已改变",
+                            )
+                            .into());
+                            }
+                            Ok(())
+                        });
                 match checked {
                     Ok(()) => {
                         record.previous = Some(PluginPackage {
@@ -615,7 +765,11 @@ impl AppCore {
                         let mut fallback = record.clone();
                         fallback.directory = previous.directory;
                         fallback.manifest = previous.manifest;
-                        if plugins::read_manifest(&fallback.directory).is_ok()
+                        if plugins::read_manifest_localized(
+                            &fallback.directory,
+                            self.locale().language,
+                        )
+                        .is_ok()
                             && self
                                 .store
                                 .lock()
@@ -624,8 +778,11 @@ impl AppCore {
                                 .is_ok()
                         {
                             if self.load(&fallback.directory).is_ok() {
-                                fallback.update_error =
-                                    Some(format!("新版启动失败，已恢复兼容程序：{error}"));
+                                fallback.update_error = Some(self.text(
+                                    "backend.core.the.new.version.failed.to.start.the.compatible",
+                                    &serde_json::json!({"error":error.to_string()}),
+                                    "新版启动失败，已恢复兼容程序：{error}",
+                                ));
                                 let _ = self.store.lock().unwrap().register(fallback);
                                 restored = true;
                             }
@@ -637,7 +794,11 @@ impl AppCore {
                         self.log(
                             None,
                             "error",
-                            &format!("插件 {} 启动失败：{error}", record.manifest.id),
+                            &self.text(
+                                "backend.core.pluginStartFailed",
+                                &json!({"id":record.manifest.id,"error":error}),
+                                "插件 {id} 启动失败：{error}",
+                            ),
                             None,
                         );
                     }
@@ -685,6 +846,7 @@ impl AppCore {
         expected_revision: u64,
         input: crate::update_network::Preferences,
     ) -> Result<crate::update_network::Preferences, String> {
+        let input = input.validated_localized(self.locale().language)?;
         let saved = self
             .store
             .lock()
@@ -706,6 +868,7 @@ impl AppCore {
         let weak = Arc::downgrade(self);
         let network =
             crate::update_network::Transport::new(preferences, self.update_network.clone())?
+                .follow_language(self)
                 .observed(
                     self.update_network_observer(None),
                     Arc::new(move || weak.upgrade().is_none_or(|core| core.is_closing())),
@@ -801,8 +964,13 @@ impl AppCore {
 
     pub(crate) fn plugin_data(&self, id: &str) -> Result<PathBuf, String> {
         let path = self.store.lock().unwrap().root.join("plugin-data").join(id);
-        crate::platform::private_directory(&path)
-            .map_err(|error| format!("无法创建插件数据目录：{error}"))?;
+        crate::platform::private_directory(&path).map_err(|error| {
+            self.text(
+                "backend.core.unable.to.create.plugin.data.directory",
+                &serde_json::json!({"error":error.to_string()}),
+                "无法创建插件数据目录：{error}",
+            )
+        })?;
         Ok(path)
     }
     pub fn plugin_data_directory(
@@ -813,24 +981,48 @@ impl AppCore {
     ) -> Result<PathBuf, String> {
         let view = self.ui_data_writable(window, surface)?;
         if relative.len() > 32 {
-            return Err("插件数据路径过长".into());
+            return Err(self
+                .text(
+                    "backend.core.plugin.data.path.is.too.long",
+                    &serde_json::json!({}),
+                    "插件数据路径过长",
+                )
+                .into());
         }
         let root = self.plugin_data(&view.plugin_id)?;
         let root = std::fs::canonicalize(root).map_err(|e| e.to_string())?;
         let mut path = root.clone();
         for part in relative {
             if !crate::platform::valid_data_component(part) {
-                return Err("插件数据路径分量无效".into());
+                return Err(self
+                    .text(
+                        "backend.core.invalid.plugin.data.path.component",
+                        &serde_json::json!({}),
+                        "插件数据路径分量无效",
+                    )
+                    .into());
             }
             path.push(part);
             let attrs = std::fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
             if attrs.file_type().is_symlink() || !attrs.is_dir() {
-                return Err("插件数据路径不是普通目录".into());
+                return Err(self
+                    .text(
+                        "backend.core.plugin.data.path.is.not.a.normal.directory",
+                        &serde_json::json!({}),
+                        "插件数据路径不是普通目录",
+                    )
+                    .into());
             }
         }
         let actual = std::fs::canonicalize(path).map_err(|e| e.to_string())?;
         if !actual.starts_with(root) {
-            return Err("插件数据路径超出目录".into());
+            return Err(self
+                .text(
+                    "backend.core.plugin.data.path.is.outside.its.directory",
+                    &serde_json::json!({}),
+                    "插件数据路径超出目录",
+                )
+                .into());
         }
         Ok(actual)
     }
@@ -876,7 +1068,13 @@ impl AppCore {
         fields: Option<Value>,
     ) -> Result<bool, String> {
         if !["debug", "info", "warn", "error"].contains(&level) {
-            return Err("无效日志级别".into());
+            return Err(self
+                .text(
+                    "backend.core.invalid.log.level",
+                    &serde_json::json!({}),
+                    "无效日志级别",
+                )
+                .into());
         }
         let mut rate = self.log_rate.lock().unwrap();
         let mut dropped = 0;
@@ -912,10 +1110,22 @@ impl AppCore {
     ) -> Result<Message, String> {
         if input.title.trim().is_empty() || input.title.len() > 1024 || input.body.len() > 16 * 1024
         {
-            return Err("消息标题不能为空，标题或正文过长".into());
+            return Err(self
+                .text(
+                    "backend.core.message.title.is.empty.or.the.title.or",
+                    &serde_json::json!({}),
+                    "消息标题不能为空，标题或正文过长",
+                )
+                .into());
         }
         if !["info", "success", "warning", "error"].contains(&input.level.as_str()) {
-            return Err("无效消息级别".into());
+            return Err(self
+                .text(
+                    "backend.core.invalid.message.level",
+                    &serde_json::json!({}),
+                    "无效消息级别",
+                )
+                .into());
         }
         let message = Message {
             id: self.next_id(),
@@ -948,7 +1158,11 @@ impl AppCore {
     pub(crate) fn plugin_failure(&self, id: &str, instance: &str, reason: &str) {
         self.log(Some((id, instance)), "error", reason, None);
         let input = PublishMessage {
-            title: format!("插件运行失败：{id}"),
+            title: self.text(
+                "backend.core.plugin.failed",
+                &serde_json::json!({"id":id.to_string()}),
+                "插件运行失败：{id}",
+            ),
             body: reason.into(),
             level: "error".into(),
             notify: true,

@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
 import {pluginPeer,until} from './docker-process.mjs';
+import '../plugins/network-proxy/tests/localization-process.mjs';
 const executable=process.env.SODECK_TEST_NETWORK_EXECUTABLE;
 if(!executable)throw new Error('Set SODECK_TEST_NETWORK_EXECUTABLE to the native network plugin executable');
 const directory=fs.mkdtempSync(path.join(os.tmpdir(),'sodeck-network-process-'));

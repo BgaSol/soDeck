@@ -39,6 +39,7 @@ struct Collector<'a> {
     admission_unknown: bool,
 }
 pub fn run(app: &App, task: &Task) {
+    let language = app.client.locale().language;
     let mut collector = Collector {
         app,
         task,
@@ -72,14 +73,22 @@ pub fn run(app: &App, task: &Task) {
     );
     if let Err(message) = &saved_native {
         task.capture_error(error(message.clone()));
-        let _ = serde_json::from_value::<api::Log>(json!({"level":"warn","message":"释放前的任务元数据保存失败","fields":{"taskId":task.id,"error":message}})).map_err(|_| failure("invalidParams","核心请求参数无效")).and_then(|params| app.rpc(api::call::Log(params)));
+        let _ = serde_json::from_value::<api::Log>(json!({"level":"warn","message":crate::localization::in_language(language, "collector.metadataSave", serde_json::json!({}), "释放前的任务元数据保存失败"),"fields":{"taskId":task.id,"error":message}})).map_err(|_| failure("invalidParams",crate::localization::in_language(language, "mcp.coreParams", serde_json::json!({}), "核心请求参数无效"))).and_then(|params| app.rpc(api::call::Log(params)));
     }
     if saved_native.is_ok() {
         collector.cleanup();
     } else {
         task.cleanup(
             false,
-            failure("recordNotSaved", "原生回执尚未落盘，保留至资源关闭"),
+            failure(
+                "recordNotSaved",
+                crate::localization::in_language(
+                    language,
+                    "collector.receiptUnsaved",
+                    serde_json::json!({}),
+                    "原生回执尚未落盘，保留至资源关闭",
+                ),
+            ),
         );
     }
     let candidate = task.final_candidate();
@@ -90,6 +99,7 @@ pub fn run(app: &App, task: &Task) {
 }
 impl Collector<'_> {
     fn prepare(&self) -> Result<(), Value> {
+        let language = self.app.client.locale().language;
         fs::create_dir_all(&self.task.directory).map_err(|e| error(e.to_string()))?;
         evidence::metadata(
             &self.task.directory,
@@ -97,11 +107,21 @@ impl Collector<'_> {
         )
         .map_err(error)?;
         if self.app.stopped(self.task) {
-            return Err(error("接纳前已取消"));
+            return Err(error(crate::localization::in_language(
+                language,
+                "collector.cancelledBeforeAdmission",
+                serde_json::json!({}),
+                "接纳前已取消",
+            )));
         }
         let target = self.app.observe_target(&self.task.target)?;
         if target.state != State::Connected || target.closing {
-            return Err(error("服务器未连接或正在关闭"));
+            return Err(error(crate::localization::in_language(
+                language,
+                "collector.targetDisconnected",
+                serde_json::json!({}),
+                "服务器未连接或正在关闭",
+            )));
         }
         let capability = if self.task.kind() == Kind::Exec {
             "exec"
@@ -109,7 +129,12 @@ impl Collector<'_> {
             "files"
         };
         if !target.capabilities.iter().any(|c| c == capability) {
-            return Err(error(format!("目标不提供 {capability} 能力")));
+            return Err(error(crate::localization::in_language(
+                language,
+                "collector.capabilityMissing",
+                json!({"capability":capability}),
+                "目标不提供 {capability} 能力",
+            )));
         }
         self.task.set_target(
             target
@@ -132,15 +157,21 @@ impl Collector<'_> {
         A::Reply: serde::Serialize,
         L::Reply: serde::Serialize,
     {
+        let language = self.app.client.locale().language;
         if self.app.stopped(self.task) {
-            return Err(error("接纳前已取消"));
+            return Err(error(crate::localization::in_language(
+                language,
+                "collector.cancelledBeforeAdmission",
+                serde_json::json!({}),
+                "接纳前已取消",
+            )));
         }
         let initial = self.app.rpc(request);
         let unknown = match initial {
-            Ok(value) if text(&value, key, 256).is_ok() => {
+            Ok(value) if text(language, &value, key, 256).is_ok() => {
                 if key == "processId" {
                     self.task.set_process(
-                        text(&value, "processId", 256)?.to_owned(),
+                        text(language, &value, "processId", 256)?.to_owned(),
                         value["status"].clone(),
                     );
                 } else {
@@ -164,11 +195,11 @@ impl Collector<'_> {
             .observe(json!({"admission":"unknown","error":unknown}), None);
         while !self.app.closing(self.task) {
             if let Ok(value) = self.app.rpc(lookup.clone()) {
-                if text(&value, key, 256).is_ok() {
+                if text(language, &value, key, 256).is_ok() {
                     self.admission_unknown = false;
                     if key == "processId" {
                         self.task.set_process(
-                            text(&value, "processId", 256)?.to_owned(),
+                            text(language, &value, "processId", 256)?.to_owned(),
                             value["status"].clone(),
                         );
                     } else {
@@ -180,7 +211,12 @@ impl Collector<'_> {
             }
             thread::sleep(Duration::from_millis(100));
         }
-        Err(error("核心通信结束，接纳结果未知"))
+        Err(error(crate::localization::in_language(
+            language,
+            "collector.admissionUnknown",
+            serde_json::json!({}),
+            "核心通信结束，接纳结果未知",
+        )))
     }
     fn unavailable(&self, error: Value) {
         let previous = self.task.snapshot().native.clone();
@@ -199,6 +235,7 @@ impl Collector<'_> {
         self.task.observe(next, None);
     }
     fn cleanup(&self) {
+        let language = self.app.client.locale().language;
         let mut errors = Vec::new();
         let mut released = false;
         if let Some(native) = &self.native {
@@ -213,13 +250,33 @@ impl Collector<'_> {
                 let cancel = match native {
                     Native::Command(id) => {
                         serde_json::from_value::<api::Process>(json!({"processId":id}))
-                            .map_err(|_| failure("invalidParams", "核心请求参数无效"))
+                            .map_err(|_| {
+                                failure(
+                                    "invalidParams",
+                                    crate::localization::in_language(
+                                        language,
+                                        "mcp.coreParams",
+                                        serde_json::json!({}),
+                                        "核心请求参数无效",
+                                    ),
+                                )
+                            })
                             .and_then(|params| self.app.rpc(api::call::ProcessCancel(params)))
                     }
                     Native::File { file, operation } => serde_json::from_value::<api::FileRequest>(
                         json!({"id":file,"action":"cancel","operationId":operation}),
                     )
-                    .map_err(|_| failure("invalidParams", "核心请求参数无效"))
+                    .map_err(|_| {
+                        failure(
+                            "invalidParams",
+                            crate::localization::in_language(
+                                language,
+                                "mcp.coreParams",
+                                serde_json::json!({}),
+                                "核心请求参数无效",
+                            ),
+                        )
+                    })
                     .and_then(|params| self.app.rpc(api::call::FileOperation(params))),
                 };
                 if let Err(e) = cancel {
@@ -233,14 +290,34 @@ impl Collector<'_> {
                     let status = match native {
                         Native::Command(id) => {
                             serde_json::from_value::<api::Process>(json!({"processId":id}))
-                                .map_err(|_| failure("invalidParams", "核心请求参数无效"))
+                                .map_err(|_| {
+                                    failure(
+                                        "invalidParams",
+                                        crate::localization::in_language(
+                                            language,
+                                            "mcp.coreParams",
+                                            serde_json::json!({}),
+                                            "核心请求参数无效",
+                                        ),
+                                    )
+                                })
                                 .and_then(|params| self.app.rpc(api::call::ProcessStatus(params)))
                         }
                         Native::File { file, operation } => {
                             serde_json::from_value::<api::FileRequest>(
                                 json!({"id":file,"action":"poll","operationId":operation}),
                             )
-                            .map_err(|_| failure("invalidParams", "核心请求参数无效"))
+                            .map_err(|_| {
+                                failure(
+                                    "invalidParams",
+                                    crate::localization::in_language(
+                                        language,
+                                        "mcp.coreParams",
+                                        serde_json::json!({}),
+                                        "核心请求参数无效",
+                                    ),
+                                )
+                            })
                             .and_then(|params| self.app.rpc(api::call::FileOperation(params)))
                         }
                     };
@@ -273,19 +350,39 @@ impl Collector<'_> {
                 ) {
                     self.task.capture_error(error(message.clone()));
                     errors.push(json!({"step":"saveBeforeRelease","error":error(message)}));
-                    self.task.cleanup(false,json!({"code":"recordNotSaved","message":"最终原生事实未落盘","details":errors}));
+                    self.task.cleanup(false,json!({"code":"recordNotSaved","message":crate::localization::in_language(language, "collector.finalUnsaved", serde_json::json!({}), "最终原生事实未落盘"),"details":errors}));
                     return;
                 }
                 let result = match native {
                     Native::Command(id) => {
                         serde_json::from_value::<api::Process>(json!({"processId":id}))
-                            .map_err(|_| failure("invalidParams", "核心请求参数无效"))
+                            .map_err(|_| {
+                                failure(
+                                    "invalidParams",
+                                    crate::localization::in_language(
+                                        language,
+                                        "mcp.coreParams",
+                                        serde_json::json!({}),
+                                        "核心请求参数无效",
+                                    ),
+                                )
+                            })
                             .and_then(|params| self.app.rpc(api::call::ProcessRelease(params)))
                     }
                     Native::File { file, operation } => serde_json::from_value::<api::FileRequest>(
                         json!({"id":file,"action":"release","operationId":operation}),
                     )
-                    .map_err(|_| failure("invalidParams", "核心请求参数无效"))
+                    .map_err(|_| {
+                        failure(
+                            "invalidParams",
+                            crate::localization::in_language(
+                                language,
+                                "mcp.coreParams",
+                                serde_json::json!({}),
+                                "核心请求参数无效",
+                            ),
+                        )
+                    })
                     .and_then(|params| self.app.rpc(api::call::FileOperation(params))),
                 };
                 released = match &result {
@@ -302,13 +399,23 @@ impl Collector<'_> {
                     errors.push(json!({"step":"release","error":e}));
                 }
             } else {
-                errors.push(json!({"step":"release","error":failure("cleanupIncomplete","原生结束尚未确认")}));
+                errors.push(json!({"step":"release","error":failure("cleanupIncomplete",crate::localization::in_language(language, "collector.endUnconfirmed", serde_json::json!({}), "原生结束尚未确认"))}));
             }
         }
         if let Some(file) = &self.batch_file {
             if let Err(e) =
                 serde_json::from_value::<api::Batch>(json!({"id":file,"batchId":self.task.id}))
-                    .map_err(|_| failure("invalidParams", "核心请求参数无效"))
+                    .map_err(|_| {
+                        failure(
+                            "invalidParams",
+                            crate::localization::in_language(
+                                language,
+                                "mcp.coreParams",
+                                serde_json::json!({}),
+                                "核心请求参数无效",
+                            ),
+                        )
+                    })
                     .and_then(|params| self.app.rpc(api::call::BatchEnd(params)))
             {
                 errors.push(json!({"step":"batch.end","error":e}));
@@ -317,7 +424,7 @@ impl Collector<'_> {
         let error = if errors.is_empty() {
             Value::Null
         } else {
-            json!({"code":"cleanupFailed","message":"原生清理未全部成功","details":errors})
+            json!({"code":"cleanupFailed","message":crate::localization::in_language(language, "collector.cleanupIncomplete", serde_json::json!({}), "原生清理未全部成功"),"details":errors})
         };
         self.task.cleanup(released, error);
     }

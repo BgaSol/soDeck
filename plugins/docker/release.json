@@ -4,7 +4,7 @@
   "description": "浏览远端 Docker 资源树、数据根目录与容器关系，查看日志并维护资源。",
   "icon": "docker",
   "order": 50,
-  "apiVersion": "2.2",
+  "apiVersion": "2.3",
   "binary": "sodeck-docker",
   "tagPrefix": "plugin-docker-v",
   "ui": {
@@ -77,5 +77,15 @@
   "icons": {
     "docker": "assets/icons/docker.svg",
     "log": "assets/icons/log.svg"
+  },
+  "localizations": {
+    "zh-CN": {
+      "plugin.name": "Docker",
+      "plugin.description": "浏览远端 Docker 资源树、数据根目录与容器关系，查看日志并维护资源。"
+    },
+    "en": {
+      "plugin.name": "Docker",
+      "plugin.description": "Browse remote Docker resources, data roots and container relationships. Read logs and maintain resources."
+    }
   }
 }

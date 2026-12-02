@@ -235,10 +235,22 @@ impl DesktopWindows {
                 let p = handle.config().app.windows[0]
                     .traffic_light_position
                     .as_ref()
-                    .ok_or("macOS 窗口按钮位置尚未配置")?;
+                    .ok_or_else(|| {
+                        self.core.text(
+                            "window.macButtons",
+                            &serde_json::json!({}),
+                            "macOS 窗口按钮位置尚未配置",
+                        )
+                    })?;
                 tauri::LogicalPosition::new(p.x, p.y)
             });
-        let window = builder.build().map_err(|e| format!("无法建立窗口：{e}"))?;
+        let window = builder.build().map_err(|e| {
+            self.core.text(
+                "window.createFailed",
+                &serde_json::json!({"error":e.to_string()}),
+                "无法建立窗口：{error}",
+            )
+        })?;
         if let Some((mut x, mut y)) = position.or_else(|| bounds.map(|b| (b.x as f64, b.y as f64)))
         {
             if bounds.is_some() {
@@ -333,7 +345,11 @@ impl DesktopWindows {
                     .host_closing(&context.workspace_id, source)
                 || !state.ui.transfers.is_empty()
             {
-                return Err("工作台正在交接或关闭，请稍后恢复布局".into());
+                return Err(self.core.text(
+                    "window.handoffBusy",
+                    &serde_json::json!({}),
+                    "工作台正在交接或关闭，请稍后恢复布局",
+                ));
             }
             let hosts = state.ui.memory.hosts(&context.server_id);
             state.ui.restoring_layout = true;
@@ -348,7 +364,10 @@ impl DesktopWindows {
                         .ui
                         .workspaces
                         .get(&context.workspace_id)
-                        .ok_or("工作台已关闭")?;
+                        .ok_or_else(|| {
+                            self.core
+                                .text("window.closed", &serde_json::json!({}), "工作台已关闭")
+                        })?;
                     if w.hosts.values().any(|h| h.layout_slot == saved.slot) {
                         continue;
                     }
@@ -385,7 +404,11 @@ impl DesktopWindows {
                     let deadline = Instant::now() + Duration::from_secs(8);
                     while !self.core.workspace_state().is_ready(&target) {
                         if Instant::now() > deadline {
-                            return Err("恢复窗口未就绪，已有页面继续留在原位置".into());
+                            return Err(self.core.text(
+                                "window.restoreNotReady",
+                                &serde_json::json!({}),
+                                "恢复窗口未就绪，已有页面继续留在原位置",
+                            ));
                         }
                         std::thread::sleep(Duration::from_millis(20));
                     }
@@ -432,7 +455,7 @@ impl DesktopWindows {
                     };
                     let view = match view {
                         Some(view) => view,
-                        None => self.core.ui_action(&target,context,serde_json::json!({"op":"open","key":key,"requestId":self.core.next_id()}))?["viewId"].as_str().ok_or("恢复工具未返回页面")?.to_owned(),
+                        None => self.core.ui_action(&target,context,serde_json::json!({"op":"open","key":key,"requestId":self.core.next_id()}))?["viewId"].as_str().ok_or_else(||self.core.text("window.toolMissing",&serde_json::json!({}),"恢复工具未返回页面"))?.to_owned(),
                     };
                     {
                         let mut ui = self.core.ui_state();
@@ -478,12 +501,13 @@ impl DesktopWindows {
         if handle.get_webview_window("main").is_some() || self.core.is_closing() {
             return Ok(());
         }
-        let config = handle
-            .config()
-            .app
-            .windows
-            .first()
-            .ok_or("主窗口配置缺失")?;
+        let config = handle.config().app.windows.first().ok_or_else(|| {
+            self.core.text(
+                "window.mainConfig",
+                &serde_json::json!({}),
+                "主窗口配置缺失",
+            )
+        })?;
         let result = tauri::WebviewWindowBuilder::from_config(handle, config)
             .and_then(|builder| builder.visible(false).focused(false).build());
         if let Err(error) = result {
@@ -529,7 +553,11 @@ impl DesktopWindows {
         let deadline = Instant::now() + Duration::from_secs(3);
         while handle.get_webview_window(window).is_some() {
             if Instant::now() >= deadline {
-                return Err("原生窗口尚未确认销毁，请继续完成关闭".into());
+                return Err(self.core.text(
+                    "window.destroyPending",
+                    &serde_json::json!({}),
+                    "原生窗口尚未确认销毁，请继续完成关闭",
+                ));
             }
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -618,7 +646,10 @@ impl DesktopWindows {
                     .workspaces
                     .iter()
                     .find(|w| w.context.workspace_id == id)
-                    .ok_or("工作台已关闭")?
+                    .ok_or_else(|| {
+                        self.core
+                            .text("window.closed", &serde_json::json!({}), "工作台已关闭")
+                    })?
                     .context
                     .clone(),
             );
@@ -653,8 +684,14 @@ impl DesktopWindows {
             if result["status"] == "failed" || result["status"] == "expired" {
                 return Err(result["error"]
                     .as_str()
-                    .unwrap_or("工具移动结果已失效，请重新读取")
-                    .into());
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| {
+                        self.core.text(
+                            "window.toolMoveExpired",
+                            &serde_json::json!({}),
+                            "工具移动结果已失效，请重新读取",
+                        )
+                    }));
             }
             return Ok(());
         }
@@ -680,10 +717,18 @@ impl DesktopWindows {
             return result;
         }
         if self.core.is_closing() {
-            return Err("应用正在退出".into());
+            return Err(self.core.text(
+                "window.appQuitting",
+                &serde_json::json!({}),
+                "应用正在退出",
+            ));
         }
         if self.core.ui_state().frozen(id) {
-            return Err("工作区正在确认关闭".into());
+            return Err(self.core.text(
+                "window.workspaceConfirming",
+                &serde_json::json!({}),
+                "工作区正在确认关闭",
+            ));
         }
         let full = source != target;
         let initial_bounds = new_window
@@ -740,10 +785,18 @@ impl DesktopWindows {
                     break;
                 }
                 if !state.workspaces.windows.contains_key(&target) || self.core.is_closing() {
-                    return Err("目标窗口已关闭".into());
+                    return Err(self.core.text(
+                        "window.targetClosed",
+                        &serde_json::json!({}),
+                        "目标窗口已关闭",
+                    ));
                 }
                 if started.elapsed() > Duration::from_secs(8) {
-                    return Err("目标窗口未就绪，工作区保留在原窗口".into());
+                    return Err(self.core.text(
+                        "window.targetNotReady",
+                        &serde_json::json!({}),
+                        "目标窗口未就绪，工作区保留在原窗口",
+                    ));
                 }
                 drop(state);
                 std::thread::sleep(Duration::from_millis(20));
@@ -761,12 +814,22 @@ impl DesktopWindows {
                             .pending_move(id, source)
                             .is_none()
                     {
-                        return Err("页面交接尚未确认，保留在原窗口".into());
+                        return Err(self.core.text(
+                            "window.handoffUnconfirmed",
+                            &serde_json::json!({}),
+                            "页面交接尚未确认，保留在原窗口",
+                        ));
                     }
                     std::thread::sleep(Duration::from_millis(20));
                 }
             }
-            let window = handle.get_webview_window(&target).ok_or("目标窗口已关闭")?;
+            let window = handle.get_webview_window(&target).ok_or_else(|| {
+                self.core.text(
+                    "window.targetClosed",
+                    &serde_json::json!({}),
+                    "目标窗口已关闭",
+                )
+            })?;
             presented = Some(
                 handle
                     .state::<DesktopShell>()
@@ -821,7 +884,11 @@ impl DesktopWindows {
             let started = Instant::now();
             while !movements.iter().all(|m| self.core.transfer_prepared(m)) {
                 if started.elapsed() > Duration::from_secs(8) || self.core.is_closing() {
-                    return Err("部分页面未就绪，全部工作台保留在原窗口".into());
+                    return Err(self.core.text(
+                        "window.someNotReady",
+                        &serde_json::json!({}),
+                        "部分页面未就绪，全部工作台保留在原窗口",
+                    ));
                 }
                 std::thread::sleep(Duration::from_millis(20));
             }
@@ -831,11 +898,18 @@ impl DesktopWindows {
             let started = Instant::now();
             while !movements.iter().all(|m| self.core.transfer_can_commit(m)) {
                 if started.elapsed() > Duration::from_secs(45) || self.core.is_closing() {
-                    return Err("部分页面交接未确认，全部工作台保留在原窗口".into());
+                    return Err(self.core.text(
+                        "window.someUnconfirmed",
+                        &serde_json::json!({}),
+                        "部分页面交接未确认，全部工作台保留在原窗口",
+                    ));
                 }
                 std::thread::sleep(Duration::from_millis(20));
             }
-            handle.get_webview_window("main").ok_or("主窗口已关闭")?;
+            handle.get_webview_window("main").ok_or_else(|| {
+                self.core
+                    .text("window.mainClosed", &serde_json::json!({}), "主窗口已关闭")
+            })?;
             presented = Some(
                 handle
                     .state::<DesktopShell>()
@@ -872,9 +946,13 @@ impl DesktopWindows {
         drag: &Drag,
         local: Option<&LocalPoint>,
     ) -> Result<DropTarget, String> {
-        let source = handle
-            .get_webview_window(&drag.source)
-            .ok_or("源窗口已关闭")?;
+        let source = handle.get_webview_window(&drag.source).ok_or_else(|| {
+            self.core.text(
+                "window.sourceClosed",
+                &serde_json::json!({}),
+                "源窗口已关闭",
+            )
+        })?;
         #[cfg(target_os = "linux")]
         if std::env::var_os("WAYLAND_DISPLAY").is_some()
             && std::env::var("GDK_BACKEND").as_deref() != Ok("x11")
@@ -886,7 +964,13 @@ impl DesktopWindows {
                     .to_logical::<f64>(source.scale_factor().map_err(|e| e.to_string())?);
                 if point.x >= 0. && point.y >= 0. && point.x < size.width && point.y < size.height {
                     let surfaces = self.surfaces.lock().unwrap();
-                    let s = surfaces.get(&drag.source).ok_or("工作台落点尚未就绪")?;
+                    let s = surfaces.get(&drag.source).ok_or_else(|| {
+                        self.core.text(
+                            "window.dropNotReady",
+                            &serde_json::json!({}),
+                            "工作台落点尚未就绪",
+                        )
+                    })?;
                     let strip = hit_surface(&drag.source, s, point.x, point.y, &drag.workspace);
                     return Ok(
                         if strip != DropTarget::Invalid
@@ -907,19 +991,31 @@ impl DesktopWindows {
                     );
                 }
             }
-            return Err("Wayland 不支持跨窗口拖动，请使用菜单移窗；同窗拖动仍可用".into());
+            return Err(self.core.text(
+                "window.waylandDrag",
+                &serde_json::json!({}),
+                "Wayland 不支持跨窗口拖动，请使用菜单移窗；同窗拖动仍可用",
+            ));
         }
         #[cfg(not(target_os = "linux"))]
         let _ = local;
-        let p = source
-            .cursor_position()
-            .map_err(|_| "当前桌面无法提供全局指针坐标，请使用 Tab 菜单移窗")?;
+        let p = source.cursor_position().map_err(|_| {
+            self.core.text(
+                "window.pointerUnavailable",
+                &serde_json::json!({}),
+                "当前桌面无法提供全局指针坐标，请使用 Tab 菜单移窗",
+            )
+        })?;
         // Wayland cannot reliably supply global window coordinates. Never detach on a guessed position.
         #[cfg(target_os = "linux")]
         if std::env::var_os("WAYLAND_DISPLAY").is_some()
             && std::env::var("GDK_BACKEND").as_deref() != Ok("x11")
         {
-            return Err("Wayland 不支持此跨窗口拖动，请使用 Tab 菜单移至新窗口或返回主窗口".into());
+            return Err(self.core.text(
+                "window.waylandDrop",
+                &serde_json::json!({}),
+                "Wayland 不支持此跨窗口拖动，请使用 Tab 菜单移至新窗口或返回主窗口",
+            ));
         }
         self.hit_scoped(handle, p.x, p.y, &drag.workspace, drag.offset, &drag.scope)
     }
@@ -1185,11 +1281,21 @@ pub fn workbench_locate_view(
         state.workspaces.validate_owned(window.label(), &context)?;
         let view = state.ui.resource_view(&view_id)?;
         if view.context != context {
-            return Err("页面 Context 已改变".into());
+            return Err(desktop.core.text(
+                "window.contextChanged",
+                &serde_json::json!({}),
+                "页面 Context 已改变",
+            ));
         }
         state.ui.workspaces[&context.workspace_id]
             .view_window(&view_id)
-            .ok_or("页面没有显示位置")?
+            .ok_or_else(|| {
+                desktop.core.text(
+                    "window.viewLocationMissing",
+                    &serde_json::json!({}),
+                    "页面没有显示位置",
+                )
+            })?
     };
     desktop.core.ui_action(
         &target,
@@ -1201,7 +1307,13 @@ pub fn workbench_locate_view(
         .workspace_state()
         .activate(&target, Some(&context.workspace_id))?;
     desktop.core.workspace_changed();
-    let target_window = handle.get_webview_window(&target).ok_or("目标窗口已消失")?;
+    let target_window = handle.get_webview_window(&target).ok_or_else(|| {
+        desktop.core.text(
+            "window.targetGone",
+            &serde_json::json!({}),
+            "目标窗口已消失",
+        )
+    })?;
     handle
         .state::<DesktopShell>()
         .present(&handle, &target, true)?;
@@ -1234,7 +1346,11 @@ pub async fn workbench_move(
             .unwrap()
             .insert(request_id.clone())
         {
-            return Err("移动正在进行，请查询原 requestId".into());
+            return Err(desktop.core.text(
+                "window.movePending",
+                &serde_json::json!({}),
+                "移动正在进行，请查询原 requestId",
+            ));
         }
         let result = (|| {
             if let Some(context) = context {
@@ -1283,7 +1399,11 @@ pub async fn workbench_return_window(
             .unwrap()
             .insert(request_id.clone())
         {
-            return Err("返回正在进行，请查询原 requestId".into());
+            return Err(desktop.core.text(
+                "window.returnPending",
+                &serde_json::json!({}),
+                "返回正在进行，请查询原 requestId",
+            ));
         }
         let result = desktop.return_window(&handle, &source, request_id.clone());
         desktop.native_moves.lock().unwrap().remove(&request_id);
@@ -1443,7 +1563,11 @@ pub fn workspace_surface(
         || surface.width < 0.
         || surface.height < 0.
     {
-        return Err("无效 Tab 区域".into());
+        return Err(desktop.core.text(
+            "window.invalidTabs",
+            &serde_json::json!({}),
+            "无效 Tab 区域",
+        ));
     }
     desktop
         .surfaces
@@ -1472,7 +1596,11 @@ pub fn workspace_activate(
 ) -> Result<(), String> {
     if let Some(context) = expected_context {
         if id.as_deref() != Some(context.workspace_id.as_str()) {
-            return Err("服务器标签目标不匹配".into());
+            return Err(desktop.core.text(
+                "window.tabMismatch",
+                &serde_json::json!({}),
+                "服务器标签目标不匹配",
+            ));
         }
         return desktop.core.select_workspace_tab(window.label(), &context);
     }
@@ -1551,7 +1679,11 @@ pub fn workspace_close_window(
     desktop: State<DesktopWindows>,
 ) -> Result<(), String> {
     if window.label() == "main" {
-        return Err("请通过应用关闭入口退出".into());
+        return Err(desktop.core.text(
+            "window.quitEntry",
+            &serde_json::json!({}),
+            "请通过应用关闭入口退出",
+        ));
     }
     desktop.close_secondary(&handle, window.label())
 }
@@ -1576,14 +1708,24 @@ pub fn workspace_drag_start(
     scope: Option<crate::workbench_move::Scope>,
 ) -> Result<(), String> {
     if token.len() > 128 || token.is_empty() || !offset_x.is_finite() || !offset_y.is_finite() {
-        return Err("无效拖动参数".into());
+        return Err(desktop.core.text(
+            "window.invalidDrag",
+            &serde_json::json!({}),
+            "无效拖动参数",
+        ));
     }
     let state = desktop.core.workspace_projection(window.label())?;
     let context = state
         .workspaces
         .iter()
         .find(|w| w.context.workspace_id == id)
-        .ok_or("工作区已移动或关闭")?
+        .ok_or_else(|| {
+            desktop.core.text(
+                "window.workspaceMoved",
+                &serde_json::json!({}),
+                "工作区已移动或关闭",
+            )
+        })?
         .context
         .clone();
     let scale = window.scale_factor().map_err(|e| e.to_string())?;
@@ -1593,7 +1735,13 @@ pub fn workspace_drag_start(
         .ui_state()
         .workspaces
         .get(&id)
-        .ok_or("工作台尚未就绪")?
+        .ok_or_else(|| {
+            desktop.core.text(
+                "window.workbenchNotReady",
+                &serde_json::json!({}),
+                "工作台尚未就绪",
+            )
+        })?
         .host(window.label())?
         .revision;
     desktop.drag.lock().unwrap().start(Drag {
@@ -1623,7 +1771,11 @@ pub fn workspace_drag_sample(
         .unwrap()
         .get(&token, window.label())
         .cloned()
-        .ok_or("拖动已取消")?;
+        .ok_or_else(|| {
+            desktop
+                .core
+                .text("window.dragCancelled", &serde_json::json!({}), "拖动已取消")
+        })?;
     if drag.released.is_some() {
         return Ok(());
     }
@@ -1676,17 +1828,29 @@ pub fn workspace_drag_release(
         .unwrap()
         .get(&token, window.label())
         .cloned()
-        .ok_or("拖动已取消")?;
+        .ok_or_else(|| {
+            desktop
+                .core
+                .text("window.dragCancelled", &serde_json::json!({}), "拖动已取消")
+        })?;
     if let Some(released) = &drag.released {
         return Ok(released.end.clone());
     }
     if !local_point.x.is_finite() || !local_point.y.is_finite() {
-        return Err("无效松手坐标".into());
+        return Err(desktop.core.text(
+            "window.invalidRelease",
+            &serde_json::json!({}),
+            "无效松手坐标",
+        ));
     }
     let origin = drag_origin(&window)?;
     let scale = window.scale_factor().map_err(|e| e.to_string())?;
     if drag.origin != origin || drag.scale != scale {
-        return Err("拖动期间窗口位置或缩放已改变，请重试".into());
+        return Err(desktop.core.text(
+            "window.geometryChanged",
+            &serde_json::json!({}),
+            "拖动期间窗口位置或缩放已改变，请重试",
+        ));
     }
     let position = Position::Global {
         x: origin.0 as f64 + local_point.x * scale,
@@ -1731,10 +1895,20 @@ pub async fn workspace_drag_finish(
     if cancel {
         return Ok(end);
     }
-    let released = drag.released.as_ref().ok_or("尚未释放拖动")?;
+    let released = drag.released.as_ref().ok_or_else(|| {
+        desktop.core.text(
+            "window.dragNotReleased",
+            &serde_json::json!({}),
+            "尚未释放拖动",
+        )
+    })?;
     let mut target = desktop.hit_released(&handle, &drag, &released.position)?;
     if !drag::same_destination(&released.target, &target) {
-        return Err("标签落点已失效，已取消拖动，请重试".into());
+        return Err(desktop.core.text(
+            "window.dropExpired",
+            &serde_json::json!({}),
+            "标签落点已失效，已取消拖动，请重试",
+        ));
     }
     if let DropTarget::Strip { window_id, .. } | DropTarget::Group { window_id, .. } = &target {
         let (sender, receiver) = tokio::sync::oneshot::channel();
@@ -1753,11 +1927,19 @@ pub async fn workspace_drag_finish(
             );
         desktop.settling.lock().unwrap().remove(&token);
         if !confirmed {
-            return Err("标签落点未确认，已取消拖动，请重试".into());
+            return Err(desktop.core.text(
+                "window.dropUnconfirmed",
+                &serde_json::json!({}),
+                "标签落点未确认，已取消拖动，请重试",
+            ));
         }
         let latest = desktop.hit_released(&handle, &drag, &released.position)?;
         if !drag::same_destination(&target, &latest) {
-            return Err("标签落点已失效，已取消拖动，请重试".into());
+            return Err(desktop.core.text(
+                "window.dropExpired",
+                &serde_json::json!({}),
+                "标签落点已失效，已取消拖动，请重试",
+            ));
         }
         target = latest;
     }

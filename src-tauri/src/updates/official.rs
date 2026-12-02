@@ -1,3 +1,4 @@
+use super::localization::text as update_text;
 use crate::desktop_updates::UpdateService;
 use crate::{official_plugins::OfficialCatalog, AppCore};
 use serde::Serialize;
@@ -39,7 +40,15 @@ impl OfficialInstall {
 impl Drop for OfficialInstall {
     fn drop(&mut self) {
         if !self.completed {
-            self.complete(Some("官方插件安装已中断，请重试".into()));
+            self.complete(Some(
+                update_text(
+                    self.core.locale().language,
+                    "official.interrupted",
+                    &serde_json::json!({}),
+                    "官方插件安装已中断，请重试",
+                )
+                .into(),
+            ));
         }
     }
 }
@@ -47,7 +56,13 @@ impl Drop for OfficialInstall {
 impl AppCore {
     pub(crate) fn require_official_install_idle(&self) -> Result<(), String> {
         if self.updates.inner.lock().unwrap().official_installing {
-            Err("官方插件正在安装，请完成后修改插件登记".into())
+            Err(update_text(
+                self.locale().language,
+                "official.installing",
+                &serde_json::json!({}),
+                "官方插件正在安装，请完成后修改插件登记",
+            )
+            .into())
         } else {
             Ok(())
         }
@@ -137,7 +152,13 @@ impl UpdateService {
             core.changed();
             let result = (|| {
                 if core.is_closing() {
-                    return Err("应用正在退出或重启".into());
+                    return Err(update_text(
+                        core.locale().language,
+                        "app.closing",
+                        &serde_json::json!({}),
+                        "应用正在退出或重启",
+                    )
+                    .into());
                 }
                 let catalog = core.official_plugins(&client, refresh)?;
                 let targets = if let Some(id) = &id {
@@ -145,7 +166,12 @@ impl UpdateService {
                         .plugins
                         .iter()
                         .find(|p| &p.id == id)
-                        .ok_or("该插件不在官方列表中，请刷新列表后重试")?
+                        .ok_or(update_text(
+                            core.locale().language,
+                            "official.notListed",
+                            &serde_json::json!({}),
+                            "该插件不在官方列表中，请刷新列表后重试",
+                        ))?
                         .clone()]
                 } else {
                     catalog.plugins.clone()
@@ -163,7 +189,13 @@ impl UpdateService {
                 let mut single_error = None;
                 for plugin in targets {
                     if core.is_closing() {
-                        return Err("应用正在退出或重启".into());
+                        return Err(update_text(
+                            core.locale().language,
+                            "app.closing",
+                            &serde_json::json!({}),
+                            "应用正在退出或重启",
+                        )
+                        .into());
                     }
                     if core
                         .snapshot()
@@ -172,7 +204,13 @@ impl UpdateService {
                         .any(|p| p.manifest.id == plugin.id)
                     {
                         if id.is_some() {
-                            return Err("该插件已安装，请在详情中管理".into());
+                            return Err(update_text(
+                                core.locale().language,
+                                "official.installed",
+                                &serde_json::json!({}),
+                                "该插件已安装，请在详情中管理",
+                            )
+                            .into());
                         }
                         continue;
                     }
@@ -204,18 +242,32 @@ fn reserve_retry(core: Arc<AppCore>) -> Result<OfficialInstall, String> {
         let mutation = core.mutations.lock().unwrap();
         let mut state = core.updates.inner.lock().unwrap();
         if core.is_closing() || state.is_busy() {
-            return Err("已有任务在处理中，请稍后重试".into());
+            return Err(update_text(
+                core.locale().language,
+                "task.busy",
+                &serde_json::json!({}),
+                "已有任务在处理中，请稍后重试",
+            )
+            .into());
         }
-        let preparation = state
-            .official_preparation
-            .as_mut()
-            .ok_or("本次启动没有自动安装任务")?;
+        let preparation = state.official_preparation.as_mut().ok_or(update_text(
+            core.locale().language,
+            "official.noAutomatic",
+            &serde_json::json!({}),
+            "本次启动没有自动安装任务",
+        ))?;
         if preparation
             .catalog
             .as_ref()
             .is_some_and(|c| !c.plugins.is_empty())
         {
-            return Err("请使用列表中的重试安装，只重试失败项".into());
+            return Err(update_text(
+                core.locale().language,
+                "official.retryFailed",
+                &serde_json::json!({}),
+                "请使用列表中的重试安装，只重试失败项",
+            )
+            .into());
         }
         preparation.phase = "catalog".into();
         preparation.error = None;
@@ -235,7 +287,13 @@ fn reserve_install(core: Arc<AppCore>, id: String) -> Result<OfficialInstall, St
         let mutation = core.mutations.lock().unwrap();
         let mut state = core.updates.inner.lock().unwrap();
         if core.is_closing() || state.is_busy() {
-            return Err("已有任务在处理中，请稍后重试".into());
+            return Err(update_text(
+                core.locale().language,
+                "task.busy",
+                &serde_json::json!({}),
+                "已有任务在处理中，请稍后重试",
+            )
+            .into());
         }
         let preparation = state.official_preparation.as_mut().is_some_and(|p| {
             let tracked = p

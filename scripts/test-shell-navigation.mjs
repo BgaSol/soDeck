@@ -6,7 +6,7 @@ const server=await createServer({server:{host:'127.0.0.1',port:0}});await server
 const browser=await chromium.launch({headless:true}),page=await browser.newPage();
 const url=server.resolvedUrls.local[0];
 const errors=[];page.on('pageerror',e=>errors.push(String(e)));
-await page.route(url,route=>route.fulfill({contentType:'text/html',body:`<html><body><div id="app"></div><script type="module">
+await page.route(url,route=>route.fulfill({contentType:'text/html',body:`<html><body><div id="app"></div><script type="module">import {acceptLocale as fixtureLocale} from '/localization.ts';fixtureLocale({preference:'zh-CN',language:'zh-CN',revision:'1'});
 import {Shell} from '/shell.ts';import {ConnectionsUi} from '/connections.ts';import {settingsNavigation} from '/settings-views.ts';import '/style.css';
 let views=[],gate;window.focuses=[];window.hidden=[];
 const context={workspaceId:'w',serverId:'s',connectionId:'a',generation:1};

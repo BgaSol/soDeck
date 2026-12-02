@@ -109,10 +109,20 @@ impl AuthInputExt for WriteAuthentication {
     }
 }
 trait MergePatch {
-    fn merge(self, store: &ServerStore, id: &str) -> Result<ServerInput, CatalogError>;
+    fn merge(
+        self,
+        language: Language,
+        store: &ServerStore,
+        id: &str,
+    ) -> Result<ServerInput, CatalogError>;
 }
 impl MergePatch for ServerPatch {
-    fn merge(self, store: &ServerStore, id: &str) -> Result<ServerInput, CatalogError> {
+    fn merge(
+        self,
+        language: Language,
+        store: &ServerStore,
+        id: &str,
+    ) -> Result<ServerInput, CatalogError> {
         if self.name.is_none()
             && self.host.is_none()
             && self.port.is_none()
@@ -121,24 +131,42 @@ impl MergePatch for ServerPatch {
             && self.route.is_none()
             && self.authentication.is_none()
         {
-            return Err(CatalogError::new("invalidParams", "patch 不能为空"));
+            return Err(CatalogError::new(
+                "invalidParams",
+                text(language, "change.emptyPatch", json!({}), "patch 不能为空"),
+            ));
         }
         let old = store
             .catalog
             .servers
             .iter()
             .find(|s| s.id == id)
-            .ok_or_else(|| CatalogError::new("notFound", "服务器已不存在"))?;
+            .ok_or_else(|| {
+                CatalogError::new(
+                    "notFound",
+                    text(
+                        language,
+                        "change.serverMissing",
+                        json!({}),
+                        "服务器已不存在",
+                    ),
+                )
+            })?;
         let remember = old.authentication.secret().is_some();
         let authentication = match self.authentication {
             Some(a) => {
                 let input = a.input(SecretChange::Keep { remember });
                 if matches!(input.secret, SecretChange::Keep { .. })
-                    && auth(&input, true)?.identity() != old.authentication.identity()
+                    && auth(language, &input, true)?.identity() != old.authentication.identity()
                 {
                     return Err(CatalogError::new(
                         "invalidParams",
-                        "认证配置变化时请明确替换或清除凭据",
+                        text(
+                            language,
+                            "change.credentialsExplicit",
+                            json!({}),
+                            "认证配置变化时请明确替换或清除凭据",
+                        ),
                     ));
                 }
                 input
@@ -184,37 +212,67 @@ fn save_server(
     d: ServerInput,
     time: String,
 ) -> Result<String, CatalogError> {
+    let language = core.locale().language;
     if d.copy_from_id.is_some()
         && (d.id.is_some() || !matches!(d.authentication.secret, SecretChange::Keep { .. }))
     {
-        return Err("凭据来源只适用于新增服务器并沿用凭据".into());
+        return Err(text(
+            language,
+            "change.copyCredentialsScope",
+            json!({}),
+            "凭据来源只适用于新增服务器并沿用凭据",
+        )
+        .into());
     }
     let old = if let Some(id) = &d.id {
         Some(
             c.servers
                 .iter()
                 .find(|s| &s.id == id)
-                .ok_or_else(|| CatalogError::new("notFound", "服务器已不存在"))?
+                .ok_or_else(|| {
+                    CatalogError::new(
+                        "notFound",
+                        text(
+                            language,
+                            "change.serverMissing",
+                            json!({}),
+                            "服务器已不存在",
+                        ),
+                    )
+                })?
                 .clone(),
         )
     } else {
         None
     };
     let id = d.id.clone().unwrap_or_else(|| core.next_id());
-    let h = host(&d.host)?;
-    let mut a = auth(&d.authentication, true)?;
+    let h = host(&d.host).map_err(|e| e.message(language))?;
+    let mut a = auth(language, &d.authentication, true)?;
 
     let source = if let Some(source_id) = &d.copy_from_id {
-        let source = c
-            .servers
-            .iter()
-            .find(|s| &s.id == source_id)
-            .ok_or("原服务器已不存在，请输入新凭据或选择不沿用原凭据")?;
+        let source = c.servers.iter().find(|s| &s.id == source_id).ok_or(text(
+            language,
+            "change.sourceMissing",
+            json!({}),
+            "原服务器已不存在，请输入新凭据或选择不沿用原凭据",
+        ))?;
         if source.authentication.identity() != a.identity() {
-            return Err("原服务器认证配置已变化，请输入新凭据或选择不沿用原凭据".into());
+            return Err(text(
+                language,
+                "change.sourceAuthChanged",
+                json!({}),
+                "原服务器认证配置已变化，请输入新凭据或选择不沿用原凭据",
+            )
+            .into());
         }
         if source.authentication.secret().is_none() && !sessions.contains_key(source_id) {
-            return Err("原服务器凭据已不可用，请输入新凭据或选择不沿用原凭据".into());
+            return Err(text(
+                language,
+                "change.sourceCredentialsMissing",
+                json!({}),
+                "原服务器凭据已不可用，请输入新凭据或选择不沿用原凭据",
+            )
+            .into());
         }
         Some(source)
     } else {
@@ -239,12 +297,24 @@ fn save_server(
         .iter()
         .any(|id| !selected_tags.insert(id.clone()) || !c.tags.iter().any(|tag| tag.id == *id))
     {
-        return Err("服务器引用了不存在或重复的标签".into());
+        return Err(text(
+            language,
+            "change.tagsInvalid",
+            json!({}),
+            "服务器引用了不存在或重复的标签",
+        )
+        .into());
     }
     for name in d.new_tag_names {
         let name = name.trim();
         if name.is_empty() {
-            return Err("标签名称不能为空".into());
+            return Err(text(
+                language,
+                "change.tagNameEmpty",
+                json!({}),
+                "标签名称不能为空",
+            )
+            .into());
         }
         let tag_id = match c
             .tags
@@ -295,32 +365,47 @@ impl AppCore {
         change: CatalogChange,
         source: Option<(&str, &str)>,
     ) -> Result<CatalogChanged, CatalogError> {
+        let language = self.locale().language;
         let _operation = self.mutations.lock().unwrap();
         if self.is_closing() {
-            return Err("应用正在退出".into());
+            return Err(text(language, "change.exiting", json!({}), "应用正在退出").into());
         }
         let mut store = self.servers.lock().unwrap();
         if let Some((plugin, instance)) = source {
-            self.plugin_instance(plugin, instance)
-                .ok_or_else(|| CatalogError::new("staleInstance", "插件实例不可用"))?;
+            self.plugin_instance(plugin, instance).ok_or_else(|| {
+                CatalogError::new(
+                    "staleInstance",
+                    text(
+                        language,
+                        "change.instanceUnavailable",
+                        json!({}),
+                        "插件实例不可用",
+                    ),
+                )
+            })?;
         }
 
-        if let Some(e) = &store.error {
-            return Err(CatalogError::new("catalogUnavailable", e.clone()));
+        if let Some(e) = store.error_message(language) {
+            return Err(CatalogError::new("catalogUnavailable", e));
         }
         if store.catalog.revision != revision {
             return Err(CatalogError::new(
                 "conflict",
-                "目录已更新，请重新读取后再保存。当前输入仍保留。",
+                text(
+                    language,
+                    "change.catalogChanged",
+                    json!({}),
+                    "目录已更新，请重新读取后再保存。当前输入仍保留。",
+                ),
             ));
         }
         let mut c = store.catalog.clone();
         let mut sessions = store.sessions.clone();
-        let time = timestamp(now())?;
+        let time = timestamp(language, now())?;
         let mut selected = None;
         let change = match change {
             CatalogChange::PatchServer { id, patch } => CatalogChange::SaveServer {
-                draft: patch.merge(&store, &id)?,
+                draft: patch.merge(language, &store, &id)?,
             },
             change => change,
         };
@@ -336,15 +421,20 @@ impl AppCore {
                         c.proxies
                             .iter()
                             .find(|p| &p.id == id)
-                            .ok_or("代理已不存在")?
+                            .ok_or(text(
+                                language,
+                                "change.proxyMissing",
+                                json!({}),
+                                "代理已不存在",
+                            ))?
                             .clone(),
                     )
                 } else {
                     None
                 };
                 let id = d.id.unwrap_or_else(|| self.next_id());
-                let h = host(&d.host)?;
-                let mut a = auth(&d.authentication, false)?;
+                let h = host(&d.host).map_err(|e| e.message(language))?;
+                let mut a = auth(language, &d.authentication, false)?;
                 let same = old.as_ref().filter(|p| p.host == h && p.port == d.port);
                 secret(
                     &id,
@@ -371,13 +461,23 @@ impl AppCore {
                 if !deleting_proxy && self.connections.target_pending(&id) {
                     return Err(CatalogError::new(
                         "inUse",
-                        "请先取消连接并等待结束，再删除服务器资料",
+                        text(
+                            language,
+                            "change.connectionInUse",
+                            json!({}),
+                            "请先取消连接并等待结束，再删除服务器资料",
+                        ),
                     ));
                 }
                 if !deleting_proxy && self.workspace_state().server_open(&id) {
                     return Err(CatalogError::new(
                         "inUse",
-                        "请先关闭此服务器的工作区，再删除档案",
+                        text(
+                            language,
+                            "change.workspaceInUse",
+                            json!({}),
+                            "请先关闭此服务器的工作区，再删除档案",
+                        ),
                     ));
                 }
                 if if deleting_proxy {
@@ -385,7 +485,10 @@ impl AppCore {
                 } else {
                     !c.servers.iter().any(|s| s.id == id)
                 } {
-                    return Err(CatalogError::new("notFound", "记录已不存在"));
+                    return Err(CatalogError::new(
+                        "notFound",
+                        text(language, "change.recordMissing", json!({}), "记录已不存在"),
+                    ));
                 }
                 let dependencies: Vec<_> = c
                     .servers
@@ -401,9 +504,11 @@ impl AppCore {
                 if !dependencies.is_empty() {
                     return Err(CatalogError::new(
                         "referenced",
-                        format!(
-                            "请先从以下服务器的路径中移除该记录：{}",
-                            dependencies.join("、")
+                        text(
+                            language,
+                            "change.referenced",
+                            json!({"servers":dependencies.join(", ")}),
+                            "请先从以下服务器的路径中移除该记录：{servers}",
                         ),
                     ));
                 }
@@ -416,10 +521,20 @@ impl AppCore {
                     .proxies
                     .iter()
                     .find(|p| p.id == id)
-                    .ok_or("代理已不存在")?
+                    .ok_or(text(
+                        language,
+                        "change.proxyMissing",
+                        json!({}),
+                        "代理已不存在",
+                    ))?
                     .clone();
                 p.id = self.next_id();
-                p.name.push_str(" 副本");
+                p.name = text(
+                    language,
+                    "change.copyName",
+                    json!({"name":p.name}),
+                    "{name} 副本",
+                );
                 p.authentication.set_secret(None);
                 p.created_at = time.clone();
                 p.updated_at = time;
@@ -430,7 +545,13 @@ impl AppCore {
                 let id = match id {
                     Some(id) => {
                         if !c.tags.iter().any(|g| g.id == id) {
-                            return Err("标签已不存在".into());
+                            return Err(text(
+                                language,
+                                "change.tagMissing",
+                                json!({}),
+                                "标签已不存在",
+                            )
+                            .into());
                         }
                         id
                     }
@@ -445,7 +566,9 @@ impl AppCore {
             }
             CatalogChange::DeleteTag { id } => {
                 if !c.tags.iter().any(|g| g.id == id) {
-                    return Err("标签已不存在".into());
+                    return Err(
+                        text(language, "change.tagMissing", json!({}), "标签已不存在").into(),
+                    );
                 }
                 c.tags.retain(|g| g.id != id);
                 for s in &mut c.servers {
@@ -456,16 +579,16 @@ impl AppCore {
                 }
             }
         }
-        validate(&c)?;
+        validate(&c).map_err(|e| e.message(language))?;
         store
-            .commit(c, sessions)
+            .commit(language, c, sessions)
             .map_err(|message| CatalogError::new("persistenceFailed", message))?;
         self.catalog_committed(&store);
-        let view = store.view();
+        let view = store.view(language);
         drop(store);
         drop(_operation);
         if let Some(source) = source {
-            self.log(Some(source),"info","服务器目录已更新",Some(json!({"catalogRevision":view["revision"].as_u64().unwrap().to_string(),"serverId":selected})));
+            self.log(Some(source),"info",&text(language, "change.updated", json!({}), "服务器目录已更新"),Some(json!({"catalogRevision":view["revision"].as_u64().unwrap().to_string(),"serverId":selected})));
         }
         self.publish_catalog_changed();
         Ok(CatalogChanged {
@@ -476,7 +599,7 @@ impl AppCore {
     }
 }
 
-fn auth(input: &AuthInput, ssh: bool) -> Result<Authentication, String> {
+fn auth(language: Language, input: &AuthInput, ssh: bool) -> Result<Authentication, String> {
     match (ssh, input.r#type.as_str()) {
         (true, "password") => Ok(Authentication::Password {
             saved_password: None,
@@ -493,14 +616,25 @@ fn auth(input: &AuthInput, ssh: bool) -> Result<Authentication, String> {
         (false, "usernamePassword") => {
             let username = input.username.as_deref().unwrap_or("").trim();
             if username.is_empty() {
-                return Err("请输入代理用户名".into());
+                return Err(text(
+                    language,
+                    "change.proxyUsername",
+                    json!({}),
+                    "请输入代理用户名",
+                )
+                .into());
             }
             Ok(Authentication::UsernamePassword {
                 username: username.into(),
                 saved_password: None,
             })
         }
-        _ => Err("认证方式不适用于该记录".into()),
+        _ => Err(text(
+            language,
+            "change.authInvalid",
+            json!({}),
+            "认证方式不适用于该记录",
+        )),
     }
 }
 fn secret(

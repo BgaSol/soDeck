@@ -1,5 +1,6 @@
 //! Core-owned connection attempts. Registry locks never span network or user waits.
 mod admission;
+mod localization;
 pub(crate) mod private_key;
 pub(crate) mod registry;
 pub(crate) mod rpc;
@@ -33,6 +34,8 @@ pub struct Error {
     pub code: String,
     pub stage: String,
     pub message: String,
+    #[serde(skip)]
+    source: Option<(&'static str, serde_json::Value)>,
 }
 impl Error {
     pub(crate) fn new(code: &str, message: impl Into<String>) -> Self {
@@ -40,18 +43,47 @@ impl Error {
             code: code.into(),
             stage: String::new(),
             message: message.into(),
+            source: None,
         }
     }
+    fn source(code: &str, key: &'static str, args: serde_json::Value, fallback: &str) -> Self {
+        let message = localization::text(crate::localization::Language::ZhCn, key, &args, fallback);
+        Self {
+            source: Some((key, args)),
+            ..Self::new(code, message)
+        }
+    }
+    pub(crate) fn localized(mut self, language: crate::localization::Language) -> Self {
+        if let Some((key, args)) = self.source.take() {
+            self.message = localization::text(language, key, &args, &self.message);
+        }
+        self
+    }
     fn cancelled() -> Self {
-        Self::new("cancelled", "连接已取消")
+        Self::source(
+            "cancelled",
+            "cancelled",
+            serde_json::json!({}),
+            "连接已取消",
+        )
     }
     fn io(e: std::io::Error) -> Self {
         match e.kind() {
-            std::io::ErrorKind::ConnectionRefused => {
-                Self::new("connectionRefused", "连接被拒绝，请检查地址、端口和服务")
+            std::io::ErrorKind::ConnectionRefused => Self::source(
+                "connectionRefused",
+                "connectionRefused",
+                serde_json::json!({}),
+                "连接被拒绝，请检查地址、端口和服务",
+            ),
+            std::io::ErrorKind::TimedOut => {
+                Self::source("timeout", "timeout", serde_json::json!({}), "网络连接超时")
             }
-            std::io::ErrorKind::TimedOut => Self::new("timeout", "网络连接超时"),
-            _ => Self::new("network", "网络连接已中断或地址无法访问"),
+            _ => Self::source(
+                "network",
+                "network",
+                serde_json::json!({}),
+                "网络连接已中断或地址无法访问",
+            ),
         }
     }
 }
@@ -63,7 +95,12 @@ impl std::fmt::Display for Error {
 impl std::error::Error for Error {}
 impl From<russh::Error> for Error {
     fn from(_: russh::Error) -> Self {
-        Self::new("sshProtocol", "SSH 握手、算法协商或传输失败")
+        Self::source(
+            "sshProtocol",
+            "sshProtocol",
+            serde_json::json!({}),
+            "SSH 握手、算法协商或传输失败",
+        )
     }
 }
 
@@ -165,6 +202,15 @@ pub(crate) struct Attempt {
     session: Mutex<Option<Arc<route::Session>>>,
 }
 impl Attempt {
+    fn language(&self) -> crate::localization::Language {
+        self.core
+            .upgrade()
+            .map(|core| core.locale().language)
+            .unwrap_or(crate::localization::Language::En)
+    }
+    fn text(&self, key: &str, args: &serde_json::Value, fallback: &str) -> String {
+        localization::text(self.language(), key, args, fallback)
+    }
     pub(crate) fn session_for(&self, context: &Context) -> Option<Arc<Session>> {
         if self.state.lock().unwrap().view.context.as_ref() != Some(context) {
             return None;
@@ -194,7 +240,7 @@ impl Attempt {
             state.view.clone()
         };
         if let Some(core) = self.core.upgrade() {
-            core.log(None, "debug", "连接阶段已更新", Some(serde_json::json!({"attemptId":view.attempt_id,"serverId":view.server_id,"stage":stage,"nodeIndex":index})));
+            core.log(None, "debug", &self.text("stageChanged",&serde_json::json!({}),"连接阶段已更新"), Some(serde_json::json!({"attemptId":view.attempt_id,"serverId":view.server_id,"stage":stage,"nodeIndex":index})));
         }
         self.changed();
     }
@@ -220,9 +266,9 @@ impl Attempt {
                     // Cancellation may arrive while the IO future is being polled on
                     // another runtime worker. Socket abort must retain cancelled status.
                     if self.cancel.is_cancelled(){return Err(Error::cancelled());}
-                    return result.map_err(|mut e|{if e.stage.is_empty(){e.stage=stage.into();}e});
+                    return result.map_err(|mut e|{if e.stage.is_empty(){e.stage=stage.into();}e.localized(self.language())});
                 },
-                _=timer.tick()=>if start.elapsed().saturating_sub(self.paused().saturating_sub(paused))>=Duration::from_secs(30){return Err(Error {stage:stage.into(),..Error::new("timeout","当前连接阶段超过 30 秒，请检查路径或服务")});}
+                _=timer.tick()=>if start.elapsed().saturating_sub(self.paused().saturating_sub(paused))>=Duration::from_secs(30){return Err(Error {stage:stage.into(),..Error::source("timeout", "stageTimeout", serde_json::json!({}), "当前连接阶段超过 30 秒，请检查路径或服务")});}
             }
         }
     }
@@ -318,7 +364,14 @@ impl Attempt {
                     }
                 }
             }
-            _ => return Err(Error::new("invalidAnswer", "连接问题的回复类型不匹配")),
+            _ => {
+                return Err(Error::source(
+                    "invalidAnswer",
+                    "invalidAnswer",
+                    serde_json::json!({}),
+                    "连接问题的回复类型不匹配",
+                ))
+            }
         }
         Ok(())
     }
@@ -447,7 +500,14 @@ impl AppCore {
             .filter(|a| a.view().context.as_ref() == Some(context))
             .and_then(|a| a.session.lock().unwrap().clone())
             .filter(|s| !s.is_closed())
-            .ok_or("服务器连接已断开".into())
+            .ok_or_else(|| {
+                localization::text(
+                    self.locale().language,
+                    "disconnected",
+                    &serde_json::json!({}),
+                    "服务器连接已断开",
+                )
+            })
     }
     #[cfg(feature = "test-fixtures")]
     pub async fn connection_probe(
@@ -468,7 +528,7 @@ impl AppCore {
     }
     pub fn start_connection(self: &Arc<Self>, window: &str, server: &str) -> Result<View, String> {
         self.select_connection(window, server, None)
-            .map_err(|e| e.message)
+            .map_err(|e| e.localized(self.locale().language).message)
     }
     fn select_connection(
         self: &Arc<Self>,
@@ -477,25 +537,42 @@ impl AppCore {
         external: Option<(RequestKey, OpenInput, Arc<crate::plugins::Instance>)>,
     ) -> Result<View, Error> {
         if self.is_closing() {
-            return Err(Error::new("workspaceClosing", "应用正在退出"));
+            return Err(Error::source(
+                "workspaceClosing",
+                "appClosing",
+                serde_json::json!({}),
+                "应用正在退出",
+            ));
         }
         // Same order as catalog edits and admission: servers -> connections -> workspaces -> UI.
         let servers = self.servers.lock().unwrap();
         if servers.error.is_some() {
-            return Err(Error::new("catalogUnavailable", "请先恢复服务器目录"));
+            return Err(Error::source(
+                "catalogUnavailable",
+                "catalogUnavailable",
+                serde_json::json!({}),
+                "请先恢复服务器目录",
+            ));
         }
         let profile = servers
-            .connection_snapshot(server)
+            .connection_snapshot_localized(self.locale().language, server)
             .map_err(|e| Error::new("serverNotFound", e))?;
         let mut registry = self.connections.registry.lock().unwrap();
         if let Some((key, input, caller)) = &external {
             if caller.view().status != crate::model::PluginStatus::Running {
-                return Err(Error::new("staleInstance", "插件正在停止"));
+                return Err(Error::source(
+                    "staleInstance",
+                    "pluginStopping",
+                    serde_json::json!({}),
+                    "插件正在停止",
+                ));
             }
             if let Some(request) = registry.opens.get(key) {
                 if request.input.as_ref().is_some_and(|old| old != input) {
-                    return Err(Error::new(
+                    return Err(Error::source(
                         "requestConflict",
+                        "requestConflict",
+                        serde_json::json!({}),
                         "同一 requestId 的连接参数不同",
                     ));
                 }
@@ -505,34 +582,65 @@ impl AppCore {
                         .values()
                         .find(|a| a.view().attempt_id == *attempt_id)
                         .map(|a| a.view())
-                        .ok_or_else(|| Error::new("connectionRequestNotFound", "原连接尝试已结束")),
-                    _ => Err(Error::new("requestRecorded", "原请求已有结果")),
+                        .ok_or_else(|| {
+                            Error::source(
+                                "connectionRequestNotFound",
+                                "attemptEnded",
+                                serde_json::json!({}),
+                                "原连接尝试已结束",
+                            )
+                        }),
+                    _ => Err(Error::source(
+                        "requestRecorded",
+                        "requestRecorded",
+                        serde_json::json!({}),
+                        "原请求已有结果",
+                    )),
                 };
             }
             registry.check_capacity(key)?;
             if profile.identity != input.profile {
-                return Err(Error::new(
+                return Err(Error::source(
                     "profileChanged",
+                    "savedProfileChanged",
+                    serde_json::json!({}),
                     "保存的连接资料已变化，请重新查询",
                 ));
             }
         }
         if self.is_closing() {
-            return Err(Error::new("workspaceClosing", "应用正在退出"));
+            return Err(Error::source(
+                "workspaceClosing",
+                "appClosing",
+                serde_json::json!({}),
+                "应用正在退出",
+            ));
         }
         if self.ui_state().lifecycle.window_closing(window) {
-            return Err(Error::new("workspaceClosing", "窗口正在关闭"));
+            return Err(Error::source(
+                "workspaceClosing",
+                "windowClosing",
+                serde_json::json!({}),
+                "窗口正在关闭",
+            ));
         }
         if let Some(a) = registry.current.get(server).cloned() {
             if !a.done.is_cancelled() {
                 if a.cancel.is_cancelled() {
-                    return Err(Error::new("resourceBusy", "原连接正在收尾"));
+                    return Err(Error::source(
+                        "resourceBusy",
+                        "resourceBusy",
+                        serde_json::json!({}),
+                        "原连接正在收尾",
+                    ));
                 }
                 let view = a.view();
                 if let Some((key, input, _)) = external {
                     if view.state == "connected" && a.route_identity != profile.route_identity() {
-                        return Err(Error::new(
+                        return Err(Error::source(
                             "existingSessionMismatch",
+                            "existingSessionMismatch",
+                            serde_json::json!({}),
                             "在用会话的地址、账号或路线与保存资料不同",
                         ));
                     }
@@ -562,7 +670,12 @@ impl AppCore {
             .count()
             >= 32
         {
-            return Err(Error::new("resourceBusy", "同时连接数量已达上限（32）"));
+            return Err(Error::source(
+                "resourceBusy",
+                "connectionLimit",
+                serde_json::json!({}),
+                "同时连接数量已达上限（32）",
+            ));
         }
         // Keep at most 64 last outcomes; sessions/attempts in progress are never evicted.
         if registry.current.len() >= 64 {
@@ -581,13 +694,20 @@ impl AppCore {
             .map_err(|e| Error::new("noWindow", e))?;
         if let Some(existing) = w.by_server(server) {
             if existing.connected {
-                return Err(Error::new(
+                return Err(Error::source(
                     "existingSessionMismatch",
+                    "existingWorkspace",
+                    serde_json::json!({}),
                     "此服务器已有连接，请前往工作台",
                 ));
             }
             if workbench.ui.frozen(&existing.context.workspace_id) {
-                return Err(Error::new("workspaceClosing", "工作区正在确认关闭"));
+                return Err(Error::source(
+                    "workspaceClosing",
+                    "workspaceConfirming",
+                    serde_json::json!({}),
+                    "工作区正在确认关闭",
+                ));
             }
         }
         let expected_context = w.by_server(server).map(|w| w.context.clone());
@@ -653,7 +773,7 @@ impl AppCore {
         drop(servers);
         let view = a.view();
         let keys = self.connections.host_keys.clone();
-        self.log(None, "info", "开始连接远程服务器", Some(serde_json::json!({"attemptId":view.attempt_id,"serverId":view.server_id,"nodeCount":view.node_count})));
+        self.log(None, "info", &localization::text(self.locale().language,"started",&serde_json::json!({}),"开始连接远程服务器"), Some(serde_json::json!({"attemptId":view.attempt_id,"serverId":view.server_id,"nodeCount":view.node_count})));
         tauri::async_runtime::spawn(run(a, profile, keys));
         self.event("connections-changed", serde_json::Value::Null);
         self.notify_connection_change(server);
@@ -671,14 +791,26 @@ impl AppCore {
             .current
             .values()
             .find(|a| a.view().attempt_id == attempt)
-            .ok_or("连接尝试已失效")?;
+            .ok_or_else(|| {
+                localization::text(
+                    self.locale().language,
+                    "attemptExpired",
+                    &serde_json::json!({}),
+                    "连接尝试已失效",
+                )
+            })?;
         let mut s = a.state.lock().unwrap();
         if a.cancel.is_cancelled()
             || s.view.state != "connecting"
             || a.source_window != window
             || s.view.question.as_ref().is_none_or(|q| q.id() != question)
         {
-            return Err("连接问题已失效".into());
+            return Err(localization::text(
+                self.locale().language,
+                "questionExpired",
+                &serde_json::json!({}),
+                "连接问题已失效",
+            ));
         }
         let matches = matches!(
             (&s.view.question, &answer),
@@ -692,7 +824,12 @@ impl AppCore {
                 )
         );
         if !matches {
-            return Err("回复类型不匹配".into());
+            return Err(localization::text(
+                self.locale().language,
+                "answerMismatch",
+                &serde_json::json!({}),
+                "回复类型不匹配",
+            ));
         }
         if let Answer::Credentials {
             secret,
@@ -701,14 +838,33 @@ impl AppCore {
         } = &answer
         {
             if secret.len() > 4096 || private_key_path.as_ref().is_some_and(|p| p.len() > 4096) {
-                return Err("认证输入过长".into());
+                return Err(localization::text(
+                    self.locale().language,
+                    "credentialsLimit",
+                    &serde_json::json!({}),
+                    "认证输入过长",
+                ));
             }
         }
         s.reply
             .take()
-            .ok_or("该问题已回复")?
+            .ok_or_else(|| {
+                localization::text(
+                    self.locale().language,
+                    "questionAnswered",
+                    &serde_json::json!({}),
+                    "该问题已回复",
+                )
+            })?
             .send(answer)
-            .map_err(|_| "连接问题已失效".into())
+            .map_err(|_| {
+                localization::text(
+                    self.locale().language,
+                    "questionExpired",
+                    &serde_json::json!({}),
+                    "连接问题已失效",
+                )
+            })
     }
     pub fn cancel_connection(&self, window: &str, attempt: &str) -> Result<(), String> {
         let registry = self.connections.registry.lock().unwrap();
@@ -716,9 +872,21 @@ impl AppCore {
             .current
             .values()
             .find(|a| a.view().attempt_id == attempt)
-            .ok_or("连接尝试已失效")?;
+            .ok_or_else(|| {
+                localization::text(
+                    self.locale().language,
+                    "attemptExpired",
+                    &serde_json::json!({}),
+                    "连接尝试已失效",
+                )
+            })?;
         if a.source_window != window || a.view().state != "connecting" {
-            return Err("连接尝试已失效".into());
+            return Err(localization::text(
+                self.locale().language,
+                "attemptExpired",
+                &serde_json::json!({}),
+                "连接尝试已失效",
+            ));
         }
         a.cancel.cancel();
         Ok(())
@@ -730,7 +898,14 @@ impl AppCore {
             .current
             .get(&context.server_id)
             .filter(|a| a.view().context.as_ref() == Some(context))
-            .ok_or("连接已失效")?;
+            .ok_or_else(|| {
+                localization::text(
+                    self.locale().language,
+                    "connectionExpired",
+                    &serde_json::json!({}),
+                    "连接已失效",
+                )
+            })?;
         a.cancel.cancel();
         Ok(())
     }
@@ -784,7 +959,12 @@ async fn run(a: Arc<Attempt>, profile: Profile, keys: Arc<host_keys::HostKeys>) 
                     if a.cancel.is_cancelled() {
                         Ok(())
                     } else {
-                        Err(Error::new("connectionLost", "远程连接已断开，可手动重连"))
+                        Err(Error::source(
+                            "connectionLost",
+                            "connectionLost",
+                            serde_json::json!({}),
+                            "远程连接已断开，可手动重连",
+                        ))
                     }
                 }
                 Err(e) => Err(e),
@@ -804,9 +984,10 @@ async fn run(a: Arc<Attempt>, profile: Profile, keys: Arc<host_keys::HostKeys>) 
         if let Some(context) = a.view().context {
             let mut workbench = core.workbench_state();
             let _ = workbench.workspaces.disconnected(&context);
-            workbench
-                .commands
-                .invalidate_context(&context, "连接已断开");
+            workbench.commands.invalidate_context(
+                &context,
+                &a.text("contextDisconnected", &serde_json::json!({}), "连接已断开"),
+            );
             let _ = core
                 .shared_state
                 .set_scope_status(&context, Some(false), None, Instant::now());
@@ -832,12 +1013,12 @@ async fn run(a: Arc<Attempt>, profile: Profile, keys: Arc<host_keys::HostKeys>) 
             if e.stage.is_empty() {
                 e.stage = s.view.stage.clone();
             }
-            e
+            e.localized(a.language())
         });
         s.view.clone()
     };
     if let Some(registry) = &mut registry {
-        registry.freeze(&view);
+        registry.freeze(&view, a.language());
     }
     a.done.cancel();
     drop(registry);
@@ -846,7 +1027,7 @@ async fn run(a: Arc<Attempt>, profile: Profile, keys: Arc<host_keys::HostKeys>) 
         if view.context.is_some() {
             core.workspace_changed();
         }
-        core.log(None,if view.state=="failed"{"warn"}else{"info"},if connected{"远程会话已结束"}else{"连接尝试已结束"},Some(serde_json::json!({"serverId":view.server_id,"attemptId":view.attempt_id,"code":view.error.as_ref().map(|e|&e.code),"stage":view.stage})));
+        core.log(None,if view.state=="failed"{"warn"}else{"info"},&if connected{a.text("sessionEnded",&serde_json::json!({}),"远程会话已结束")}else{a.text("attemptFinished",&serde_json::json!({}),"连接尝试已结束")},Some(serde_json::json!({"serverId":view.server_id,"attemptId":view.attempt_id,"code":view.error.as_ref().map(|e|&e.code),"stage":view.stage})));
     }
     a.changed();
 }

@@ -1,4 +1,5 @@
 //! Persist container intent, never sessions, documents or runtime identities.
+use crate::localization::{text, Language, SourceText};
 use crate::{
     component_ui::{Preference, Registered, WorkspaceUi},
     storage,
@@ -60,10 +61,50 @@ impl Default for Document {
 }
 #[derive(Clone)]
 pub struct Memory {
+    language: Language,
+    error_source: Option<MemoryError>,
     root: PathBuf,
     document: Document,
     pub error: Option<String>,
     blocked: bool,
+}
+
+#[derive(Clone)]
+enum MemoryError {
+    Restore(SourceText),
+    Save(SourceText),
+}
+impl MemoryError {
+    fn render(&self, language: Language) -> String {
+        let (source, key, fallback) = match self {
+            Self::Restore(source) => (
+                source,
+                "memory.restoreFailed",
+                "工作台布局无法恢复，原文件已保留：{error}",
+            ),
+            Self::Save(source) => (
+                source,
+                "memory.saveFailed",
+                "工作台布局未保存：{error}；当前布局继续可用",
+            ),
+        };
+        text(
+            language,
+            key,
+            &serde_json::json!({"error":source.render(language)}),
+            fallback,
+        )
+    }
+}
+fn source(key: &'static str, fallback: &'static str) -> SourceText {
+    SourceText::new(key, serde_json::json!({}), fallback)
+}
+fn raw(error: impl ToString) -> SourceText {
+    SourceText::new(
+        "raw.detail",
+        serde_json::json!({"error":error.to_string()}),
+        "{error}",
+    )
 }
 
 impl SavedHost {
@@ -267,15 +308,15 @@ impl SavedHost {
             bounds: host.bounds.clone(),
         }
     }
-    fn validate(&self) -> Result<(), String> {
+    fn validate_source(&self) -> Result<(), SourceText> {
         if self.slot > 1024
             || !(160..=480).contains(&self.layout.left_width)
             || !(160..=480).contains(&self.layout.right_width)
             || self.tools.len() > 128
         {
-            return Err("保存的工作台布局无效".into());
+            return Err(source("memory.invalidLayout", "保存的工作台布局无效"));
         }
-        let host = self.seed("validation".into())?;
+        let host = self.seed("validation".into()).map_err(raw)?;
         let mut groups = vec![];
         self.center.groups(&mut groups);
         if self.tools.iter().any(|(key, t)| {
@@ -291,7 +332,10 @@ impl SavedHost {
                 || !(720.0..=16384.0).contains(&b.width)
                 || !(480.0..=16384.0).contains(&b.height)
         }) {
-            return Err("保存的工具位置或窗口尺寸无效".into());
+            return Err(source(
+                "memory.invalidPlacement",
+                "保存的工具位置或窗口尺寸无效",
+            ));
         }
         for side in ["left", "right"] {
             let orders: Vec<_> = self
@@ -306,41 +350,44 @@ impl SavedHost {
                 .len()
                 != orders.len()
             {
-                return Err("保存的工具顺序重复".into());
+                return Err(source("memory.duplicateOrder", "保存的工具顺序重复"));
             }
         }
-        host.validate()
+        host.validate().map_err(raw)
     }
 }
 impl Memory {
     pub fn open(root: &Path) -> Self {
-        let loaded = (|| -> Result<Document, String> {
+        Self::open_localized(root, Language::ZhCn)
+    }
+    pub fn open_localized(root: &Path, language: Language) -> Self {
+        let loaded = (|| -> Result<Document, SourceText> {
             let bytes = match fs::read(root.join("workbench-layout.json")) {
                 Ok(v) => v,
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                     return Ok(Document::default())
                 }
-                Err(e) => return Err(e.to_string()),
+                Err(e) => return Err(raw(e)),
             };
             if bytes.len() > 1024 * 1024 {
-                return Err("布局文件超过 1 MiB".into());
+                return Err(source("memory.fileLimit", "布局文件超过 1 MiB"));
             }
-            let mut doc: Document = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+            let mut doc: Document = serde_json::from_slice(&bytes).map_err(raw)?;
             if ![1, 2].contains(&doc.schema_version) || doc.servers.len() > 1024 {
-                return Err("布局版本或服务器数量无效".into());
+                return Err(source("memory.invalidVersion", "布局版本或服务器数量无效"));
             }
             for server in doc.servers.values() {
                 if server.hosts.is_empty()
                     || server.hosts.len() > 32
                     || !server.hosts.contains_key(&server.primary)
                 {
-                    return Err("布局槽无效".into());
+                    return Err(source("memory.invalidSlot", "布局槽无效"));
                 }
                 for (slot, host) in &server.hosts {
                     if slot != &host.slot {
-                        return Err("布局槽不一致".into());
+                        return Err(source("memory.inconsistentSlot", "布局槽不一致"));
                     }
-                    host.validate()?;
+                    host.validate_source()?;
                 }
             }
             for server in doc.servers.values_mut() {
@@ -358,19 +405,28 @@ impl Memory {
             }
             Ok(doc)
         })();
-        let (document, error) = match loaded {
+        let (document, error_source) = match loaded {
             Ok(d) => (d, None),
-            Err(e) => (
-                Document::default(),
-                Some(format!("工作台布局无法恢复，原文件已保留：{e}")),
-            ),
+            Err(e) => (Document::default(), Some(MemoryError::Restore(e))),
         };
         Self {
+            language,
+            error: error_source.as_ref().map(|source| source.render(language)),
+            blocked: error_source.is_some(),
+            error_source,
             root: root.into(),
-            blocked: error.is_some(),
             document,
-            error,
         }
+    }
+    pub(crate) fn set_ui_language(&mut self, language: Language) {
+        self.language = language;
+        self.error = self.error_message(language);
+    }
+    pub(crate) fn error_message(&self, language: Language) -> Option<String> {
+        self.error_source
+            .as_ref()
+            .map(|source| source.render(language))
+            .or_else(|| self.error.clone())
     }
     pub fn primary(&self, server: &str) -> Option<SavedHost> {
         let s = self.document.servers.get(server)?;
@@ -400,10 +456,14 @@ impl Memory {
         owners: &BTreeMap<String, String>,
     ) -> Result<(), String> {
         if self.blocked {
-            return Err(self
-                .error
-                .clone()
-                .unwrap_or_else(|| "布局原文件异常，未覆盖".into()));
+            return Err(self.error_message(self.language).unwrap_or_else(|| {
+                text(
+                    self.language,
+                    "memory.blocked",
+                    &serde_json::json!({}),
+                    "布局原文件异常，未覆盖",
+                )
+            }));
         }
         let mut next = self.document.clone();
         next.schema_version = 2;
@@ -467,19 +527,16 @@ impl Memory {
         if next == self.document {
             return Ok(());
         }
-        let result = (|| {
+        let result: Result<(), SourceText> = (|| {
             if next.servers.len() > 1024
                 || next.servers.values().any(|s| s.hosts.len() > 32)
-                || serde_json::to_vec_pretty(&next)
-                    .map_err(|e| e.to_string())?
-                    .len()
-                    > 1024 * 1024
+                || serde_json::to_vec_pretty(&next).map_err(raw)?.len() > 1024 * 1024
             {
-                return Err("布局记录超出保存额度".into());
+                return Err(source("memory.saveLimit", "布局记录超出保存额度"));
             }
             for server in next.servers.values() {
                 for host in server.hosts.values() {
-                    host.validate()?;
+                    host.validate_source()?;
                 }
             }
             if self.root.join("workbench-layout.json").exists() {
@@ -487,18 +544,20 @@ impl Memory {
                     self.root.join("workbench-layout.json"),
                     self.root.join("workbench-layout.json.bak"),
                 )
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| SourceText::new("memory.backupFailed", serde_json::json!({"path":self.root.join("workbench-layout.json").display().to_string(),"error":e.to_string()}), "无法备份工作台布局 {path}：{error}"))?;
             }
-            storage::write_json(&self.root.join("workbench-layout.json"), &next)
+            storage::write_json_source(&self.root.join("workbench-layout.json"), &next)
         })();
         match result {
             Ok(()) => {
                 self.document = next;
                 self.error = None;
+                self.error_source = None;
                 Ok(())
             }
             Err(e) => {
-                self.error = Some(format!("工作台布局未保存：{e}；当前布局继续可用"));
+                self.error_source = Some(MemoryError::Save(e));
+                self.error = self.error_message(self.language);
                 Err(self.error.clone().unwrap())
             }
         }
@@ -508,6 +567,189 @@ impl Memory {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn one_memory_localizes_real_save_failures_and_preserves_original_layout() {
+        let root = tempfile::tempdir().unwrap();
+        let mut memory = Memory::open_localized(root.path(), Language::En);
+        let context = Context {
+            workspace_id: "用户workspace".into(),
+            server_id: "server <>&".into(),
+            connection_id: "connection".into(),
+            generation: 1,
+        };
+        let owners = BTreeMap::from([(context.workspace_id.clone(), "main".into())]);
+        let mut workspaces = std::collections::HashMap::from([(
+            context.workspace_id.clone(),
+            WorkspaceUi {
+                hosts: BTreeMap::from([("main".into(), Host::new("original-host".into()))]),
+                ..Default::default()
+            },
+        )]);
+        memory
+            .capture(
+                std::slice::from_ref(&context),
+                &workspaces,
+                &BTreeMap::new(),
+                &owners,
+            )
+            .unwrap();
+        let target = root.path().join("workbench-layout.json");
+        let original = fs::read(&target).unwrap();
+        let original_document = serde_json::to_value(&memory.document).unwrap();
+        let backup = root.path().join("workbench-layout.json.bak");
+        fs::create_dir(&backup).unwrap();
+        fs::write(backup.join("preserve"), b"user bytes <>&").unwrap();
+        workspaces
+            .get_mut(&context.workspace_id)
+            .unwrap()
+            .hosts
+            .get_mut("main")
+            .unwrap()
+            .layout
+            .left_width = 300;
+        let english = memory
+            .capture(
+                std::slice::from_ref(&context),
+                &workspaces,
+                &BTreeMap::new(),
+                &owners,
+            )
+            .unwrap_err();
+        assert!(
+            english.starts_with(
+                "The workbench layout was not saved: Could not back up the workbench layout "
+            ),
+            "{english}"
+        );
+        assert!(english.contains(&target.display().to_string()));
+        memory.set_ui_language(Language::ZhCn);
+        let current = memory.error_message(Language::ZhCn).unwrap();
+        assert!(
+            current.starts_with("工作台布局未保存：无法备份工作台布局 "),
+            "{current}"
+        );
+        assert_eq!(memory.error.as_deref(), Some(current.as_str()));
+        let chinese = memory
+            .capture(&[context], &workspaces, &BTreeMap::new(), &owners)
+            .unwrap_err();
+        assert_eq!(chinese, current);
+        assert!(english.starts_with("The workbench layout was not saved:"));
+        assert_eq!(
+            serde_json::to_value(&memory.document).unwrap(),
+            original_document
+        );
+        assert_eq!(fs::read(&target).unwrap(), original);
+        assert_eq!(
+            fs::read(backup.join("preserve")).unwrap(),
+            b"user bytes <>&"
+        );
+        assert_eq!(
+            workspaces["用户workspace"].hosts["main"].id,
+            "original-host"
+        );
+        assert_eq!(
+            workspaces["用户workspace"].hosts["main"].layout.left_width,
+            300
+        );
+    }
+    #[test]
+    fn restore_errors_keep_their_source_reason_across_language_changes() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("workbench-layout.json");
+        let original = br#"{"schemaVersion":99,"servers":{}}"#;
+        fs::write(&path, original).unwrap();
+        let mut memory = Memory::open_localized(root.path(), Language::En);
+        assert_eq!(memory.error.as_deref(), Some("The workbench layout could not be restored. The original file was preserved: Invalid layout version or server count"));
+        memory.set_ui_language(Language::ZhCn);
+        let chinese = "工作台布局无法恢复，原文件已保留：布局版本或服务器数量无效";
+        assert_eq!(memory.error.as_deref(), Some(chinese));
+        assert_eq!(
+            memory
+                .capture(
+                    &[],
+                    &std::collections::HashMap::new(),
+                    &BTreeMap::new(),
+                    &BTreeMap::new()
+                )
+                .unwrap_err(),
+            chinese
+        );
+        assert_eq!(fs::read(&path).unwrap(), original);
+    }
+    #[cfg(windows)]
+    #[test]
+    fn a_locked_layout_reports_atomic_commit_failure_in_each_language() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let root = tempfile::tempdir().unwrap();
+        let mut memory = Memory::open_localized(root.path(), Language::En);
+        let context = Context {
+            workspace_id: "workspace".into(),
+            server_id: "server".into(),
+            connection_id: "connection".into(),
+            generation: 1,
+        };
+        let owners = BTreeMap::from([("workspace".into(), "main".into())]);
+        let mut workspaces = std::collections::HashMap::from([(
+            "workspace".into(),
+            WorkspaceUi {
+                hosts: BTreeMap::from([("main".into(), Host::new("host".into()))]),
+                ..Default::default()
+            },
+        )]);
+        memory
+            .capture(
+                std::slice::from_ref(&context),
+                &workspaces,
+                &BTreeMap::new(),
+                &owners,
+            )
+            .unwrap();
+        let path = root.path().join("workbench-layout.json");
+        let original = fs::read(&path).unwrap();
+        let lock = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(&path)
+            .unwrap();
+        workspaces
+            .get_mut("workspace")
+            .unwrap()
+            .hosts
+            .get_mut("main")
+            .unwrap()
+            .layout
+            .right_width = 300;
+        for (language, prefix) in [
+            (
+                Language::En,
+                "The workbench layout was not saved: Could not save ",
+            ),
+            (Language::ZhCn, "工作台布局未保存：无法保存 "),
+        ] {
+            memory.set_ui_language(language);
+            let error = memory
+                .capture(
+                    std::slice::from_ref(&context),
+                    &workspaces,
+                    &BTreeMap::new(),
+                    &owners,
+                )
+                .unwrap_err();
+            assert!(error.starts_with(prefix), "{error}");
+            assert_eq!(fs::read(&path).unwrap(), original);
+            assert_eq!(
+                fs::read(root.path().join("workbench-layout.json.bak")).unwrap(),
+                original
+            );
+        }
+        drop(lock);
+        memory
+            .capture(&[context], &workspaces, &BTreeMap::new(), &owners)
+            .unwrap();
+        assert!(memory.error.is_none());
+        assert!(memory.error_message(Language::En).is_none());
+        assert_eq!(memory.primary("server").unwrap().layout.right_width, 300);
+    }
     #[test]
     fn legacy_slots_migrate_with_preference_order_and_primary_wins_duplicate_history() {
         let root = std::env::temp_dir().join(format!(

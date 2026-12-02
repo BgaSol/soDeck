@@ -23,7 +23,10 @@ pub struct Conditions {
     pub only: bool,
 }
 impl Conditions {
-    pub fn validate(&self) -> Result<(), String> {
+    pub fn validate(
+        &self,
+        language: sodeck_plugin_client::protocol::localization::Language,
+    ) -> Result<(), String> {
         if self.query.chars().count() > 1024
             || self.levels.len() > 6
             || self.sources.len() > 2
@@ -38,7 +41,12 @@ impl Conditions {
                 .iter()
                 .any(|s| !["stdout", "stderr", "combined"].contains(&s.as_str()))
         {
-            return Err("日志查找条件无效".into());
+            return Err(crate::localization::in_language(
+                language,
+                "logs.invalid.log.search.conditions",
+                serde_json::json!({}),
+                "日志查找条件无效",
+            ));
         }
         Ok(())
     }

@@ -66,6 +66,7 @@ impl ServerHandler for Server {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
+        let language = self.0.client.locale().language;
         let name = request.name.to_string();
         let tool = self
             .get_tool(&name)
@@ -79,7 +80,7 @@ impl ServerHandler for Server {
         {
             return Err(ErrorData::invalid_params("Unexpected argument", None));
         }
-        if let Err(error) = crate::schema::validate(&name, &params) {
+        if let Err(error) = crate::schema::validate(language, &name, &params) {
             return Ok(
                 response::tool_result(json!({"error":error}), true, &name, None, None).into(),
             );
@@ -103,7 +104,7 @@ impl ServerHandler for Server {
                 .map(|d| response::mcp_targets(&d)),
             "sodeck_tasks_list" => query::list(&app, &params).map(response::mcp_list),
             "sodeck_exec_start" => {
-                let started = tasks::parse_exec_start(&params)
+                let started = tasks::parse_exec_start(language, &params)
                     .map_err(crate::task::TaskFailure::from)
                     .and_then(|request| app.start(request, &context.ct));
                 let read = match started {
@@ -125,17 +126,18 @@ impl ServerHandler for Server {
                     }
                 }
             }
-            "sodeck_file_download" => tasks::parse_download_start(&params)
+            "sodeck_file_download" => tasks::parse_download_start(language, &params)
                 .map_err(crate::task::TaskFailure::from)
                 .and_then(|request| app.start(request, &context.ct))
                 .map(|started| response::mcp_file_start(&started.task))
                 .map_err(|error| response::mcp_task_error(&error, false)),
-            "sodeck_file_upload" => tasks::parse_upload_start(&params)
+            "sodeck_file_upload" => tasks::parse_upload_start(language, &params)
                 .map_err(Into::into)
                 .and_then(|request| app.start(request, &context.ct))
                 .map(|started| response::mcp_file_start(&started.task))
                 .map_err(|failure| response::mcp_task_error(&failure, false)),
-            "sodeck_task_get" => match query::parse_mcp_read(&params) {
+            "sodeck_task_get" => match query::parse_mcp_read(app.client.locale().language, &params)
+            {
                 Err(error) => Err(json!({"error":error})),
                 Ok((options, detail)) => {
                     let requested_cursor = options.cursor.to_string();
@@ -191,9 +193,17 @@ impl ServerHandler for Server {
     }
 }
 pub async fn serve(app: Arc<App>) -> Result<(), String> {
+    let language = app.client.locale().language;
     let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, app.port))
         .await
-        .map_err(|e| format!("本机端口 {} 无法使用：{e}", app.port))?;
+        .map_err(|e| {
+            crate::localization::in_language(
+                language,
+                "mcp.portUnavailable",
+                json!({"port":app.port,"detail":e.to_string()}),
+                "本机端口 {port} 无法使用：{detail}",
+            )
+        })?;
     let mut config = StreamableHttpServerConfig::default()
         .with_legacy_session_mode(false)
         .with_json_response(true);

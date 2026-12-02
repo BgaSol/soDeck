@@ -79,7 +79,11 @@ impl Default for BrowserState {
     }
 }
 impl BrowserState {
-    pub fn trim_objects(&mut self, protected: &str) -> Result<(), String> {
+    pub fn trim_objects(
+        &mut self,
+        language: sodeck_plugin_client::protocol::localization::Language,
+        protected: &str,
+    ) -> Result<(), String> {
         while self
             .objects
             .values()
@@ -93,7 +97,12 @@ impl BrowserState {
                 .filter(|(key, r)| key.as_str() != protected && r.phase != "loading")
                 .min_by_key(|(_, r)| r.generation)
                 .map(|(key, _)| key.clone())
-                .ok_or("对象缓存达到 2 MiB 上限，请等待当前读取完成")?;
+                .ok_or(crate::localization::in_language(
+                    language,
+                    "browser.objectCacheLimit",
+                    serde_json::json!({}),
+                    "对象缓存达到 2 MiB 上限，请等待当前读取完成",
+                ))?;
             self.objects.remove(&victim);
         }
         Ok(())
@@ -143,7 +152,11 @@ impl BrowserState {
             offset: 0,
         })
     }
-    pub fn load_object(&mut self, resource: ResourceRef) -> Result<Option<Work>, String> {
+    pub fn load_object(
+        &mut self,
+        language: sodeck_plugin_client::protocol::localization::Language,
+        resource: ResourceRef,
+    ) -> Result<Option<Work>, String> {
         let key = resource.key();
         if self.objects.get(&key).is_some_and(|r| r.phase == "loading") {
             return Ok(None);
@@ -155,7 +168,12 @@ impl BrowserState {
                 .filter(|(_, r)| r.phase != "loading")
                 .min_by_key(|(_, r)| r.generation)
                 .map(|(k, _)| k.clone())
-                .ok_or("对象读取已达上限，请等待当前读取完成")?;
+                .ok_or(crate::localization::in_language(
+                    language,
+                    "browser.objectReadLimit",
+                    serde_json::json!({}),
+                    "对象读取已达上限，请等待当前读取完成",
+                ))?;
             self.objects.remove(&victim);
         }
         self.serial += 1;
@@ -235,7 +253,13 @@ impl BrowserState {
     pub fn metadata(&self) -> Value {
         json!(self.indexes.iter().map(|(k,i)|(k.name(),json!({"phase":i.phase,"revision":i.revision.to_string(),"count":i.rows.len(),"readCount":i.staged.len(),"complete":i.complete,"error":i.error}))).collect::<BTreeMap<_,_>>())
     }
-    pub fn page(&mut self, engine: &Value, state: &Value, budget: usize) -> Value {
+    pub fn page(
+        &mut self,
+        language: sodeck_plugin_client::protocol::localization::Language,
+        engine: &Value,
+        state: &Value,
+        budget: usize,
+    ) -> Value {
         let mut offset = state["offset"].as_u64().unwrap_or(0) as usize;
         let signature = json!([
             state["query"],
@@ -250,7 +274,7 @@ impl BrowserState {
             ) {
                 let mut position = 0;
                 let mut found = None;
-                self.visit_nodes(engine, state, |n| {
+                self.visit_nodes(language, engine, state, |n| {
                     if n["key"] == key {
                         found = Some(position);
                     }
@@ -269,7 +293,7 @@ impl BrowserState {
         let mut filled = false;
         let anchor_key = inline_key(state);
         let mut inline_anchor = Value::Null;
-        self.visit_nodes(engine, state, |n| {
+        self.visit_nodes(language, engine, state, |n| {
             let position = total;
             if n["key"] == anchor_key
                 && (state["inline"]["kind"] != "resource"
@@ -293,17 +317,22 @@ impl BrowserState {
             let mut state = state.clone();
             state["offset"] = json!(total - 1);
             state["anchor"] = Value::Null;
-            return self.page(engine, &state, budget);
+            return self.page(language, engine, &state, budget);
         }
         let page = json!({"nodes":selected,"offset":offset,"total":total,"nextOffset":if offset+selected.len()<total{Some(offset+selected.len())}else{None},"revealed":state["revealTarget"],"signature":signature,"inlineAnchor":inline_anchor});
         self.last_page = page.clone();
         page
     }
-    pub fn locate(&self, engine: &Value, resource: &ResourceRef) -> Value {
+    pub fn locate(
+        &self,
+        language: sodeck_plugin_client::protocol::localization::Language,
+        engine: &Value,
+        resource: &ResourceRef,
+    ) -> Value {
         let mut path: Vec<String> = vec![];
         let mut result = None;
         let mut position = 0;
-        self.visit_nodes(engine,&json!({"query":resource.id,"status":"all","health":"all","group":true,"expandAll":true}),|n| {
+        self.visit_nodes(language, engine,&json!({"query":resource.id,"status":"all","health":"all","group":true,"expandAll":true}),|n| {
             if result.is_some() {return;}
             let depth=n["depth"].as_u64().unwrap_or(0) as usize;path.truncate(depth);
             if n["resource"]==json!(resource) && n["type"]=="resource" {result=Some(json!({"found":true,"index":position,"key":n["key"],"expandedKeys":path,"resource":resource}));}
@@ -311,7 +340,13 @@ impl BrowserState {
         });
         result.unwrap_or_else(|| json!({"found":false,"branchKind":resource.kind.name()}))
     }
-    fn visit_nodes(&self, engine: &Value, state: &Value, mut emit: impl FnMut(Value)) {
+    fn visit_nodes(
+        &self,
+        language: sodeck_plugin_client::protocol::localization::Language,
+        engine: &Value,
+        state: &Value,
+        mut emit: impl FnMut(Value),
+    ) {
         let query = state["query"].as_str().unwrap_or("").to_lowercase();
         let expanded: BTreeSet<&str> = state["expandedKeys"]
             .as_array()
@@ -331,6 +366,9 @@ impl BrowserState {
             true,
             None,
         );
+        if engine["version"].as_str().is_none() {
+            root["metaMessage"] = message("tree.pending", json!({}), "待读取");
+        }
         root["expanded"] = json!(expanding("engine"));
         emit(root);
         emit(node(
@@ -348,6 +386,15 @@ impl BrowserState {
         }
         for (key, label) in [("tool:connection", "连接设置"), ("tool:tasks", "任务")] {
             let mut n = node(key, "engine", 1, "tool", label, "", true, None);
+            n["labelMessage"] = message(
+                if key == "tool:connection" {
+                    "tree.connection"
+                } else {
+                    "tree.tasks"
+                },
+                json!({}),
+                label,
+            );
             n["expanded"] = json!(inline_key(state) == key);
             emit(n);
         }
@@ -379,6 +426,24 @@ impl BrowserState {
                 true,
                 None,
             );
+            n["labelMessage"] = message(
+                &format!("tree.category.{}", kind.name()),
+                json!({}),
+                kind.title(),
+            );
+            let (meta_key, args) = match index.phase.as_str() {
+                "unloaded" => ("tree.expandToLoad", json!({})),
+                "loading" if !index.rows.is_empty() => {
+                    ("tree.updatingCount", json!({"count":index.rows.len()}))
+                }
+                "loading" if index.staged.is_empty() => ("tree.loading", json!({})),
+                "loading" => ("tree.loadingCount", json!({"count":index.staged.len()})),
+                "failed" => ("tree.failed", json!({})),
+                "stale" => ("tree.staleCount", json!({"count":index.rows.len()})),
+                _ if index.complete => ("tree.count", json!({"count":index.rows.len()})),
+                _ => ("tree.partialCount", json!({"count":index.rows.len()})),
+            };
+            n["metaMessage"] = message(meta_key, args, &meta);
             n["branchKind"] = json!(kind.name());
             n["expanded"] = json!(expanding(&category));
             n["loading"] = json!(index.phase == "loading");
@@ -394,6 +459,7 @@ impl BrowserState {
                     true,
                     None,
                 );
+                n["labelMessage"] = message("tree.pull", json!({}), "拉取公开镜像");
                 n["expanded"] = json!(inline_key(state) == "tool:pull");
                 emit(n);
             }
@@ -507,10 +573,30 @@ impl BrowserState {
                         format!("{} 个标签", rows.len())
                     };
                     let mut n = node(&parent, &category, 2, "group", &group, &meta, true, None);
+                    if kind == Kind::Container && !is_compose {
+                        n["labelMessage"] = message("tree.standalone", json!({}), &group);
+                    }
+                    if kind == Kind::Image
+                        && rows.iter().all(|(row, _)| {
+                            row["tags"].as_array().is_none_or(|tags| tags.is_empty())
+                        })
+                    {
+                        n["labelMessage"] = message("tree.untagged", json!({}), &group);
+                    }
+                    n["metaMessage"] = message(
+                        if kind == Kind::Container {
+                            "tree.groupContainers"
+                        } else {
+                            "tree.groupTags"
+                        },
+                        json!({"count":rows.len(),"running":running}),
+                        &meta,
+                    );
                     n["branchKind"] = json!(kind.name());
                     if is_compose {
                         n["composeProject"] = json!(group);
                         n["composeLocation"] = match crate::compose::directory(
+                            language,
                             index,
                             &group,
                             &engine["locationEnvironment"],
@@ -566,6 +652,7 @@ impl BrowserState {
                     n["expanded"] = json!(
                         state["inline"]["kind"] == "resource" && state["inline"]["nodeKey"] == key
                     );
+                    n["metaParts"] = json!({"kind":kind.name(),"status":row["status"],"health":row["health"],"exitCode":row["exitCode"],"raw":if kind==Kind::Image{short(&resource.id)}else{row["driver"].as_str().unwrap_or("")},"references":if kind!=Kind::Container{relation.filter(|r|r.complete).map(|r|r.items.len())}else{None},"loading":loading});
                     n["status"] = row["status"].clone();
                     n["health"] = row["health"].clone();
                     n["loading"] = json!(loading);
@@ -607,6 +694,23 @@ impl BrowserState {
                     false,
                     None,
                 );
+                n["labelMessage"] = message(
+                    if index.complete {
+                        if no_matches {
+                            "tree.noMatches"
+                        } else {
+                            "tree.empty"
+                        }
+                    } else if index.phase == "failed" {
+                        "tree.retry"
+                    } else if index.phase == "stale" {
+                        "tree.reload"
+                    } else {
+                        "tree.readCategory"
+                    },
+                    json!({}),
+                    n["label"].as_str().unwrap_or(""),
+                );
                 n["branchKind"] = json!(kind.name());
                 emit(n);
             }
@@ -616,22 +720,41 @@ impl BrowserState {
 pub fn bytes(value: &Value) -> usize {
     serde_json::to_vec(value).unwrap().len()
 }
-pub fn navigation(value: &Value, old: &Value) -> Result<Value, String> {
+pub fn navigation(
+    language: sodeck_plugin_client::protocol::localization::Language,
+    value: &Value,
+    old: &Value,
+) -> Result<Value, String> {
     if bytes(value) > 8192 {
-        return Err("树导航状态超过 8 KiB".into());
+        return Err(crate::localization::in_language(
+            language,
+            "browser.navigationLimit",
+            serde_json::json!({}),
+            "树导航状态超过 8 KiB",
+        ));
     }
     let mut v = value.clone();
     if v.as_object().is_none() {
-        return Err("导航状态无效".into());
+        return Err(crate::localization::in_language(
+            language,
+            "browser.navigationInvalid",
+            serde_json::json!({}),
+            "导航状态无效",
+        ));
     }
     v["schemaVersion"] = json!(3);
     let mut inline = v["inline"].clone();
     if !inline.is_null() {
         match inline["kind"].as_str() {
             Some("resource") => {
-                let resource = ResourceRef::read(&inline["resource"])?;
+                let resource = ResourceRef::read(language, &inline["resource"])?;
                 if inline["nodeKey"].as_str().is_none_or(|k| k.len() > 1024) {
-                    return Err("行内对象标识无效".into());
+                    return Err(crate::localization::in_language(
+                        language,
+                        "browser.inlineIdentity",
+                        serde_json::json!({}),
+                        "行内对象标识无效",
+                    ));
                 }
                 if resource.kind == Kind::Container {
                     inline["tab"] = json!(match inline["tab"].as_str() {
@@ -648,7 +771,12 @@ pub fn navigation(value: &Value, old: &Value) -> Result<Value, String> {
                                 })
                             })
                         {
-                            return Err("详情分页状态无效".into());
+                            return Err(crate::localization::in_language(
+                                language,
+                                "browser.detailPaging",
+                                serde_json::json!({}),
+                                "详情分页状态无效",
+                            ));
                         }
                     }
                     for name in ["ports", "mounts", "networks"] {
@@ -658,28 +786,52 @@ pub fn navigation(value: &Value, old: &Value) -> Result<Value, String> {
                             inline["offsets"][name]
                                 .as_u64()
                                 .filter(|offset| *offset < 100)
-                                .ok_or("详情分页位置无效")?
+                                .ok_or(crate::localization::in_language(
+                                    language,
+                                    "browser.detailOffset",
+                                    serde_json::json!({}),
+                                    "详情分页位置无效",
+                                ))?
                         };
                         let history = if inline["previousOffsets"][name].is_null() {
                             vec![]
                         } else {
-                            let rows = inline["previousOffsets"][name]
-                                .as_array()
-                                .ok_or("详情前页状态无效")?;
+                            let rows = inline["previousOffsets"][name].as_array().ok_or(
+                                crate::localization::in_language(
+                                    language,
+                                    "browser.previousState",
+                                    serde_json::json!({}),
+                                    "详情前页状态无效",
+                                ),
+                            )?;
                             if rows.len() > 100 {
-                                return Err("详情前页状态超限".into());
+                                return Err(crate::localization::in_language(
+                                    language,
+                                    "browser.previousLimit",
+                                    serde_json::json!({}),
+                                    "详情前页状态超限",
+                                ));
                             }
                             let rows = rows
                                 .iter()
                                 .map(|value| {
-                                    value
-                                        .as_u64()
-                                        .filter(|value| *value < offset)
-                                        .ok_or("详情前页位置无效")
+                                    value.as_u64().filter(|value| *value < offset).ok_or(
+                                        crate::localization::in_language(
+                                            language,
+                                            "browser.previousOffset",
+                                            serde_json::json!({}),
+                                            "详情前页位置无效",
+                                        ),
+                                    )
                                 })
                                 .collect::<Result<Vec<_>, _>>()?;
                             if rows.windows(2).any(|pair| pair[0] >= pair[1]) {
-                                return Err("详情前页顺序无效".into());
+                                return Err(crate::localization::in_language(
+                                    language,
+                                    "browser.previousOrder",
+                                    serde_json::json!({}),
+                                    "详情前页顺序无效",
+                                ));
                             }
                             rows
                         };
@@ -695,7 +847,14 @@ pub fn navigation(value: &Value, old: &Value) -> Result<Value, String> {
                 }
             }
             Some("connection" | "pull" | "tasks") => {}
-            _ => return Err("行内区域类型无效".into()),
+            _ => {
+                return Err(crate::localization::in_language(
+                    language,
+                    "browser.inlineKind",
+                    serde_json::json!({}),
+                    "行内区域类型无效",
+                ))
+            }
         }
     }
     v["inline"] = inline;
@@ -712,7 +871,12 @@ pub fn navigation(value: &Value, old: &Value) -> Result<Value, String> {
     ]
     .contains(&v["status"].as_str().unwrap_or("all"))
     {
-        return Err("状态筛选无效".into());
+        return Err(crate::localization::in_language(
+            language,
+            "browser.statusFilter",
+            serde_json::json!({}),
+            "状态筛选无效",
+        ));
     }
     v["status"] = json!(v["status"].as_str().unwrap_or("all"));
     v["health"] = json!(v["health"].as_str().unwrap_or("all"));
@@ -726,7 +890,12 @@ pub fn navigation(value: &Value, old: &Value) -> Result<Value, String> {
             .iter()
             .any(|v| v.as_str().is_none_or(|s| s.len() > 1024))
     {
-        return Err("展开节点超过上限或标识无效".into());
+        return Err(crate::localization::in_language(
+            language,
+            "browser.expandedLimit",
+            serde_json::json!({}),
+            "展开节点超过上限或标识无效",
+        ));
     }
     v["expandedKeys"] = json!(expanded
         .into_iter()
@@ -737,17 +906,25 @@ pub fn navigation(value: &Value, old: &Value) -> Result<Value, String> {
     if v["selected"].is_null() {
         v["selected"] = old["selected"].clone();
     }
-    if v["selected"]
-        .as_str()
-        .is_some_and(|s| commands::id(s).is_ok())
-    {
+    if v["selected"].as_str().is_some_and(|s| {
+        commands::id(
+            sodeck_plugin_client::protocol::localization::Language::En,
+            s,
+        )
+        .is_ok()
+    }) {
         v["selected"] = json!(format!("container:{}", v["selected"].as_str().unwrap()));
     }
     if !v["revealTarget"].is_null() {
-        ResourceRef::read(&v["revealTarget"])?;
+        ResourceRef::read(language, &v["revealTarget"])?;
     }
     if bytes(&v) > 8192 {
-        return Err("树导航状态超过 8 KiB".into());
+        return Err(crate::localization::in_language(
+            language,
+            "browser.navigationLimit",
+            serde_json::json!({}),
+            "树导航状态超过 8 KiB",
+        ));
     }
     Ok(v)
 }
@@ -759,6 +936,9 @@ pub fn inline_key(state: &Value) -> &str {
         Some("tasks") => "tool:tasks",
         _ => "",
     }
+}
+fn message(key: &str, args: Value, fallback: &str) -> Value {
+    json!({"key":key,"args":args,"fallback":fallback})
 }
 fn node(
     key: &str,
@@ -827,7 +1007,13 @@ mod tests {
             kind: Kind::Container,
             id: "a".repeat(64),
         };
-        let object = b.load_object(resource.clone()).unwrap().unwrap();
+        let object = b
+            .load_object(
+                sodeck_plugin_client::protocol::localization::Language::ZhCn,
+                resource.clone(),
+            )
+            .unwrap()
+            .unwrap();
         assert!(b.owns(&index) && b.owns(&object));
         b.indexes.get_mut(&Kind::Container).unwrap().phase = "ready".into();
         b.objects.get_mut(&resource.key()).unwrap().phase = "ready".into();
@@ -836,7 +1022,11 @@ mod tests {
         b.invalidate();
         assert!(!b.current(&index) && !b.current(&object));
         b.load(Kind::Container);
-        b.load_object(resource).unwrap();
+        b.load_object(
+            sodeck_plugin_client::protocol::localization::Language::ZhCn,
+            resource,
+        )
+        .unwrap();
         assert!(!b.current(&index) && !b.current(&object));
     }
     #[test]
@@ -850,9 +1040,18 @@ mod tests {
         index.rows = vec![json!({"id":resource.id,"name":"api","status":"running"})];
         b.load(Kind::Container);
         b.load(Kind::Volume);
-        b.load_object(resource.clone()).unwrap();
+        b.load_object(
+            sodeck_plugin_client::protocol::localization::Language::ZhCn,
+            resource.clone(),
+        )
+        .unwrap();
         let nav = json!({"expandAll":true,"group":false});
-        let page = b.page(&json!({"name":"prod"}), &nav, 16000);
+        let page = b.page(
+            sodeck_plugin_client::protocol::localization::Language::ZhCn,
+            &json!({"name":"prod"}),
+            &nav,
+            16000,
+        );
         let nodes = page["nodes"].as_array().unwrap();
         assert!(!nodes
             .iter()
@@ -862,9 +1061,14 @@ mod tests {
             .find(|n| n["key"] == "category:container")
             .unwrap();
         assert_eq!(category["meta"], "1 个 · 更新中");
+        assert_eq!(category["labelMessage"]["key"], "tree.category.container");
+        assert_eq!(category["metaMessage"]["key"], "tree.updatingCount");
+        assert_eq!(category["metaMessage"]["args"]["count"], 1);
         assert_eq!(category["loading"], true);
         let row = nodes.iter().find(|n| n["key"] == resource.key()).unwrap();
         assert_eq!(row["loading"], true);
+        assert_eq!(row["metaParts"]["status"], "running");
+        assert_eq!(row["resource"], json!(resource));
         assert!(row["meta"].as_str().unwrap().contains("信息更新中"));
         let volume = nodes
             .iter()
@@ -872,7 +1076,12 @@ mod tests {
             .unwrap();
         assert_eq!(volume["meta"], "加载中");
         b.indexes.get_mut(&Kind::Volume).unwrap().staged = vec![json!({"id":"data"})];
-        let page = b.page(&json!({"name":"prod"}), &nav, 16000);
+        let page = b.page(
+            sodeck_plugin_client::protocol::localization::Language::ZhCn,
+            &json!({"name":"prod"}),
+            &nav,
+            16000,
+        );
         assert_eq!(
             page["nodes"]
                 .as_array()
@@ -896,7 +1105,12 @@ mod tests {
         container.phase = "ready".into();
         container.complete = true;
         container.rows = vec![json!({"id":"a".repeat(64),"name":"api"})];
-        let page = b.page(&json!({"name":"prod"}), &nav, 16000);
+        let page = b.page(
+            sodeck_plugin_client::protocol::localization::Language::ZhCn,
+            &json!({"name":"prod"}),
+            &nav,
+            16000,
+        );
         let nodes = page["nodes"].as_array().unwrap();
         let failed = nodes
             .iter()
@@ -928,7 +1142,12 @@ mod tests {
             json!({"id":"a".repeat(64),"name":"shop-api","project":"shop","service":"api","status":"running","imageId":format!("sha256:{}","b".repeat(64))}),
         ];
         let engine = json!({"name":"prod","dockerRootDir":"/custom/docker"});
-        let page = b.page(&engine, &json!({"query":"shop","group":true}), 16000);
+        let page = b.page(
+            sodeck_plugin_client::protocol::localization::Language::ZhCn,
+            &engine,
+            &json!({"query":"shop","group":true}),
+            16000,
+        );
         assert!(page["nodes"]
             .as_array()
             .unwrap()
@@ -943,7 +1162,14 @@ mod tests {
             kind: Kind::Container,
             id: "a".repeat(64),
         };
-        assert_eq!(b.locate(&engine, &target)["found"], true);
+        assert_eq!(
+            b.locate(
+                sodeck_plugin_client::protocol::localization::Language::ZhCn,
+                &engine,
+                &target
+            )["found"],
+            true
+        );
         let work = b.load(Kind::Container).unwrap();
         b.invalidate();
         assert!(!b.owns(&work));
@@ -961,7 +1187,12 @@ mod tests {
             json!({"id":other,"name":"second"}),
         ];
         let nav = json!({"expandedKeys":["engine","category:container"],"group":false,"inline":{"kind":"resource","nodeKey":format!("container:{other}"),"resource":{"kind":"container","id":other}}});
-        let page = b.page(&json!({}), &nav, 16000);
+        let page = b.page(
+            sodeck_plugin_client::protocol::localization::Language::ZhCn,
+            &json!({}),
+            &nav,
+            16000,
+        );
         let nodes = page["nodes"].as_array().unwrap();
         assert_eq!(
             nodes
@@ -974,6 +1205,7 @@ mod tests {
             .iter()
             .any(|n| matches!(n["type"].as_str(), Some("relation-group" | "reference"))));
         let found = b.locate(
+            sodeck_plugin_client::protocol::localization::Language::ZhCn,
             &json!({}),
             &ResourceRef {
                 kind: Kind::Container,
@@ -986,7 +1218,7 @@ mod tests {
     }
     #[test]
     fn old_navigation_keeps_preferences_but_discards_resource_subgroups() {
-        let nav=navigation(&json!({"schemaVersion":2,"selected":"a".repeat(64),"shell":"/bin/bash","expandedKeys":["engine","category:container","container:old/relation/network"],"query":"api"}),&Value::Null).unwrap();
+        let nav=navigation(sodeck_plugin_client::protocol::localization::Language::ZhCn, &json!({"schemaVersion":2,"selected":"a".repeat(64),"shell":"/bin/bash","expandedKeys":["engine","category:container","container:old/relation/network"],"query":"api"}),&Value::Null).unwrap();
         assert_eq!(nav["schemaVersion"], 3);
         assert_eq!(nav["shell"], "/bin/bash");
         assert_eq!(nav["expandedKeys"].as_array().unwrap().len(), 2);
@@ -996,21 +1228,46 @@ mod tests {
     fn container_detail_navigation_restores_tabs_and_actual_page_cursors() {
         let id = "a".repeat(64);
         let mut input = json!({"inline":{"kind":"resource","nodeKey":format!("container:{id}"),"resource":{"kind":"container","id":id},"tab":"mounts","offsets":{"mounts":3},"previousOffsets":{"mounts":[0,1]}}});
-        let nav = navigation(&input, &Value::Null).unwrap();
+        let nav = navigation(
+            sodeck_plugin_client::protocol::localization::Language::ZhCn,
+            &input,
+            &Value::Null,
+        )
+        .unwrap();
         assert_eq!(nav["inline"]["tab"], "mounts");
         assert_eq!(nav["inline"]["previousOffsets"]["mounts"], json!([0, 1]));
         input["inline"]["tab"] = json!("future-tab");
         assert_eq!(
-            navigation(&input, &Value::Null).unwrap()["inline"]["tab"],
+            navigation(
+                sodeck_plugin_client::protocol::localization::Language::ZhCn,
+                &input,
+                &Value::Null
+            )
+            .unwrap()["inline"]["tab"],
             "overview"
         );
         input["inline"]["offsets"]["mounts"] = json!(100);
-        assert!(navigation(&input, &Value::Null).is_err());
+        assert!(navigation(
+            sodeck_plugin_client::protocol::localization::Language::ZhCn,
+            &input,
+            &Value::Null
+        )
+        .is_err());
         input["inline"]["offsets"]["mounts"] = json!(3);
         input["inline"]["previousOffsets"]["mounts"] = json!([1, 0]);
-        assert!(navigation(&input, &Value::Null).is_err());
+        assert!(navigation(
+            sodeck_plugin_client::protocol::localization::Language::ZhCn,
+            &input,
+            &Value::Null
+        )
+        .is_err());
         input["inline"]["resource"] = json!({"kind":"volume","id":"data"});
-        let nav = navigation(&input, &Value::Null).unwrap();
+        let nav = navigation(
+            sodeck_plugin_client::protocol::localization::Language::ZhCn,
+            &input,
+            &Value::Null,
+        )
+        .unwrap();
         assert!(nav["inline"].get("tab").is_none());
         assert!(nav["inline"].get("previousOffsets").is_none());
     }
@@ -1021,19 +1278,33 @@ mod tests {
             kind: Kind::Volume,
             id: "vol0".into(),
         };
-        let old = b.load_object(first.clone()).unwrap().unwrap();
+        let old = b
+            .load_object(
+                sodeck_plugin_client::protocol::localization::Language::ZhCn,
+                first.clone(),
+            )
+            .unwrap()
+            .unwrap();
         b.objects.get_mut(&first.key()).unwrap().phase = "ready".into();
         for i in 1..34 {
             let resource = ResourceRef {
                 kind: Kind::Volume,
                 id: format!("vol{i}"),
             };
-            b.load_object(resource.clone()).unwrap();
+            b.load_object(
+                sodeck_plugin_client::protocol::localization::Language::ZhCn,
+                resource.clone(),
+            )
+            .unwrap();
             b.objects.get_mut(&resource.key()).unwrap().phase = "ready".into();
         }
         assert_eq!(b.objects.len(), 32);
         assert!(!b.objects.contains_key(&first.key()));
-        b.load_object(first).unwrap();
+        b.load_object(
+            sodeck_plugin_client::protocol::localization::Language::ZhCn,
+            first,
+        )
+        .unwrap();
         assert!(!b.owns(&old));
     }
     #[test]
@@ -1046,14 +1317,24 @@ mod tests {
         let engine = json!({"name":"prod","dockerRootDir":"/data/docker"});
         let mut nav =
             json!({"offset":70,"expandedKeys":["engine","category:container"],"group":false});
-        let first = b.page(&engine, &nav, 16000);
+        let first = b.page(
+            sodeck_plugin_client::protocol::localization::Language::ZhCn,
+            &engine,
+            &nav,
+            16000,
+        );
         let key = first["nodes"][0]["key"].clone();
         nav["anchor"] = json!({"key":key,"index":first["offset"]});
         b.indexes.get_mut(&Kind::Container).unwrap().rows.insert(
             0,
             json!({"id":"f".repeat(64),"name":"added","status":"exited"}),
         );
-        let refreshed = b.page(&engine, &nav, 16000);
+        let refreshed = b.page(
+            sodeck_plugin_client::protocol::localization::Language::ZhCn,
+            &engine,
+            &nav,
+            16000,
+        );
         assert_eq!(refreshed["offset"], 71);
         assert_eq!(refreshed["nodes"][0]["key"], key);
     }

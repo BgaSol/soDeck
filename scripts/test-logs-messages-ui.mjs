@@ -6,7 +6,7 @@ import { chromium } from 'playwright';
 const vite=await createServer({server:{host:'127.0.0.1',port:0}});await vite.listen();
 const browser=await chromium.launch({headless:true});const page=await browser.newPage({viewport:{width:1280,height:800}});
 const url=vite.resolvedUrls.local[0],errors=[];page.on('pageerror',error=>errors.push(String(error)));
-await page.route(url,route=>route.fulfill({contentType:'text/html; charset=utf-8',body:`<html data-theme="light"><head><meta charset="utf-8"><link rel="stylesheet" href="/style.css"></head><body><div id="app"></div><script type="module">
+await page.route(url,route=>route.fulfill({contentType:'text/html; charset=utf-8',body:`<html data-theme="light"><head><meta charset="utf-8"><link rel="stylesheet" href="/style.css"></head><body><div id="app"></div><script type="module">import {acceptLocale as fixtureLocale} from '/localization.ts';fixtureLocale({preference:'zh-CN',language:'zh-CN',revision:'1'});
 import {LogsPage} from '/logs.ts';import {MessagesPage} from '/messages.ts';import {Shell} from '/shell.ts';
 window.calls=[];window.held=[];window.hold='';window.fail='';window.copies=[];window.located=[];window.changes=0;
 const time=Date.parse('2026-11-26T06:32:08Z');

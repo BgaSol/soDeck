@@ -4,7 +4,7 @@
   "description": "读取服务器设备信息、CPU、内存、磁盘和网络状态，隐藏面板继续采集。",
   "icon": "activity",
   "order": 40,
-  "apiVersion": "2.2",
+  "apiVersion": "2.3",
   "binary": "sodeck-system-status",
   "tagPrefix": "plugin-system-status-v",
   "ui": {
@@ -73,5 +73,15 @@
   },
   "icons": {
     "activity": "assets/icons/activity.svg"
+  },
+  "localizations": {
+    "zh-CN": {
+      "plugin.name": "系统状态",
+      "plugin.description": "读取服务器设备信息、CPU、内存、磁盘和网络状态，隐藏面板继续采集。"
+    },
+    "en": {
+      "plugin.name": "System status",
+      "plugin.description": "Read server hardware, CPU, memory, disk and network status. Collection continues while the panel is hidden."
+    }
   }
 }

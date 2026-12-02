@@ -32,9 +32,10 @@ await page.exposeBinding("testInvoke", (_, command, args) => {
   return call(command, args);
 });
 await page.addInitScript(() => { window.__TAURI_INTERNALS__ = { invoke: (command, args) => window.testInvoke(command, args) }; });
-await page.route(url, route => route.fulfill({ contentType: "text/html", body: `<html lang="zh-CN"><head><meta charset="UTF-8"></head><body><button id="new-workspace" class="sd-icon" aria-label="选择服务器">＋</button><main class="workspace"></main><script type="module">import '/style.css';import {ServerManager} from '/servers.ts';import {ConnectionsUi} from '/connections.ts';import {ServerPicker} from '/server-picker.ts';window.notices=[];const notify=text=>window.notices.push(text);const manager=new ServerManager(document.querySelector('main'),notify);window.connections=new ConnectionsUi('main',v=>{manager.setConnections(v);picker.setConnections(v);},notify);manager.connectionActions=window.connections;const picker=new ServerPicker(document.querySelector('#new-workspace'),id=>window.connections.connect(id),notify);await manager.start();window.testReady=true;</script></body></html>` }));
+await page.route(url, route => route.fulfill({ contentType: "text/html", body: `<html lang="zh-CN"><head><meta charset="UTF-8"></head><body><button id="new-workspace" class="sd-icon" aria-label="选择服务器">＋</button><main class="workspace"></main><script type="module">import {acceptLocale as fixtureLocale} from '/localization.ts';window.applyLanguage=fixtureLocale;fixtureLocale({preference:'zh-CN',language:'zh-CN',revision:'1'});import '/style.css';import {ServerManager} from '/servers.ts';import {ConnectionsUi} from '/connections.ts';import {ServerPicker} from '/server-picker.ts';window.notices=[];const notify=text=>window.notices.push(text);const manager=new ServerManager(document.querySelector('main'),notify);window.connections=new ConnectionsUi('main',v=>{manager.setConnections(v);picker.setConnections(v);},notify);manager.connectionActions=window.connections;const picker=new ServerPicker(document.querySelector('#new-workspace'),id=>window.connections.connect(id),notify);await manager.start();window.testReady=true;</script></body></html>` }));
 async function settle(predicate) { for (let i = 0; i < 100; i++) { const v = await call("connection", { command: { op: "snapshot" } }); if (predicate(v)) { await page.evaluate(() => window.connections.refresh()); return v; } await new Promise(resolve => setTimeout(resolve, 25)); } throw new Error("Connection state did not settle"); }
 try {
+  await call('set_language',{language:'zh-CN'});
   const saved = await call("change_catalog", { revision: 0, change: { op: "saveServer", draft: { name: "隔离测试服务器", host: "127.0.0.1", port: server.address().port, username: "ops", authentication: { type: "password", secret: { action: "clear" } }, route: [] } } });
   const proxy = await call("change_catalog", { revision: saved.catalog.revision, change: { op: "saveProxy", draft: { name: "隔离代理资料", host: "127.0.0.1", port: 1080, authentication: { type: "none", secret: { action: "clear" } } } } });
   const serverRow = page.locator(`.connection-node[data-id="${saved.selectedId}"]`);
@@ -83,9 +84,13 @@ try {
   await dialog.locator('[name="remember"]').uncheck(); await dialog.locator('[name="secret"]').fill("ui-unsaved-secret");
   await dialog.locator("[data-prompt-accept]").click(); await settle(v => v[0]?.stage === "sshHandshake");
   assert.equal(credentialAnswers.at(-1).remember, false);
+  await page.evaluate(state=>applyLanguage(state),await call('set_language',{language:'en'}));
   for(const socket of sockets) socket.destroy();
   const failed=await settle(v => v[0]?.state === "failed");
+  assert.equal(failed[0].error.message,'SSH handshake, algorithm negotiation, or transport failed','A new failure follows the language changed during the live attempt');
   await page.waitForFunction(message=>window.notices.includes(message),failed[0].error.message);
+  await page.evaluate(state=>applyLanguage(state),await call('set_language',{language:'zh-CN'}));
+  assert.equal((await call('connection',{command:{op:'snapshot'}}))[0].error.message,failed[0].error.message,'Stored connection failure retains its original text after another language change');
   await progress.waitFor({state:'hidden'});
   await page.waitForTimeout(5100);
   assert.match(await page.locator('.connection-card').textContent(),/SSH 握手与主机检查失败/);

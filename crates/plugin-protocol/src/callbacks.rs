@@ -41,6 +41,8 @@ pub struct ConnectionChanged {
 pub enum Callback {
     #[serde(rename = "initialize")]
     Initialize(Initialize),
+    #[serde(rename = "locale.changed")]
+    LocaleChanged(crate::localization::LocaleState),
     #[serde(rename = "settings.changed")]
     SettingsChanged(Settings),
     #[serde(rename = "commands.handle")]
@@ -65,6 +67,7 @@ impl Callback {
         if !matches!(
             method,
             "initialize"
+                | "locale.changed"
                 | "settings.changed"
                 | "commands.handle"
                 | "connections.changed"
@@ -80,6 +83,9 @@ impl Callback {
         let call: Self = serde_json::from_value(json!({"method":method,"params":params}))
             .map_err(|_| ApiError::invalid("插件回调参数不符合当前协议"))?;
         match &call {
+            Self::LocaleChanged(locale) if locale.revision_number().is_none() => {
+                return Err(ApiError::invalid("Invalid locale revision"))
+            }
             Self::CreateView(v)
             | Self::GetView(v)
             | Self::Event(v)
@@ -112,6 +118,7 @@ impl Callback {
         }
         match self {
             Self::Initialize(v) => part!(v, "initialize"),
+            Self::LocaleChanged(v) => part!(v, "locale.changed"),
             Self::SettingsChanged(v) => part!(v, "settings.changed"),
             Self::Command(v) => part!(v, "commands.handle"),
             Self::ConnectionChanged(v) => part!(v, "connections.changed"),

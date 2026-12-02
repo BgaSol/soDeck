@@ -1,10 +1,10 @@
-# 外置插件 API 2.2
+# 外置插件 API 2.3
 
 本文定义当前核心与插件的唯一 SDK 基线。功能操作见[功能索引](README.md)，工程与打包见[开发指南](development.md)。插件是可信扩展，分进程用于生命周期与故障恢复；不声明权限列表，不引入授权或沙箱流程。
 
 ## 版本与 SDK 边界
 
-清单必须声明 version、apiVersion:"2.2"、target 和包内入口。API 使用规范 major.minor：主版本相同且核心 minor 不低于插件要求才可加载。API 1 插件停止执行，但已安装登记、启用意图、数据和更新来源保留，可在管理页升级；不加载历史 UI、能力或 RPC 适配。核心 2.12.0 起的当前 SDK 基线为 2.2，六插件使用同一份协议与客户端；网络故障结构和 SDK 清单同步升级，旧 API 2.1 插件仍可在 2.2 核心加载，不维护历史 SDK 或运行时字段降级。未来变更通过显式 API 版本与插件升级处理。
+清单必须声明 version、apiVersion:"2.3"、target 和包内入口。API 使用规范 major.minor：主版本相同且核心 minor 不低于插件要求才可加载。API 1 插件停止执行，但已安装登记、启用意图、数据和更新来源保留，可在管理页升级；不加载历史 UI、能力或 RPC 适配。当前 SDK 基线为 2.3，增加统一显示语言；六插件使用同一份协议与客户端。核心仍可加载 API 2.2 及更早兼容的 2.x 插件；这些插件保留原初始化信封，不接收新语言回调，继续显示自己的原文。采用 2.3 SDK 的新插件须声明 2.3，旧核心按原版本检查拒绝，不伪装成旧 API。
 
 - [plugin-protocol](../crates/plugin-protocol/src/lib.rs) 是核心与 Rust 客户端共同使用的数据契约；[Request](../crates/plugin-protocol/src/requests.rs) 定义当前控制方法、参数、Context 和错误。业务 payload、共享状态值及插件 UI data 仍由插件定义。
 - [plugin-client](../crates/plugin-client/src/lib.rs) 统一初始化、有界并发收发、命令票据和文件编辑生命周期。插件通过 `client.request(api::call::Target(api::ViewContext { ... }))` 等封闭请求入口调用服务；稳定的会话、程序、exec/process 和资源回执由关联类型解码，领域快照及插件自定内容保留 JSON。底层原始方法名发送为私有实现。初始化前或重复初始化失败，不执行业务回调。反向调用先按共享 `Callback` 校验方法、Context 与核心字段，插件业务状态机可以投影已校验的回调内容。
@@ -14,16 +14,41 @@
 ## 清单与初始化
 
 ```json
-{"id":"example.plugin","name":"示例","version":"1.0.0","apiVersion":"2.2","target":"x86_64-pc-windows-msvc","entry":"bin/example.exe","updateSource":{"repository":"BgaSol/soDeck","tagPrefix":"plugin-example-v"}}
+{"id":"example.plugin","name":"示例","version":"1.0.0","apiVersion":"2.3","target":"x86_64-pc-windows-msvc","entry":"bin/example.exe","updateSource":{"repository":"BgaSol/soDeck","tagPrefix":"plugin-example-v"}}
 ```
 
 version 按 SemVer 校验；API 与组件版本独立。每包对应一个正式支持的平台架构，Unix 入口保留执行位。ui、commands、settings 可按实际使用声明，但它们不再分别声明 apiVersion。
 
 stdin/stdout 使用 UTF-8 JSON-RPC 2.0，一行一帧、LF 结尾，上限 64 KiB 含转义与换行。stdout 只输出协议，stderr 进入诊断。核心提供 4 个处理线程、32 个插件发起的未完成请求；核心发往插件的队列及在途表各 64 项。读循环持续接收嵌套请求和乱序完成；5 秒等待不撤销已开始副作用。
 
-初始化请求为 {coreApiVersion,coreVersion,dataDirectory,settings}。SDK 核对基线并调用插件初始化处理，返回 {apiVersion,commandHandlers}；commandHandlers 必须与清单一致。初始化中仅允许 settings.get。coreVersion 用于展示，不参与历史功能探测。退出通过 shutdown 及进程监督收尾，超时可强制结束所属进程树。
+2.3 初始化请求为 {coreApiVersion,coreVersion,dataDirectory,settings,locale}，旧 2.x 插件不增加 locale 字段。SDK 核对基线并调用插件初始化处理，返回 {apiVersion,commandHandlers}；commandHandlers 必须与清单一致。初始化中仅允许 settings.get。coreVersion 用于展示，不参与历史功能探测。退出通过 shutdown 及进程监督收尾，超时可强制结束所属进程树。
 
 RPC 参数错误 -32602、未知方法 -32601、领域执行失败 -32000、未接纳/队列满 -32001、已发等待超时 -32003。error 保留 {code,message,data}，data.code 是领域恢复码，data.dispatch 区分 notSent 和 unknown。页面成功直接返回结果，失败抛出带 code/data 的 Error。日志、错误文本与百分比都不证明操作成功；超时查询原票据，不盲目重发变更。
+
+## 语言与显示投影
+
+用户行为及原文边界见[界面语言](features/internationalization.md)。核心统一解析系统语言；插件和各 WebView 不自行读取系统语言作为权威配置。
+
+`LocaleState` 为 `{preference:"system"|"zh-CN"|"en",language:"zh-CN"|"en",revision:string,systemFallback?:"unsupported"|"unavailable"}`。revision 为进程内单调 u64 十进制字符串，不能使用时间戳判断新旧，也不参与业务资源身份。
+
+核心通过 `locale.changed(LocaleState)` 通知 API 2.3 插件；复用原有有界请求/超时，重试最新状态，不要求插件重启。Rust client 在 initialize 业务处理前保存初始值，内置处理语言回调并确认，通过 `client.locale()` 读取当前值。初始化与切换交错后核心补发最新状态；较旧或重复修订不回退。业务后端按产生时语言生成新反馈，已有结果不重写。
+
+页面 mount 包含 locale，后续发送 `localeChanged`，SDK 先更新 `sodeck.locale` 与 document.lang，再分派 `sodeck:mount` / `sodeck:localeChanged`。`sodeck.createTranslator(catalogs)` 返回 `t(key,args?,fallback?)`；catalogs 的两语言各包含语义 key，值为普通字符串或 `{one,other}`。英文数值 `args.count===1` 选择 one，其余选择 other；中文选择 other。命名参数只替换一次，插入值不再次解析，返回普通文本，HTML 和属性仍由使用方转义。缺词先取组件中文源文案，再取可读 fallback，不能把内部 key 显示给用户。
+
+插件独立包携带 `ui/locales.js`，设置 `globalThis.sodeckTranslations`，入口在业务模块前加载。各插件资源属于自身，不从核心 dist、CDN 或其他插件目录读取。公共文件编辑器与菜单分别随消费插件打包。
+
+清单可选 `localizations:{"zh-CN":{...},"en":{...}}`，只投影宿主的显示字段，键为：
+
+- `plugin.name` / `plugin.description`，`views.<id>.title`，`actions.<id>.title`。
+- `settings.<pageId>.title`、`settings.<pageId>.groups.<groupId>.title`。
+- `settings.<pageId>.fields.<fieldKey>.title|description|unit`；选项追加 `options.<index>.title`，字体预设追加 `presets.<id>.title`。
+- `titles.*` 用于插件明确声明的应用生成标题。metadata 可附 `titleMessage:{key,args}`，保留 title 为源文案 fallback；显式 `titleMessage:null` 清除描述，单独设置 title 也会清除旧描述。不提供描述的用户、路径和命令标题保持原文。无效元数据不部分写入标题。
+
+字典计入现有清单容量，不覆盖命令、入口、ID、value、默认值、可见条件或 schema。release.json 同样保留 plugin.name/description 的翻译供官方目录读取；打包工具将宿主所需子集合并进实际 plugin.json。旧/第三方插件缺条目时保留其源字段。
+
+设置快照的 `sourceDeclaration` 是原始声明，`declaration` 是译后显示，`localizations` 提供再次投影所需字典。definitionToken、修订、校验、冲突和保存仍基于原始声明；切换语言不能成为结构升级、修改设置值或清空草稿的理由。
+
+正常业务失败的应用说明在产生时按当前语言生成，返回码和恢复字段不随语言变化。系统及服务器原始诊断、无效 RPC 参数的开发诊断保留原文；调用方按错误码处理状态，不能匹配译文决定重试或提交结果。
 
 ## 插件图标
 

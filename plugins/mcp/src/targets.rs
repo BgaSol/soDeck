@@ -96,7 +96,10 @@ pub struct TargetsQuery {
     pub detail: bool,
 }
 impl TargetsQuery {
-    pub fn parse(p: &Value) -> Result<Self, Value> {
+    pub fn parse(
+        language: sodeck_plugin_client::protocol::localization::Language,
+        p: &Value,
+    ) -> Result<Self, Value> {
         let params: Params = serde_json::from_value(p.clone())
             .map_err(|e| failure("invalidParams", e.to_string()))?;
         // Explicit null is not an omitted optional argument.
@@ -112,14 +115,30 @@ impl TargetsQuery {
                 .iter()
                 .any(|s| s.as_ref().is_some_and(|s| !valid_id(s)))
         {
-            return Err(failure("invalidParams", "目标查询参数组合或身份无效"));
+            return Err(failure(
+                "invalidParams",
+                crate::localization::in_language(
+                    language,
+                    "mcp.targetQueryParams",
+                    serde_json::json!({}),
+                    "目标查询参数组合或身份无效",
+                ),
+            ));
         }
         let needle = params
             .query
             .map(|s| {
                 let text = s.trim();
                 if text.is_empty() || text.len() > 256 || s.chars().any(char::is_control) {
-                    return Err(failure("invalidParams", "query 为空、超限或含控制字符"));
+                    return Err(failure(
+                        "invalidParams",
+                        crate::localization::in_language(
+                            language,
+                            "mcp.targetQueryText",
+                            serde_json::json!({}),
+                            "query 为空、超限或含控制字符",
+                        ),
+                    ));
                 }
                 Ok(Needle::new(text, params.mode.unwrap_or_default()))
             })
@@ -247,10 +266,22 @@ pub fn error_availability(error: &Value) -> &'static str {
 }
 impl App {
     pub fn mount(&self, view: &str, context: &Value) -> Result<(), String> {
-        let context: Context =
-            serde_json::from_value(context.clone()).map_err(|_| "工作区上下文无效")?;
+        let context: Context = serde_json::from_value(context.clone()).map_err(|_| {
+            crate::localization::t(
+                &self.client,
+                "mcp.invalid.workspace.context",
+                json!({}),
+                "工作区上下文无效",
+            )
+        })?;
         if !valid_id(view) || !context.validate() {
-            return Err("工作区上下文无效".into());
+            return Err(crate::localization::t(
+                &self.client,
+                "mcp.invalid.workspace.context",
+                json!({}),
+                "工作区上下文无效",
+            )
+            .into());
         }
         let mut views = self.views.lock().unwrap();
         if let Some(old) = views.get(view) {
@@ -260,11 +291,23 @@ impl App {
             if context.generation < old.context.generation
                 || context.generation == old.context.generation
             {
-                return Err("旧连接上下文不能重绑视图".into());
+                return Err(crate::localization::t(
+                    &self.client,
+                    "mcp.an.old.connection.context.cannot.rebind.the.view",
+                    json!({}),
+                    "旧连接上下文不能重绑视图",
+                )
+                .into());
             }
         }
         if views.len() >= 64 && !views.contains_key(view) {
-            return Err("服务器目标已满".into());
+            return Err(crate::localization::t(
+                &self.client,
+                "mcp.server.target.limit.reached",
+                json!({}),
+                "服务器目标已满",
+            )
+            .into());
         }
         let order = self.numbers.fetch_add(1, Ordering::Relaxed);
         let target = Arc::new(Target::new(
@@ -280,8 +323,14 @@ impl App {
         Ok(())
     }
     pub fn dispose(&self, view: &str, context: &Value) -> Result<(), String> {
-        let context: Context =
-            serde_json::from_value(context.clone()).map_err(|_| "工作区上下文无效")?;
+        let context: Context = serde_json::from_value(context.clone()).map_err(|_| {
+            crate::localization::t(
+                &self.client,
+                "mcp.invalid.workspace.context",
+                json!({}),
+                "工作区上下文无效",
+            )
+        })?;
         let mut views = self.views.lock().unwrap();
         if views.get(view).is_some_and(|t| t.context != context) {
             return Ok(());
@@ -306,7 +355,17 @@ impl App {
             .unwrap()
             .get(view)
             .cloned()
-            .ok_or_else(|| failure("staleContext", "视图已关闭"))
+            .ok_or_else(|| {
+                failure(
+                    "staleContext",
+                    crate::localization::t(
+                        &self.client,
+                        "mcp.view.is.closed",
+                        json!({}),
+                        "视图已关闭",
+                    ),
+                )
+            })
     }
     fn scope(&self, query: &TargetsQuery) -> Vec<Arc<Target>> {
         let mut targets: Vec<_> = self
@@ -322,23 +381,57 @@ impl App {
     }
     pub fn observe_target(&self, target: &Target) -> Result<Observation, Value> {
         if target.closed.load(Ordering::Acquire) {
-            return Err(failure("staleContext", "目标已关闭"));
+            return Err(failure(
+                "staleContext",
+                crate::localization::t(
+                    &self.client,
+                    "mcp.target.is.closed",
+                    json!({}),
+                    "目标已关闭",
+                ),
+            ));
         }
         let value = serde_json::from_value::<api::ViewContext>(
             json!({"viewId":target.view,"expectedContext":target.context}),
         )
-        .map_err(|_| failure("invalidParams", "核心请求参数无效"))
+        .map_err(|_| {
+            failure(
+                "invalidParams",
+                crate::localization::t(
+                    &self.client,
+                    "mcp.invalid.core.request.parameters",
+                    json!({}),
+                    "核心请求参数无效",
+                ),
+            )
+        })
         .and_then(|params| self.rpc(api::call::Target(params)))?;
         if target.closed.load(Ordering::Acquire) {
-            return Err(failure("staleContext", "采集期间目标已关闭"));
+            return Err(failure(
+                "staleContext",
+                crate::localization::t(
+                    &self.client,
+                    "mcp.target.closed.during.observation",
+                    json!({}),
+                    "采集期间目标已关闭",
+                ),
+            ));
         }
-        let observation:Observation=serde_json::from_value(value.clone()).map_err(|e|json!({"code":"invalidTarget","message":format!("目标返回无效：{e}"),"details":value}))?;
+        let observation:Observation=serde_json::from_value(value.clone()).map_err(|e|json!({"code":"invalidTarget","message":crate::localization::t(&self.client,"mcp.invalidTargetReply",json!({"detail":e.to_string()}),"目标返回无效：{detail}"),"details":value}))?;
         if observation.context != target.context {
-            return Err(failure("staleContext", "核心返回另一连接代次"));
+            return Err(failure(
+                "staleContext",
+                crate::localization::t(
+                    &self.client,
+                    "mcp.core.returned.a.different.connection.generation",
+                    json!({}),
+                    "核心返回另一连接代次",
+                ),
+            ));
         }
         if !observation.validate() {
             return Err(
-                json!({"code":"invalidTarget","message":"目标事实字段不一致","details":value}),
+                json!({"code":"invalidTarget","message":crate::localization::t(&self.client,"mcp.target.fact.fields.are.inconsistent",json!({}),"目标事实字段不一致"),"details":value}),
             );
         }
         Ok(observation)
@@ -348,6 +441,7 @@ impl App {
         query: TargetsQuery,
         ct: &CancellationToken,
     ) -> Result<Discovery, Value> {
+        let language = self.client.locale().language;
         let scope = self.scope(&query);
         let mut result = Discovery {
             run: self.run.clone(),
@@ -360,20 +454,44 @@ impl App {
         let mut communication_failure = None;
         for target in &scope {
             if ct.is_cancelled() {
-                return Err(failure("requestCancelled", "目标查询已取消"));
+                return Err(failure(
+                    "requestCancelled",
+                    crate::localization::in_language(
+                        language,
+                        "mcp.targetQueryCancelled",
+                        serde_json::json!({}),
+                        "目标查询已取消",
+                    ),
+                ));
             }
             if self.shutdown.is_cancelled() {
-                return Err(failure("unavailable", "插件正在退出"));
+                return Err(failure(
+                    "unavailable",
+                    crate::localization::in_language(
+                        language,
+                        "mcp.exiting",
+                        serde_json::json!({}),
+                        "插件正在退出",
+                    ),
+                ));
             }
             let observation = if let Some(cause) = &communication_failure {
                 Err(
-                    json!({"code":"notObserved","message":"核心通信失败后未继续采集此项","details":{"cause":cause}}),
+                    json!({"code":"notObserved","message":crate::localization::in_language(language, "mcp.notObservedAfterFailure", serde_json::json!({}), "核心通信失败后未继续采集此项"),"details":{"cause":cause}}),
                 )
             } else {
                 self.observe_target(target)
             };
             if ct.is_cancelled() {
-                return Err(failure("requestCancelled", "目标查询已取消"));
+                return Err(failure(
+                    "requestCancelled",
+                    crate::localization::in_language(
+                        language,
+                        "mcp.targetQueryCancelled",
+                        serde_json::json!({}),
+                        "目标查询已取消",
+                    ),
+                ));
             }
             let candidate = match observation {
                 Ok(observation) => {
@@ -427,18 +545,41 @@ impl App {
     }
 }
 pub async fn discover(app: Arc<App>, p: &Value, ct: CancellationToken) -> Result<Discovery, Value> {
-    let query = TargetsQuery::parse(p)?;
+    let language = app.client.locale().language;
+    let query = TargetsQuery::parse(language, p)?;
     if ct.is_cancelled() {
-        return Err(failure("requestCancelled", "目标查询已取消"));
+        return Err(failure(
+            "requestCancelled",
+            crate::localization::in_language(
+                language,
+                "mcp.targetQueryCancelled",
+                serde_json::json!({}),
+                "目标查询已取消",
+            ),
+        ));
     }
     if app.shutdown.is_cancelled() {
-        return Err(failure("unavailable", "插件正在退出"));
+        return Err(failure(
+            "unavailable",
+            crate::localization::in_language(
+                language,
+                "mcp.exiting",
+                serde_json::json!({}),
+                "插件正在退出",
+            ),
+        ));
     }
-    let permit = app
-        .target_reads
-        .clone()
-        .try_acquire_owned()
-        .map_err(|_| failure("resourceBusy", "目标采集已满，请稍后查询"))?;
+    let permit = app.target_reads.clone().try_acquire_owned().map_err(|_| {
+        failure(
+            "resourceBusy",
+            crate::localization::in_language(
+                language,
+                "mcp.targetReadsFull",
+                serde_json::json!({}),
+                "目标采集已满，请稍后查询",
+            ),
+        )
+    })?;
     let child = ct.child_token();
     let _cancel = child.clone().drop_guard();
     let worker = app.clone();
@@ -448,8 +589,8 @@ pub async fn discover(app: Arc<App>, p: &Value, ct: CancellationToken) -> Result
     });
     tokio::select! {
         result=job=>result.map_err(|e|failure("unavailable",e.to_string()))?,
-        _=ct.cancelled()=>Err(failure("requestCancelled","目标查询已取消")),
-        _=app.shutdown.cancelled()=>Err(failure("unavailable","插件正在退出")),
+        _=ct.cancelled()=>Err(failure("requestCancelled",crate::localization::in_language(language, "mcp.targetQueryCancelled", serde_json::json!({}), "目标查询已取消"))),
+        _=app.shutdown.cancelled()=>Err(failure("unavailable",crate::localization::in_language(language, "mcp.exiting", serde_json::json!({}), "插件正在退出"))),
     }
 }
 
@@ -485,13 +626,25 @@ mod tests {
             json!({"targetId":"t","query":"q"}),
             json!({"unknown":1}),
         ] {
-            assert!(TargetsQuery::parse(&p).is_err(), "{p}");
+            assert!(
+                TargetsQuery::parse(
+                    sodeck_plugin_client::protocol::localization::Language::ZhCn,
+                    &p
+                )
+                .is_err(),
+                "{p}"
+            );
         }
         assert!(TargetsQuery::parse(
+            sodeck_plugin_client::protocol::localization::Language::ZhCn,
             &json!({"query":" 生产 ","serverId":"s","workspaceId":"w","detail":true})
         )
         .is_ok());
-        assert!(TargetsQuery::parse(&json!({})).is_ok());
+        assert!(TargetsQuery::parse(
+            sodeck_plugin_client::protocol::localization::Language::ZhCn,
+            &json!({})
+        )
+        .is_ok());
     }
     #[test]
     fn matching_unions_identity_evidence_without_address_substrings() {

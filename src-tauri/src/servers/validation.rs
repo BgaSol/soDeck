@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) fn host(value: &str) -> Result<String, String> {
+pub(super) fn host(value: &str) -> Result<String, LoadError> {
     let h = value.trim();
     let h = if h.starts_with('[') && h.ends_with(']') {
         &h[1..h.len() - 1]
@@ -11,13 +11,16 @@ pub(super) fn host(value: &str) -> Result<String, String> {
         || h.chars()
             .any(|c| c.is_whitespace() || c.is_control() || "/\\@?#".contains(c))
     {
-        return Err("请输入主机地址，不包含协议、路径或空格".into());
+        return Err(LoadError::new(
+            "validation.host",
+            "请输入主机地址，不包含协议、路径或空格",
+        ));
     }
     Ok(h.into())
 }
-pub(super) fn validate(c: &Catalog) -> Result<(), String> {
+pub(super) fn validate(c: &Catalog) -> Result<(), LoadError> {
     if c.schema_version != 2 {
-        return Err("不支持该服务器目录版本".into());
+        return Err(LoadError::new("load.version", "不支持该服务器目录版本"));
     }
     let mut ids = HashSet::new();
     for id in c
@@ -28,13 +31,13 @@ pub(super) fn validate(c: &Catalog) -> Result<(), String> {
         .chain(c.proxies.iter().map(|p| &p.id))
     {
         if id.is_empty() || !ids.insert(id) {
-            return Err("目录记录 ID 重复或为空".into());
+            return Err(LoadError::new("validation.ids", "目录记录 ID 重复或为空"));
         }
     }
     let mut names = HashSet::new();
     for g in &c.tags {
         if g.name.trim().is_empty() || !names.insert(g.name.to_lowercase()) {
-            return Err("标签名称为空或重复".into());
+            return Err(LoadError::new("validation.tagNames", "标签名称为空或重复"));
         }
     }
     let server_ids: HashSet<_> = c.servers.iter().map(|s| &s.id).collect();
@@ -51,20 +54,29 @@ pub(super) fn validate(c: &Catalog) -> Result<(), String> {
                 Authentication::Password { .. } | Authentication::PrivateKey { .. }
             )
         {
-            return Err("服务器字段不完整或认证方式错误".into());
+            return Err(LoadError::new(
+                "validation.serverFields",
+                "服务器字段不完整或认证方式错误",
+            ));
         }
         let mut tag_ids = HashSet::new();
         if s.tag_ids
             .iter()
             .any(|id| !tag_ids.insert(id) || !known_tags.contains(id))
         {
-            return Err("服务器引用了不存在的标签".into());
+            return Err(LoadError::new(
+                "validation.tagMissing",
+                "服务器引用了不存在的标签",
+            ));
         }
         let mut steps = HashSet::new();
         let mut ssh = HashSet::new();
         for step in &s.route {
             if step.id().is_empty() || !steps.insert(step.id()) {
-                return Err("路径步骤 ID 重复或为空".into());
+                return Err(LoadError::new(
+                    "validation.stepIds",
+                    "路径步骤 ID 重复或为空",
+                ));
             }
             match step {
                 RouteStep::Ssh { server_id, .. } => {
@@ -72,12 +84,18 @@ pub(super) fn validate(c: &Catalog) -> Result<(), String> {
                         || !ssh.insert(server_id)
                         || !server_ids.contains(server_id)
                     {
-                        return Err("SSH 路径不能引用自身、重复服务器或已删除的服务器".into());
+                        return Err(LoadError::new(
+                            "validation.sshRoute",
+                            "SSH 路径不能引用自身、重复服务器或已删除的服务器",
+                        ));
                     }
                 }
                 RouteStep::Socks5 { proxy_id, .. } => {
                     if !proxy_ids.contains(proxy_id) {
-                        return Err("路径引用了不存在的 SOCKS5 代理".into());
+                        return Err(LoadError::new(
+                            "validation.proxyMissing",
+                            "路径引用了不存在的 SOCKS5 代理",
+                        ));
                     }
                 }
             }
@@ -91,7 +109,10 @@ pub(super) fn validate(c: &Catalog) -> Result<(), String> {
             _ => false,
         };
         if p.name.trim().is_empty() || p.port == 0 || p.protocol != "socks5" || !valid_auth {
-            return Err("代理字段不完整或认证方式错误".into());
+            return Err(LoadError::new(
+                "validation.proxyFields",
+                "代理字段不完整或认证方式错误",
+            ));
         }
     }
     Ok(())

@@ -1,0 +1,12 @@
+{
+  "closed": "核心通信已结束",
+  "frameLimit": "控制帧超过 64 KiB",
+  "busy": "组件请求队列已满",
+  "timeout": "组件请求超时，结果待确认",
+  "apiMismatch": "核心 API 不匹配，需要 API 2.3",
+  "initializing": "初始化已经开始或完成",
+  "notInitialized": "插件尚未初始化",
+  "handlerMissing": "未登记的命令处理者",
+  "queueFull": "插件队列已满",
+  "protocol": "需要 JSON-RPC 2.0"
+}

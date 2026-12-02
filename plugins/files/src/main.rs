@@ -1,3 +1,4 @@
+mod localization;
 use serde_json::json;
 use sodeck_plugin_client::file_editor::EditorHost;
 use sodeck_plugin_client::protocol::requests as api;
@@ -23,6 +24,7 @@ struct Selection {
     at: std::time::Instant,
 }
 fn selection_parameters(
+    language: sodeck_plugin_client::protocol::localization::Language,
     selections: &HashMap<String, Selection>,
     view: &str,
     context: &serde_json::Value,
@@ -33,7 +35,12 @@ fn selection_parameters(
         let selection = selections
             .get(id)
             .filter(|s| s.view == view && s.context == *context && s.at.elapsed().as_secs() < 60)
-            .ok_or("选择集合已失效，请重新选择")?;
+            .ok_or(crate::localization::text(
+                language,
+                "selection.expired",
+                &json!({}),
+                "选择集合已失效，请重新选择",
+            ))?;
         value["roots"] = json!(selection.roots);
     }
     Ok(value)
@@ -62,12 +69,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .changed(&p, &["browser", "editor"])
                 .map_err(Into::into);
         }
-        let tasks = task_manager_for_handler
-            .lock()
-            .unwrap()
-            .clone()
-            .ok_or("文件任务尚未初始化")?;
-        let view = p["viewId"].as_str().ok_or("缺少 viewId")?;
+        let tasks =
+            task_manager_for_handler
+                .lock()
+                .unwrap()
+                .clone()
+                .ok_or(crate::localization::text(
+                    client.locale().language,
+                    "tasks.uninitialized",
+                    &json!({}),
+                    "文件任务尚未初始化",
+                ))?;
+        let view = p["viewId"].as_str().ok_or(crate::localization::text(
+            client.locale().language,
+            "params.view",
+            &json!({}),
+            "缺少 viewId",
+        ))?;
         if method == "ui.event"
             && p["data"]["action"]
                 .as_str()
@@ -97,16 +115,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 tasks.cancel_view(view);
             }
             if method == "ui.save" && tasks.waiting_conflict(view) {
-                return Err(
-                    "文件任务正在等待同名处理；请取消关闭并处理冲突，或选择放弃并关闭以取消任务"
-                        .into(),
-                );
+                return Err(crate::localization::text(
+                    client.locale().language,
+                    "tasks.conflictPending",
+                    &json!({}),
+                    "文件任务正在等待同名处理；请取消关闭并处理冲突，或选择放弃并关闭以取消任务",
+                )
+                .into());
             }
             let mut response = editors.handle(client, &method, &p, |context, path| {
                 // Serialize this short check with file-batch acceptance; no SDK RPC holds it.
                 let _business = views.lock().unwrap();
                 if tasks.blocks(context, path) {
-                    Err("此路径有文件任务正在修改，请等待任务结束后再操作".into())
+                    Err(crate::localization::text(
+                        client.locale().language,
+                        "tasks.pathBusy",
+                        &json!({}),
+                        "此路径有文件任务正在修改，请等待任务结束后再操作",
+                    )
+                    .into())
                 } else {
                     Ok(())
                 }
@@ -153,7 +180,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 view_id: view.to_string(),
             }))?;
             let path = p["params"]["path"].as_str().unwrap_or("").to_string();
-            let title = "文件".to_string();
+            let title = crate::localization::text(
+                client.locale().language,
+                "plugin.name",
+                &json!({}),
+                "文件",
+            );
             views.lock().unwrap().entry(view.into()).or_insert(View {
                 id: result.id,
                 title,
@@ -174,13 +206,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let id = d["selectionId"]
                 .as_str()
                 .filter(|s| !s.is_empty() && s.len() <= 128)
-                .ok_or("选择集合 ID 无效")?;
+                .ok_or(crate::localization::text(
+                    client.locale().language,
+                    "selection.invalidId",
+                    &json!({}),
+                    "选择集合 ID 无效",
+                ))?;
             let mut selections = selections.lock().unwrap();
             selections.retain(|_, s| s.at.elapsed().as_secs() < 60);
             match d["action"].as_str() {
                 Some("selection.begin") => {
                     if selections.len() >= 16 || selections.contains_key(id) {
-                        return Err("选择集合已满或重复".into());
+                        return Err(crate::localization::text(
+                            client.locale().language,
+                            "selection.fullOrDuplicate",
+                            &json!({}),
+                            "选择集合已满或重复",
+                        )
+                        .into());
                     }
                     selections.insert(
                         id.into(),
@@ -196,14 +239,30 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let s = selections
                         .get_mut(id)
                         .filter(|s| s.view == view && s.context == p["context"])
-                        .ok_or("选择集合已失效")?;
-                    let roots = d["roots"].as_array().ok_or("选择集合无效")?;
+                        .ok_or(crate::localization::text(
+                            client.locale().language,
+                            "selection.stale",
+                            &json!({}),
+                            "选择集合已失效",
+                        ))?;
+                    let roots = d["roots"].as_array().ok_or(crate::localization::text(
+                        client.locale().language,
+                        "selection.invalid",
+                        &json!({}),
+                        "选择集合无效",
+                    ))?;
                     if s.roots.len() + roots.len() > 4096
                         || roots
                             .iter()
                             .any(|r| r.as_str().is_none_or(|r| r.is_empty() || r.len() > 4096))
                     {
-                        return Err("选择集合超过限制".into());
+                        return Err(crate::localization::text(
+                            client.locale().language,
+                            "selection.limit",
+                            &json!({}),
+                            "选择集合超过限制",
+                        )
+                        .into());
                     }
                     s.roots.extend(roots.iter().cloned());
                     s.at = std::time::Instant::now();
@@ -213,7 +272,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         selections.remove(id);
                     }
                 }
-                _ => return Err("未知选择操作".into()),
+                _ => {
+                    return Err(crate::localization::text(
+                        client.locale().language,
+                        "selection.unknownAction",
+                        &json!({}),
+                        "未知选择操作",
+                    )
+                    .into())
+                }
             }
             return Ok(json!({"data":{}}));
         }
@@ -221,6 +288,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             && ["prepareBatch", "startBatch"].contains(&p["data"]["action"].as_str().unwrap_or(""))
         {
             let parameters = selection_parameters(
+                client.locale().language,
                 &selections.lock().unwrap(),
                 view,
                 &p["context"],
@@ -228,7 +296,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             )?;
             let kind = parameters["kind"].as_str().unwrap_or("");
             if ["move", "rename"].contains(&kind) {
-                return Err("当前后端不支持原子无覆盖移动/改名".into());
+                return Err(crate::localization::text(
+                    client.locale().language,
+                    "operation.moveUnsupported",
+                    &json!({}),
+                    "当前后端不支持原子无覆盖移动/改名",
+                )
+                .into());
             }
             let mut affected = Vec::new();
             if kind != "download" {
@@ -241,17 +315,33 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
             }
-            let v = all.get(view).ok_or("文件视图尚未创建")?;
+            let v = all.get(view).ok_or(crate::localization::text(
+                client.locale().language,
+                "view.missing",
+                &json!({}),
+                "文件视图尚未创建",
+            ))?;
             if p["data"]["action"] == "prepareBatch" {
                 return Ok(
-                    json!({"data":{"closeViews":affected},"metadata":{"title":v.title,"dirty":v.dirty,"busy":v.busy||tasks.busy(view)}}),
+                    json!({"data":{"closeViews":affected},"metadata":{"title":v.title,"titleMessage":{"key":"titles.files","args":{}},"dirty":v.dirty,"busy":v.busy||tasks.busy(view)}}),
                 );
             }
             if !affected.is_empty() {
-                return Err("目标包含已打开的编辑器，请先处理保存并关闭后再操作".into());
+                return Err(crate::localization::text(
+                    client.locale().language,
+                    "operation.editorOpen",
+                    &json!({}),
+                    "目标包含已打开的编辑器，请先处理保存并关闭后再操作",
+                )
+                .into());
             }
         }
-        let v = all.get_mut(view).ok_or("文件视图尚未创建")?;
+        let v = all.get_mut(view).ok_or(crate::localization::text(
+            client.locale().language,
+            "view.missing",
+            &json!({}),
+            "文件视图尚未创建",
+        ))?;
         if editors.contains(view) {
             let editor = editors.view(view)?;
             v.dirty = editor.dirty;
@@ -263,25 +353,45 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 tasks.cancel_view(view);
             }
             if method == "ui.save" && tasks.waiting_conflict(view) {
-                return Err(
-                    "文件任务正在等待同名处理；请取消关闭并处理冲突，或选择放弃并关闭以取消任务"
-                        .into(),
-                );
+                return Err(crate::localization::text(
+                    client.locale().language,
+                    "tasks.conflictPending",
+                    &json!({}),
+                    "文件任务正在等待同名处理；请取消关闭并处理冲突，或选择放弃并关闭以取消任务",
+                )
+                .into());
             }
         } else if method == "ui.event" {
             let d = &p["data"];
             let task_result = match d["action"].as_str() {
                 Some("copyEntries") => {
                     if d["cut"] == true {
-                        return Err("当前后端不支持原子无覆盖移动；请使用复制".into());
+                        return Err(crate::localization::text(
+                            client.locale().language,
+                            "operation.copyInstead",
+                            &json!({}),
+                            "当前后端不支持原子无覆盖移动；请使用复制",
+                        )
+                        .into());
                     }
-                    let copied =
-                        selection_parameters(&selections.lock().unwrap(), view, &p["context"], d)?;
+                    let copied = selection_parameters(
+                        client.locale().language,
+                        &selections.lock().unwrap(),
+                        view,
+                        &p["context"],
+                        d,
+                    )?;
                     if copied["roots"]
                         .as_array()
                         .is_none_or(|v| v.len() > 4096 || v.iter().any(|p| !p.is_string()))
                     {
-                        return Err("复制选择无效".into());
+                        return Err(crate::localization::text(
+                            client.locale().language,
+                            "selection.copyInvalid",
+                            &json!({}),
+                            "复制选择无效",
+                        )
+                        .into());
                     }
                     *clipboard.lock().unwrap() = json!({"id":d["selectionId"],"roots":copied["roots"],"context":p["context"],"revision":d["revision"],"cut":d["cut"]==true});
                     Some(json!({"copied":true}))
@@ -291,11 +401,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let consumed = copied["batchId"]
                         .as_str()
                         .is_some_and(|id| tasks.succeeded(id));
-                    Some(file_clipboard::status(
+                    Some(file_clipboard::status_localized(
+                        client.locale().language,
                         &copied,
                         &p["context"],
                         &d["revision"],
-                        d["targetPath"].as_str().ok_or("缺少粘贴目标")?,
+                        d["targetPath"].as_str().ok_or(crate::localization::text(
+                            client.locale().language,
+                            "params.pasteTarget",
+                            &json!({}),
+                            "缺少粘贴目标",
+                        ))?,
                         consumed,
                     ))
                 }
@@ -303,7 +419,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let mut copied = clipboard.lock().unwrap();
                     if let Some(expected) = d["clipboardId"].as_str() {
                         if copied["id"] != expected {
-                            return Err("剪贴板已变化，请重新粘贴".into());
+                            return Err(crate::localization::text(
+                                client.locale().language,
+                                "clipboard.changed",
+                                &json!({}),
+                                "剪贴板已变化，请重新粘贴",
+                            )
+                            .into());
                         }
                     }
                     if copied["batchId"]
@@ -316,15 +438,30 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         *copied = serde_json::Value::Null;
                         Some(json!({"local":true}))
                     } else if copied["context"] != p["context"] {
-                        return Err(
-                            "复制来源不属于当前连接；请回到原服务器操作，或重新复制本地文件".into(),
-                        );
+                        return Err(crate::localization::text(
+                            client.locale().language,
+                            "clipboard.connection",
+                            &json!({}),
+                            "复制来源不属于当前连接；请回到原服务器操作，或重新复制本地文件",
+                        )
+                        .into());
                     } else {
-                        let id = d["selectionId"].as_str().ok_or("缺少目标选择集合")?;
+                        let id = d["selectionId"].as_str().ok_or(crate::localization::text(
+                            client.locale().language,
+                            "params.targetSelection",
+                            &json!({}),
+                            "缺少目标选择集合",
+                        ))?;
                         let mut selections = selections.lock().unwrap();
                         selections.retain(|_, s| s.at.elapsed().as_secs() < 60);
                         if selections.len() >= 16 {
-                            return Err("选择集合已满，请稍后重试".into());
+                            return Err(crate::localization::text(
+                                client.locale().language,
+                                "selection.full",
+                                &json!({}),
+                                "选择集合已满，请稍后重试",
+                            )
+                            .into());
                         }
                         selections.insert(
                             id.into(),
@@ -342,6 +479,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 Some("startBatch") => {
                     let mut parameters = selection_parameters(
+                        client.locale().language,
                         &selections.lock().unwrap(),
                         view,
                         &p["context"],
@@ -374,19 +512,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             };
             if let Some(result) = task_result {
                 return Ok(
-                    json!({"data":result,"metadata":{"title":v.title,"dirty":v.dirty,"busy":v.busy||tasks.busy(view)}}),
+                    json!({"data":result,"metadata":{"title":v.title,"titleMessage":{"key":"titles.files","args":{}},"dirty":v.dirty,"busy":v.busy||tasks.busy(view)}}),
                 );
             }
             match d["action"].as_str() {
                 Some("error") => {
                     serde_json::from_value::<api::Log>(json!({
-                        "level":"error", "message":d["message"].as_str().unwrap_or("文件操作失败"),
+                        "level":"error", "message":d["message"].as_str().unwrap_or(&crate::localization::text(client.locale().language, "operation.failed", &json!({}), "文件操作失败")),
                         "fields":{"viewId":view}
                     }))
-                    .map_err(|_| sodeck_plugin_client::RpcError::invalid("核心请求参数无效"))
+                    .map_err(|_| sodeck_plugin_client::RpcError::invalid(crate::localization::text(client.locale().language, "params.core", &json!({}), "核心请求参数无效")))
                     .and_then(|params| client.request(api::call::Log(params)))?;
                 }
-                Some("directory") => v.path = d["path"].as_str().ok_or("缺少 path")?.into(),
+                Some("directory") => {
+                    v.path = d["path"]
+                        .as_str()
+                        .ok_or(crate::localization::text(
+                            client.locale().language,
+                            "params.path",
+                            &json!({}),
+                            "缺少 path",
+                        ))?
+                        .into()
+                }
                 Some("navigation") => {
                     let state = &d["state"];
                     if state.to_string().len() > 12000
@@ -398,7 +546,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         || !state["root"].is_string()
                         || !state["selected"].is_string()
                     {
-                        return Err("文件导航状态无效或过大".into());
+                        return Err(crate::localization::text(
+                            client.locale().language,
+                            "navigation.invalid",
+                            &json!({}),
+                            "文件导航状态无效或过大",
+                        )
+                        .into());
                     }
                     if let Some(follow) = state.get("follow") {
                         if follow["version"] != 1
@@ -413,20 +567,40 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             || !(follow["target"].is_null()
                                 || follow["target"].as_str().is_some_and(|s| s.len() <= 800))
                         {
-                            return Err("目录跟随检查点无效".into());
+                            return Err(crate::localization::text(
+                                client.locale().language,
+                                "follow.invalidCheckpoint",
+                                &json!({}),
+                                "目录跟随检查点无效",
+                            )
+                            .into());
                         }
                     }
                     v.path = state["selected"].as_str().unwrap().into();
                     v.navigation = state.clone();
                 }
-                _ => return Err("未知文件交互".into()),
+                _ => {
+                    return Err(crate::localization::text(
+                        client.locale().language,
+                        "operation.unknown",
+                        &json!({}),
+                        "未知文件交互",
+                    )
+                    .into())
+                }
             }
         } else if !["ui.createView", "ui.getView"].contains(&method) {
-            return Err("未知文件插件方法".into());
+            return Err(crate::localization::text(
+                client.locale().language,
+                "method.unknown",
+                &json!({}),
+                "未知文件插件方法",
+            )
+            .into());
         }
         let busy = v.busy || tasks.busy(view);
         Ok(
-            json!({"data":{"fileId":v.id,"path":v.path,"navigation":v.navigation,"tasks":tasks.snapshot(&p["context"])},"metadata":{"title":v.title,"dirty":v.dirty,"busy":busy}}),
+            json!({"data":{"fileId":v.id,"path":v.path,"navigation":v.navigation,"tasks":tasks.snapshot(&p["context"])},"metadata":{"title":v.title,"titleMessage":{"key":"titles.files","args":{}},"dirty":v.dirty,"busy":busy}}),
         )
     })
 }

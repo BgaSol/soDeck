@@ -4,7 +4,7 @@ use objc2_app_kit::{NSPasteboard, NSPasteboardTypeFileURL};
 use objc2_foundation::NSURL;
 use std::{ffi::CStr, os::unix::ffi::OsStrExt};
 
-pub(super) fn read(files: bool) -> Result<Clipboard, String> {
+pub(super) fn read(files: bool) -> Result<Clipboard, SourceText> {
     autoreleasepool(|_| {
         let board = NSPasteboard::generalPasteboard();
         let revision = board.changeCount().to_string();
@@ -17,13 +17,14 @@ pub(super) fn read(files: bool) -> Result<Clipboard, String> {
         if files {
             if let Some(items) = board.pasteboardItems() {
                 if items.count() > 4096 {
-                    return Err("复制条目超过 4096 项".into());
+                    return Err(source("desktop.files.itemLimit", "复制条目超过 4096 项"));
                 }
                 for index in 0..items.count() {
                     let Some(text) = items.objectAtIndex(index).stringForType(file_type) else {
                         continue;
                     };
-                    let url = NSURL::URLWithString(&text).ok_or("无法读取本地文件 URL")?;
+                    let url = NSURL::URLWithString(&text)
+                        .ok_or_else(|| source("desktop.files.readUrl", "无法读取本地文件 URL"))?;
                     if !url.isFileURL() {
                         continue;
                     }
@@ -37,7 +38,10 @@ pub(super) fn read(files: bool) -> Result<Clipboard, String> {
             }
         }
         if revision != board.changeCount().to_string() {
-            return Err("系统文件剪贴板在读取期间变化".into());
+            return Err(source(
+                "desktop.files.changed",
+                "系统文件剪贴板在读取期间变化",
+            ));
         }
         Ok(Clipboard {
             has_files: if files { !paths.is_empty() } else { has_files },

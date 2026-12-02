@@ -23,7 +23,7 @@ impl Sftp {
         let raw = RawSftpSession::new_with_config(
             crate::resource_tasks::TrackedStream {
                 stream: channel.into_stream(),
-                _task: transports.enter()?,
+                _task: transports.enter_localized(core.locale().language)?,
             },
             russh_sftp::client::Config {
                 max_packet_len: 256 * 1024,
@@ -33,10 +33,14 @@ impl Sftp {
                 ..Default::default()
             },
         );
-        let init = raw
-            .init()
-            .await
-            .map_err(|e| format!("服务器未提供可用 SFTP：{e}"))?;
+        let init = raw.init().await.map_err(|e| {
+            localization::text(
+                core.locale().language,
+                "session.sftpUnavailable",
+                &json!({"detail":e.to_string()}),
+                "服务器未提供可用 SFTP：{detail}",
+            )
+        })?;
         let atomic = init
             .extensions
             .get("posix-rename@openssh.com")

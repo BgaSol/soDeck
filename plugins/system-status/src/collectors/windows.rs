@@ -1,47 +1,82 @@
 use super::{common::*, *};
-fn source(v: &Value, key: &str) -> Result<(), String> {
+fn source(language: Language, v: &Value, key: &str) -> Result<(), String> {
     if let Some(e) = v["errors"][key].as_str() {
         return Err(limited(e, 256));
     }
     if v[key].is_null() {
-        return Err(format!("缺少 {key} 数据源"));
+        return Err(t(
+            language,
+            "collector.missingSource",
+            json!({"key":key}),
+            "缺少 {key} 数据源",
+        ));
     }
     Ok(())
 }
-fn num(v: &Value) -> Result<u64, String> {
+fn num(language: Language, v: &Value) -> Result<u64, String> {
     v.as_str()
-        .ok_or("字节计数不是字符串".into())
-        .and_then(number)
+        .ok_or(t(
+            language,
+            "collector.bytesString",
+            json!({}),
+            "字节计数不是字符串",
+        ))
+        .and_then(|value| number(language, value))
 }
-fn array<'a>(v: &'a Value, key: &str) -> Result<&'a Vec<Value>, String> {
-    source(v, key)?;
-    v[key]
-        .as_array()
-        .filter(|v| v.len() <= 512)
-        .ok_or("设备列表无效或超过预算".into())
+fn array<'a>(language: Language, v: &'a Value, key: &str) -> Result<&'a Vec<Value>, String> {
+    source(language, v, key)?;
+    v[key].as_array().filter(|v| v.len() <= 512).ok_or(t(
+        language,
+        "collector.devicesInvalid",
+        json!({}),
+        "设备列表无效或超过预算",
+    ))
 }
-fn counters(v: &Value, key: &str, a: &str, b: &str) -> Result<Vec<Counter>, String> {
-    let rows = array(v, key)?;
+fn counters(
+    language: Language,
+    v: &Value,
+    key: &str,
+    a: &str,
+    b: &str,
+) -> Result<Vec<Counter>, String> {
+    let rows = array(language, v, key)?;
     if rows.len() > 256 {
-        return Err("设备列表超过预算".into());
+        return Err(t(
+            language,
+            "collector.devicesBudget",
+            json!({}),
+            "设备列表超过预算",
+        ));
     }
     rows.iter()
         .map(|r| {
             Ok(Counter {
                 device: Device {
-                    id: limited(r["id"].as_str().ok_or("缺少设备 ID")?, 256),
-                    name: limited(r["name"].as_str().unwrap_or("设备"), 256),
+                    id: limited(
+                        r["id"].as_str().ok_or(t(
+                            language,
+                            "collector.deviceIdMissing",
+                            json!({}),
+                            "缺少设备 ID",
+                        ))?,
+                        256,
+                    ),
+                    name: r["name"]
+                        .as_str()
+                        .map(|name| limited(name, 256))
+                        .unwrap_or_else(|| t(language, "collector.device", json!({}), "设备")),
                     counter_instance: key == "network",
                     ..Device::default()
                 },
-                first: num(&r[a])?,
-                second: num(&r[b])?,
-                clock: Some((num(&r["time"])?, num(&r["frequency"])?)),
+                first: num(language, &r[a])?,
+                second: num(language, &r[b])?,
+                clock: Some((num(language, &r["time"])?, num(language, &r["frequency"])?)),
             })
         })
         .collect()
 }
 pub fn decode(group: &str, v: &Value, ctx: &DecodeContext) -> Sample {
+    let language = ctx.language;
     match group {
         "identity" => {
             let good = !v["os"].is_null() || !v["cpu"].is_null();
@@ -75,34 +110,50 @@ pub fn decode(group: &str, v: &Value, ctx: &DecodeContext) -> Sample {
                         .as_array()
                         .map(|a| a.iter().filter_map(|v| v["cores"].as_u64()).sum()),
                     architecture: arch.map(String::from),
-                    total: num(&v["os"]["totalBytes"]).ok(),
+                    total: num(language, &v["os"]["totalBytes"]).ok(),
                 })
             } else {
-                Read::Failed("此数据组没有可用的数据源".into())
+                Read::Failed(t(
+                    language,
+                    "collector.groupUnavailable",
+                    json!({}),
+                    "此数据组没有可用的数据源",
+                ))
             })
         }
         "dynamic" => Sample::Dynamic(Dynamic {
-            cpu: source(v, "cpu")
+            cpu: source(language, v, "cpu")
                 .and_then(|_| {
                     Ok(Cpu::Counter(
-                        num(&v["cpu"]["time"])?,
-                        num(&v["cpu"]["idle"])?,
+                        num(language, &v["cpu"]["time"])?,
+                        num(language, &v["cpu"]["idle"])?,
                     ))
                 })
                 .into(),
-            memory: source(v, "memory")
+            memory: source(language, v, "memory")
                 .and_then(|_| {
                     memory(
-                        ctx.total.ok_or("缺少物理内存总量")?,
-                        num(&v["memory"]["availableBytes"])?,
+                        language,
+                        ctx.total.ok_or(t(
+                            language,
+                            "collector.physicalMemoryMissing",
+                            json!({}),
+                            "缺少物理内存总量",
+                        ))?,
+                        num(language, &v["memory"]["availableBytes"])?,
                         false,
-                        "Windows 可见内存",
+                        &t(
+                            language,
+                            "collector.windowsMemorySource",
+                            json!({}),
+                            "Windows 可见内存",
+                        ),
                         String::new(),
                     )
                 })
                 .into(),
-            network: counters(v, "network", "received", "sent").into(),
-            disks: counters(v, "disks", "read", "write").into(),
+            network: counters(language, v, "network", "received", "sent").into(),
+            disks: counters(language, v, "disks", "read", "write").into(),
             boot: "windows-perf".into(),
             remote_seconds: None,
             uptime: None,
@@ -110,12 +161,20 @@ pub fn decode(group: &str, v: &Value, ctx: &DecodeContext) -> Sample {
             swap: None,
         }),
         "topology" => Sample::Topology(Topology {
-            interfaces: array(v, "interfaces")
+            interfaces: array(language, v, "interfaces")
                 .and_then(|rows| {
                     rows.iter()
                         .map(|r| {
                             Ok(Device {
-                                id: limited(r["id"].as_str().ok_or("接口 ID 缺失")?, 256),
+                                id: limited(
+                                    r["id"].as_str().ok_or(t(
+                                        language,
+                                        "collector.interfaceIdMissing",
+                                        json!({}),
+                                        "接口 ID 缺失",
+                                    ))?,
+                                    256,
+                                ),
                                 name: limited(r["name"].as_str().unwrap_or(""), 256),
                                 addresses: r["addresses"]
                                     .as_array()
@@ -134,12 +193,22 @@ pub fn decode(group: &str, v: &Value, ctx: &DecodeContext) -> Sample {
                         .collect()
                 })
                 .into(),
-            mounts: array(v, "mounts")
+            mounts: array(language, v, "mounts")
                 .and_then(|rows| {
                     rows.iter()
                         .map(|r| {
-                            let id = r["id"].as_str().ok_or("卷 ID 缺失")?;
-                            let path = r["path"].as_str().ok_or("卷路径缺失")?;
+                            let id = r["id"].as_str().ok_or(t(
+                                language,
+                                "collector.volumeIdMissing",
+                                json!({}),
+                                "卷 ID 缺失",
+                            ))?;
+                            let path = r["path"].as_str().ok_or(t(
+                                language,
+                                "collector.volumePathMissing",
+                                json!({}),
+                                "卷路径缺失",
+                            ))?;
                             Ok(Mount {
                                 identity: format!("{id}\0{path}"),
                                 path: limited(path, 4096),
@@ -157,22 +226,43 @@ pub fn decode(group: &str, v: &Value, ctx: &DecodeContext) -> Sample {
                 .map(|rows| MountScan {
                     rows,
                     complete: false,
-                    reason: Some("本地固定卷的主挂载路径，不含所有附加挂载".into()),
+                    reason: Some(t(
+                        language,
+                        "collector.windowsMountsPartial",
+                        json!({}),
+                        "本地固定卷的主挂载路径，不含所有附加挂载",
+                    )),
                 })
                 .into(),
             load: Read::Unsupported,
         }),
         "capacity" => Sample::Capacity(
-            array(v, "filesystems")
+            array(language, v, "filesystems")
                 .and_then(|rows| {
                     rows.iter()
                         .map(|r| {
                             Ok(Capacity {
-                                path: r["path"].as_str().ok_or("容量路径缺失")?.into(),
-                                device: r["id"].as_str().ok_or("容量来源缺失")?.into(),
-                                total: num(&r["total"])?,
+                                path: r["path"]
+                                    .as_str()
+                                    .ok_or(t(
+                                        language,
+                                        "collector.capacityPathMissing",
+                                        json!({}),
+                                        "容量路径缺失",
+                                    ))?
+                                    .into(),
+                                device: r["id"]
+                                    .as_str()
+                                    .ok_or(t(
+                                        language,
+                                        "collector.capacitySourceMissing",
+                                        json!({}),
+                                        "容量来源缺失",
+                                    ))?
+                                    .into(),
+                                total: num(language, &r["total"])?,
                                 used: None,
-                                available: num(&r["available"])?,
+                                available: num(language, &r["available"])?,
                             })
                         })
                         .collect::<Result<Vec<_>, String>>()
@@ -184,8 +274,8 @@ pub fn decode(group: &str, v: &Value, ctx: &DecodeContext) -> Sample {
                 .into(),
         ),
         "uptime" => Sample::Uptime(
-            source(v, "uptime")
-                .and_then(|_| num(&v["uptime"]["seconds"]))
+            source(language, v, "uptime")
+                .and_then(|_| num(language, &v["uptime"]["seconds"]))
                 .map(|n| Uptime {
                     seconds: n as f64,
                     estimated: false,

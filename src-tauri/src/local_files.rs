@@ -22,10 +22,19 @@ pub(crate) async fn commit_temporary(
         let metadata = std::fs::symlink_metadata(&temp)?;
         if !metadata.is_file()
             || metadata.file_type().is_symlink()
-            || std::fs::canonicalize(temp.parent().ok_or_else(|| invalid("临时文件没有父目录"))?)?
-                != std::fs::canonicalize(target.parent().ok_or_else(|| invalid("目标没有父目录"))?)?
+            || std::fs::canonicalize(
+                temp.parent()
+                    .ok_or_else(|| invalid("local.temporaryParent", "临时文件没有父目录"))?,
+            )? != std::fs::canonicalize(
+                target
+                    .parent()
+                    .ok_or_else(|| invalid("local.targetParent", "目标没有父目录"))?,
+            )?
         {
-            return Err(invalid("提交需要同目录的普通临时文件"));
+            return Err(invalid(
+                "local.commitSource",
+                "提交需要同目录的普通临时文件",
+            ));
         }
         let temporary = tempfile::TempPath::try_from_path(temp)?;
         if replace {
@@ -38,12 +47,27 @@ pub(crate) async fn commit_temporary(
     .await
     .map_err(io::Error::other)?
 }
-fn invalid(message: &str) -> io::Error {
-    io::Error::new(io::ErrorKind::InvalidInput, message)
+#[derive(Debug)]
+struct SourceError {
+    key: &'static str,
+    fallback: &'static str,
+}
+impl std::fmt::Display for SourceError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.fallback)
+    }
+}
+impl std::error::Error for SourceError {}
+pub(crate) fn source_error(error: &io::Error) -> Option<(&'static str, &'static str)> {
+    let source = error.get_ref()?.downcast_ref::<SourceError>()?;
+    Some((source.key, source.fallback))
+}
+fn invalid(key: &'static str, fallback: &'static str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, SourceError { key, fallback })
 }
 fn open(path: &Path) -> io::Result<File> {
     if !path.is_absolute() {
-        return Err(invalid("来源需要绝对路径"));
+        return Err(invalid("local.absoluteSource", "来源需要绝对路径"));
     }
     #[cfg(windows)]
     {
@@ -57,12 +81,12 @@ fn open(path: &Path) -> io::Result<File> {
                 _ => true,
             })
         {
-            return Err(invalid("不支持设备或数据流路径"));
+            return Err(invalid("local.devicePath", "不支持设备或数据流路径"));
         }
     }
     let before = std::fs::symlink_metadata(path)?;
     if !before.is_file() || before.file_type().is_symlink() {
-        return Err(invalid("来源必须是普通文件"));
+        return Err(invalid("local.regularSource", "来源必须是普通文件"));
     }
     let mut options = OpenOptions::new();
     options.read(true);
@@ -79,13 +103,13 @@ fn open(path: &Path) -> io::Result<File> {
     let file = options.open(path)?;
     let metadata = file.metadata()?;
     if !metadata.is_file() {
-        return Err(invalid("来源必须是普通文件"));
+        return Err(invalid("local.regularSource", "来源必须是普通文件"));
     }
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
         if metadata.file_attributes() & 0x400 != 0 {
-            return Err(invalid("来源不能是重解析文件"));
+            return Err(invalid("local.reparseSource", "来源不能是重解析文件"));
         }
     }
     Ok(file)
@@ -117,12 +141,14 @@ fn version(file: &File) -> io::Result<String> {
 impl ReadSource {
     pub async fn open(path: PathBuf) -> io::Result<Self> {
         tokio::task::spawn_blocking(move || {
-            let parent =
-                std::fs::canonicalize(path.parent().ok_or_else(|| invalid("来源没有父目录"))?)?;
+            let parent = std::fs::canonicalize(
+                path.parent()
+                    .ok_or_else(|| invalid("local.sourceParent", "来源没有父目录"))?,
+            )?;
             let file = open(&path)?;
             let initial = version(&file)?;
             if version(&open(&path)?)? != initial {
-                return Err(invalid("打开期间来源已变化"));
+                return Err(invalid("local.changedOpen", "打开期间来源已变化"));
             }
             Ok(Self {
                 file: tokio::fs::File::from_std(file),
@@ -143,12 +169,14 @@ impl ReadSource {
         let parent = self.parent.clone();
         let initial = self.version.clone();
         tokio::task::spawn_blocking(move || {
-            if std::fs::canonicalize(path.parent().ok_or_else(|| invalid("来源没有父目录"))?)?
-                != parent
+            if std::fs::canonicalize(
+                path.parent()
+                    .ok_or_else(|| invalid("local.sourceParent", "来源没有父目录"))?,
+            )? != parent
                 || version(&file)? != initial
                 || version(&open(&path)?)? != initial
             {
-                return Err(invalid("传输期间来源已变化"));
+                return Err(invalid("local.changedTransfer", "传输期间来源已变化"));
             }
             Ok(())
         })

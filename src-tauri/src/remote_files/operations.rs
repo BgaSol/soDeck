@@ -120,7 +120,7 @@ fn failure(code: &str, message: impl std::fmt::Display) -> OperationError {
         os_code: None,
     }
 }
-fn mutation_error(error: Error) -> OperationError {
+fn mutation_error(language: crate::localization::Language, error: Error) -> OperationError {
     match error {
         Error::Status(status) => failure(
             match status.status_code {
@@ -141,7 +141,12 @@ fn mutation_error(error: Error) -> OperationError {
         ),
         error => failure(
             "unknown",
-            format!("服务器未确认操作结果，请刷新核对：{error}"),
+            localization::text(
+                language,
+                "operation.unconfirmed",
+                &json!({"detail":error.to_string()}),
+                "服务器未确认操作结果，请刷新核对：{detail}",
+            ),
         ),
     }
 }
@@ -158,6 +163,18 @@ fn local_error(error: std::io::Error) -> OperationError {
         error,
     );
     value.os_code = os_code;
+    value
+}
+fn local_source_error(
+    language: crate::localization::Language,
+    error: std::io::Error,
+) -> OperationError {
+    let message = crate::local_files::source_error(&error)
+        .map(|(key, fallback)| localization::text(language, key, &json!({}), fallback));
+    let mut value = local_error(error);
+    if let Some(message) = message {
+        value.message = message;
+    }
     value
 }
 fn error_value(error: OperationError) -> Value {
@@ -190,9 +207,17 @@ fn remote_attrs(a: &FileAttributes) -> Value {
     ));
     value
 }
-fn valid_name(name: &str) -> Result<(), OperationError> {
+fn valid_name(language: crate::localization::Language, name: &str) -> Result<(), OperationError> {
     if name.is_empty() || name == "." || name == ".." || name.contains(['\0', '/']) {
-        return Err(failure("invalid", "文件名无效"));
+        return Err(failure(
+            "invalid",
+            localization::text(
+                language,
+                "operation.filenameInvalid",
+                &json!({}),
+                "文件名无效",
+            ),
+        ));
     }
     #[cfg(windows)]
     {
@@ -209,7 +234,12 @@ fn valid_name(name: &str) -> Result<(), OperationError> {
         {
             return Err(failure(
                 "invalidName",
-                "目标系统不支持此文件名，请改名或跳过",
+                localization::text(
+                    language,
+                    "operation.filenameUnsupported",
+                    &json!({}),
+                    "目标系统不支持此文件名，请改名或跳过",
+                ),
             ));
         }
     }
@@ -232,7 +262,12 @@ impl AppCore {
         let input = inputs
             .get(input)
             .filter(|i| i.allow_sibling && i.claimed)
-            .ok_or("本地下载目标已清理")?;
+            .ok_or(localization::text(
+                self.locale().language,
+                "operation.targetCleaned",
+                &json!({}),
+                "本地下载目标已清理",
+            ))?;
         let path = input.roots.first().ok_or("没有本地目标")?;
         Ok(if path.is_dir() {
             path.clone()
@@ -250,9 +285,17 @@ impl AppCore {
     ) -> Result<Value, OperationError> {
         let view = self.ui_data_writable(window, token)?;
         let r = self.file_resource(&view.plugin_id, &view.plugin_instance_id, file)?;
-        let _task = r.tasks.enter()?;
+        let _task = r.tasks.enter_localized(self.locale().language)?;
         if r.owner.view != view.id || roots.is_empty() || roots.len() > 4096 {
-            return Err(failure("invalid", "本地选择无效或超过 4096 项"));
+            return Err(failure(
+                "invalid",
+                localization::text(
+                    self.locale().language,
+                    "operation.selectionInvalid",
+                    &json!({}),
+                    "本地选择无效或超过 4096 项",
+                ),
+            ));
         }
         // Preserve native path spelling, but collapse duplicate and selected descendants.
         let selected: HashSet<PathBuf> = roots.iter().cloned().collect();
@@ -267,7 +310,15 @@ impl AppCore {
         let mut inputs = r.operations.inputs.lock().unwrap();
         inputs.retain(|_, v| v.claimed || v.created.elapsed() < Duration::from_secs(60));
         if inputs.len() >= 64 {
-            return Err(failure("busy", "本地文件选择过多，请先处理现有任务"));
+            return Err(failure(
+                "busy",
+                localization::text(
+                    self.locale().language,
+                    "operation.selectionLimit",
+                    &json!({}),
+                    "本地文件选择过多，请先处理现有任务",
+                ),
+            ));
         }
         let id = self.next_id();
         inputs.insert(
@@ -291,25 +342,43 @@ impl AppCore {
     ) -> Result<Value, OperationError> {
         let view = self.ui_data_writable(window, token)?;
         let r = self.file_resource(&view.plugin_id, &view.plugin_instance_id, file)?;
-        let _task = r.tasks.enter()?;
+        let _task = r.tasks.enter_localized(self.locale().language)?;
         if r.owner.view != view.id {
             return Err("文件资源不属于此页面".into());
         }
         let id = self.next_id();
         let mut registry = r.operations.registry.lock().unwrap();
         if registry.entries.len() >= MAX_OPERATIONS {
-            return Err(failure("busy", "文件操作已满"));
+            return Err(failure(
+                "busy",
+                localization::text(
+                    self.locale().language,
+                    "operation.limit",
+                    &json!({}),
+                    "文件操作已满",
+                ),
+            ));
         }
         registry.entries.insert(
             id.clone(),
             Arc::new(Operation {
-                input_task: Mutex::new(Some(r.tasks.enter()?)),
+                input_task: Mutex::new(Some(r.tasks.enter_localized(self.locale().language)?)),
                 _slot: self
                     .files
                     .operation_slots
                     .clone()
                     .try_acquire_owned()
-                    .map_err(|_| failure("busy", "核心文件操作已满"))?,
+                    .map_err(|_| {
+                        failure(
+                            "busy",
+                            localization::text(
+                                self.locale().language,
+                                "operation.coreLimit",
+                                &json!({}),
+                                "核心文件操作已满",
+                            ),
+                        )
+                    })?,
                 id: id.clone(),
                 request: json!({"download":download}),
                 state: Mutex::new(json!({"id":id,"state":"waitingInput"})),
@@ -343,7 +412,7 @@ impl AppCore {
             return;
         };
         let input_task = op.input_task.lock().unwrap().take();
-        let _task = match r.tasks.enter() {
+        let _task = match r.tasks.enter_localized(self.locale().language) {
             Ok(task) => task,
             Err(_) => {
                 drop(input_task);
@@ -353,7 +422,15 @@ impl AppCore {
         let result = paths.and_then(|paths| {
             let view = self.ui_data_writable(window, token)?;
             if view.context != op.context || op.cancel.is_cancelled() {
-                return Err(failure("contextChanged", "选择期间目标已切换，请重新选择"));
+                return Err(failure(
+                    "contextChanged",
+                    localization::text(
+                        self.locale().language,
+                        "operation.selectionChanged",
+                        &json!({}),
+                        "选择期间目标已切换，请重新选择",
+                    ),
+                ));
             }
             if paths.is_empty() {
                 Ok(json!({"cancelled":true}))
@@ -396,22 +473,46 @@ impl AppCore {
             }
         }
         let _task = if matches!(action, "operation.start" | "batch.begin") {
-            Some(r.tasks.enter()?)
+            Some(r.tasks.enter_localized(self.locale().language)?)
         } else {
             None
         };
         if action == "batch.begin" {
             let owner = self.resource_owner(&r.owner.plugin, &r.owner.instance, &r.owner.view)?;
             if serde_json::to_value(&owner.context).map_err(err)? != p["context"] {
-                return Err(failure("contextChanged", "连接已更换，请重新提交"));
+                return Err(failure(
+                    "contextChanged",
+                    localization::text(
+                        self.locale().language,
+                        "operation.connectionResubmit",
+                        &json!({}),
+                        "连接已更换，请重新提交",
+                    ),
+                ));
             }
             let cancelled = r.operations.cancelled_batches.lock().unwrap();
             if cancelled.contains(string(p, "batchId")?) {
-                return Err(failure("cancelled", "批次已取消"));
+                return Err(failure(
+                    "cancelled",
+                    localization::text(
+                        self.locale().language,
+                        "operation.batchCancelled",
+                        &json!({}),
+                        "批次已取消",
+                    ),
+                ));
             }
             let mut batches = r.operations.batches.lock().unwrap();
             if batches.len() >= 64 {
-                return Err(failure("busy", "文件任务已满"));
+                return Err(failure(
+                    "busy",
+                    localization::text(
+                        self.locale().language,
+                        "operation.batchLimit",
+                        &json!({}),
+                        "文件任务已满",
+                    ),
+                ));
             }
             batches.insert(string(p, "batchId")?.into(), owner.context);
             return Ok(json!({}));
@@ -447,9 +548,17 @@ impl AppCore {
                 inputs.remove(id);
                 return Ok(json!({}));
             }
-            let input = inputs
-                .get_mut(id)
-                .ok_or_else(|| failure("expired", "本地文件选择已失效"))?;
+            let input = inputs.get_mut(id).ok_or_else(|| {
+                failure(
+                    "expired",
+                    localization::text(
+                        self.locale().language,
+                        "operation.inputExpired",
+                        &json!({}),
+                        "本地文件选择已失效",
+                    ),
+                )
+            })?;
             let current = self
                 .ui_state()
                 .resource_view(&r.owner.view)?
@@ -467,7 +576,15 @@ impl AppCore {
             if input.context != current
                 || (!input.claimed && input.created.elapsed() > Duration::from_secs(60))
             {
-                return Err(failure("expired", "连接已更换或本地选择已过期，请重新选择"));
+                return Err(failure(
+                    "expired",
+                    localization::text(
+                        self.locale().language,
+                        "operation.selectionExpired",
+                        &json!({}),
+                        "连接已更换或本地选择已过期，请重新选择",
+                    ),
+                ));
             }
             if action == "input.claim" {
                 input.claimed = true;
@@ -484,7 +601,17 @@ impl AppCore {
                     .file_name()
                     .unwrap_or(path.as_os_str())
                     .to_str()
-                    .ok_or_else(|| failure("invalidName", "文件名无法用 UTF-8 表示"))?;
+                    .ok_or_else(|| {
+                        failure(
+                            "invalidName",
+                            localization::text(
+                                self.locale().language,
+                                "operation.filenameUtf8",
+                                &json!({}),
+                                "文件名无法用 UTF-8 表示",
+                            ),
+                        )
+                    })?;
                 let value = json!({"rootId":index.to_string(),"name":name});
                 bytes += serde_json::to_vec(&value).map_err(err)?.len();
                 if bytes > PAGE_BYTES {
@@ -514,10 +641,18 @@ impl AppCore {
                     && cancelled.contains(p["batchId"].as_str().unwrap_or(""))
                 {
                     return Ok(
-                        json!({"state":"cancelled","error":{"code":"cancelled","effect":"none","retryable":false,"message":"批次已封闭；此请求未被接纳"}}),
+                        json!({"state":"cancelled","error":{"code":"cancelled","effect":"none","retryable":false,"message":localization::text(self.locale().language, "operation.batchNotAccepted", &json!({}), "批次已封闭；此请求未被接纳")}}),
                     );
                 }
-                return Err(failure("expired", "文件操作结果已释放或不存在"));
+                return Err(failure(
+                    "expired",
+                    localization::text(
+                        self.locale().language,
+                        "operation.receiptExpired",
+                        &json!({}),
+                        "文件操作结果已释放或不存在",
+                    ),
+                ));
             };
             let op = registry.entries[&key].clone();
             if action == "operation.cancel" {
@@ -529,7 +664,15 @@ impl AppCore {
                 if ["running", "committing", "waitingInput"]
                     .contains(&state["state"].as_str().unwrap_or(""))
                 {
-                    return Err(failure("busy", "文件操作仍在进行"));
+                    return Err(failure(
+                        "busy",
+                        localization::text(
+                            self.locale().language,
+                            "operation.stillRunning",
+                            &json!({}),
+                            "文件操作仍在进行",
+                        ),
+                    ));
                 }
                 registry.entries.remove(&key);
                 return Ok(json!({}));
@@ -568,7 +711,15 @@ impl AppCore {
         if !p["expectedContext"].is_null()
             && serde_json::to_value(&owner.context).map_err(err)? != p["expectedContext"]
         {
-            return Err(failure("contextChanged", "连接已更换，请重新操作"));
+            return Err(failure(
+                "contextChanged",
+                localization::text(
+                    self.locale().language,
+                    "operation.connectionChanged",
+                    &json!({}),
+                    "连接已更换，请重新操作",
+                ),
+            ));
         }
         self.connection_session(&owner.context)?;
         let admission = self.ui_state();
@@ -578,7 +729,15 @@ impl AppCore {
             || (admission.lifecycle.view_frozen(&current.id)
                 && !admission.lifecycle.view_input_work_allowed(&current.id))
         {
-            return Err(failure("contextChanged", "文件页面已关闭或更换上下文"));
+            return Err(failure(
+                "contextChanged",
+                localization::text(
+                    self.locale().language,
+                    "operation.pageChanged",
+                    &json!({}),
+                    "文件页面已关闭或更换上下文",
+                ),
+            ));
         }
         let cancellation_guard = r.operations.cancelled_batches.lock().unwrap();
         if r.operations
@@ -588,10 +747,26 @@ impl AppCore {
             .get(p["batchId"].as_str().unwrap_or(""))
             != Some(&owner.context)
         {
-            return Err(failure("expired", "文件批次已结束或上下文改变"));
+            return Err(failure(
+                "expired",
+                localization::text(
+                    self.locale().language,
+                    "operation.batchExpired",
+                    &json!({}),
+                    "文件批次已结束或上下文改变",
+                ),
+            ));
         }
         if cancellation_guard.contains(p["batchId"].as_str().unwrap_or("")) {
-            return Err(failure("cancelled", "文件任务已取消"));
+            return Err(failure(
+                "cancelled",
+                localization::text(
+                    self.locale().language,
+                    "operation.taskCancelled",
+                    &json!({}),
+                    "文件任务已取消",
+                ),
+            ));
         }
         let request_id = string(p, "requestId")?;
         if request_id.len() > 160 || serde_json::to_vec(p).map_err(err)?.len() > 24000 {
@@ -617,18 +792,44 @@ impl AppCore {
             .and_then(|v| v.parse::<u64>().ok())
             .ok_or_else(|| failure("invalid", "操作序号必须是 u64 十进制字符串"))?;
         if sequence <= registry.last {
-            return Err(failure("expired", "操作序号已退役，请核对已有结果"));
+            return Err(failure(
+                "expired",
+                localization::text(
+                    self.locale().language,
+                    "operation.sequenceRetired",
+                    &json!({}),
+                    "操作序号已退役，请核对已有结果",
+                ),
+            ));
         }
         if registry.entries.len() >= MAX_OPERATIONS {
-            return Err(failure("busy", "文件操作已满"));
+            return Err(failure(
+                "busy",
+                localization::text(
+                    self.locale().language,
+                    "operation.limit",
+                    &json!({}),
+                    "文件操作已满",
+                ),
+            ));
         }
-        let task = r.tasks.enter()?;
+        let task = r.tasks.enter_localized(self.locale().language)?;
         let slot = self
             .files
             .operation_slots
             .clone()
             .try_acquire_owned()
-            .map_err(|_| failure("busy", "核心文件操作已满"))?;
+            .map_err(|_| {
+                failure(
+                    "busy",
+                    localization::text(
+                        self.locale().language,
+                        "operation.coreLimit",
+                        &json!({}),
+                        "核心文件操作已满",
+                    ),
+                )
+            })?;
         registry.last = sequence;
         let id = self.next_id();
         let operation = Arc::new(Operation {
@@ -656,7 +857,8 @@ impl AppCore {
             let batch = operation.request["batchId"].as_str().unwrap();
             let result = async {
                 if request["kind"] == "next" || request["kind"] == "closeCursor" {
-                    return cursors::action(&r.operations, &owner.context, batch, request).await;
+                    return cursors::action(&core, &r.operations, &owner.context, batch, request)
+                        .await;
                 }
                 let session = if request["kind"] == "list" {
                     Sftp::open(&core, &owner.context, &r.transports).await?
@@ -684,7 +886,7 @@ impl AppCore {
                     .unwrap_or(""),
             );
             let result = if readonly {
-                tokio::select! {biased;_=operation.cancel.cancelled()=>Err(failure("cancelled","文件操作已取消")),v=tokio::time::timeout(Duration::from_secs(40),result)=>v.map_err(|_|failure("timeout","文件操作超时")).and_then(|v|v)}
+                tokio::select! {biased;_=operation.cancel.cancelled()=>Err(failure("cancelled",localization::text(core.locale().language, "operation.cancelled", &json!({}), "文件操作已取消"))),v=tokio::time::timeout(Duration::from_secs(40),result)=>v.map_err(|_|failure("timeout",localization::text(core.locale().language, "operation.timeout", &json!({}), "文件操作超时"))).and_then(|v|v)}
             } else {
                 result.await
             };
@@ -725,7 +927,15 @@ impl Io {
                     .ok_or_else(|| failure("invalid", "目标没有父目录"))?;
                 let attrs = tokio::fs::symlink_metadata(parent).await.map_err(err)?;
                 if attrs.file_type().is_symlink() || !attrs.is_dir() {
-                    return Err(failure("sourceChanged", "父目录不是普通目录"));
+                    return Err(failure(
+                        "sourceChanged",
+                        localization::text(
+                            self.core.locale().language,
+                            "operation.parentChanged",
+                            &json!({}),
+                            "父目录不是普通目录",
+                        ),
+                    ));
                 }
                 Ok(Endpoint::Local(
                     tokio::fs::canonicalize(parent).await.map_err(err)?,
@@ -741,10 +951,18 @@ impl Io {
                     .await?
                     .is_none_or(|a| a["kind"] != "directory")
                 {
-                    return Err(failure("sourceChanged", "父目录不是普通目录"));
+                    return Err(failure(
+                        "sourceChanged",
+                        localization::text(
+                            self.core.locale().language,
+                            "operation.parentChanged",
+                            &json!({}),
+                            "父目录不是普通目录",
+                        ),
+                    ));
                 }
                 Ok(Endpoint::Remote(
-                    canonical(&self.session.raw, parent).await?,
+                    canonical(&self.core, &self.session.raw, parent).await?,
                 ))
             }
         }
@@ -775,10 +993,18 @@ impl Io {
                 if !crate::platform::valid_data_component(name) {
                     return Err(failure("invalid", "插件数据路径分量无效"));
                 }
-                valid_name(name)?;
+                valid_name(self.core.locale().language, name)?;
                 let attrs = std::fs::symlink_metadata(&path).map_err(err)?;
                 if attrs.file_type().is_symlink() || !attrs.is_dir() {
-                    return Err(failure("sourceChanged", "父目录不是普通目录"));
+                    return Err(failure(
+                        "sourceChanged",
+                        localization::text(
+                            self.core.locale().language,
+                            "operation.parentChanged",
+                            &json!({}),
+                            "父目录不是普通目录",
+                        ),
+                    ));
                 }
                 if !std::fs::canonicalize(&path)
                     .map_err(err)?
@@ -807,7 +1033,15 @@ impl Io {
         if p["side"] == "remote" {
             let path = string(p, "path")?;
             if path.is_empty() || path.len() > 4096 || path.contains('\0') {
-                return Err(failure("invalid", "远程路径无效"));
+                return Err(failure(
+                    "invalid",
+                    localization::text(
+                        self.core.locale().language,
+                        "operation.remotePathInvalid",
+                        &json!({}),
+                        "远程路径无效",
+                    ),
+                ));
             }
             return Ok(Endpoint::Remote(path.into()));
         }
@@ -815,11 +1049,27 @@ impl Io {
             return Err(failure("invalid", "未知文件端点"));
         }
         let inputs = self.resource.operations.inputs.lock().unwrap();
-        let input = inputs
-            .get(string(p, "inputId")?)
-            .ok_or_else(|| failure("expired", "本地来源已失效"))?;
+        let input = inputs.get(string(p, "inputId")?).ok_or_else(|| {
+            failure(
+                "expired",
+                localization::text(
+                    self.core.locale().language,
+                    "operation.localSourceExpired",
+                    &json!({}),
+                    "本地来源已失效",
+                ),
+            )
+        })?;
         if input.context != self.owner.context || !input.claimed {
-            return Err(failure("expired", "本地来源未提交或连接已更换"));
+            return Err(failure(
+                "expired",
+                localization::text(
+                    self.core.locale().language,
+                    "operation.sourceUnclaimed",
+                    &json!({}),
+                    "本地来源未提交或连接已更换",
+                ),
+            ));
         }
         let index = string(p, "rootId")?.parse::<usize>().map_err(err)?;
         let mut path = input
@@ -832,7 +1082,7 @@ impl Io {
             if !input.allow_sibling {
                 return Err(failure("invalid", "此本地来源不支持更换顶层名称"));
             }
-            valid_name(name)?;
+            valid_name(self.core.locale().language, name)?;
             path.set_file_name(name);
         }
         for name in p["relative"]
@@ -842,10 +1092,18 @@ impl Io {
             let name = name
                 .as_str()
                 .ok_or_else(|| failure("invalid", "本地文件名无效"))?;
-            valid_name(name)?;
+            valid_name(self.core.locale().language, name)?;
             let m = std::fs::symlink_metadata(&path).map_err(err)?;
             if m.file_type().is_symlink() || !m.is_dir() {
-                return Err(failure("sourceChanged", "父目录已变化或为符号链接"));
+                return Err(failure(
+                    "sourceChanged",
+                    localization::text(
+                        self.core.locale().language,
+                        "operation.parentLinkChanged",
+                        &json!({}),
+                        "父目录已变化或为符号链接",
+                    ),
+                ));
             }
             path.push(name);
         }
@@ -862,7 +1120,8 @@ impl Io {
                 Ok(a) => {
                     let mut attrs = remote_attrs(&a.attrs);
                     if attrs["kind"] == "directory" {
-                        attrs["resolved"] = json!(canonical(&self.session.raw, path).await?);
+                        attrs["resolved"] =
+                            json!(canonical(&self.core, &self.session.raw, path).await?);
                     }
                     Ok(Some(attrs))
                 }
@@ -878,25 +1137,54 @@ impl Io {
     ) -> Result<Option<Value>, OperationError> {
         let current = self.inspect(e).await?;
         if guard["kind"] == "absent" && current.is_some() {
-            return Err(failure("targetExists", "目标已存在"));
+            return Err(failure(
+                "targetExists",
+                localization::text(
+                    self.core.locale().language,
+                    "operation.targetExists",
+                    &json!({}),
+                    "目标已存在",
+                ),
+            ));
         }
         if guard["kind"] == "match"
             && current.as_ref().map(|v| &v["stamp"]) != Some(&guard["stamp"])
         {
-            return Err(failure("targetChanged", "目标文件已被修改，请重新处理冲突"));
+            return Err(failure(
+                "targetChanged",
+                localization::text(
+                    self.core.locale().language,
+                    "operation.targetChanged",
+                    &json!({}),
+                    "目标文件已被修改，请重新处理冲突",
+                ),
+            ));
         }
         Ok(current)
     }
     async fn execute(&self, p: &Value) -> Result<Value, OperationError> {
         if self.operation.cancel.is_cancelled() {
-            return Err(failure("cancelled", "文件操作已取消"));
+            return Err(failure(
+                "cancelled",
+                localization::text(
+                    self.core.locale().language,
+                    "operation.cancelled",
+                    &json!({}),
+                    "文件操作已取消",
+                ),
+            ));
         }
         self.core.connection_session(&self.owner.context)?;
         let kind = string(p, "kind")?;
         if kind == "renameNoReplace" {
             return Err(failure(
                 "unsupported",
-                "当前后端不能保证原子无覆盖移动，未修改源或目标",
+                localization::text(
+                    self.core.locale().language,
+                    "operation.moveUnsupported",
+                    &json!({}),
+                    "当前后端不能保证原子无覆盖移动，未修改源或目标",
+                ),
             ));
         }
         if kind == "copyFile" {
@@ -912,7 +1200,15 @@ impl Io {
         let current = self.check_guard(&endpoint, &p["guard"]).await?;
         if let Some(expected) = p["sourceStamp"].as_str() {
             if current.as_ref().and_then(|v| v["stamp"].as_str()) != Some(expected) {
-                return Err(failure("sourceChanged", "源条目已变化"));
+                return Err(failure(
+                    "sourceChanged",
+                    localization::text(
+                        self.core.locale().language,
+                        "operation.sourceChanged",
+                        &json!({}),
+                        "源条目已变化",
+                    ),
+                ));
             }
         }
         match (kind, &endpoint) {
@@ -922,7 +1218,7 @@ impl Io {
                     .raw
                     .mkdir(path, FileAttributes::default())
                     .await
-                    .map_err(mutation_error)?;
+                    .map_err(|e| mutation_error(self.core.locale().language, e))?;
             }
             ("createEmpty", Endpoint::Local(path)) => {
                 tokio::fs::OpenOptions::new()
@@ -942,10 +1238,10 @@ impl Io {
                         FileAttributes::default(),
                     )
                     .await
-                    .map_err(mutation_error)?;
+                    .map_err(|e| mutation_error(self.core.locale().language, e))?;
                 if let Err(error) = self.session.raw.close(h.handle).await {
                     return Ok(
-                        json!({"done":true,"cleanupWarning":format!("文件已创建，关闭句柄未确认：{error}")}),
+                        json!({"done":true,"cleanupWarning":localization::text(self.core.locale().language, "operation.closeUnconfirmed", &json!({"detail":error.to_string()}), "文件已创建，关闭句柄未确认：{detail}")}),
                     );
                 }
             }
@@ -960,10 +1256,14 @@ impl Io {
                     .raw
                     .remove(path)
                     .await
-                    .map_err(mutation_error)?;
+                    .map_err(|e| mutation_error(self.core.locale().language, e))?;
             }
             ("removeDirectory", Endpoint::Remote(path)) => {
-                self.session.raw.rmdir(path).await.map_err(mutation_error)?;
+                self.session
+                    .raw
+                    .rmdir(path)
+                    .await
+                    .map_err(|e| mutation_error(self.core.locale().language, e))?;
             }
             _ => return Err(failure("invalid", "未知文件操作")),
         }
@@ -977,6 +1277,40 @@ impl From<OperationError> for sodeck_plugin_protocol::ApiError {
             code: -32000,
             message: error.message.clone(),
             data: error.value(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod localization_tests {
+    use super::*;
+    use crate::localization::Language;
+    #[tokio::test]
+    async fn owned_local_source_errors_are_translated_and_os_details_are_opaque() {
+        let root = tempfile::tempdir().unwrap();
+        for (language, message) in [
+            (Language::En, "The source must be an ordinary file."),
+            (Language::ZhCn, "来源必须是普通文件"),
+        ] {
+            let error = match crate::local_files::ReadSource::open(root.path().to_owned()).await {
+                Ok(_) => panic!("Directory cannot be a file source"),
+                Err(error) => error,
+            };
+            let failure = local_source_error(language, error);
+            assert_eq!(failure.message, message);
+            assert_eq!(failure.code, "io");
+            assert_eq!(failure.os_code, None);
+            let raw = "OS literal 中文 detail {path}";
+            let failure = local_source_error(
+                language,
+                std::io::Error::new(std::io::ErrorKind::PermissionDenied, raw),
+            );
+            assert_eq!(failure.message, raw);
+            assert_eq!(
+                failure.value(),
+                json!({"code":"permissionDenied","message":raw,"stage":null,"osCode":null,"effect":"none","retryable":true})
+            );
+            assert_eq!(valid_name(language, "/").unwrap_err().code, "invalid");
         }
     }
 }

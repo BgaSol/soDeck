@@ -176,7 +176,12 @@ impl Tasks {
     ) -> Result<Value, String> {
         let kind = parameters["kind"]
             .as_str()
-            .ok_or("缺少文件任务类型")?
+            .ok_or(crate::localization::text(
+                self.inner.client.locale().language,
+                "task.missingKind",
+                &json!({}),
+                "缺少文件任务类型",
+            ))?
             .to_string();
         if ![
             "upload",
@@ -190,14 +195,32 @@ impl Tasks {
         ]
         .contains(&kind.as_str())
         {
-            return Err("未知文件任务".into());
+            return Err(crate::localization::text(
+                self.inner.client.locale().language,
+                "task.unknown",
+                &json!({}),
+                "未知文件任务",
+            )
+            .into());
         }
         if ["move", "rename"].contains(&kind.as_str()) {
-            return Err("当前后端不支持原子无覆盖移动/改名；可另行复制，源不会自动删除".into());
+            return Err(crate::localization::text(
+                self.inner.client.locale().language,
+                "task.moveUnsupported",
+                &json!({}),
+                "当前后端不支持原子无覆盖移动/改名；可另行复制，源不会自动删除",
+            )
+            .into());
         }
         if let Some(roots) = parameters["roots"].as_array() {
             if roots.is_empty() || roots.len() > 4096 {
-                return Err("请选择 1 至 4096 个条目".into());
+                return Err(crate::localization::text(
+                    self.inner.client.locale().language,
+                    "selection.count",
+                    &json!({}),
+                    "请选择 1 至 4096 个条目",
+                )
+                .into());
             }
         }
         let mut queue = self.inner.queue.lock().unwrap();
@@ -205,10 +228,22 @@ impl Tasks {
             b.context["workspaceId"] == context["workspaceId"]
                 && b.state.lock().unwrap()["state"] == "needsReview"
         }) {
-            return Err("此工作区有待确认文件操作，请先核对结果".into());
+            return Err(crate::localization::text(
+                self.inner.client.locale().language,
+                "task.reviewFirst",
+                &json!({}),
+                "此工作区有待确认文件操作，请先核对结果",
+            )
+            .into());
         }
         if queue.waiting.len() >= 64 {
-            return Err("文件任务队列已满，请先处理现有任务".into());
+            return Err(crate::localization::text(
+                self.inner.client.locale().language,
+                "task.queueFull",
+                &json!({}),
+                "文件任务队列已满，请先处理现有任务",
+            )
+            .into());
         }
         if queue.batches.len() >= 128 {
             let old = queue
@@ -216,14 +251,26 @@ impl Tasks {
                 .iter()
                 .find(|(_, b)| terminal(&b.state.lock().unwrap()))
                 .map(|(id, _)| id.clone())
-                .ok_or("文件任务记录已满")?;
+                .ok_or(crate::localization::text(
+                    self.inner.client.locale().language,
+                    "task.recordsFull",
+                    &json!({}),
+                    "文件任务记录已满",
+                ))?;
             self.inner.remove_batch(&mut queue, &old);
         }
         if let Some(input) = parameters["inputId"].as_str() {
             serde_json::from_value::<api::InputClaim>(
                 json!({"id":file,"inputId":input,"renew":parameters["renewInput"]==true}),
             )
-            .map_err(|_| sodeck_plugin_client::RpcError::invalid("核心请求参数无效"))
+            .map_err(|_| {
+                sodeck_plugin_client::RpcError::invalid(crate::localization::text(
+                    self.inner.client.locale().language,
+                    "params.core",
+                    &json!({}),
+                    "核心请求参数无效",
+                ))
+            })
             .and_then(|params| self.inner.client.request(api::call::InputClaim(params)))
             .map_err(|e| e.message)?;
         }
@@ -231,7 +278,14 @@ impl Tasks {
         serde_json::from_value::<api::BatchBegin>(
             json!({"id":file,"batchId":id,"context":context}),
         )
-        .map_err(|_| sodeck_plugin_client::RpcError::invalid("核心请求参数无效"))
+        .map_err(|_| {
+            sodeck_plugin_client::RpcError::invalid(crate::localization::text(
+                self.inner.client.locale().language,
+                "params.core",
+                &json!({}),
+                "核心请求参数无效",
+            ))
+        })
         .and_then(|params| self.inner.client.request(api::call::BatchBegin(params)))
         .map_err(|e| e.message)?;
         let batch = Arc::new(Batch {
@@ -348,7 +402,14 @@ impl Tasks {
         self.inner.wake.notify_all();
     }
     pub fn command(&self, view: &str, parameters: &Value) -> Result<Value, String> {
-        let id = parameters["batchId"].as_str().ok_or("缺少任务 ID")?;
+        let id = parameters["batchId"]
+            .as_str()
+            .ok_or(crate::localization::text(
+                self.inner.client.locale().language,
+                "task.missingId",
+                &json!({}),
+                "缺少任务 ID",
+            ))?;
         let batch = self
             .inner
             .queue
@@ -358,7 +419,12 @@ impl Tasks {
             .get(id)
             .filter(|b| b.context["workspaceId"] == parameters["context"]["workspaceId"])
             .cloned()
-            .ok_or("任务不属于此视图或已清理")?;
+            .ok_or(crate::localization::text(
+                self.inner.client.locale().language,
+                "task.notOwned",
+                &json!({}),
+                "任务不属于此视图或已清理",
+            ))?;
         match parameters["action"].as_str() {
             Some("cancelBatch") => {
                 if terminal(&batch.state.lock().unwrap()) {
@@ -372,7 +438,13 @@ impl Tasks {
             }
             Some("confirmBatch") => {
                 if batch.state.lock().unwrap()["awaitingReceipt"] != true {
-                    return Err("没有可查询的未决操作，请核对服务器现状".into());
+                    return Err(crate::localization::text(
+                        self.inner.client.locale().language,
+                        "task.noPending",
+                        &json!({}),
+                        "没有可查询的未决操作，请核对服务器现状",
+                    )
+                    .into());
                 }
                 batch.confirm.store(true, Ordering::Release);
                 batch.decision_wake.notify_all();
@@ -384,13 +456,25 @@ impl Tasks {
                     || (!parameters["conflictId"].is_null()
                         && parameters["conflictId"] != state["conflict"]["itemId"])
                 {
-                    return Err("冲突已处理或任务已变化".into());
+                    return Err(crate::localization::text(
+                        self.inner.client.locale().language,
+                        "task.conflictChanged",
+                        &json!({}),
+                        "冲突已处理或任务已变化",
+                    )
+                    .into());
                 }
                 if !state["conflict"]["allowedActions"]
                     .as_array()
                     .is_some_and(|a| a.contains(&parameters["choice"]))
                 {
-                    return Err("此冲突不支持该操作".into());
+                    return Err(crate::localization::text(
+                        self.inner.client.locale().language,
+                        "task.unsupportedChoice",
+                        &json!({}),
+                        "此冲突不支持该操作",
+                    )
+                    .into());
                 }
                 drop(state);
                 *batch.decision.lock().unwrap() = Some(parameters.clone());
@@ -432,35 +516,78 @@ impl Tasks {
             }
             Some("retryFailed") => {
                 if batch.file != parameters["fileId"].as_str().unwrap_or("") {
-                    return Err("请在发起任务的文件面板重试；该面板已关闭时需重新选择来源".into());
+                    return Err(crate::localization::text(
+                        self.inner.client.locale().language,
+                        "task.sourceView",
+                        &json!({}),
+                        "请在发起任务的文件面板重试；该面板已关闭时需重新选择来源",
+                    )
+                    .into());
                 }
                 if batch.state.lock().unwrap()["state"] == "needsReview" {
-                    return Err("提交结果未知，请先刷新核对，不能直接重试".into());
+                    return Err(crate::localization::text(
+                        self.inner.client.locale().language,
+                        "task.unknownCommit",
+                        &json!({}),
+                        "提交结果未知，请先刷新核对，不能直接重试",
+                    )
+                    .into());
                 }
                 if !terminal(&batch.state.lock().unwrap()) {
-                    return Err("请先等待任务结束".into());
+                    return Err(crate::localization::text(
+                        self.inner.client.locale().language,
+                        "task.wait",
+                        &json!({}),
+                        "请先等待任务结束",
+                    )
+                    .into());
                 }
                 let mut p = batch.parameters.clone();
                 p["renewInput"] = json!(batch.context != parameters["context"]);
-                p["retryJournal"] = json!(batch.journal.to_str().ok_or("任务记录路径无效")?);
+                p["retryJournal"] =
+                    json!(batch.journal.to_str().ok_or(crate::localization::text(
+                        self.inner.client.locale().language,
+                        "task.invalidJournal",
+                        &json!({}),
+                        "任务记录路径无效"
+                    ))?);
                 drop(batch);
                 let context = parameters["context"].clone();
                 self.start(
                     view,
-                    parameters["fileId"].as_str().ok_or("缺少文件资源")?,
+                    parameters["fileId"]
+                        .as_str()
+                        .ok_or(crate::localization::text(
+                            self.inner.client.locale().language,
+                            "task.missingResource",
+                            &json!({}),
+                            "缺少文件资源",
+                        ))?,
                     context,
                     p,
                 )
             }
             Some("clearBatch") => {
                 if !terminal(&batch.state.lock().unwrap()) {
-                    return Err("任务仍在运行".into());
+                    return Err(crate::localization::text(
+                        self.inner.client.locale().language,
+                        "task.running",
+                        &json!({}),
+                        "任务仍在运行",
+                    )
+                    .into());
                 }
                 self.inner
                     .remove_batch(&mut self.inner.queue.lock().unwrap(), id);
                 Ok(json!({}))
             }
-            _ => Err("未知文件任务操作".into()),
+            _ => Err(crate::localization::text(
+                self.inner.client.locale().language,
+                "task.unknownAction",
+                &json!({}),
+                "未知文件任务操作",
+            )
+            .into()),
         }
     }
 }
@@ -508,7 +635,14 @@ impl Inner {
                     let _ = serde_json::from_value::<api::InputRelease>(
                         json!({"id":batch.file,"inputId":input}),
                     )
-                    .map_err(|_| sodeck_plugin_client::RpcError::invalid("核心请求参数无效"))
+                    .map_err(|_| {
+                        sodeck_plugin_client::RpcError::invalid(crate::localization::text(
+                            self.client.locale().language,
+                            "params.core",
+                            &json!({}),
+                            "核心请求参数无效",
+                        ))
+                    })
                     .and_then(|params| self.client.request(api::call::InputRelease(params)))
                     .map_err(|e| e.message);
                 }
@@ -518,7 +652,17 @@ impl Inner {
     fn next(&self) -> Result<u64, TaskError> {
         self.sequence
             .try_update(Ordering::SeqCst, Ordering::SeqCst, |v| v.checked_add(1))
-            .map_err(|_| TaskError::new("expired", "操作序号已用尽，请重启插件"))
+            .map_err(|_| {
+                TaskError::new(
+                    "expired",
+                    crate::localization::text(
+                        self.client.locale().language,
+                        "task.sequence",
+                        &json!({}),
+                        "操作序号已用尽，请重启插件",
+                    ),
+                )
+            })
     }
     fn worker(self: Arc<Self>) {
         loop {
@@ -578,7 +722,14 @@ impl Inner {
                     let _ = serde_json::from_value::<api::InputRelease>(
                         json!({"id":batch.file,"inputId":input}),
                     )
-                    .map_err(|_| sodeck_plugin_client::RpcError::invalid("核心请求参数无效"))
+                    .map_err(|_| {
+                        sodeck_plugin_client::RpcError::invalid(crate::localization::text(
+                            self.client.locale().language,
+                            "params.core",
+                            &json!({}),
+                            "核心请求参数无效",
+                        ))
+                    })
                     .and_then(|params| self.client.request(api::call::InputRelease(params)))
                     .map_err(|e| e.message);
                 }
@@ -590,15 +741,23 @@ impl Inner {
                     batch_id: batch.id.to_string(),
                 }))
                 .map_err(|e| e.message);
-            let _=serde_json::from_value::<api::Message>(json!({"title":if state["state"]=="completed"{"文件任务完成"}else{"文件任务结束"},"body":format!("成功 {}，失败 {}，跳过 {}{}",state["completed"],state["failed"],state["skipped"],state["error"].as_str().or_else(||state["lastError"].as_str()).map(|e|format!("；{e}")).unwrap_or_default()),"level":if state["state"]=="completed"{"success"}else{"warning"},"dedupeKey":batch.id})).map_err(|_| sodeck_plugin_client::RpcError::invalid("核心请求参数无效")).and_then(|params| self.client.request(api::call::Message(params))).map_err(|e|e.message);
-            let _ = self.client.request(api::call::Log(api::Log {level:if state["state"]=="completed" {"info"} else {"warn"}.into(),message:"文件任务结束".into(),fields:Some(json!({"batchId":batch.id,"state":state["state"],"copy":state["currentOperation"],"failure":state["lastFailure"],"error":state["error"],"transferredBytes":state["transferredBytes"],"completedBytes":state["completedBytes"]}))}));
+            let _=serde_json::from_value::<api::Message>(json!({"title":if state["state"]=="completed"{crate::localization::text(self.client.locale().language, "task.resultCompleted", &json!({}), "文件任务完成")}else{crate::localization::text(self.client.locale().language, "task.resultFinished", &json!({}), "文件任务结束")},"body":crate::localization::text(self.client.locale().language,"task.resultSummary",&json!({"completed":state["completed"],"failed":state["failed"],"skipped":state["skipped"],"error":state["error"].as_str().or_else(||state["lastError"].as_str()).map(|e|format!(" · {e}")).unwrap_or_default()}),"File task finished"),"level":if state["state"]=="completed"{"success"}else{"warning"},"dedupeKey":batch.id})).map_err(|_| sodeck_plugin_client::RpcError::invalid(crate::localization::text(self.client.locale().language, "params.core", &json!({}), "核心请求参数无效"))).and_then(|params| self.client.request(api::call::Message(params))).map_err(|e|e.message);
+            let _ = self.client.request(api::call::Log(api::Log {level:if state["state"]=="completed" {"info"} else {"warn"}.into(),message:crate::localization::text(self.client.locale().language, "task.resultFinished", &json!({}), "文件任务结束").into(),fields:Some(json!({"batchId":batch.id,"state":state["state"],"copy":state["currentOperation"],"failure":state["lastFailure"],"error":state["error"],"transferredBytes":state["transferredBytes"],"completedBytes":state["completedBytes"]}))}));
             self.queue.lock().unwrap().active.remove(&workspace(&batch));
             self.wake.notify_all();
         }
     }
     fn op(&self, batch: &Batch, operation: Value) -> Result<Value, TaskError> {
         if batch.cancel.load(Ordering::Acquire) {
-            return Err(TaskError::new("cancelled", "文件任务已取消"));
+            return Err(TaskError::new(
+                "cancelled",
+                crate::localization::text(
+                    self.client.locale().language,
+                    "task.resultCancelled",
+                    &json!({}),
+                    "文件任务已取消",
+                ),
+            ));
         }
         let sequence = self.next()?.to_string();
         let request = json!({"action":"start","id":batch.file,"batchId":batch.id,"requestId":format!("{}/{}",batch.id,sequence),"sequence":sequence,"expectedContext":batch.context,"operation":operation});
@@ -611,7 +770,14 @@ impl Inner {
             f.sync_all().map_err(|e| e.to_string())?;
         }
         let mut response = serde_json::from_value::<api::FileRequest>(request.clone())
-            .map_err(|_| sodeck_plugin_client::RpcError::invalid("核心请求参数无效"))
+            .map_err(|_| {
+                sodeck_plugin_client::RpcError::invalid(crate::localization::text(
+                    self.client.locale().language,
+                    "params.core",
+                    &json!({}),
+                    "核心请求参数无效",
+                ))
+            })
             .and_then(|params| self.client.request(api::call::FileOperation(params)));
         let mut id = None::<String>;
         let mut cancelled = false;
@@ -631,9 +797,17 @@ impl Inner {
                         }
                     }
                     if status["state"] == "completed" {
-                        let id = id
-                            .as_ref()
-                            .ok_or_else(|| TaskError::new("unknown", "核心回执缺少操作身份"))?;
+                        let id = id.as_ref().ok_or_else(|| {
+                            TaskError::new(
+                                "unknown",
+                                crate::localization::text(
+                                    self.client.locale().language,
+                                    "receipt.missingIdentity",
+                                    &json!({}),
+                                    "核心回执缺少操作身份",
+                                ),
+                            )
+                        })?;
                         if readonly {
                             self.release_receipt(batch, id)?;
                         } else {
@@ -659,16 +833,29 @@ impl Inner {
                         };
                         let mut error = TaskError::new(
                             code,
-                            status["error"]["message"]
-                                .as_str()
-                                .unwrap_or("文件操作失败"),
+                            status["error"]["message"].as_str().unwrap_or(
+                                &crate::localization::text(
+                                    self.client.locale().language,
+                                    "operation.failed",
+                                    &json!({}),
+                                    "文件操作失败",
+                                ),
+                            ),
                         );
                         error.details = json!({"operationId":status["id"],"error":{"code":status["error"]["code"],"stage":status["error"]["stage"],"osCode":status["error"]["osCode"]},"transfer":{"commitState":status["transfer"]["commitState"],"phase":status["transfer"]["phase"]}});
                         return Err(error);
                     }
                     if !["running", "committing"].contains(&status["state"].as_str().unwrap_or(""))
                     {
-                        return Err(TaskError::new("unknown", "核心操作状态无效"));
+                        return Err(TaskError::new(
+                            "unknown",
+                            crate::localization::text(
+                                self.client.locale().language,
+                                "receipt.invalidState",
+                                &json!({}),
+                                "核心操作状态无效",
+                            ),
+                        ));
                     }
                 }
                 Err(error) => {
@@ -686,7 +873,12 @@ impl Inner {
                         let mut s = batch.state.lock().unwrap();
                         s["state"] = json!("needsReview");
                         s["awaitingReceipt"] = json!(true);
-                        s["error"] = json!(format!("操作结果待确认：{}", error.message));
+                        s["error"] = json!(crate::localization::text(
+                            self.client.locale().language,
+                            "receipt.unconfirmed",
+                            &json!({"error":error.message}),
+                            "Operation result is unconfirmed"
+                        ));
                     }
                     let mut wait = batch.decision.lock().unwrap();
                     while !batch.confirm.swap(false, Ordering::AcqRel)
@@ -701,7 +893,15 @@ impl Inner {
                     }
                     drop(wait);
                     if self.client.is_closed() {
-                        return Err(TaskError::new("unknown", "核心通信已结束，操作未确认"));
+                        return Err(TaskError::new(
+                            "unknown",
+                            crate::localization::text(
+                                self.client.locale().language,
+                                "receipt.communicationEnded",
+                                &json!({}),
+                                "核心通信已结束，操作未确认",
+                            ),
+                        ));
                     }
                 }
             }
@@ -709,7 +909,14 @@ impl Inner {
                 if let Err(error) = serde_json::from_value::<api::Batch>(
                     json!({"id":batch.file,"batchId":batch.id}),
                 )
-                .map_err(|_| sodeck_plugin_client::RpcError::invalid("核心请求参数无效"))
+                .map_err(|_| {
+                    sodeck_plugin_client::RpcError::invalid(crate::localization::text(
+                        self.client.locale().language,
+                        "params.core",
+                        &json!({}),
+                        "核心请求参数无效",
+                    ))
+                })
                 .and_then(|params| self.client.request(api::call::BatchCancel(params)))
                 {
                     response = Err(error);
@@ -721,7 +928,14 @@ impl Inner {
                     let _ = serde_json::from_value::<api::FileRequest>(
                         json!({"action":"cancel","id":batch.file,"operationId":id}),
                     )
-                    .map_err(|_| sodeck_plugin_client::RpcError::invalid("核心请求参数无效"))
+                    .map_err(|_| {
+                        sodeck_plugin_client::RpcError::invalid(crate::localization::text(
+                            self.client.locale().language,
+                            "params.core",
+                            &json!({}),
+                            "核心请求参数无效",
+                        ))
+                    })
                     .and_then(|params| self.client.request(api::call::FileOperation(params)))
                     .map_err(|e| e.message);
                 }
@@ -731,7 +945,7 @@ impl Inner {
                     json!({"action":"poll","id":batch.file,"operationId":id})
                 } else {
                     json!({"action":"lookup","id":batch.file,"batchId":batch.id,"requestId":request["requestId"]})
-                }).map_err(|_| sodeck_plugin_client::RpcError::invalid("核心请求参数无效")).and_then(|params| self.client.request(api::call::FileOperation(params)));
+                }).map_err(|_| sodeck_plugin_client::RpcError::invalid(crate::localization::text(self.client.locale().language, "params.core", &json!({}), "核心请求参数无效"))).and_then(|params| self.client.request(api::call::FileOperation(params)));
         }
     }
     fn inspect(&self, batch: &Batch, endpoint: &Value) -> Result<Option<Value>, TaskError> {
@@ -747,7 +961,14 @@ impl Inner {
             let reply = serde_json::from_value::<api::FileRequest>(
                 json!({"action":"release","id":batch.file,"operationId":id}),
             )
-            .map_err(|_| sodeck_plugin_client::RpcError::invalid("核心请求参数无效"))
+            .map_err(|_| {
+                sodeck_plugin_client::RpcError::invalid(crate::localization::text(
+                    self.client.locale().language,
+                    "params.core",
+                    &json!({}),
+                    "核心请求参数无效",
+                ))
+            })
             .and_then(|params| self.client.request(api::call::FileOperation(params)));
             if reply
                 .as_ref()
@@ -760,9 +981,11 @@ impl Inner {
                 let mut state = batch.state.lock().unwrap();
                 state["state"] = json!("needsReview");
                 state["awaitingReceipt"] = json!(true);
-                state["error"] = json!(format!(
-                    "结果已确认，回执释放待确认：{}",
-                    reply.unwrap_err().message
+                state["error"] = json!(crate::localization::text(
+                    self.client.locale().language,
+                    "receipt.releasePending",
+                    &json!({"error":reply.unwrap_err().message}),
+                    "Receipt release is unconfirmed"
                 ));
             }
             let mut wait = batch.decision.lock().unwrap();
@@ -780,7 +1003,12 @@ impl Inner {
                 batch.state.lock().unwrap()["awaitingReceipt"] = json!(false);
                 return Err(TaskError::new(
                     "unknown",
-                    "操作已结束，但核心回执释放未确认；请核对后关闭页面清理",
+                    crate::localization::text(
+                        self.client.locale().language,
+                        "receipt.releaseUnconfirmed",
+                        &json!({}),
+                        "操作已结束，但核心回执释放未确认；请核对后关闭页面清理",
+                    ),
                 ));
             }
         }
@@ -807,11 +1035,19 @@ impl Inner {
             state["state"] = json!("awaitingConflict");
             state["conflict"] = json!({"allowedActions":allowed,"name":item.name,"typeConflict":type_conflict,"invalidName":target["kind"]=="invalidName","target":target,"itemId":self.next()?.to_string()});
         }
-        let _=serde_json::from_value::<api::Message>(json!({"title":"文件任务需要处理同名条目","body":item.name.chars().take(256).collect::<String>(),"level":"warning","dedupeKey":format!("{}/conflict",batch.id)})).map_err(|_| sodeck_plugin_client::RpcError::invalid("核心请求参数无效")).and_then(|params| self.client.request(api::call::Message(params))).map_err(|e|e.message);
+        let _=serde_json::from_value::<api::Message>(json!({"title":crate::localization::text(self.client.locale().language, "task.conflictTitle", &json!({}), "文件任务需要处理同名条目"),"body":item.name.chars().take(256).collect::<String>(),"level":"warning","dedupeKey":format!("{}/conflict",batch.id)})).map_err(|_| sodeck_plugin_client::RpcError::invalid(crate::localization::text(self.client.locale().language, "params.core", &json!({}), "核心请求参数无效"))).and_then(|params| self.client.request(api::call::Message(params))).map_err(|e|e.message);
         let mut decision = batch.decision.lock().unwrap();
         while decision.is_none() {
             if batch.cancel.load(Ordering::Acquire) || self.client.is_closed() {
-                return Err(TaskError::new("cancelled", "文件任务已取消"));
+                return Err(TaskError::new(
+                    "cancelled",
+                    crate::localization::text(
+                        self.client.locale().language,
+                        "task.resultCancelled",
+                        &json!({}),
+                        "文件任务已取消",
+                    ),
+                ));
             }
             decision = batch
                 .decision_wake
@@ -887,17 +1123,41 @@ impl Inner {
                 }
             }
         } else if kind == "upload" {
-            let input = batch.parameters["inputId"].as_str().ok_or("缺少本地来源")?;
+            let input = batch.parameters["inputId"]
+                .as_str()
+                .ok_or(crate::localization::text(
+                    self.client.locale().language,
+                    "source.localMissing",
+                    &json!({}),
+                    "缺少本地来源",
+                ))?;
             let mut offset = 0;
             loop {
                 let page = serde_json::from_value::<api::InputList>(
                     json!({"id":batch.file,"inputId":input,"offset":offset}),
                 )
-                .map_err(|_| sodeck_plugin_client::RpcError::invalid("核心请求参数无效"))
+                .map_err(|_| {
+                    sodeck_plugin_client::RpcError::invalid(crate::localization::text(
+                        self.client.locale().language,
+                        "params.core",
+                        &json!({}),
+                        "核心请求参数无效",
+                    ))
+                })
                 .and_then(|params| self.client.request(api::call::InputList(params)))
                 .map_err(|e| e.message)?;
-                for entry in page["entries"].as_array().ok_or("本地来源结果无效")? {
-                    let name = entry["name"].as_str().ok_or("本地文件名无效")?;
+                for entry in page["entries"].as_array().ok_or(crate::localization::text(
+                    self.client.locale().language,
+                    "source.localInvalid",
+                    &json!({}),
+                    "本地来源结果无效",
+                ))? {
+                    let name = entry["name"].as_str().ok_or(crate::localization::text(
+                        self.client.locale().language,
+                        "source.localName",
+                        &json!({}),
+                        "本地文件名无效",
+                    ))?;
                     let source = json!({"side":"local","inputId":input,"rootId":entry["rootId"],"relative":[]});
                     let target = json!({"side":"remote","path":batch.parameters["targetPath"]});
                     append(
@@ -918,7 +1178,14 @@ impl Inner {
                 }
             }
         } else {
-            let roots = batch.parameters["roots"].as_array().ok_or("缺少选中条目")?;
+            let roots = batch.parameters["roots"]
+                .as_array()
+                .ok_or(crate::localization::text(
+                    self.client.locale().language,
+                    "source.selectionMissing",
+                    &json!({}),
+                    "缺少选中条目",
+                ))?;
             let paths: Vec<&str> = roots.iter().filter_map(Value::as_str).collect();
             let mut seen = HashSet::new();
             for path in &paths {
@@ -932,7 +1199,13 @@ impl Inner {
                 }
                 let name = path.trim_end_matches('/').rsplit('/').next().unwrap_or("");
                 if name.is_empty() {
-                    return Err("不能直接对服务器根目录执行此操作".into());
+                    return Err(crate::localization::text(
+                        self.client.locale().language,
+                        "source.root",
+                        &json!({}),
+                        "不能直接对服务器根目录执行此操作",
+                    )
+                    .into());
                 }
                 let source = json!({"side":"remote","path":path});
                 let destination = if kind == "download" {
@@ -953,10 +1226,22 @@ impl Inner {
                 if destination["side"] == "remote" {
                     let target = destination["path"].as_str().unwrap_or("");
                     if target == *path && kind == "move" {
-                        return Err("不能移动到原位置".into());
+                        return Err(crate::localization::text(
+                            self.client.locale().language,
+                            "destination.same",
+                            &json!({}),
+                            "不能移动到原位置",
+                        )
+                        .into());
                     }
                     if target.starts_with(&format!("{}/", path.trim_end_matches('/'))) {
-                        return Err("不能将目录复制或移动到自身子目录".into());
+                        return Err(crate::localization::text(
+                            self.client.locale().language,
+                            "destination.descendant",
+                            &json!({}),
+                            "不能将目录复制或移动到自身子目录",
+                        )
+                        .into());
                     }
                 }
                 append(
@@ -986,14 +1271,22 @@ impl Inner {
         let result = (|| {
             loop {
                 if batch.cancel.load(Ordering::Acquire) {
-                    return Err(TaskError::new("cancelled", "文件任务已取消"));
+                    return Err(TaskError::new(
+                        "cancelled",
+                        crate::localization::text(
+                            self.client.locale().language,
+                            "task.resultCancelled",
+                            &json!({}),
+                            "文件任务已取消",
+                        ),
+                    ));
                 }
                 let mut line = String::new();
                 if reader.read_line(&mut line).map_err(|e| e.to_string())? == 0 {
                     break;
                 }
                 let value: Value = serde_json::from_str(&line).map_err(|e| e.to_string())?;
-                let mut item = parse_item(&value)?;
+                let mut item = parse_item(&value, self.client.locale().language)?;
                 {
                     let mut state = batch.state.lock().unwrap();
                     state["state"] = json!("running");
@@ -1024,7 +1317,7 @@ impl Inner {
                         .read_line(&mut line)
                         .map_err(|e| e.to_string())?;
                     let value: Value = serde_json::from_str(&line).map_err(|e| e.to_string())?;
-                    let item = parse_item(&value)?;
+                    let item = parse_item(&value, self.client.locale().language)?;
                     let result = self.op(
                         batch,
                         json!({"kind":"removeDirectory","endpoint":item.source}),
@@ -1050,12 +1343,28 @@ impl Inner {
         offsets: &mut File,
         kind: &str,
     ) -> Result<u64, TaskError> {
-        let attrs = self
-            .inspect(batch, &item.source)?
-            .ok_or_else(|| TaskError::new("missing", "源条目已不存在"))?;
+        let attrs = self.inspect(batch, &item.source)?.ok_or_else(|| {
+            TaskError::new(
+                "missing",
+                crate::localization::text(
+                    self.client.locale().language,
+                    "source.missing",
+                    &json!({}),
+                    "源条目已不存在",
+                ),
+            )
+        })?;
         if item.delete_directory {
             if kind != "delete" || attrs["kind"] != "directory" {
-                return Err(TaskError::new("invalid", "非删除任务不能清理源"));
+                return Err(TaskError::new(
+                    "invalid",
+                    crate::localization::text(
+                        self.client.locale().language,
+                        "source.cleanup",
+                        &json!({}),
+                        "非删除任务不能清理源",
+                    ),
+                ));
             }
             self.op(
                 batch,
@@ -1066,16 +1375,33 @@ impl Inner {
         if !item.stamp.is_null() && attrs["kind"] != "directory" && item.stamp != attrs["stamp"] {
             return Err(TaskError::new(
                 "sourceChanged",
-                "枚举后源条目已变化，未修改源或目标",
+                crate::localization::text(
+                    self.client.locale().language,
+                    "source.changed",
+                    &json!({}),
+                    "枚举后源条目已变化，未修改源或目标",
+                ),
             ));
         }
         item.stamp = attrs["stamp"].clone();
         if attrs["kind"] == "directory" && item.destination["side"] == "remote" {
-            let path = item.destination["path"].as_str().ok_or("缺少目标路径")?;
+            let path = item.destination["path"]
+                .as_str()
+                .ok_or(crate::localization::text(
+                    self.client.locale().language,
+                    "destination.missingPath",
+                    &json!({}),
+                    "缺少目标路径",
+                ))?;
             let parent = path
                 .rsplit_once('/')
                 .map(|p| if p.0.is_empty() { "/" } else { p.0 })
-                .ok_or("目标需要绝对路径")?;
+                .ok_or(crate::localization::text(
+                    self.client.locale().language,
+                    "destination.absolute",
+                    &json!({}),
+                    "目标需要绝对路径",
+                ))?;
             if let Some(parent) = self.inspect(batch, &json!({"side":"remote","path":parent}))? {
                 if let (Some(source), Some(target)) =
                     (attrs["resolved"].as_str(), parent["resolved"].as_str())
@@ -1083,7 +1409,12 @@ impl Inner {
                     if within(target, source) {
                         return Err(TaskError::new(
                             "invalid",
-                            "不能将目录复制或移动到自身子目录（包括目录别名）",
+                            crate::localization::text(
+                                self.client.locale().language,
+                                "destination.aliasDescendant",
+                                &json!({}),
+                                "不能将目录复制或移动到自身子目录（包括目录别名）",
+                            ),
                         ));
                     }
                 }
@@ -1097,7 +1428,15 @@ impl Inner {
             return Ok(0);
         }
         if attrs["kind"] == "link" || attrs["kind"] == "other" {
-            return Err(TaskError::new("skipped", "符号链接与特殊文件不跟随传输"));
+            return Err(TaskError::new(
+                "skipped",
+                crate::localization::text(
+                    self.client.locale().language,
+                    "source.special",
+                    &json!({}),
+                    "符号链接与特殊文件不跟随传输",
+                ),
+            ));
         }
         let directory = attrs["kind"] == "directory";
         let mut selected_guard = json!({"kind":"absent"});
@@ -1122,10 +1461,28 @@ impl Inner {
                 let decision =
                     self.conflict(batch, item, target.as_ref().unwrap(), type_conflict)?;
                 match decision["choice"].as_str() {
-                    Some("skip") => return Err(TaskError::new("skipped", "用户选择跳过")),
+                    Some("skip") => {
+                        return Err(TaskError::new(
+                            "skipped",
+                            crate::localization::text(
+                                self.client.locale().language,
+                                "task.skipped",
+                                &json!({}),
+                                "用户选择跳过",
+                            ),
+                        ))
+                    }
                     Some("cancel") => {
                         batch.cancel.store(true, Ordering::Release);
-                        return Err(TaskError::new("cancelled", "文件任务已取消"));
+                        return Err(TaskError::new(
+                            "cancelled",
+                            crate::localization::text(
+                                self.client.locale().language,
+                                "task.resultCancelled",
+                                &json!({}),
+                                "文件任务已取消",
+                            ),
+                        ));
                     }
                     Some("replace") if !type_conflict && !directory => {
                         selected_guard =
@@ -1144,21 +1501,46 @@ impl Inner {
                             }
                         }
                         if !found {
-                            return Err("无法生成未占用的文件名".into());
+                            return Err(crate::localization::text(
+                                self.client.locale().language,
+                                "destination.uniqueName",
+                                &json!({}),
+                                "无法生成未占用的文件名",
+                            )
+                            .into());
                         }
                     }
                     Some("rename") => {
-                        let name = decision["name"].as_str().ok_or("缺少新文件名")?;
+                        let name = decision["name"].as_str().ok_or(crate::localization::text(
+                            self.client.locale().language,
+                            "destination.missingName",
+                            &json!({}),
+                            "缺少新文件名",
+                        ))?;
                         if name.is_empty()
                             || name == "."
                             || name == ".."
                             || name.contains(['\0', '/'])
                         {
-                            return Err("新文件名无效".into());
+                            return Err(crate::localization::text(
+                                self.client.locale().language,
+                                "destination.invalidName",
+                                &json!({}),
+                                "新文件名无效",
+                            )
+                            .into());
                         }
                         item.destination = sibling(&item.destination, name);
                     }
-                    _ => return Err("无效冲突选择".into()),
+                    _ => {
+                        return Err(crate::localization::text(
+                            self.client.locale().language,
+                            "conflict.invalidChoice",
+                            &json!({}),
+                            "无效冲突选择",
+                        )
+                        .into())
+                    }
                 }
             }
         }
@@ -1185,8 +1567,18 @@ impl Inner {
                         },
                     )?;
                     cursor = page["cursor"].clone();
-                    for entry in page["entries"].as_array().ok_or("目录页无效")? {
-                        let name = entry["name"].as_str().ok_or("文件名无效")?;
+                    for entry in page["entries"].as_array().ok_or(crate::localization::text(
+                        self.client.locale().language,
+                        "directory.invalidPage",
+                        &json!({}),
+                        "目录页无效",
+                    ))? {
+                        let name = entry["name"].as_str().ok_or(crate::localization::text(
+                            self.client.locale().language,
+                            "directory.invalidName",
+                            &json!({}),
+                            "文件名无效",
+                        ))?;
                         append(
                             &mut children,
                             &item_value(&Item {
@@ -1230,7 +1622,15 @@ impl Inner {
                 append(dirs, &item_value(&cleanup))?;
             }
             return if kind == "delete" {
-                Err(TaskError::new("scanned", "目录已枚举"))
+                Err(TaskError::new(
+                    "scanned",
+                    crate::localization::text(
+                        self.client.locale().language,
+                        "directory.enumerated",
+                        &json!({}),
+                        "目录已枚举",
+                    ),
+                ))
             } else {
                 Ok(0)
             };
@@ -1290,9 +1690,11 @@ impl Inner {
                 let mut state = batch.state.lock().unwrap();
                 state["state"] = json!("needsReview");
                 state["awaitingReceipt"] = json!(true);
-                state["error"] = json!(format!(
-                    "结果记录未持久化，保留核心回执：{}",
-                    persisted.unwrap_err()
+                state["error"] = json!(crate::localization::text(
+                    self.client.locale().language,
+                    "journal.failed",
+                    &json!({"error":persisted.unwrap_err()}),
+                    "Result record was not persisted"
                 ));
             }
             let mut wait = batch.decision.lock().unwrap();
@@ -1310,7 +1712,12 @@ impl Inner {
                 batch.state.lock().unwrap()["awaitingReceipt"] = json!(false);
                 return Err(TaskError::new(
                     "unknown",
-                    "结果记录未持久化；请保留并核对当前记录",
+                    crate::localization::text(
+                        self.client.locale().language,
+                        "journal.unconfirmed",
+                        &json!({}),
+                        "结果记录未持久化；请保留并核对当前记录",
+                    ),
                 ));
             }
         }
@@ -1398,14 +1805,27 @@ fn append(file: &mut File, value: &Value) -> Result<(), String> {
 fn item_value(item: &Item) -> Value {
     json!({"source":item.source,"destination":item.destination,"name":item.name,"stamp":item.stamp,"deleteDirectory":item.delete_directory})
 }
-fn parse_item(value: &Value) -> Result<Item, String> {
+fn parse_item(
+    value: &Value,
+    language: sodeck_plugin_client::protocol::localization::Language,
+) -> Result<Item, String> {
     if value["cleanup"] == true || !value["targetStamp"].is_null() {
-        return Err("旧移动清理记录不再接纳".into());
+        return Err(crate::localization::text(
+            language,
+            "task.oldMove",
+            &json!({}),
+            "旧移动清理记录不再接纳",
+        ));
     }
     Ok(Item {
         source: value["source"].clone(),
         destination: value["destination"].clone(),
-        name: value["name"].as_str().ok_or("任务条目无效")?.into(),
+        name: value["name"]
+            .as_str()
+            .ok_or_else(|| {
+                crate::localization::text(language, "task.invalidItem", &json!({}), "任务条目无效")
+            })?
+            .into(),
         stamp: value["stamp"].clone(),
         delete_directory: value["deleteDirectory"] == true,
     })
@@ -1500,7 +1920,14 @@ mod tests {
             stamp: json!("stamp"),
             delete_directory: true,
         };
-        assert!(parse_item(&item_value(&item)).unwrap().delete_directory);
+        assert!(
+            parse_item(
+                &item_value(&item),
+                sodeck_plugin_client::protocol::localization::Language::ZhCn
+            )
+            .unwrap()
+            .delete_directory
+        );
         assert_eq!(
             sibling(
                 &json!({"side":"local","inputId":"x","rootId":"0","relative":[]}),

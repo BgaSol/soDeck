@@ -7,7 +7,7 @@
     "bot": "assets/icons/robot.svg"
   },
   "order": 60,
-  "apiVersion": "2.2",
+  "apiVersion": "2.3",
   "binary": "sodeck-mcp",
   "tagPrefix": "plugin-mcp-v",
   "ui": {
@@ -60,5 +60,15 @@
         ]
       }
     ]
+  },
+  "localizations": {
+    "zh-CN": {
+      "plugin.name": "Agent MCP",
+      "plugin.description": "让本机 AI 客户端发现并连接保存的服务器，执行命令、上传文件并下载证据。"
+    },
+    "en": {
+      "plugin.name": "Agent MCP",
+      "plugin.description": "Let local AI clients discover saved servers, run commands, upload files and download evidence."
+    }
   }
 }

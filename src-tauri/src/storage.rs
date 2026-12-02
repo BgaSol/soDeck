@@ -1,3 +1,4 @@
+use crate::localization::{text, Language, SourceText};
 use crate::model::*;
 use serde::{de::DeserializeOwned, Serialize};
 use std::{
@@ -12,6 +13,8 @@ const LOG_FILES: usize = 5;
 const MESSAGE_LIMIT: usize = 1000;
 
 pub struct Store {
+    language: Language,
+    error_sources: [Option<SourceText>; 4],
     pub root: PathBuf,
     pub plugins: Vec<PluginRecord>,
     pub messages: Vec<Message>,
@@ -22,33 +25,58 @@ pub struct Store {
     blocked: [bool; 3],
 }
 
-fn read_json<T: DeserializeOwned + Default>(path: &Path) -> (T, Option<String>) {
+fn read_json<T: DeserializeOwned + Default>(path: &Path) -> (T, Option<SourceText>) {
     match fs::read(path) {
         Ok(bytes) => match serde_json::from_slice(&bytes) {
             Ok(value) => (value, None),
             Err(error) => (
                 T::default(),
-                Some(format!(
-                    "配置无法读取，原文件已保留：{}：{error}",
-                    path.display()
+                Some(SourceText::new(
+                    "storage.invalidConfig",
+                    serde_json::json!({"path":path.display().to_string(),"error":error.to_string()}),
+                    "配置无法读取，原文件已保留：{path}：{error}",
                 )),
             ),
         },
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => (T::default(), None),
         Err(error) => (
             T::default(),
-            Some(format!("无法读取 {}：{error}", path.display())),
+            Some(SourceText::new(
+                "storage.readFailed",
+                serde_json::json!({"path":path.display().to_string(),"error":error.to_string()}),
+                "无法读取 {path}：{error}",
+            )),
         ),
     }
 }
 
 pub fn write_json(path: &Path, value: &impl Serialize) -> Result<(), String> {
+    write_json_localized(
+        crate::localization::detected("system").language,
+        path,
+        value,
+    )
+}
+pub(crate) fn write_json_localized(
+    language: Language,
+    path: &Path,
+    value: &impl Serialize,
+) -> Result<(), String> {
+    write_json_source(path, value).map_err(|source| source.render(language))
+}
+pub(crate) fn write_json_source(path: &Path, value: &impl Serialize) -> Result<(), SourceText> {
     let result = atomic_write(path, |file| {
         serde_json::to_writer_pretty(&mut *file, value)?;
         file.write_all(b"\n")?;
         Ok(())
     });
-    result.map_err(|error| format!("无法保存 {}：{error}", path.display()))
+    result.map_err(|error| {
+        SourceText::new(
+            "storage.writeFailed",
+            serde_json::json!({"path":path.display().to_string(),"error":error.to_string()}),
+            "无法保存 {path}：{error}",
+        )
+    })
 }
 
 pub(crate) fn atomic_write(
@@ -57,12 +85,12 @@ pub(crate) fn atomic_write(
 ) -> std::io::Result<()> {
     let parent = path
         .parent()
-        .ok_or_else(|| std::io::Error::other("目标没有父目录"))?;
+        .ok_or_else(|| std::io::Error::other("Target has no parent directory"))?;
     // tempfile calls Win32 directly when persisting; preserve extended long-path semantics.
     let parent = fs::canonicalize(parent)?;
     let target = parent.join(
         path.file_name()
-            .ok_or_else(|| std::io::Error::other("目标没有文件名"))?,
+            .ok_or_else(|| std::io::Error::other("Target has no file name"))?,
     );
     let mut temporary = tempfile::NamedTempFile::new_in(&parent)?;
     match fs::metadata(path) {
@@ -75,7 +103,7 @@ pub(crate) fn atomic_write(
             if metadata.permissions().readonly() {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::PermissionDenied,
-                    "目标为只读文件",
+                    "Target is a read-only file",
                 ));
             }
         }
@@ -89,6 +117,46 @@ pub(crate) fn atomic_write(
 }
 
 impl Store {
+    pub(crate) fn set_ui_language(&mut self, language: Language) {
+        self.language = language;
+    }
+    pub(crate) fn error_messages(&self, language: Language) -> Vec<String> {
+        (0..4)
+            .filter_map(|index| {
+                self.error_sources[index]
+                    .as_ref()
+                    .map(|source| source.render(language))
+                    .or_else(|| self.errors[index].clone())
+            })
+            .collect()
+    }
+    fn error_message(&self, index: usize) -> String {
+        self.error_sources[index]
+            .as_ref()
+            .map(|source| source.render(self.language))
+            .or_else(|| self.errors[index].clone())
+            .unwrap_or_default()
+    }
+    fn set_error(&mut self, index: usize, source: Option<SourceText>) {
+        self.errors[index] = source.as_ref().map(|source| source.render(self.language));
+        self.error_sources[index] = source;
+    }
+    pub fn set_language(&mut self, language: &str) -> Result<(), String> {
+        if crate::localization::Preference::parse(language).is_none() {
+            return Err("Unsupported language preference".into());
+        }
+        if self.blocked[2] {
+            return Err(self.error_message(2));
+        }
+        if self.preferences.language == language {
+            return Ok(());
+        }
+        let mut preferences = self.preferences.clone();
+        preferences.language = language.into();
+        self.save(2, "preferences.json", &preferences)?;
+        self.preferences = preferences;
+        Ok(())
+    }
     #[cfg(test)]
     pub fn open(root: PathBuf) -> Result<Self, String> {
         let lease = crate::app_data::Lease::acquire(&root)
@@ -100,24 +168,45 @@ impl Store {
         let root = lease.root.clone();
         let (plugins, plugin_error) = read_json(&root.join("plugins.json"));
         let (messages, message_error) = read_json(&root.join("messages.json"));
-        let (preferences, preference_error) = read_json(&root.join("preferences.json"));
+        let (preferences, preference_error): (Preferences, _) =
+            read_json(&root.join("preferences.json"));
+        let language = crate::localization::detected(&preferences.language).language;
         let blocked = [
             plugin_error.is_some(),
             message_error.is_some(),
             preference_error.is_some(),
         ];
         let mut store = Self {
+            language,
+            error_sources: [
+                plugin_error.clone(),
+                message_error.clone(),
+                preference_error.clone(),
+                None,
+            ],
             root,
             plugins,
             messages,
             preferences,
-            errors: [plugin_error, message_error, preference_error, None],
+            errors: [
+                plugin_error.map(|source| source.render(language)),
+                message_error.map(|source| source.render(language)),
+                preference_error.map(|source| source.render(language)),
+                None,
+            ],
             recent: VecDeque::new(),
             _lease: lease,
             blocked,
         };
         if let Err(error) = fs::create_dir_all(store.root.join("logs")) {
-            store.errors[3] = Some(format!("无法创建日志目录：{error}"));
+            store.set_error(
+                3,
+                Some(SourceText::new(
+                    "storage.logDirectory",
+                    serde_json::json!({"error":error.to_string()}),
+                    "无法创建日志目录：{error}",
+                )),
+            );
         }
         // Retire the two former demonstration packages before startup/update selection.
         // As with removing a plugin record, leave external programs and user data alone.
@@ -133,7 +222,7 @@ impl Store {
 
     pub fn register(&mut self, record: PluginRecord) -> Result<(), String> {
         if self.blocked[0] {
-            return Err(self.errors[0].clone().unwrap());
+            return Err(self.error_message(0));
         }
         let mut records = self.plugins.clone();
         records.retain(|item| item.manifest.id != record.manifest.id);
@@ -145,7 +234,7 @@ impl Store {
 
     pub fn forget(&mut self, id: &str) -> Result<(), String> {
         if self.blocked[0] {
-            return Err(self.errors[0].clone().unwrap());
+            return Err(self.error_message(0));
         }
         let records: Vec<_> = self
             .plugins
@@ -169,10 +258,15 @@ impl Store {
                 .iter()
                 .any(|entry| entry["id"].as_str() == Some(theme))
         {
-            return Err("未知的主题设置".into());
+            return Err(text(
+                self.language,
+                "storage.unknownTheme",
+                &serde_json::json!({}),
+                "未知的主题设置",
+            ));
         }
         if self.blocked[2] {
-            return Err(self.errors[2].clone().unwrap());
+            return Err(self.error_message(2));
         }
         let mut preferences = self.preferences.clone();
         preferences.theme = theme.into();
@@ -183,7 +277,7 @@ impl Store {
 
     pub fn set_automatic_updates(&mut self, enabled: bool) -> Result<(), String> {
         if self.blocked[2] {
-            return Err(self.errors[2].clone().unwrap());
+            return Err(self.error_message(2));
         }
         let mut preferences = self.preferences.clone();
         preferences.automatic_updates = enabled;
@@ -198,7 +292,7 @@ impl Store {
         explained: bool,
     ) -> Result<(), String> {
         if self.blocked[2] {
-            return Err(self.errors[2].clone().unwrap());
+            return Err(self.error_message(2));
         }
         let mut preferences = self.preferences.clone();
         if let Some(behavior) = behavior {
@@ -216,15 +310,25 @@ impl Store {
         input: crate::update_network::Preferences,
     ) -> Result<crate::update_network::Preferences, String> {
         if self.blocked[2] {
-            return Err(self.errors[2].clone().unwrap());
+            return Err(self.error_message(2));
         }
         if self.preferences.update_network.revision != expected_revision {
-            return Err("网络设置已在另一窗口修改，请重新读取后再保存。当前输入仍保留。".into());
+            return Err(text(
+                self.language,
+                "storage.networkConflict",
+                &serde_json::json!({}),
+                "网络设置已在另一窗口修改，请重新读取后再保存。当前输入仍保留。",
+            ));
         }
-        let mut input = input.validated()?;
-        input.revision = expected_revision
-            .checked_add(1)
-            .ok_or("网络设置修订号无效")?;
+        let mut input = input.validated_localized(self.language)?;
+        input.revision = expected_revision.checked_add(1).ok_or_else(|| {
+            text(
+                self.language,
+                "storage.networkRevision",
+                &serde_json::json!({}),
+                "网络设置修订号无效",
+            )
+        })?;
         let mut preferences = self.preferences.clone();
         preferences.update_network = input.clone();
         self.save(2, "preferences.json", &preferences)?;
@@ -239,7 +343,12 @@ impl Store {
                 end -= 1;
             }
             record.message.truncate(end);
-            record.message.push_str("…[已截断]");
+            record.message.push_str(&text(
+                self.language,
+                "storage.truncated",
+                &serde_json::json!({}),
+                "…[已截断]",
+            ));
         }
         if serde_json::to_vec(&record).is_ok_and(|v| v.len() > 8192) {
             record.fields = None;
@@ -250,12 +359,24 @@ impl Store {
                 end -= 1;
             }
             record.message.truncate(end);
-            record.message.push_str("…[已截断]");
+            record.message.push_str(&text(
+                self.language,
+                "storage.truncated",
+                &serde_json::json!({}),
+                "…[已截断]",
+            ));
         }
         if let Err(error) = self.write_log(&record) {
-            self.errors[3] = Some(format!("日志保存失败，近期记录暂存于内存：{error}"));
+            self.set_error(
+                3,
+                Some(SourceText::new(
+                    "storage.logFailed",
+                    serde_json::json!({"error":error.to_string()}),
+                    "日志保存失败，近期记录暂存于内存：{error}",
+                )),
+            );
         } else {
-            self.errors[3] = None;
+            self.set_error(3, None);
         }
         self.recent.push_back(record);
         while self.recent.len() > 5000 {
@@ -288,7 +409,7 @@ impl Store {
 
     pub fn publish(&mut self, message: Message) -> Result<(Message, bool), String> {
         if self.blocked[1] {
-            return Err(self.errors[1].clone().unwrap());
+            return Err(self.error_message(1));
         }
         let mut messages = self.messages.clone();
         let duplicate = message
@@ -320,7 +441,7 @@ impl Store {
 
     pub fn mark_read(&mut self, id: Option<&str>) -> Result<(), String> {
         if self.blocked[1] {
-            return Err(self.errors[1].clone().unwrap());
+            return Err(self.error_message(1));
         }
         let mut messages = self.messages.clone();
         for message in &mut messages {
@@ -334,9 +455,9 @@ impl Store {
     }
 
     fn save(&mut self, index: usize, file: &str, value: &impl Serialize) -> Result<(), String> {
-        let result = write_json(&self.root.join(file), value);
-        self.errors[index] = result.as_ref().err().cloned();
-        result
+        let result = write_json_source(&self.root.join(file), value);
+        self.set_error(index, result.as_ref().err().cloned());
+        result.map_err(|source| source.render(self.language))
     }
 }
 

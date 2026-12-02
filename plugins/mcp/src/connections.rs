@@ -129,12 +129,13 @@ impl Request {
         }
     }
     async fn refresh(&self, app: &App, ct: &CancellationToken) -> Result<(), Value> {
+        let language = app.client.locale().language;
         let mut refreshed = self.refreshed.subscribe();
         if self.snapshot().1.terminal() {
             return Ok(());
         }
         self.control.notify_one();
-        tokio::select! {r=refreshed.changed()=>r.map_err(|_|failure("unavailable","连接观察已结束")),_=ct.cancelled()=>Err(failure("requestCancelled","本次读取已取消，原请求继续")),_=app.shutdown.cancelled()=>Err(failure("unavailable","插件正在退出"))}
+        tokio::select! {r=refreshed.changed()=>r.map_err(|_|failure("unavailable",crate::localization::in_language(language, "connection.observationEnded", serde_json::json!({}), "连接观察已结束"))),_=ct.cancelled()=>Err(failure("requestCancelled",crate::localization::in_language(language, "connection.readCancelledOriginalContinues", serde_json::json!({}), "本次读取已取消，原请求继续"))),_=app.shutdown.cancelled()=>Err(failure("unavailable",crate::localization::in_language(language, "mcp.exiting", serde_json::json!({}), "插件正在退出")))}
     }
 }
 
@@ -179,15 +180,26 @@ async fn rpc(
     p: Value,
     permit: Option<OwnedSemaphorePermit>,
 ) -> Result<Value, Value> {
+    let language = app.client.locale().language;
     let permit = match permit {
         Some(p) => p,
         None => {
-            tokio::select! {p=app.target_reads.clone().acquire_owned()=>p.map_err(|_|failure("unavailable","RPC 读取已关闭"))?,_=app.shutdown.cancelled()=>return Err(failure("unavailable","插件正在退出"))}
+            tokio::select! {p=app.target_reads.clone().acquire_owned()=>p.map_err(|_|failure("unavailable",crate::localization::in_language(language, "connection.rpcClosed", serde_json::json!({}), "RPC 读取已关闭")))?,_=app.shutdown.cancelled()=>return Err(failure("unavailable",crate::localization::in_language(language, "mcp.exiting", serde_json::json!({}), "插件正在退出")))}
         }
     };
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        let invalid = |_| failure("invalidParams", "连接参数无效");
+        let invalid = |_| {
+            failure(
+                "invalidParams",
+                crate::localization::in_language(
+                    language,
+                    "connection.params",
+                    serde_json::json!({}),
+                    "连接参数无效",
+                ),
+            )
+        };
         match method {
             "connections.open" => app.rpc(api::call::ConnectionOpen(
                 serde_json::from_value(p).map_err(invalid)?,
@@ -206,16 +218,33 @@ async fn rpc(
 }
 
 fn advance(app: &App, request: &Request, value: Value) -> Result<(), Value> {
+    let language = app.client.locale().language;
     let native: Native =
         serde_json::from_value(value).map_err(|e| failure("invalidResult", e.to_string()))?;
     match native.receipt {
         Receipt::Attached { attempt_id } => {
             if attempt_id.is_empty() {
-                return Err(failure("invalidResult", "缺少原尝试身份"));
+                return Err(failure(
+                    "invalidResult",
+                    crate::localization::in_language(
+                        language,
+                        "connection.attemptMissing",
+                        serde_json::json!({}),
+                        "缺少原尝试身份",
+                    ),
+                ));
             }
-            let view = native
-                .view
-                .ok_or_else(|| failure("invalidResult", "原尝试信息缺失"))?;
+            let view = native.view.ok_or_else(|| {
+                failure(
+                    "invalidResult",
+                    crate::localization::in_language(
+                        language,
+                        "connection.attemptDetailsMissing",
+                        serde_json::json!({}),
+                        "原尝试信息缺失",
+                    ),
+                )
+            })?;
             let interaction = if view["question"].is_object() {
                 let q = &view["question"];
                 Some(
@@ -232,12 +261,28 @@ fn advance(app: &App, request: &Request, value: Value) -> Result<(), Value> {
         Receipt::Accepted { context } => {
             if let State::Preparing(old) = request.snapshot().1 {
                 if old != context {
-                    return Err(failure("staleContext", "原请求被错误地绑定到新连接"));
+                    return Err(failure(
+                        "staleContext",
+                        crate::localization::in_language(
+                            language,
+                            "connection.rebound",
+                            serde_json::json!({}),
+                            "原请求被错误地绑定到新连接",
+                        ),
+                    ));
                 }
             }
             request.update(State::Preparing(context.clone()));
             let Some(current) = native.current else {
-                return Err(failure("invalidResult", "接纳会话事实缺失"));
+                return Err(failure(
+                    "invalidResult",
+                    crate::localization::in_language(
+                        language,
+                        "connection.admissionFactsMissing",
+                        serde_json::json!({}),
+                        "接纳会话事实缺失",
+                    ),
+                ));
             };
             if current["error"].is_object() {
                 return Err(current["error"].clone());
@@ -245,10 +290,26 @@ fn advance(app: &App, request: &Request, value: Value) -> Result<(), Value> {
             let observation: Observation = serde_json::from_value(current)
                 .map_err(|e| failure("invalidResult", e.to_string()))?;
             if !observation.validate() || observation.context != context {
-                return Err(failure("staleContext", "会话事实不是原连接"));
+                return Err(failure(
+                    "staleContext",
+                    crate::localization::in_language(
+                        language,
+                        "connection.wrongSession",
+                        serde_json::json!({}),
+                        "会话事实不是原连接",
+                    ),
+                ));
             }
             if observation.availability() != "ready" {
-                return Err(failure("staleContext", "原会话已断开或正在关闭"));
+                return Err(failure(
+                    "staleContext",
+                    crate::localization::in_language(
+                        language,
+                        "connection.originalClosed",
+                        serde_json::json!({}),
+                        "原会话已断开或正在关闭",
+                    ),
+                ));
             }
             let Some(background) = native.background else {
                 return Ok(());
@@ -259,13 +320,29 @@ fn advance(app: &App, request: &Request, value: Value) -> Result<(), Value> {
                 );
             }
             if background["state"] == "stale" {
-                return Err(failure("staleContext", "原后台视图已更换"));
+                return Err(failure(
+                    "staleContext",
+                    crate::localization::in_language(
+                        language,
+                        "connection.originalViewReplaced",
+                        serde_json::json!({}),
+                        "原后台视图已更换",
+                    ),
+                ));
             }
             if background["state"] != "created" {
                 return Ok(());
             }
             let Some(view) = background["viewId"].as_str() else {
-                return Err(failure("invalidResult", "后台视图身份缺失"));
+                return Err(failure(
+                    "invalidResult",
+                    crate::localization::in_language(
+                        language,
+                        "connection.viewIdentityMissing",
+                        serde_json::json!({}),
+                        "后台视图身份缺失",
+                    ),
+                ));
             };
             // Registration and terminal publication share this lock order.
             let views = app.views.lock().unwrap();
@@ -273,9 +350,17 @@ fn advance(app: &App, request: &Request, value: Value) -> Result<(), Value> {
                 .get(view)
                 .filter(|t| t.context == context && !t.closed.load(Ordering::Acquire))
             {
-                let descriptor = observation
-                    .target
-                    .ok_or_else(|| failure("invalidResult", "真实连接摘要缺失"))?;
+                let descriptor = observation.target.ok_or_else(|| {
+                    failure(
+                        "invalidResult",
+                        crate::localization::in_language(
+                            language,
+                            "connection.summaryMissing",
+                            serde_json::json!({}),
+                            "真实连接摘要缺失",
+                        ),
+                    )
+                })?;
                 request.update(State::Ready(Ready {
                     id: target.id.clone(),
                     context,
@@ -379,14 +464,34 @@ pub struct Started {
     started: Instant,
 }
 pub fn start(app: &Arc<App>, p: &Value, ct: &CancellationToken) -> Result<Started, Value> {
+    let language = app.client.locale().language;
     let mut input = p.clone();
     let wait = input
         .as_object_mut()
-        .ok_or_else(|| failure("invalidParams", "参数必须为对象"))?
+        .ok_or_else(|| {
+            failure(
+                "invalidParams",
+                crate::localization::in_language(
+                    language,
+                    "connection.objectRequired",
+                    serde_json::json!({}),
+                    "参数必须为对象",
+                ),
+            )
+        })?
         .remove("waitMs")
         .map(|v| {
-            v.as_u64()
-                .ok_or_else(|| failure("invalidParams", "waitMs 必须为整数"))
+            v.as_u64().ok_or_else(|| {
+                failure(
+                    "invalidParams",
+                    crate::localization::in_language(
+                        language,
+                        "connection.waitInteger",
+                        serde_json::json!({}),
+                        "waitMs 必须为整数",
+                    ),
+                )
+            })
         })
         .transpose()?
         .unwrap_or(1000);
@@ -394,7 +499,15 @@ pub fn start(app: &Arc<App>, p: &Value, ct: &CancellationToken) -> Result<Starte
         || p.as_object()
             .is_some_and(|o| o.values().any(Value::is_null))
     {
-        return Err(failure("invalidParams", "连接等待参数无效"));
+        return Err(failure(
+            "invalidParams",
+            crate::localization::in_language(
+                language,
+                "connection.waitParams",
+                serde_json::json!({}),
+                "连接等待参数无效",
+            ),
+        ));
     }
     let input: Input =
         serde_json::from_value(input).map_err(|e| failure("invalidParams", e.to_string()))?;
@@ -404,16 +517,40 @@ pub fn start(app: &Arc<App>, p: &Value, ct: &CancellationToken) -> Result<Starte
         &input.request_id,
     ] {
         if s.is_empty() || s.len() > 256 || s.contains('\0') {
-            return Err(failure("invalidParams", "连接身份无效"));
+            return Err(failure(
+                "invalidParams",
+                crate::localization::in_language(
+                    language,
+                    "connection.identity",
+                    serde_json::json!({}),
+                    "连接身份无效",
+                ),
+            ));
         }
     }
     if input.request_id.len() > 128 {
-        return Err(failure("invalidParams", "requestId 超限"));
+        return Err(failure(
+            "invalidParams",
+            crate::localization::in_language(
+                language,
+                "connection.requestIdLimit",
+                serde_json::json!({}),
+                "requestId 超限",
+            ),
+        ));
     }
     let mut registry = app.opens.registry.lock().unwrap();
     if let Some(request) = registry.by_request.get(&input.request_id) {
         if request.input != input {
-            return Err(failure("requestConflict", "同一 requestId 参数不同"));
+            return Err(failure(
+                "requestConflict",
+                crate::localization::in_language(
+                    language,
+                    "connection.requestConflict",
+                    serde_json::json!({}),
+                    "同一 requestId 参数不同",
+                ),
+            ));
         }
         let request = request.clone();
         drop(registry);
@@ -428,22 +565,49 @@ pub fn start(app: &Arc<App>, p: &Value, ct: &CancellationToken) -> Result<Starte
         });
     }
     if ct.is_cancelled() || app.shutdown.is_cancelled() {
-        return Err(failure("requestCancelled", "未接纳新的打开请求"));
+        return Err(failure(
+            "requestCancelled",
+            crate::localization::in_language(
+                language,
+                "connection.notAdmitted",
+                serde_json::json!({}),
+                "未接纳新的打开请求",
+            ),
+        ));
     }
     if registry.by_id.len() >= 4096 {
-        return Err(failure("resourceBusy", "打开请求记录已满"));
+        return Err(failure(
+            "resourceBusy",
+            crate::localization::in_language(
+                language,
+                "connection.recordsFull",
+                serde_json::json!({}),
+                "打开请求记录已满",
+            ),
+        ));
     }
-    let active = app
-        .opens
-        .active
-        .clone()
-        .try_acquire_owned()
-        .map_err(|_| failure("resourceBusy", "未完成打开请求已满"))?;
-    let first = app
-        .target_reads
-        .clone()
-        .try_acquire_owned()
-        .map_err(|_| failure("resourceBusy", "核心读取位置已满"))?;
+    let active = app.opens.active.clone().try_acquire_owned().map_err(|_| {
+        failure(
+            "resourceBusy",
+            crate::localization::in_language(
+                language,
+                "connection.activeFull",
+                serde_json::json!({}),
+                "未完成打开请求已满",
+            ),
+        )
+    })?;
+    let first = app.target_reads.clone().try_acquire_owned().map_err(|_| {
+        failure(
+            "resourceBusy",
+            crate::localization::in_language(
+                language,
+                "connection.coreReadsFull",
+                serde_json::json!({}),
+                "核心读取位置已满",
+            ),
+        )
+    })?;
     let number = app.numbers.fetch_add(1, Ordering::Relaxed);
     let request = Arc::new(Request {
         id: format!("open-{}-{number}", app.run),
@@ -462,7 +626,15 @@ pub fn start(app: &Arc<App>, p: &Value, ct: &CancellationToken) -> Result<Starte
     });
     let slots = slots(app, &request, wait)?;
     if ct.is_cancelled() {
-        return Err(failure("requestCancelled", "未接纳新的打开请求"));
+        return Err(failure(
+            "requestCancelled",
+            crate::localization::in_language(
+                language,
+                "connection.notAdmitted",
+                serde_json::json!({}),
+                "未接纳新的打开请求",
+            ),
+        ));
     }
     registry
         .by_request
@@ -479,7 +651,8 @@ pub fn start(app: &Arc<App>, p: &Value, ct: &CancellationToken) -> Result<Starte
     })
 }
 fn resolve(app: &App, p: &Value) -> Result<Arc<Request>, Value> {
-    let id = text(p, "connectionRequestId", 256)?;
+    let language = app.client.locale().language;
+    let id = text(language, p, "connectionRequestId", 256)?;
     app.opens
         .registry
         .lock()
@@ -487,14 +660,25 @@ fn resolve(app: &App, p: &Value) -> Result<Arc<Request>, Value> {
         .by_id
         .get(id)
         .cloned()
-        .ok_or_else(|| failure("connectionRequestNotFound", "回执不属于本次运行"))
+        .ok_or_else(|| {
+            failure(
+                "connectionRequestNotFound",
+                crate::localization::in_language(
+                    language,
+                    "connection.receiptRun",
+                    serde_json::json!({}),
+                    "回执不属于本次运行",
+                ),
+            )
+        })
 }
 fn slots(app: &App, request: &Request, wait: u64) -> Result<Option<WaitSlots>, Value> {
+    let language = app.client.locale().language;
     if wait == 0 || request.snapshot().1.terminal() {
         return Ok(None);
     }
-    let global=app.waiting.clone().try_acquire_owned().map_err(|_|json!({"code":"resourceBusy","message":"等待位置已满","connectionRequestId":request.id}))?;
-    let local=request.waiters.clone().try_acquire_owned().map_err(|_|json!({"code":"resourceBusy","message":"原请求等待位置已满","connectionRequestId":request.id}))?;
+    let global=app.waiting.clone().try_acquire_owned().map_err(|_|json!({"code":"resourceBusy","message":crate::localization::in_language(language, "connection.waitFull", serde_json::json!({}), "等待位置已满"),"connectionRequestId":request.id}))?;
+    let local=request.waiters.clone().try_acquire_owned().map_err(|_|json!({"code":"resourceBusy","message":crate::localization::in_language(language, "connection.originalWaitFull", serde_json::json!({}), "原请求等待位置已满"),"connectionRequestId":request.id}))?;
     Ok(Some(WaitSlots {
         _global: global,
         _local: local,
@@ -546,11 +730,20 @@ async fn read(
     detail: bool,
     ct: CancellationToken,
 ) -> Result<Value, Value> {
+    let language = app.client.locale().language;
     let request = &start.request;
     let mut changes = request.changes.subscribe();
     let baseline = since.unwrap_or(request.snapshot().0);
     if baseline > request.snapshot().0 {
-        return Err(failure("invalidParams", "sinceRevision 超过当前版本"));
+        return Err(failure(
+            "invalidParams",
+            crate::localization::in_language(
+                language,
+                "connection.futureRevision",
+                serde_json::json!({}),
+                "sinceRevision 超过当前版本",
+            ),
+        ));
     }
     if !until_ready {
         request.refresh(&app, &ct).await?;
@@ -561,7 +754,7 @@ async fn read(
     let reason = loop {
         if ct.is_cancelled() {
             return Err(
-                json!({"code":"requestCancelled","message":"本次读取已取消","connectionRequestId":request.id}),
+                json!({"code":"requestCancelled","message":crate::localization::in_language(language, "connection.readCancelled", serde_json::json!({}), "本次读取已取消"),"connectionRequestId":request.id}),
             );
         }
         let (revision, state) = request.snapshot();
@@ -601,7 +794,7 @@ async fn read(
         if start.slots.is_none() {
             start.slots = slots(&app, request, start.wait)?;
         }
-        tokio::select! {_=ct.cancelled()=>{},_=app.shutdown.cancelled()=>return Err(failure("unavailable","插件正在退出")),_=changes.changed()=>{},_=tokio::time::sleep_until(deadline)=>{}}
+        tokio::select! {_=ct.cancelled()=>{},_=app.shutdown.cancelled()=>return Err(failure("unavailable",crate::localization::in_language(language, "mcp.exiting", serde_json::json!({}), "插件正在退出"))),_=changes.changed()=>{},_=tokio::time::sleep_until(deadline)=>{}}
     };
     drop(start.slots.take());
     let mut value = response(&app, request, detail);
@@ -618,12 +811,22 @@ pub async fn after_start(
     read(app, start, None, true, false, ct).await
 }
 pub async fn get(app: Arc<App>, p: &Value, ct: CancellationToken) -> Result<Value, Value> {
+    let language = app.client.locale().language;
     let request = resolve(&app, p)?;
     let wait = p
         .get("waitMs")
         .map(|v| {
-            v.as_u64()
-                .ok_or_else(|| failure("invalidParams", "等待必须为整数"))
+            v.as_u64().ok_or_else(|| {
+                failure(
+                    "invalidParams",
+                    crate::localization::in_language(
+                        language,
+                        "connection.waitValue",
+                        serde_json::json!({}),
+                        "等待必须为整数",
+                    ),
+                )
+            })
         })
         .transpose()?
         .unwrap_or(0);
@@ -633,19 +836,46 @@ pub async fn get(app: Arc<App>, p: &Value, ct: CancellationToken) -> Result<Valu
             v.as_str()
                 .filter(|s| !s.is_empty() && s.len() <= 20 && s.bytes().all(|b| b.is_ascii_digit()))
                 .and_then(|s| s.parse::<u64>().ok())
-                .ok_or_else(|| failure("invalidParams", "revision 必须是十进制字符串"))
+                .ok_or_else(|| {
+                    failure(
+                        "invalidParams",
+                        crate::localization::in_language(
+                            language,
+                            "connection.revisionString",
+                            serde_json::json!({}),
+                            "revision 必须是十进制字符串",
+                        ),
+                    )
+                })
         })
         .transpose()?;
     let detail = p
         .get("detail")
         .map(|v| {
-            v.as_bool()
-                .ok_or_else(|| failure("invalidParams", "detail 必须为布尔值"))
+            v.as_bool().ok_or_else(|| {
+                failure(
+                    "invalidParams",
+                    crate::localization::in_language(
+                        language,
+                        "connection.detailBoolean",
+                        serde_json::json!({}),
+                        "detail 必须为布尔值",
+                    ),
+                )
+            })
         })
         .transpose()?
         .unwrap_or(false);
     if wait > 20000 {
-        return Err(failure("invalidParams", "等待超限"));
+        return Err(failure(
+            "invalidParams",
+            crate::localization::in_language(
+                language,
+                "connection.waitLimit",
+                serde_json::json!({}),
+                "等待超限",
+            ),
+        ));
     }
     read(
         app,

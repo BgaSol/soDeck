@@ -1,3 +1,5 @@
+import {withLanguageUpdate} from './dom-update';
+import {t,ht,locale,subscribeLocale} from './localization.ts';
 import { enterMotion, exitMotion } from './motion.js';
 import { updateDOM } from './dom-update';
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
@@ -11,6 +13,7 @@ export type HostInputs = (decision:"collect"|"save"|"discard",operationId:string
 
 /** The browser synchronizes inputs and displays decisions. Core owns execution. */
 export class CloseCoordinator {
+  private stopLocale=subscribeLocale(()=>withLanguageUpdate(()=>{if(this.dialogOperation){const op=this.operations.get(this.dialogOperation);if(op)this.paint(op);}}));
   private operations = new Map<string,Operation>();
   private reporting = new Map<string,Promise<void>>();
   private reports = new Map<string,Record<string,unknown>>();
@@ -42,7 +45,7 @@ export class CloseCoordinator {
       for(const [id,old] of this.operations)if(!present.has(id)&&!["completed","aborted"].includes(old.phase)) {
         try {
           const current=await this.call<Operation>("close_status",{operationId:id});this.receive(current);continue;
-        } catch(error) {if(!String(error).includes("失效"))continue;}
+        } catch(error) {if(!(error&&typeof error==='object'&&'data'in error&&(error.data as {code?:string})?.code==='closeOperationExpired'))continue;}
         this.operations.delete(id);
         if(this.dialogOperation===id){if(this.dialog)exitMotion(this.dialog);this.dialog?.remove();this.dialog=undefined;this.dialogOperation=undefined;}
       }
@@ -121,16 +124,16 @@ export class CloseCoordinator {
       });
       document.body.append(this.dialog);this.dialog.showModal();
     }
-    const renderKey=JSON.stringify([op.phase,op.failedStage,op.decision,op.decisionRevision,op.error,op.dirty,op.updateSummary]);
+    const renderKey=JSON.stringify([locale().revision,op.phase,op.failedStage,op.decision,op.decisionRevision,op.error,op.dirty,op.updateSummary]);
     if(this.dialog.dataset.renderKey===renderKey)return;
     this.dialog.dataset.renderKey=renderKey;
     const focus=(document.activeElement as HTMLElement)?.dataset.decision;
-    const labels:Record<string,string>={preparing:"正在同步各窗口的输入…",deciding:"请确认未保存内容和运行任务。",cleaning:"正在停止组件并等待资源释放…",finalizing:"正在完成窗口或应用操作…",failed:"关闭尚未完成，已停止的资源将保持停止。"};
+    const labels:Record<string,string>={preparing:t("close.synchronizing.input.across.windows",{},"正在同步各窗口的输入…"),deciding:t("close.review.unsaved.changes.and.running.tasks",{},"请确认未保存内容和运行任务。"),cleaning:t("close.stopping.components.and.waiting.for.resources.to.be",{},"正在停止组件并等待资源释放…"),finalizing:t("close.completing.the.window.or.application.action",{},"正在完成窗口或应用操作…"),failed:t("close.closing.is.incomplete.resources.already.stopped.will.remain",{},"关闭尚未完成，已停止的资源将保持停止。")};
     const restarting = op.target.kind === "application" && op.target.action !== "exit";
-    const interruption = op.updateSummary?.interrupted.length ? `<p>尚未准备好的更新将中断，重新打开后继续：</p><ul>${op.updateSummary.interrupted.map(name=>`<li>${e(name)}</li>`).join("")}</ul>` : "";
-    const prepared = restarting && op.updateSummary?.prepared.length ? `<p>本次应用：</p><ul>${op.updateSummary.prepared.map(name=>`<li>${e(name)}</li>`).join("")}</ul><p>当前连接和任务会结束。</p>` : "";
-    const title = op.target.kind === "application" ? restarting ? "重启并应用" : "关闭应用" : op.target.kind === "window" ? "关闭窗口" : op.target.kind === "host" ? "关闭服务器标签" : op.target.kind === "workspace" ? "关闭工作区" : "关闭组件页面";
-    updateDOM(this.dialog,`<h2>${title}</h2><p role="status">${labels[op.phase]??"正在关闭…"}</p>${prepared}${interruption}${op.error?`<p class="error-box" role="alert">${e(op.error)}</p>`:""}<ul>${op.dirty.map(v=>`<li>${e(v.title)}${v.busy?" · 任务运行中":""}${v.error?` · ${e(v.error)}`:""}</li>`).join("")}</ul><footer>${op.phase==="preparing"||op.phase==="deciding"?`<button data-decision="cancel">取消</button>${op.phase==="deciding"&&!op.decision?`<button data-decision="discard">${op.dirty.length ? "放弃并关闭" : restarting ? "重启并应用" : "继续退出"}</button>${op.dirty.length ? `<button class="primary" data-decision="save" ${op.error?"disabled":""}>保存并关闭</button>` : ""}`:""}`:op.phase==="failed"?`<button data-decision="retry">继续完成关闭</button>${op.target.kind!=="application"||op.failedStage==="finalizing"?`<button data-decision="exit">退出应用</button>`:""}`:""}</footer>`);if(entering)enterMotion(this.dialog);
+    const interruption = op.updateSummary?.interrupted.length ? `<p>${ht("close.updates.that.are.not.ready.will.pause.and",{},"尚未准备好的更新将中断，重新打开后继续：")}</p><ul>${op.updateSummary.interrupted.map(name=>`<li>${e(name)}</li>`).join("")}</ul>` : "";
+    const prepared = restarting && op.updateSummary?.prepared.length ? `<p>${ht("close.apply.now",{},"本次应用：")}</p><ul>${op.updateSummary.prepared.map(name=>`<li>${e(name)}</li>`).join("")}</ul><p>${ht("close.current.connections.and.tasks.will.end",{},"当前连接和任务会结束。")}</p>` : "";
+    const title = op.target.kind === "application" ? restarting ? t("close.restart.and.apply",{},"重启并应用") : t("close.close.application",{},"关闭应用") : op.target.kind === "window" ? t("close.close.window",{},"关闭窗口") : op.target.kind === "host" ? t("close.close.server.tab",{},"关闭服务器标签") : op.target.kind === "workspace" ? t("close.close.workspace",{},"关闭工作区") : t("close.close.component.page",{},"关闭组件页面");
+    updateDOM(this.dialog,`<h2>${title}</h2><p role="status">${labels[op.phase]??t("close.closing",{},"正在关闭…")}</p>${prepared}${interruption}${op.error?`<p class="error-box" role="alert">${e(op.error)}</p>`:""}<ul>${op.dirty.map(v=>`<li>${e(v.title)}${v.busy?t("close.task.running",{}," · 任务运行中"):""}${v.error?` · ${e(v.error)}`:""}</li>`).join("")}</ul><footer>${op.phase==="preparing"||op.phase==="deciding"?`<button data-decision="cancel">${ht("close.cancel",{},"取消")}</button>${op.phase==="deciding"&&!op.decision?`<button data-decision="discard">${op.dirty.length ? t("close.discard.and.close",{},"放弃并关闭") : restarting ? t("close.restart.and.apply",{},"重启并应用") : t("close.continue.quitting",{},"继续退出")}</button>${op.dirty.length ? `<button class="primary" data-decision="save" ${op.error?"disabled":""}>${ht("close.save.and.close",{},"保存并关闭")}</button>` : ""}`:""}`:op.phase==="failed"?`<button data-decision="retry">${ht("close.continue.closing",{},"继续完成关闭")}</button>${op.target.kind!=="application"||op.failedStage==="finalizing"?`<button data-decision="exit">${ht("close.quit.application",{},"退出应用")}</button>`:""}`:""}</footer>`);if(entering)enterMotion(this.dialog);
     if(op.phase==="deciding"&&!op.decision&&!op.error&&!op.dirty.length&&!op.updateSummary?.interrupted.length)void this.decide(op,"discard");
     if(focus)this.dialog.querySelector<HTMLButtonElement>(`[data-decision="${CSS.escape(focus)}"]`)?.focus();
   }
@@ -138,5 +141,5 @@ export class CloseCoordinator {
     try {this.receive(await this.call<Operation>("close_decide",{operationId:op.id,decisionRevision:op.decisionRevision,decision}));}
     catch(error){this.notify(String(error));}
   }
-  dispose(){this.disposed=true;clearInterval(this.timer);this.listeners.forEach(fn=>fn());this.dialog?.remove();this.reporting.clear();this.reports.clear();this.operations.clear();}
+  dispose(){this.stopLocale();this.disposed=true;clearInterval(this.timer);this.listeners.forEach(fn=>fn());this.dialog?.remove();this.reporting.clear();this.reports.clear();this.operations.clear();}
 }

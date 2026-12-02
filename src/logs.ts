@@ -1,3 +1,5 @@
+import {withLanguageUpdate} from './dom-update';
+import {t,ht,subscribeLocale} from './localization.ts';
 import { core, type Filter, type Log } from './core';
 import { DomRegion } from './dom-update';
 import { parseLocalTime } from './datetime';
@@ -12,6 +14,7 @@ export interface LogsState {
 }
 interface LogAnchor { id: string; offset: number; top: number; time: number; follow: boolean }
 export class LogsPage {
+  private stopLocale=subscribeLocale(()=>withLanguageUpdate(()=>{this.listKey='';this.render();}));
   readonly state: LogsState = {filter:{pluginId:'',level:'',query:''},sinceInput:'',untilInput:'',records:[],selectedId:'',paused:false,reading:false,loaded:false,error:'',validation:'',feedback:'',following:true,rangeMoved:false};
   private host?: HTMLElement;
   private region?: DomRegion;
@@ -79,9 +82,9 @@ export class LogsPage {
   }
   private validate() {
     const {filter,sinceInput,untilInput}=this.state;
-    this.state.validation=(sinceInput&&filter.since===undefined)||(untilInput&&filter.until===undefined)?'请输入有效的本地日期与时间':
-      (filter.since!==undefined&&filter.since<0)||(filter.until!==undefined&&filter.until<0)?'时间不能早于 1970 年 UTC 起点':
-      filter.since!==undefined&&filter.until!==undefined&&filter.since>filter.until?'开始时间不能晚于结束时间':'';
+    this.state.validation=(sinceInput&&filter.since===undefined)||(untilInput&&filter.until===undefined)?t("logs.enter.a.valid.local.date.and.time",{},"请输入有效的本地日期与时间"):
+      (filter.since!==undefined&&filter.since<0)||(filter.until!==undefined&&filter.until<0)?t("logs.time.must.not.precede.the.unix.epoch",{},"时间不能早于 1970 年 UTC 起点"):
+      filter.since!==undefined&&filter.until!==undefined&&filter.since>filter.until?t("logs.start.time.must.not.be.after.end.time",{},"开始时间不能晚于结束时间"):'';
   }
   async refresh() {
     if(this.disposed||!this.active||!this.host||this.state.paused||this.composing||this.queryTimer||this.state.validation)return;
@@ -97,7 +100,7 @@ export class LogsPage {
       else this.state.selectedSnapshot=selected&&!records.some(record=>record.id===selected.id)?selected:undefined;
       this.state.records=records;this.state.resultFilter=filter;this.state.error='';this.state.loaded=true;
       this.render();
-    }catch(error){if(!this.disposed&&this.active&&revision===this.revision){this.state.error=`读取失败：${String(error)}${this.state.loaded?' · 显示上次结果':''}`;this.render();}}
+    }catch(error){if(!this.disposed&&this.active&&revision===this.revision){this.state.error=t("logs.read.failed",{value0:(String(error)),value1:(this.state.loaded?t("logs.showing.previous.results",{}," · 显示上次结果"):'')},"读取失败：{value0}{value1}");this.render();}}
     finally{
       this.inFlight=false;if(revision===this.revision)this.state.reading=false;
       if(!this.disposed&&this.active){this.renderStatus();if(this.readAgain){this.readAgain=false;void this.refresh();}}
@@ -142,10 +145,10 @@ export class LogsPage {
     const records=action==='copy-one'?[s.records.find(record=>record.id===s.selectedId)??s.selectedSnapshot].filter((record):record is Log=>!!record):s.records;
     if(action==='copy'||action==='copy-one'){
       const revision=this.revision;
-      try{await this.api.copy(records.map(record=>JSON.stringify(record)).join('\n'));if(revision===this.revision)s.feedback='已复制';}
-      catch(error){if(revision===this.revision)s.feedback=`复制失败：${String(error)}，可重试复制。`;}
+      try{await this.api.copy(records.map(record=>JSON.stringify(record)).join('\n'));if(revision===this.revision)s.feedback=t("logs.copied",{},"已复制");}
+      catch(error){if(revision===this.revision)s.feedback=t("logs.copy.failed.you.can.retry",{value0:(String(error))},"复制失败：{value0}，可重试复制。");}
       if(!this.disposed&&this.active)this.renderStatus();
     }
   }
-  dispose(){this.mount(null);this.disposed=true;this.invalidate();}
+  dispose(){this.stopLocale();this.mount(null);this.disposed=true;this.invalidate();}
 }

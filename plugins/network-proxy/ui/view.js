@@ -1,4 +1,5 @@
 (() => {
+ const t=(key,args={},fallback='')=>globalThis.pluginT?.(key,args,fallback)??fallback.replace(/\{([A-Za-z][A-Za-z0-9_]*)\}/g,(token,name)=>Object.hasOwn(args,name)?String(args[name]):token);
   SoDeckMotion.observeMotion(document);
   const root=document.querySelector('#app'),error=document.querySelector('#error'),P=NetworkPresentation;
   let region=new SoDeckDOM.DomRegion(root),epoch=0,mounted=false,visible=false,readOnly=true,timer,polling=false,writes=0,requestOrder=0,acceptedOrder=0;
@@ -46,21 +47,21 @@
   async function navigate(selected,offset=ui.catalog.offset||0){await enqueue(()=>mutation({action:'navigation',state:{selected,offset},navigationRevision}));paint();}
   async function begin(rule){
     const version=epoch;await sync;if(!valid(version))return;
-    if(ui.draft&&inputRevision!==syncedInput){fail('草稿尚未同步，请重试');return;}
-    if(ui.draft){const snapshot=await request({action:'snapshot'});if(!snapshot)return;if(snapshot.dirty){await resumeEdit();fail('请先保存或放弃当前草稿');return;}}
+    if(ui.draft&&inputRevision!==syncedInput){fail(t("draft.unsynced", {}, "草稿尚未同步，请重试"));return;}
+    if(ui.draft){const snapshot=await request({action:'snapshot'});if(!snapshot)return;if(snapshot.dirty){await resumeEdit();fail(t("draft.finishFirst", {}, "请先保存或放弃当前草稿"));return;}}
     const result=await enqueue(()=>mutation({action:'edit.begin',rule},{editor:true}));if(!result)return;
     inputRevision=syncedInput=0;ui.cancelConfirm=false;
     await navigate(rule.revision>0?rule.id:null);
     paint();root.querySelector('form input')?.focus({preventScroll:true});
   }
   async function resumeEdit(){if(!ui.draft)return;const id=ui.draft.id;if(ui.draft.revision>0){await enqueue(()=>mutation({action:'edit.reveal'}));paint();reveal(id);}else{paint();root.querySelector('form')?.scrollIntoView({block:'nearest'});}}
-  async function settledComposition(){if(!composing)return;await new Promise((resolve,reject)=>{const version=epoch;const finish=()=>{clearTimeout(timeout);root.removeEventListener('compositionend',done);};const done=()=>{finish();setTimeout(()=>valid(version)?resolve():reject(new Error('页面已卸载')),0);};const timeout=setTimeout(()=>{finish();reject(new Error('输入法组合尚未结束，请完成输入后重试'));},8000);root.addEventListener('compositionend',done);});}
+  async function settledComposition(){if(!composing)return;await new Promise((resolve,reject)=>{const version=epoch;const finish=()=>{clearTimeout(timeout);root.removeEventListener('compositionend',done);};const done=()=>{finish();setTimeout(()=>valid(version)?resolve():reject(new Error(t("page.unmounted", {}, "页面已卸载"))),0);};const timeout=setTimeout(()=>{finish();reject(new Error(t("input.composing", {}, "输入法组合尚未结束，请完成输入后重试")));},8000);root.addEventListener('compositionend',done);});}
   async function save(){
     await settledComposition();const form=root.querySelector('form');if(!form?.reportValidity())return;
     const version=epoch;await syncDraft();if(!valid(version))return;
     ui.saving=true;paint();error.hidden=true;
     try{const data=await enqueue(()=>mutation({action:'save'},{editor:true}));if(data){inputRevision=syncedInput=0;ui.cancelConfirm=false;}}
-    catch(err){if(valid(version)){ui.saveUncertain=true;await request({action:'snapshot'}).catch(()=>{});throw ui.saveUncertain?new Error('保存结果待确认，正在查询原提交，请稍候。'):err;}}
+    catch(err){if(valid(version)){ui.saveUncertain=true;await request({action:'snapshot'}).catch(()=>{});throw ui.saveUncertain?new Error(t("save.unconfirmed", {}, "保存结果待确认，正在查询原提交，请稍候。")):err;}}
     finally{if(valid(version)){ui.saving=ui.saveUncertain;paint();}}
   }
   root.addEventListener('compositionstart',()=>composing=true);
@@ -94,18 +95,18 @@
       if((snapshot.dirty||inputRevision!==syncedInput)&&!ui.cancelConfirm){ui.cancelConfirm=true;paint();return;}
       const result=await enqueue(()=>mutation({action:'edit.cancel',draftRevision},{editor:true}));if(!result)return;inputRevision=syncedInput=0;ui.cancelConfirm=false;paint();return;
     }
-    if(action==='copy'){if(P.ready(row)){if(await sodeckClipboard.writeText(P.address(row.run.snapshot.address))===false)return;if(valid(version)){ui.copied.set(id,Date.now()+2500);ui.feedback.set(id,'已复制本机入口');paint();}}return;}
+    if(action==='copy'){if(P.ready(row)){if(await sodeckClipboard.writeText(P.address(row.run.snapshot.address))===false)return;if(valid(version)){ui.copied.set(id,Date.now()+2500);ui.feedback.set(id,t("listener.copied", {}, "已复制本机入口"));paint();}}return;}
     if(action==='delete'&&ui.deleteConfirm!==id){ui.deleteConfirm=id;paint();return;}
     if(ui.busy.has(id))return;
     const target=ui.targets.get(id)||{host:'',port:443};
-    if(action==='check'&&row.rule.type==='socks5'&&(!target.host.trim()||!Number.isInteger(Number(target.port))||Number(target.port)<1||Number(target.port)>65535))throw new Error('请输入检查主机和 1–65535 的端口');
+    if(action==='check'&&row.rule.type==='socks5'&&(!target.host.trim()||!Number.isInteger(Number(target.port))||Number(target.port)<1||Number(target.port)>65535))throw new Error(t("check.invalidTarget", {}, "请输入检查主机和 1–65535 的端口"));
     ui.busy.add(id);paint();
     try{await mutation({action,id,revision:row.rule.revision,target:{host:target.host,port:Number(target.port)}});}
     finally{if(valid(version)){ui.busy.delete(id);ui.deleteConfirm=null;paint();}}
   })().catch(err=>{if(valid(version))fail(err);});});
   addEventListener('sodeck:mount',ev=>{
     epoch++;mounted=true;writes=0;polling=false;sync=Promise.resolve();requestOrder=acceptedOrder=0;inputRevision=syncedInput=0;composing=false;
-    region.dispose();region=new SoDeckDOM.DomRegion(root);const m=ev.detail;context=m.context;visible=m.visible;readOnly=Boolean(m.readOnly);navigationRevision=draftRevision='0';
+    region.dispose();region=new SoDeckDOM.DomRegion(root);const m=ev.detail;document.title=t('plugin.name', {}, "网络隧道");context=m.context;visible=m.visible;readOnly=Boolean(m.readOnly);navigationRevision=draftRevision='0';
     ui.targets.clear();ui.copied.clear();ui.feedback.clear();ui.busy.clear();ui.saveUncertain=ui.saving=Boolean(m.data.writePending);ui.cancelConfirm=false;ui.deleteConfirm=null;
     accept(m.data,0,{editor:true});tokens(m.tokens);settings(m.settings);paint();clearInterval(timer);timer=setInterval(refresh,800);sodeck.prepared(true);
   });
@@ -113,8 +114,9 @@
   addEventListener('sodeck:transferCancelled',()=>{readOnly=false;void refresh();});
   addEventListener('sodeck:settingsChanged',ev=>settings(ev.detail.settings));
   addEventListener('sodeck:textMenuError',ev=>fail(ev.detail));
+  addEventListener('sodeck:localeChanged',()=>{document.title=t('plugin.name', {}, "网络隧道");paint();});
   addEventListener('sodeck:themeChanged',ev=>tokens(ev.detail.tokens));
   addEventListener('sodeck:visibilityChanged',ev=>{visible=ev.detail.visible;if(visible)void refresh();});
-  addEventListener('sodeck:flush',ev=>{const m=ev.detail,version=epoch;void(async()=>{await settledComposition();if(ui.saveUncertain){await request({action:'snapshot'});if(ui.saveUncertain)throw new Error('保存结果待确认，请稍候');}if(ui.draft)await syncDraft();await sync;if(valid(version))sodeck.flushed(m.id);})().catch(err=>{if(valid(version))sodeck.flushed(m.id,String(err));});});
+  addEventListener('sodeck:flush',ev=>{const m=ev.detail,version=epoch;void(async()=>{await settledComposition();if(ui.saveUncertain){await request({action:'snapshot'});if(ui.saveUncertain)throw new Error(t("save.waiting", {}, "保存结果待确认，请稍候"));}if(ui.draft)await syncDraft();await sync;if(valid(version))sodeck.flushed(m.id);})().catch(err=>{if(valid(version))sodeck.flushed(m.id,String(err));});});
   addEventListener('sodeck:unmount',()=>{mounted=false;epoch++;clearInterval(timer);region.dispose();});
 })();

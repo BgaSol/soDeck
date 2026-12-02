@@ -46,6 +46,7 @@ pub struct Entry {
 }
 #[derive(Clone, Default)]
 pub struct MountCatalog {
+    pub language: sodeck_plugin_client::protocol::localization::Language,
     pub entries: BTreeMap<String, Entry>,
     pub status: Observed<()>,
     pub complete: bool,
@@ -73,7 +74,12 @@ impl MountCatalog {
                 .is_none_or(|e| e.mount.identity != mount.identity);
             if changed && self.entries.len() >= 512 && !self.entries.contains_key(&slot) {
                 scan.complete = false;
-                scan.reason = Some("挂载目录达到 512 项预算".into());
+                scan.reason = Some(crate::localization::in_language(
+                    self.language,
+                    "collector.mountBudget",
+                    serde_json::json!({}),
+                    "挂载目录达到 512 项预算",
+                ));
                 continue;
             }
             if changed {
@@ -145,9 +151,15 @@ impl MountCatalog {
                 u > row.total || u as u128 + row.available as u128 > row.total as u128
             })
         {
-            entry
-                .capacity
-                .apply(Read::Failed("容量数据越界".into()), at);
+            entry.capacity.apply(
+                Read::Failed(crate::localization::in_language(
+                    self.language,
+                    "collector.capacityBounds",
+                    serde_json::json!({}),
+                    "容量数据越界",
+                )),
+                at,
+            );
             return false;
         }
         entry.capacity.apply(Read::Value(row), at)
@@ -189,7 +201,12 @@ impl MountCatalog {
             self.entries.remove(&k);
         }
         self.complete = false;
-        self.reason = Some("缓存达到预算，挂载未完整保留".into());
+        self.reason = Some(crate::localization::in_language(
+            self.language,
+            "collector.mountCacheLimit",
+            serde_json::json!({}),
+            "缓存达到预算，挂载未完整保留",
+        ));
         true
     }
     #[cfg(test)]

@@ -8,14 +8,33 @@ pub fn handle(
     method: &str,
     p: &Value,
 ) -> Result<Value, String> {
-    let id = p["viewId"].as_str().ok_or("缺少 viewId")?;
+    let id = p["viewId"].as_str().ok_or(crate::localization::text(
+        client.locale().language,
+        "params.view",
+        &json!({}),
+        "缺少 viewId",
+    ))?;
     if method == "ui.createView" {
         let context = &p["context"];
-        let server = context["serverId"].as_str().ok_or("缺少服务器")?.to_owned();
-        let kind = p["viewType"]
+        let server = context["serverId"]
             .as_str()
-            .filter(|s| *s == "manager")
-            .ok_or("未知视图")?;
+            .ok_or(crate::localization::text(
+                client.locale().language,
+                "params.serverMissing",
+                &json!({}),
+                "缺少服务器",
+            ))?
+            .to_owned();
+        let kind =
+            p["viewType"]
+                .as_str()
+                .filter(|s| *s == "manager")
+                .ok_or(crate::localization::text(
+                    client.locale().language,
+                    "params.viewType",
+                    &json!({}),
+                    "未知视图",
+                ))?;
         let mut a = service.state.lock().unwrap();
         a.views.entry(id.into()).or_insert(View {
             server,
@@ -50,15 +69,32 @@ pub fn handle(
         return service.response(id);
     }
     if method != "ui.event" {
-        return Err("未知网络插件方法".into());
+        return Err(crate::localization::text(
+            client.locale().language,
+            "method.unknown",
+            &json!({}),
+            "未知网络插件方法",
+        )
+        .into());
     }
     let d = &p["data"];
-    let action = d["action"].as_str().ok_or("缺少操作")?;
+    let action = d["action"].as_str().ok_or(crate::localization::text(
+        client.locale().language,
+        "params.action",
+        &json!({}),
+        "缺少操作",
+    ))?;
     if matches!(action, "resumeInput" | "snapshot") {
         return service.response(id);
     }
     if !service.state.lock().unwrap().views.contains_key(id) {
-        return Err("视图已关闭".into());
+        return Err(crate::localization::text(
+            client.locale().language,
+            "view.closed",
+            &json!({}),
+            "视图已关闭",
+        )
+        .into());
     }
     match action {
         "edit.begin" => service.begin_edit(id, d["rule"].clone())?,
@@ -88,7 +124,13 @@ pub fn handle(
                 .len()
                 > 2048
             {
-                return Err("导航状态过大".into());
+                return Err(crate::localization::text(
+                    client.locale().language,
+                    "navigation.tooLarge",
+                    &json!({}),
+                    "导航状态过大",
+                )
+                .into());
             }
             let mut a = service.state.lock().unwrap();
             let v = a.views.get_mut(id).unwrap();
@@ -100,22 +142,48 @@ pub fn handle(
             service.save(id)?;
         }
         "start" | "stop" | "delete" | "check" => {
-            let rule_id = d["id"].as_str().ok_or("缺少规则 ID")?;
+            let rule_id = d["id"].as_str().ok_or(crate::localization::text(
+                client.locale().language,
+                "params.rule",
+                &json!({}),
+                "缺少规则 ID",
+            ))?;
             service.rule_for(id, rule_id)?;
             if service.state.lock().unwrap().views[id].kind != "manager" {
-                return Err("需要管理视图".into());
+                return Err(crate::localization::text(
+                    client.locale().language,
+                    "view.managerRequired",
+                    &json!({}),
+                    "需要管理视图",
+                )
+                .into());
             }
             match action {
                 "start" => service.start(id, rule_id)?,
                 "stop" => service.stop(rule_id),
-                "delete" => {
-                    service.delete(id, rule_id, d["revision"].as_u64().ok_or("缺少修订")?)?
-                }
+                "delete" => service.delete(
+                    id,
+                    rule_id,
+                    d["revision"].as_u64().ok_or(crate::localization::text(
+                        client.locale().language,
+                        "params.revision",
+                        &json!({}),
+                        "缺少修订",
+                    ))?,
+                )?,
                 "check" => service.check(client, id, rule_id, d["target"].clone())?,
                 _ => unreachable!(),
             }
         }
-        _ => return Err("未知网络操作".into()),
+        _ => {
+            return Err(crate::localization::text(
+                client.locale().language,
+                "action.unknown",
+                &json!({}),
+                "未知网络操作",
+            )
+            .into())
+        }
     }
     service.changed();
     service.response(id)

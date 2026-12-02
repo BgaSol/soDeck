@@ -130,10 +130,17 @@ async fn clipboard_text(
     text: Option<String>,
     purpose: Option<String>,
 ) -> Result<Option<String>, String> {
+    let core = handle.state::<Application>().core.clone();
     let limit = match purpose.as_deref() {
         None => 256 * 1024,
         Some("serverShare") => sodeck::servers::SHARE_LIMIT,
-        _ => return Err("剪贴板用途无效".into()),
+        _ => {
+            return Err(core.text(
+                "desktop.clipboard.invalidPurpose",
+                &serde_json::json!({}),
+                "剪贴板用途无效",
+            ))
+        }
     };
     use tauri_plugin_clipboard_manager::ClipboardExt;
     // Native reads must stay off the event loop (in particular on Linux).
@@ -144,25 +151,25 @@ async fn clipboard_text(
                 // The pinned official plugin erases arboard's error variants.
                 Err(tauri_plugin_clipboard_manager::Error::Clipboard(message))
                     if message == "The clipboard contents were not available in the requested format or the clipboard is empty." => String::new(),
-                Err(error) => return Err(format!("无法读取系统剪贴板：{error}")),
+                Err(error) => return Err(core.text("desktop.clipboard.readFailed", &serde_json::json!({"error":error.to_string()}), "无法读取系统剪贴板：{error}")),
             };
             if text.len() > limit {
-                return Err(format!("剪贴板文本超过 {} KiB", limit / 1024));
+                return Err(core.text("desktop.clipboard.limit", &serde_json::json!({"limit":limit/1024}), "剪贴板文本超过 {limit} KiB"));
             }
             Ok(Some(text))
         }
         "write" => {
-            let text = text.ok_or("缺少剪贴板文本")?;
+            let text = text.ok_or_else(||core.text("desktop.clipboard.missing", &serde_json::json!({}), "缺少剪贴板文本"))?;
             if text.len() > limit {
-                return Err(format!("剪贴板文本超过 {} KiB", limit / 1024));
+                return Err(core.text("desktop.clipboard.limit", &serde_json::json!({"limit":limit/1024}), "剪贴板文本超过 {limit} KiB"));
             }
             handle
                 .clipboard()
                 .write_text(text)
-                .map_err(|e| format!("无法写入系统剪贴板：{e}"))?;
+                .map_err(|error| core.text("desktop.clipboard.writeFailed", &serde_json::json!({"error":error.to_string()}), "无法写入系统剪贴板：{error}"))?;
             Ok(None)
         }
-        _ => Err("未知剪贴板操作".into()),
+        _ => Err(core.text("desktop.clipboard.unknownOperation", &serde_json::json!({}), "未知剪贴板操作")),
     })
     .await
     .map_err(|e| e.to_string())?
@@ -273,7 +280,13 @@ async fn component_data(
                 window.label(),
                 &surface_id,
                 &file,
-                request["inputId"].as_str().ok_or("缺少下载目标")?,
+                request["inputId"].as_str().ok_or_else(|| {
+                    app.core.text(
+                        "desktop.files.missingDestination",
+                        &serde_json::json!({}),
+                        "缺少下载目标",
+                    )
+                })?,
             )?;
             sodeck::desktop_files::reveal_directory(window.app_handle().clone(), path).await?;
             return Ok(serde_json::json!({}));
@@ -311,9 +324,16 @@ async fn component_data(
                 &surface_id,
                 &serde_json::json!({"id":file,"path":"/"}),
             )?;
-            let paths = app.core.desktop_files.claim(
+            let paths = app.core.desktop_files.claim_localized(
+                app.core.locale().language,
                 window.label(),
-                request["dropId"].as_str().ok_or("缺少拖入来源")?,
+                request["dropId"].as_str().ok_or_else(|| {
+                    app.core.text(
+                        "desktop.files.missingDrop",
+                        &serde_json::json!({}),
+                        "缺少拖入来源",
+                    )
+                })?,
             )?;
             return app
                 .core
@@ -444,7 +464,8 @@ async fn login_startup_state(
     app: State<'_, Application>,
 ) -> Result<sodeck::login_startup::Status, String> {
     let service = app.login_startup.clone();
-    tauri::async_runtime::spawn_blocking(move || service.refresh())
+    let core = app.core.clone();
+    tauri::async_runtime::spawn_blocking(move || service.refresh(core.locale().language))
         .await
         .map_err(|e| e.to_string())
 }
@@ -456,12 +477,18 @@ async fn set_login_startup(
     enabled: bool,
 ) -> Result<sodeck::login_startup::Status, String> {
     if app.core.is_closing() {
-        return Err("应用正在退出或重启，不能修改启动设置".into());
+        return Err(app.core.text(
+            "desktop.startup.closing",
+            &serde_json::json!({}),
+            "应用正在退出或重启，不能修改启动设置",
+        ));
     }
     let service = app.login_startup.clone();
-    let result = tauri::async_runtime::spawn_blocking(move || service.set(enabled))
-        .await
-        .map_err(|e| e.to_string())?;
+    let core = app.core.clone();
+    let result =
+        tauri::async_runtime::spawn_blocking(move || service.set(core.locale().language, enabled))
+            .await
+            .map_err(|e| e.to_string())?;
     app.core.record_login_startup(enabled, &result);
     let _ = handle.emit("login-startup-changed", ());
     result
@@ -477,7 +504,11 @@ async fn export_server_share(
         .await
         .map_err(|_| sodeck::servers::ShareError {
             code: "internal",
-            message: "生成分享码失败，请重试".into(),
+            message: app.core.text(
+                "desktop.share.exportFailed",
+                &serde_json::json!({}),
+                "生成分享码失败，请重试",
+            ),
         })?
 }
 #[tauri::command]
@@ -490,7 +521,11 @@ async fn preview_server_share(
         .await
         .map_err(|_| sodeck::servers::ShareError {
             code: "internal",
-            message: "解析分享码失败，请重试".into(),
+            message: app.core.text(
+                "desktop.share.parseFailed",
+                &serde_json::json!({}),
+                "解析分享码失败，请重试",
+            ),
         })?
 }
 #[tauri::command]
@@ -504,7 +539,11 @@ async fn import_server_share(
         .await
         .map_err(|_| sodeck::servers::ShareError {
             code: "internal",
-            message: "导入结果未能返回，请刷新目录核对后再操作".into(),
+            message: app.core.text(
+                "desktop.share.importFailed",
+                &serde_json::json!({}),
+                "导入结果未能返回，请刷新目录核对后再操作",
+            ),
         })?
 }
 #[tauri::command]
@@ -710,8 +749,8 @@ fn close_status(
     window: tauri::WebviewWindow,
     app: State<Application>,
     operation_id: String,
-) -> Result<sodeck::lifecycle::Operation, String> {
-    app.core.close_status(window.label(), &operation_id)
+) -> Result<sodeck::lifecycle::Operation, sodeck_plugin_protocol::ApiError> {
+    app.core.close_status_result(window.label(), &operation_id)
 }
 #[tauri::command]
 fn close_operations(
@@ -766,6 +805,17 @@ fn forget_plugin(app: State<Application>, id: String) -> Result<(), String> {
 #[tauri::command]
 fn set_theme(app: State<Application>, theme: String) -> Result<(), String> {
     app.core.set_theme(&theme)
+}
+#[tauri::command]
+fn get_locale(app: State<Application>) -> sodeck::localization::LocaleState {
+    app.core.locale()
+}
+#[tauri::command]
+fn set_language(
+    app: State<Application>,
+    language: String,
+) -> Result<sodeck::localization::LocaleState, String> {
+    app.core.set_language(&language)
 }
 #[tauri::command]
 async fn read_logs(
@@ -834,7 +884,12 @@ fn frontend_ready(handle: tauri::AppHandle, window: tauri::WebviewWindow, app: S
             }
             return;
         }
+        let original_language = core.locale().preference;
         let validation = (|| {
+            if package_only {
+                sodeck::validation::localization_roundtrip(&handle, &core)?;
+            }
+            core.set_language("zh-CN")?;
             if restart_probe {
                 let original: serde_json::Value = serde_json::from_slice(
                     &std::fs::read(
@@ -900,13 +955,19 @@ fn frontend_ready(handle: tauri::AppHandle, window: tauri::WebviewWindow, app: S
             }
             Ok::<(), String>(())
         })();
+        let restored = core.set_language(match original_language {
+            sodeck_plugin_protocol::localization::Preference::System => "system",
+            sodeck_plugin_protocol::localization::Preference::ZhCn => "zh-CN",
+            sodeck_plugin_protocol::localization::Preference::En => "en",
+        });
+        let validation = validation.and(restored.map(|_| ()));
         let stopped = core
             .shutdown()
             .and_then(|_| sodeck::desktop_files::shutdown(&handle));
         let result = validation.and(stopped);
         if result.is_ok() {
             let status = core.snapshot();
-            let report = serde_json::json!({"completed":true,"pid":std::process::id(),"workspaceNative":!package_only,"packageNative":true,"pluginIconsNative":package_only,"logsMessagesNative":package_only,"workbenchSelectionNative":package_only,"updatesNative":package_only,"serverSharingNative":package_only,"desktopShellNative":package_only,"desktopStartupNative":package_only,"loginRegistrationIoNative":package_only,"loginRestartNative":restart_probe,"macosApplicationPolicyNative":package_only && cfg!(target_os = "macos"),"sshNative":ssh_test_requested,"clipboardNative":clipboard_test_requested,"desktopFilesNative":desktop_files_requested,"desktopOpenNative":desktop_open_requested,"version":status.version,"target":status.target});
+            let report = serde_json::json!({"completed":true,"pid":std::process::id(),"workspaceNative":!package_only,"packageNative":true,"localizationMainWebViewNative":package_only,"localizationMultiWindowNative":package_only,"pluginIconsNative":package_only,"logsMessagesNative":package_only,"workbenchSelectionNative":package_only,"updatesNative":package_only,"serverSharingNative":package_only,"desktopShellNative":package_only,"desktopStartupNative":package_only,"loginRegistrationIoNative":package_only,"loginRestartNative":restart_probe,"macosApplicationPolicyNative":package_only && cfg!(target_os = "macos"),"sshNative":ssh_test_requested,"clipboardNative":clipboard_test_requested,"desktopFilesNative":desktop_files_requested,"desktopOpenNative":desktop_open_requested,"version":status.version,"target":status.target});
             let _ = std::fs::write(
                 status.data_directory.join("smoke-result.json"),
                 report.to_string(),
@@ -931,6 +992,15 @@ fn argument(name: &str) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
+fn startup_title() -> String {
+    sodeck::localization::text(
+        sodeck::localization::detected("system").language,
+        "desktop.startup.failedTitle",
+        &serde_json::json!({}),
+        "SoDeck 无法启动",
+    )
+}
+
 fn main() {
     if let Err(error) = run() {
         eprintln!("{error}");
@@ -938,7 +1008,7 @@ fn main() {
         {
             use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
             let text: Vec<u16> = error.encode_utf16().chain(Some(0)).collect();
-            let title: Vec<u16> = "SoDeck 无法启动".encode_utf16().chain(Some(0)).collect();
+            let title: Vec<u16> = startup_title().encode_utf16().chain(Some(0)).collect();
             unsafe {
                 MessageBoxW(
                     std::ptr::null_mut(),
@@ -963,14 +1033,15 @@ fn run() -> Result<(), String> {
         .manage(sodeck::desktop_startup::Launch::restart_environment(&args))
         .plugin(sodeck::desktop_behavior::plugin())
         .register_uri_scheme_protocol("sodeck-plugin", |context, request| {
+            let application = context.app_handle().state::<Application>();
+            let core = &application.core;
             let path = request.uri().path().trim_start_matches('/');
-            let result = path.split_once('/').ok_or("缺少插件资源路径".to_string()).and_then(|(plugin, relative)| {
-                let core = &context.app_handle().state::<Application>().core;
+            let result = path.split_once('/').ok_or_else(||core.text("desktop.resource.missingPath", &serde_json::json!({}), "缺少插件资源路径")).and_then(|(plugin, relative)| {
                 if let Some(path) = relative.strip_prefix("icons/") {
-                    let (version, name) = path.split_once('/').ok_or("缺少图标资源版本")?;
+                    let (version, name) = path.split_once('/').ok_or_else(||core.text("desktop.resource.missingIconVersion", &serde_json::json!({}), "缺少图标资源版本"))?;
                     core.icon_resource(plugin, version, name)
                 } else if let Some(path) = relative.strip_prefix("settings/") {
-                    let (token, asset) = path.split_once('/').ok_or("缺少设置资源版本")?;
+                    let (token, asset) = path.split_once('/').ok_or_else(||core.text("desktop.resource.missingSettingsVersion", &serde_json::json!({}), "缺少设置资源版本"))?;
                     core.settings_resource(plugin, token, asset)
                 } else { core.ui_resource(plugin, relative) }
             });
@@ -1023,7 +1094,7 @@ fn run() -> Result<(), String> {
             app.manage(DesktopShell::new(core.clone(), updates.clone()));
             DesktopShell::attach_finalizer(app.handle(), &core);
             if let Err(error) = app.state::<DesktopShell>().install(app.handle()) {
-                app.state::<DesktopShell>().report(app.handle(), format!("系统托盘创建失败：{error}"));
+                app.state::<DesktopShell>().report(app.handle(), core.text("desktop.tray.createFailed", &serde_json::json!({"error":error}), "系统托盘创建失败：{error}"));
             }
             app.state::<DesktopWindows>().ensure_main_display(app.handle())?;
             if setup_launch.starts_background(native_login, app.state::<sodeck::desktop_startup::Activation>().take_pending())
@@ -1062,7 +1133,7 @@ fn run() -> Result<(), String> {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if !shell.handed_off() { api.prevent_close(); shell.close_requested(window.app_handle(), window.label()); }
             }
-            if let tauri::WindowEvent::Focused(true) = event { window.state::<DesktopWindows>().focused(window.label()); }
+            if let tauri::WindowEvent::Focused(true) = event { window.state::<Application>().core.refresh_system_language(); window.state::<DesktopWindows>().focused(window.label()); }
             if matches!(event, tauri::WindowEvent::Focused(_) | tauri::WindowEvent::Resized(_)) { DesktopShell::changed(window.app_handle()); }
             if matches!(event,tauri::WindowEvent::Focused(_)|tauri::WindowEvent::Resized(_)){window.state::<sodeck::touchbar::TouchBar>().refresh(window.app_handle(),window.label());}
             if matches!(event, tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_)) {
@@ -1127,6 +1198,7 @@ fn run() -> Result<(), String> {
             check_update,
             forget_plugin,
             set_theme,
+            get_locale, set_language,
             read_logs,
             read_messages,
             mark_read,
@@ -1161,7 +1233,7 @@ fn run() -> Result<(), String> {
             use tauri_plugin_dialog::DialogExt;
             app.dialog()
                 .message(&error)
-                .title("SoDeck 无法启动")
+                .title(startup_title())
                 .blocking_show();
             std::process::exit(1);
         }

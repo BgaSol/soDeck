@@ -18,6 +18,7 @@
 | [生命周期](features/lifecycle.md) | 保存、取消、关闭、退出和重启 |
 | [在线更新](features/updates.md) | 核心/插件更新、缓存、校验与下载网络 |
 | [设置](features/settings.md) | 通用偏好、组件设置、字体和桌面行为 |
+| [界面语言](features/internationalization.md) | 中英文、跟随系统、即时切换与插件回退 |
 | [日志与重要消息](features/logs-messages.md) | 来源、查询、消息、未读及通知 |
 
 ## 插件功能
@@ -38,7 +39,7 @@
 - [当前架构](architecture.md)：分层、资源归属、显示交接和系统适配。
 - [界面设计系统](../DESIGN.md)：三主题、公共控件、核心尺寸和插件视觉边界。
 - [通用文件编辑 SDK](features/file-editor.md)：组件自己的编辑页、草稿、保存、导出与关闭接入。
-- [插件 API](plugin-api.md)：统一 API 2.2、SDK、清单、RPC 与版本契约。
+- [插件 API](plugin-api.md)：统一 API 2.3、SDK、清单、RPC 与版本契约。
 - [MCP API](mcp-api.md)：Agent MCP 的资料发现、打开/取消、歧义与任务身份、工具、查询分页、输出模式、等待与错误契约。
 - [开发指南](development.md)：环境、命令、检查范围与文档收束流程。
 - [分发文档](distribution.md)：五平台原生打包、签名、独立发布和失败恢复。

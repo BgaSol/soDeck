@@ -14,7 +14,7 @@ import 'monaco-editor/languages/definitions/typescript/register.js';
 import 'monaco-editor/languages/definitions/python/register.js';
 import 'monaco-editor/languages/definitions/sql/register.js';
 
-export const languages: Record<string,string> = {plaintext:'纯文本',yaml:'YAML',json:'JSON',jsonc:'JSONC',shell:'Shell',powershell:'PowerShell',nginx:'Nginx',ini:'INI / systemd',toml:'TOML',dotenv:'环境变量',dockerfile:'Dockerfile',markdown:'Markdown',xml:'XML',html:'HTML',css:'CSS',javascript:'JavaScript',typescript:'TypeScript',python:'Python',sql:'SQL'};
+export const languages: Record<string,string> = {plaintext:'Plain text',yaml:'YAML',json:'JSON',jsonc:'JSONC',shell:'Shell',powershell:'PowerShell',nginx:'Nginx',ini:'INI / systemd',toml:'TOML',dotenv:'Environment variables',dockerfile:'Dockerfile',markdown:'Markdown',xml:'XML',html:'HTML',css:'CSS',javascript:'JavaScript',typescript:'TypeScript',python:'Python',sql:'SQL'};
 for(const id of ['json','jsonc','nginx','toml','dotenv'])monaco.languages.register({id});
 const strings: monaco.languages.IMonarchLanguage['tokenizer'] = {
   double: [[/[^\\"$]+/,'string'],[/\\./,'string.escape'],[/\$(?:\{[^}]*\}|\w+)/,'variable'],[/"/,'string','@pop']],

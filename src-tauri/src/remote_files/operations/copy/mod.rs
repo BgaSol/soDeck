@@ -29,7 +29,15 @@ impl Io {
             let mut buffer = vec![0u8; 64 * 1024];
             loop {
                 if self.operation.cancel.is_cancelled() {
-                    return Err(failure("cancelled", "传输已取消，原目标保留"));
+                    return Err(failure(
+                        "cancelled",
+                        localization::text(
+                            self.core.locale().language,
+                            "copy.cancelled",
+                            &json!({}),
+                            "传输已取消，原目标保留",
+                        ),
+                    ));
                 }
                 self.core.connection_session(&self.owner.context)?;
                 progress.stage("read");
@@ -49,7 +57,15 @@ impl Io {
                     {
                         Ok(data) => {
                             if data.data.is_empty() {
-                                return Err(failure("io", "远程读取意外返回空块"));
+                                return Err(failure(
+                                    "io",
+                                    localization::text(
+                                        self.core.locale().language,
+                                        "copy.emptyBlock",
+                                        &json!({}),
+                                        "远程读取意外返回空块",
+                                    ),
+                                ));
                             }
                             self.core
                                 .record_business(&self.owner, 0, data.data.len() as u64);
@@ -81,7 +97,15 @@ impl Io {
                 .and_then(|s| s.parse::<u64>().ok())
                 .is_some_and(|n| n != offset)
             {
-                return Err(failure("sourceChanged", "源文件大小在传输期间变化"));
+                return Err(failure(
+                    "sourceChanged",
+                    localization::text(
+                        self.core.locale().language,
+                        "copy.sizeChanged",
+                        &json!({}),
+                        "源文件大小在传输期间变化",
+                    ),
+                ));
             }
             if let Writer::Local(file) = &mut *writer {
                 progress.stage("flush");
@@ -145,7 +169,17 @@ impl Io {
                 Some(attrs) if attrs["kind"] == "file" => {
                     json!({"kind":"match","stamp":attrs["stamp"]})
                 }
-                Some(_) => return Err(failure("typeConflict", "目标不是普通文件")),
+                Some(_) => {
+                    return Err(failure(
+                        "typeConflict",
+                        localization::text(
+                            self.core.locale().language,
+                            "copy.targetType",
+                            &json!({}),
+                            "目标不是普通文件",
+                        ),
+                    ))
+                }
             }
         } else {
             p["destinationGuard"].clone()
@@ -157,7 +191,12 @@ impl Io {
                 } else {
                     "missing"
                 },
-                "源文件不存在",
+                localization::text(
+                    self.core.locale().language,
+                    "copy.missing",
+                    &json!({}),
+                    "源文件不存在",
+                ),
             )
         })?;
         if before["kind"] != "file" {
@@ -167,24 +206,61 @@ impl Io {
                 } else {
                     "unsupported"
                 },
-                "只复制普通文件，符号链接与特殊条目由批次跳过",
+                localization::text(
+                    self.core.locale().language,
+                    "copy.regularOnly",
+                    &json!({}),
+                    "只复制普通文件，符号链接与特殊条目由批次跳过",
+                ),
             ));
         }
         if !p["sourceStamp"].is_null() && p["sourceStamp"] != before["stamp"] {
-            return Err(failure("sourceChanged", "源文件已变化"));
+            return Err(failure(
+                "sourceChanged",
+                localization::text(
+                    self.core.locale().language,
+                    "copy.sourceChanged",
+                    &json!({}),
+                    "源文件已变化",
+                ),
+            ));
         }
         let original = self.check_guard(&destination, &guard).await?;
         if original.as_ref().is_some_and(|a| a["kind"] != "file") {
-            return Err(failure("typeConflict", "目标不是普通文件"));
+            return Err(failure(
+                "typeConflict",
+                localization::text(
+                    self.core.locale().language,
+                    "copy.targetType",
+                    &json!({}),
+                    "目标不是普通文件",
+                ),
+            ));
         }
         if matches!((&source,&destination),(Endpoint::Remote(a),Endpoint::Remote(b))if a==b)
             || matches!((&source,&destination),(Endpoint::Local(a),Endpoint::Local(b))if a==b)
         {
-            return Err(failure("invalid", "不能覆盖源文件自身"));
+            return Err(failure(
+                "invalid",
+                localization::text(
+                    self.core.locale().language,
+                    "copy.sameFile",
+                    &json!({}),
+                    "不能覆盖源文件自身",
+                ),
+            ));
         }
         if original.is_some() && matches!(destination, Endpoint::Remote(_)) && !self.session.atomic
         {
-            return Err(failure("unsupported", "服务器不支持原子替换，未覆盖原文件"));
+            return Err(failure(
+                "unsupported",
+                localization::text(
+                    self.core.locale().language,
+                    "copy.atomicUnsupported",
+                    &json!({}),
+                    "服务器不支持原子替换，未覆盖原文件",
+                ),
+            ));
         }
         let temporary = match &destination {
             Endpoint::Local(path) => Endpoint::Local(
@@ -210,9 +286,12 @@ impl Io {
                     .await
                     .map_err(|e| {
                         if host_source {
-                            failure("sourceUnreadable", e)
+                            failure(
+                                "sourceUnreadable",
+                                local_source_error(self.core.locale().language, e).message,
+                            )
                         } else {
-                            local_error(e)
+                            local_source_error(self.core.locale().language, e)
                         }
                     })?,
             ),
@@ -268,26 +347,26 @@ impl Io {
             progress.stage("verifySource");
             if let Some(parent) = &source_parent {
                 if &self.parent_identity(&source).await? != parent {
-                    return Err(failure("sourceChanged", "来源父目录发生变化，未提交"));
+                    return Err(failure("sourceChanged", localization::text(self.core.locale().language, "copy.sourceParentChanged", &json!({}), "来源父目录发生变化，未提交")));
                 }
             }
             progress.stage("verifyTarget");
             if self.parent_identity(&destination).await? != destination_parent {
-                return Err(failure("targetChanged", "目标父目录发生变化，未提交"));
+                return Err(failure("targetChanged", localization::text(self.core.locale().language, "copy.targetParentChanged", &json!({}), "目标父目录发生变化，未提交")));
             }
             progress.stage("verifySource");
             if let Reader::Local(source) = &reader {
-                source.verify().await.map_err(|e| failure("sourceChanged", e))?;
+                source.verify().await.map_err(|e| failure("sourceChanged", local_source_error(self.core.locale().language,e).message))?;
             }
             // Metadata failure is reported before replacing the destination.
             progress.stage("metadata");
             self.preserve_metadata(&temporary, &before, &original, request.content_only).await?;
             progress.stage("verifySource");
             if self.inspect(&source).await?.as_ref().map(|a| &a["stamp"]) != Some(&before["stamp"]) {
-                return Err(failure("sourceChanged", "传输期间源文件发生变化，未提交"));
+                return Err(failure("sourceChanged", localization::text(self.core.locale().language, "copy.sourceChangedUncommitted", &json!({}), "传输期间源文件发生变化，未提交")));
             }
             if self.operation.cancel.is_cancelled() {
-                return Err(failure("cancelled", "传输已取消，原目标保留"));
+                return Err(failure("cancelled", localization::text(self.core.locale().language, "copy.cancelled", &json!({}), "传输已取消，原目标保留")));
             }
             progress.stage("verifyTarget");
             self.check_guard(&destination, &guard).await?;
@@ -296,10 +375,10 @@ impl Io {
             match (&temporary, &destination) {
                 (Endpoint::Local(temp), Endpoint::Local(target)) => {
                     crate::local_files::commit_temporary(temp.clone(), target.clone(), guard["kind"] != "absent")
-                        .await.map_err(local_error)?;
+                        .await.map_err(|e|local_source_error(self.core.locale().language,e))?;
                 }
                 (Endpoint::Remote(temp), Endpoint::Remote(target)) => {
-                    if let Err(error) = destination::commit_remote(&self.session.raw, temp, target, original.is_some()).await {
+                    if let Err(error) = destination::commit_remote(&self.core, &self.session.raw, temp, target, original.is_some()).await {
                         progress.rejected(&error);
                         return Err(error);
                     }
@@ -309,7 +388,7 @@ impl Io {
             progress.committed();
             match self.inspect(&destination).await {
                 Ok(Some(committed)) => Ok(json!({"size":offset.to_string(),"stamp":committed["stamp"]})),
-                result => Ok(json!({"size":offset.to_string(),"cleanupWarning":format!("文件已提交，但后续目标查询未确认：{result:?}")})),
+                result => Ok(json!({"size":offset.to_string(),"cleanupWarning":localization::text(self.core.locale().language, "copy.committedQueryUnknown", &json!({"detail":format!("{result:?}")}), "文件已提交，但后续目标查询未确认：{detail}")})),
             }
         }.await;
         // An unacknowledged commit may still use the temporary name on the server.
@@ -320,9 +399,12 @@ impl Io {
                     Endpoint::Remote(path) => path.clone(),
                 };
                 progress.temporary(path.clone());
-                error
-                    .message
-                    .push_str(&format!("；提交未确认，保留临时路径供核对：{path}"));
+                error.message.push_str(&localization::text(
+                    self.core.locale().language,
+                    "copy.temporaryUnknown",
+                    &json!({"path":path}),
+                    "；提交未确认，保留临时路径供核对：{path}",
+                ));
                 error
             });
         }
@@ -343,13 +425,21 @@ impl Io {
         };
         match (result, cleanup) {
             (Ok(mut value), Err(error)) => {
-                value["cleanupWarning"] = json!(format!("临时文件清理失败：{error}"));
+                value["cleanupWarning"] = json!(localization::text(
+                    self.core.locale().language,
+                    "copy.cleanupFailed",
+                    &json!({"detail":error}),
+                    "临时文件清理失败：{detail}"
+                ));
                 Ok(value)
             }
             (Err(mut error), Err(cleanup)) => {
-                error
-                    .message
-                    .push_str(&format!("；临时文件清理失败：{cleanup}"));
+                error.message.push_str(&localization::text(
+                    self.core.locale().language,
+                    "copy.cleanupSuffix",
+                    &json!({"detail":cleanup}),
+                    "；临时文件清理失败：{detail}",
+                ));
                 Err(error)
             }
             (result, _) => result,
@@ -364,6 +454,7 @@ mod tests {
     async fn cancellation_closes_both_remote_endpoints_and_keeps_shared_session() {
         let root = tempfile::tempdir().unwrap();
         let core = AppCore::open(root.path().join("data"), "0.0.0".into()).unwrap();
+        core.set_language("en").unwrap();
         let owner = Owner {
             plugin: "plugin".into(),
             instance: "instance".into(),
@@ -430,6 +521,13 @@ mod tests {
             .unwrap_err();
         assert_eq!(error.code, "cancelled");
         assert_eq!(error.stage.as_deref(), Some("read"));
+        assert_eq!(
+            error.message,
+            "The transfer was cancelled. The original destination is preserved."
+        );
+        let recorded = error.value();
+        io.core.set_language("zh-CN").unwrap();
+        assert_eq!(error.value(), recorded);
         assert!(
             matches!(io.session.raw.stat("/other").await,Err(Error::Status(s))if s.status_code==StatusCode::NoSuchFile)
         );

@@ -213,13 +213,25 @@ impl AppCore {
     }
     pub(crate) fn validate_core_commit(&self, candidate: &UpdateManifest) -> Result<(), String> {
         if self.is_closing() {
-            return Err("应用正在退出或重启".into());
+            return Err(update_text(
+                self.locale().language,
+                "app.closing",
+                &serde_json::json!({}),
+                "应用正在退出或重启",
+            )
+            .into());
         }
         let state = self.updates.inner.lock().unwrap();
         if !state.candidates.get(CORE_ID).is_some_and(|current| {
             serde_json::to_value(current).ok() == serde_json::to_value(candidate).ok()
         }) {
-            return Err("核心更新候选已改变，请重新检查".into());
+            return Err(update_text(
+                self.locale().language,
+                "core.candidateChanged",
+                &serde_json::json!({}),
+                "核心更新候选已改变，请重新检查",
+            )
+            .into());
         }
         Ok(())
     }

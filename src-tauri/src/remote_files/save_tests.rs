@@ -29,7 +29,11 @@ fn digest_hex_preserves_lowercase_and_leading_zeroes() {
     );
 }
 
-async fn commit_reply(code: Option<StatusCode>) -> Result<Option<FileAttributes>, SaveFailure> {
+async fn commit_reply_in(
+    language: &str,
+    code: Option<StatusCode>,
+) -> Result<Option<FileAttributes>, SaveFailure> {
+    let (_root, core) = wire_tests::test_core(language);
     let (client, mut server) = tokio::io::duplex(4096);
     let (arrived_tx, arrived_rx) = tokio::sync::oneshot::channel();
     let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
@@ -80,7 +84,7 @@ async fn commit_reply(code: Option<StatusCode>) -> Result<Option<FileAttributes>
     );
     raw.init().await.unwrap();
     let work = tokio::spawn(async move {
-        let result = commit_file(&raw, "/temporary", "/destination").await;
+        let result = commit_file(&core, &raw, "/temporary", "/destination").await;
         let _ = raw.close_session();
         result
     });
@@ -99,6 +103,25 @@ async fn commit_reply(code: Option<StatusCode>) -> Result<Option<FileAttributes>
         .unwrap()
         .unwrap();
     result
+}
+async fn commit_reply(code: Option<StatusCode>) -> Result<Option<FileAttributes>, SaveFailure> {
+    commit_reply_in("zh-CN", code).await
+}
+
+#[tokio::test]
+async fn bilingual_commit_failures_keep_uncertainty_and_server_detail() {
+    let english = commit_reply_in("en", Some(StatusCode::PermissionDenied))
+        .await
+        .unwrap_err();
+    let chinese = commit_reply_in("zh-CN", Some(StatusCode::PermissionDenied))
+        .await
+        .unwrap_err();
+    assert!(!english.unknown && !chinese.unknown);
+    assert_eq!(english.message, "The server rejected the save: injected");
+    assert_eq!(chinese.message, "服务器拒绝保存：injected");
+    let english = commit_reply_in("en", None).await.unwrap_err();
+    assert!(english.unknown);
+    assert!(english.message.starts_with("The commit result is unknown. Check the server; the draft is preserved and must not be retried directly: "));
 }
 
 #[tokio::test]

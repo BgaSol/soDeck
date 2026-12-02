@@ -1,3 +1,4 @@
+import {t,ht} from './localization.ts';
 export const escape = (value: unknown) =>
   String(value ?? "").replace(
     /[&<>"']/g,
@@ -7,11 +8,11 @@ export const escape = (value: unknown) =>
       ]!,
   );
 export const statusText = {
-  unloaded: "未加载",
-  starting: "正在加载",
-  running: "运行中",
-  stopping: "正在卸载",
-  failed: "失败",
+  get unloaded(){return t("ui.not.loaded",{},"未加载");},
+  get starting(){return t("ui.loading",{},"正在加载");},
+  get running(){return t("ui.running",{},"运行中");},
+  get stopping(){return t("ui.unloading",{},"正在卸载");},
+  get failed(){return t("ui.failed",{},"失败");},
 };
 export type Icon = string | {url:string};
 let iconSequence = 0;
@@ -22,7 +23,7 @@ export function observePluginIcons() {
     const url=host.querySelector('image')?.getAttribute('href'); if(!url)return;
     let pending=iconLoads.get(url);
     if(!pending){
-      pending=new Promise<boolean>(resolve=>{const image=new Image();image.onload=()=>{loadedIcons.add(url);resolve(true);};image.onerror=()=>{console.warn('插件图标无法解码',url);resolve(false);};image.src=url;});
+      pending=new Promise<boolean>(resolve=>{const image=new Image();image.onload=()=>{loadedIcons.add(url);resolve(true);};image.onerror=()=>{console.warn(t("ui.could.not.decode.the.plugin.icon",{},"插件图标无法解码"),url);resolve(false);};image.src=url;});
       iconLoads.set(url,pending);
     }
     void pending.then(ok=>{if(ok&&host.querySelector('image')?.getAttribute('href')===url)host.setAttribute('data-ready','true');});

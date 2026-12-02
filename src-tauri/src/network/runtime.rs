@@ -14,6 +14,7 @@ pub(super) fn new_stream(
     let (tx, rx) = mpsc::channel(8);
     (
         Arc::new(TcpStream {
+            core: l.core.clone(),
             id,
             client,
             remote,
@@ -43,15 +44,15 @@ pub(super) async fn listen(
     slots: Arc<Semaphore>,
 ) {
     let result=async {
-        let socket=TcpListener::bind((host,port)).await.map_err(|e|NetworkFailure::new(FailureCode::ListenFailed,FailureStage::Listen,"本机端口监听失败").with_diagnostic(e))?;
-        {let mut st=l.status.lock().unwrap();let addr=socket.local_addr().map_err(|e|NetworkFailure::io(e,FailureStage::Listen))?;st.address=json!({"host":addr.ip().to_string(),"port":addr.port()});st.state="running";}
+        let socket=TcpListener::bind((host,port)).await.map_err(|e|NetworkFailure::new(FailureCode::ListenFailed,FailureStage::Listen,&l.text("network.listenFailed",&json!({}),"本机端口监听失败")).with_diagnostic(e))?;
+        {let mut st=l.status.lock().unwrap();let addr=socket.local_addr().map_err(|e|io_failure(l.language(),e,FailureStage::Listen))?;st.address=json!({"host":addr.ip().to_string(),"port":addr.port()});st.state="running";}
         let session_cancel=l.session.cancellation();
         loop {tokio::select!{
             biased;
             _=l.cancel.cancelled()=>break,
-            _=session_cancel.cancelled()=>return Err(NetworkFailure::session_lost(FailureStage::Listen)),
+            _=session_cancel.cancelled()=>return Err(session_lost(l.language(),FailureStage::Listen)),
             accepted=socket.accept()=>{
-                let (socket,peer)=accepted.map_err(|e|NetworkFailure::io(e,FailureStage::Listen))?;let _=socket.set_nodelay(true);
+                let (socket,peer)=accepted.map_err(|e|io_failure(l.language(),e,FailureStage::Listen))?;let _=socket.set_nodelay(true);
                 let Ok(permit)=slots.clone().try_acquire_owned() else {drop(socket);continue};
                 let permit=Arc::new(permit);
                 let (s,rx)={let mut all=l.streams.lock().unwrap();
@@ -91,14 +92,14 @@ pub(super) async fn serve(
     let mut stream = Some(stream);
     let outcome=async {
         loop {
-            let command=tokio::select!{biased;_=s.cancel.cancelled()=>return Ok(()),_=tokio::time::sleep_until((s.created+Duration::from_secs(15)).into())=>return Err(NetworkFailure::timeout(FailureStage::Negotiation,"代理协商超时")),c=rx.recv()=>c};
+            let command=tokio::select!{biased;_=s.cancel.cancelled()=>return Ok(()),_=tokio::time::sleep_until((s.created+Duration::from_secs(15)).into())=>return Err(NetworkFailure::timeout(FailureStage::Negotiation,&s.text("network.negotiationTimeout",&json!({}),"代理协商超时"))),c=rx.recv()=>c};
             let operation=async {match command {
-                Some(Command::Read(max))=>{let mut bytes=vec![0;max];let n=stream.as_mut().unwrap().read(&mut bytes).await.map_err(|e|NetworkFailure::io(e,FailureStage::Negotiation))?;bytes.truncate(n);let mut st=s.state.lock().unwrap();st.budget+=n;st.eof=n==0;st.read=Some(bytes);st.reading=false;}
-                Some(Command::Write(bytes))=>{stream.as_mut().unwrap().write_all(&bytes).await.map_err(|e|NetworkFailure::io(e,FailureStage::Negotiation))?;}
+                Some(Command::Read(max))=>{let mut bytes=vec![0;max];let n=stream.as_mut().unwrap().read(&mut bytes).await.map_err(|e|io_failure(s.language(),e,FailureStage::Negotiation))?;bytes.truncate(n);let mut st=s.state.lock().unwrap();st.budget+=n;st.eof=n==0;st.read=Some(bytes);st.reading=false;}
+                Some(Command::Write(bytes))=>{stream.as_mut().unwrap().write_all(&bytes).await.map_err(|e|io_failure(s.language(),e,FailureStage::Negotiation))?;}
                 Some(Command::Take(reply))=>{let _=reply.send(stream.take().unwrap());return Ok::<bool,NetworkFailure>(true)},
                 Some(Command::Finish)|None=>{let _=stream.as_mut().unwrap().shutdown().await;return Ok(true)}
             }Ok(false)};
-            let done=tokio::select!{biased;_=s.cancel.cancelled()=>return Ok(()),r=tokio::time::timeout(Duration::from_secs(10),operation)=>r.map_err(|_|NetworkFailure::timeout(FailureStage::Negotiation,"协商 I/O 超时"))??};
+            let done=tokio::select!{biased;_=s.cancel.cancelled()=>return Ok(()),r=tokio::time::timeout(Duration::from_secs(10),operation)=>r.map_err(|_|NetworkFailure::timeout(FailureStage::Negotiation,&s.text("network.negotiationIoTimeout",&json!({}),"协商 I/O 超时")))??};
             if done{return Ok(())}
         }
     }.await;
@@ -116,25 +117,41 @@ pub(super) async fn splice(l: Arc<Listener>, a: Arc<TcpStream>, b: Arc<TcpStream
         let (tx, rx) = oneshot::channel();
         let (ty, ry) = oneshot::channel();
         a.commands.send(Command::Take(tx)).await.map_err(|_| {
-            NetworkFailure::new(FailureCode::IoFailed, FailureStage::Relay, "本地流已关闭")
+            NetworkFailure::new(
+                FailureCode::IoFailed,
+                FailureStage::Relay,
+                &l.text("network.localStreamClosed", &json!({}), "本地流已关闭"),
+            )
         })?;
         b.commands.send(Command::Take(ty)).await.map_err(|_| {
-            NetworkFailure::new(FailureCode::IoFailed, FailureStage::Relay, "远端流已关闭")
+            NetworkFailure::new(
+                FailureCode::IoFailed,
+                FailureStage::Relay,
+                &l.text("network.remoteStreamClosed", &json!({}), "远端流已关闭"),
+            )
         })?;
         let mut left = rx.await.map_err(|_| {
-            NetworkFailure::new(FailureCode::IoFailed, FailureStage::Relay, "本地流移交失败")
+            NetworkFailure::new(
+                FailureCode::IoFailed,
+                FailureStage::Relay,
+                &l.text("network.localTransferFailed", &json!({}), "本地流移交失败"),
+            )
         })?;
         let mut right = ry.await.map_err(|_| {
-            NetworkFailure::new(FailureCode::IoFailed, FailureStage::Relay, "远端流移交失败")
+            NetworkFailure::new(
+                FailureCode::IoFailed,
+                FailureStage::Relay,
+                &l.text("network.remoteTransferFailed", &json!({}), "远端流移交失败"),
+            )
         })?;
         // Tokio preserves half-close: EOF in one direction still drains the other.
         tokio::io::copy_bidirectional(&mut left, &mut right)
             .await
-            .map_err(|e| NetworkFailure::io(e, FailureStage::Relay))?;
+            .map_err(|e| io_failure(l.language(), e, FailureStage::Relay))?;
         Ok::<(), NetworkFailure>(())
     };
     let session = l.session.cancellation();
-    let result = tokio::select! {biased;_=a.cancel.cancelled()=>Ok(()),_=b.cancel.cancelled()=>Ok(()),_=session.cancelled()=>Err(NetworkFailure::session_lost(FailureStage::Relay)),r=work=>r};
+    let result = tokio::select! {biased;_=a.cancel.cancelled()=>Ok(()),_=b.cancel.cancelled()=>Ok(()),_=session.cancelled()=>Err(session_lost(l.language(),FailureStage::Relay)),r=work=>r};
     for s in [&a, &b] {
         s.cancel.cancel();
         let mut st = s.state.lock().unwrap();

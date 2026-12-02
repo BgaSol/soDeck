@@ -1,3 +1,4 @@
+import {t,ht} from './localization.ts';
 export type Point = { x: number; y: number };
 export type DropTarget = { kind: 'strip'; windowId: string; index: number } | { kind: 'group'; windowId: string; groupId: string; edge: string; index: number } | { kind: 'dock'; windowId: string; workspaceId: string; side: string; beforeToolKey?: string | null } | { kind: 'outside'; x: number; y: number } | { kind: 'invalid' };
 export type DropPreview = DropTarget & { point?: Point | null };
@@ -125,7 +126,7 @@ export class WorkbenchDrag {
         if (g.source.confirm) await g.source.confirm(g.token, operation); else await operation();
       } catch (error) { this.notify(String(error)); }
       finally {
-        if (started && !g.source.local) await this.call<DragEvent | null>('workspace_drag_finish', { token: g.token, cancel: true }).then(end => { if (end) this.receive(end); }).catch(error => { if (!this.disposed) this.notify(`拖拽清理失败：${String(error)}`); });
+        if (started && !g.source.local) await this.call<DragEvent | null>('workspace_drag_finish', { token: g.token, cancel: true }).then(end => { if (end) this.receive(end); }).catch(error => { if (!this.disposed) this.notify(t("workbench.drag.could.not.clean.up.the.drag.operation",{value0:(String(error))},"拖拽清理失败：{value0}")); });
         if (this.gesture === g) this.gesture = undefined;
       }
     })();

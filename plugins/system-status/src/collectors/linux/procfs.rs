@@ -2,9 +2,20 @@
 use super::*;
 use procfs_core::{net::InterfaceDeviceStatus, process::MountInfo, DiskStats, FromBufRead};
 
-pub(super) fn network(text: &str, interfaces: &[Device]) -> Result<Vec<Counter>, String> {
+pub(super) fn network(
+    language: Language,
+    text: &str,
+    interfaces: &[Device],
+) -> Result<Vec<Counter>, String> {
     let mut parsed = InterfaceDeviceStatus::from_buf_read(text.as_bytes())
-        .map_err(|e| format!("网卡计数格式无效：{e}"))?
+        .map_err(|e| {
+            t(
+                language,
+                "collector.networkFormat",
+                json!({"e":e.to_string()}),
+                "网卡计数格式无效：{e}",
+            )
+        })?
         .0;
     let mut rows = Vec::new();
     // The library returns a HashMap; source order determines the initial interface choice.
@@ -13,8 +24,18 @@ pub(super) fn network(text: &str, interfaces: &[Device]) -> Result<Vec<Counter>,
             .split_whitespace()
             .next()
             .and_then(|s| s.strip_suffix(':'))
-            .ok_or("网卡计数缺少接口名")?;
-        let record = parsed.remove(name).ok_or("网卡计数接口重复或不一致")?;
+            .ok_or(t(
+                language,
+                "collector.networkNameMissing",
+                json!({}),
+                "网卡计数缺少接口名",
+            ))?;
+        let record = parsed.remove(name).ok_or(t(
+            language,
+            "collector.networkMismatch",
+            json!({}),
+            "网卡计数接口重复或不一致",
+        ))?;
         let device = interfaces
             .iter()
             .find(|v| v.name == name)
@@ -31,22 +52,43 @@ pub(super) fn network(text: &str, interfaces: &[Device]) -> Result<Vec<Counter>,
             clock: None,
         });
         if rows.len() > 256 {
-            return Err("网络计数超过预算".into());
+            return Err(t(
+                language,
+                "collector.networkCounterBudget",
+                json!({}),
+                "网络计数超过预算",
+            ));
         }
     }
     if !parsed.is_empty() {
-        return Err("网卡计数接口不一致".into());
+        return Err(t(
+            language,
+            "collector.networkInconsistent",
+            json!({}),
+            "网卡计数接口不一致",
+        ));
     }
     Ok(rows)
 }
 
-pub(super) fn disks(text: &str) -> Result<Vec<Counter>, String> {
-    let records =
-        DiskStats::from_buf_read(text.as_bytes()).map_err(|e| format!("磁盘计数格式无效：{e}"))?;
+pub(super) fn disks(language: Language, text: &str) -> Result<Vec<Counter>, String> {
+    let records = DiskStats::from_buf_read(text.as_bytes()).map_err(|e| {
+        t(
+            language,
+            "collector.diskFormat",
+            json!({"e":e.to_string()}),
+            "磁盘计数格式无效：{e}",
+        )
+    })?;
     let mut rows = Vec::new();
     for record in records.0 {
         if record.major < 0 || record.minor < 0 {
-            return Err("磁盘设备编号无效".into());
+            return Err(t(
+                language,
+                "collector.diskIdInvalid",
+                json!({}),
+                "磁盘设备编号无效",
+            ));
         }
         if record.name.starts_with("loop") || record.name.starts_with("ram") {
             continue;
@@ -57,21 +99,33 @@ pub(super) fn disks(text: &str) -> Result<Vec<Counter>, String> {
                 name: limited(&record.name, 128),
                 ..Device::default()
             },
-            first: record.sectors_read.checked_mul(512).ok_or("磁盘计数溢出")?,
-            second: record
-                .sectors_written
-                .checked_mul(512)
-                .ok_or("磁盘计数溢出")?,
+            first: record.sectors_read.checked_mul(512).ok_or(t(
+                language,
+                "collector.diskOverflow",
+                json!({}),
+                "磁盘计数溢出",
+            ))?,
+            second: record.sectors_written.checked_mul(512).ok_or(t(
+                language,
+                "collector.diskOverflow",
+                json!({}),
+                "磁盘计数溢出",
+            ))?,
             clock: None,
         });
         if rows.len() > 256 {
-            return Err("磁盘设备超过预算".into());
+            return Err(t(
+                language,
+                "collector.diskBudget",
+                json!({}),
+                "磁盘设备超过预算",
+            ));
         }
     }
     Ok(rows)
 }
 
-pub(crate) fn mounts(text: &str) -> MountScan {
+pub(crate) fn mounts(language: Language, text: &str) -> MountScan {
     let mut complete = !text.is_empty();
     let mut rows = Vec::new();
     for line in text.lines() {
@@ -115,7 +169,14 @@ pub(crate) fn mounts(text: &str) -> MountScan {
     MountScan {
         rows,
         complete,
-        reason: (!complete).then(|| "mountinfo 缺项、截断、编号越界或超过预算".into()),
+        reason: (!complete).then(|| {
+            t(
+                language,
+                "collector.mountinfoPartial",
+                json!({}),
+                "mountinfo 缺项、截断、编号越界或超过预算",
+            )
+        }),
     }
 }
 
@@ -143,7 +204,7 @@ mod tests {
     use super::*;
     #[test]
     fn kernel_paths_are_decoded_once_without_client_path_normalization() {
-        let scan = mounts("1 0 8:1 /root\\040dir /data\\134040\\040中文 ro shared:2 - ext4 /dev/a\\040b rw\n2 1 0:1 / /tmp rw - tmpfs none rw");
+        let scan = mounts(Language::ZhCn, "1 0 8:1 /root\\040dir /data\\134040\\040中文 ro shared:2 - ext4 /dev/a\\040b rw\n2 1 0:1 / /tmp rw - tmpfs none rw");
         assert!(scan.complete);
         assert_eq!(scan.rows[0].path, "/data\\040 中文");
         assert_eq!(
@@ -153,14 +214,20 @@ mod tests {
         assert_eq!(scan.rows[0].read_only, Some(true));
         assert_eq!(scan.rows[1].device, "none");
         for path in ["/bad\\xx", "/bad\\000", "/bad\\777", "relative"] {
-            assert!(!mounts(&format!("1 0 8:1 / {path} rw - ext4 /dev/a rw")).complete);
+            assert!(
+                !mounts(
+                    Language::ZhCn,
+                    &format!("1 0 8:1 / {path} rw - ext4 /dev/a rw")
+                )
+                .complete
+            );
         }
-        assert!(!mounts("2147483648 0 8:1 / / rw - ext4 /dev/a rw").complete);
-        assert!(!mounts("").complete);
+        assert!(!mounts(Language::ZhCn, "2147483648 0 8:1 / / rw - ext4 /dev/a rw").complete);
+        assert!(!mounts(Language::ZhCn, "").complete);
         let text = (0..513)
             .map(|i| format!("{i} 0 8:1 / /{i} rw - ext4 /dev/a rw\n"))
             .collect::<String>();
-        let scan = mounts(&text);
+        let scan = mounts(Language::ZhCn, &text);
         assert!(!scan.complete);
         assert_eq!(scan.rows.len(), 512);
     }
@@ -169,6 +236,7 @@ mod tests {
         let line = |name: &str| format!("{name}: 100 1 0 0 0 0 0 0 200 1 0 0 0 0 0 0\n");
         let text = format!("header\nheader\n{}{}", line("z0"), line("a0"));
         let rows = network(
+            Language::ZhCn,
             &text,
             &[Device {
                 id: "confirmed".into(),
@@ -185,28 +253,33 @@ mod tests {
         );
         assert_eq!((rows[0].first, rows[0].second), (100, 200));
         assert!(network(
+            Language::ZhCn,
             &format!("header\nheader\n{}{}", line("a0"), line("a0")),
             &[]
         )
         .is_err());
-        assert!(network("header\nheader\na: 1\n", &[]).is_err());
+        assert!(network(Language::ZhCn, "header\nheader\na: 1\n", &[]).is_err());
         let text = format!(
             "header\nheader\n{}",
             (0..257)
                 .map(|i| line(&format!("eth{i}")))
                 .collect::<String>()
         );
-        assert!(network(&text, &[]).is_err());
+        assert!(network(Language::ZhCn, &text, &[]).is_err());
         let rows = disks(
+            Language::ZhCn,
             "8 1 sda1 1 0 100 0 1 0 200 0 0 0 0 1 2 3 4 5 6\n7 0 loop0 1 0 1 0 1 0 1 0 0 0 0",
         )
         .unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].device.id, "8:1");
         assert_eq!((rows[0].first, rows[0].second), (51200, 102400));
-        assert!(disks("-1 0 sda 1 0 1 0 1 0 1 0 0 0 0").is_err());
-        assert!(disks("8 0 sda 1 0 18446744073709551615 0 1 0 1 0 0 0 0")
-            .unwrap_err()
-            .contains("溢出"));
+        assert!(disks(Language::ZhCn, "-1 0 sda 1 0 1 0 1 0 1 0 0 0 0").is_err());
+        assert!(disks(
+            Language::ZhCn,
+            "8 0 sda 1 0 18446744073709551615 0 1 0 1 0 0 0 0"
+        )
+        .unwrap_err()
+        .contains("溢出"));
     }
 }

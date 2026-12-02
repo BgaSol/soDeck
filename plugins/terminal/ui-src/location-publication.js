@@ -1,3 +1,4 @@
+const t=(key,args={},fallback='')=>globalThis.pluginT?.(key,args,fallback)??fallback.replace(/\{([A-Za-z][A-Za-z0-9_]*)\}/g,(token,name)=>Object.hasOwn(args,name)?String(args[name]):token);
 
 const key=value=>value?.state==='known'?JSON.stringify([value.pathStyle,value.path,value.filesystemView,value.witness]):'';
 const canonical=value=>JSON.stringify(value&&typeof value==='object'?Object.fromEntries(Object.entries(value).sort(([a],[b])=>a.localeCompare(b)).map(([k,v])=>[k,v&&typeof v==='object'?JSON.parse(canonical(v)):v])):value);
@@ -27,13 +28,13 @@ export function createLocationPublication(mount,{client,restore=()=>{},error=()=
             const record=(await client.request('get',{topic,key:'current'})).record;
             if(!valid()||generation!==epoch||slots.get(topic)!==target)break;
             if(canonical(record.value)===canonical(target)){done=true;break;}
-            if(topic==='workspace.location.v1'&&record.value?.publicationId===target.publicationId)throw new Error('相同目录发布编号的内容不一致');
+            if(topic==='workspace.location.v1'&&record.value?.publicationId===target.publicationId)throw new Error(t("location.publicationMismatch", {}, "相同目录发布编号的内容不一致"));
             if(baseline!==undefined&&record.revision!==baseline){done=true;break;}
             if(topic==='terminal.location.v1'&&record.value?.terminalId===target.terminalId&&BigInt(record.value.outputOffset||'0')>BigInt(target.outputOffset||'0')){done=true;break;}
             baseline=record.revision;
             await client.request('put',{topic,key:'current',expectedRevision:baseline,value:target});
             done=true;break;
-          }catch(e){if(attempt===2&&valid()&&generation===epoch)error('目录位置发布失败：'+e.message);}
+          }catch(e){if(attempt===2&&valid()&&generation===epoch)error(t("location.publicationFailed", {}, "目录位置发布失败：")+e.message);}
         }
         if(!valid()||generation!==epoch)break;
         if(slots.get(topic)===target)slots.delete(topic);
@@ -54,7 +55,7 @@ export function createLocationPublication(mount,{client,restore=()=>{},error=()=
           const previous=location.record?.value;
           if(previous?.version===1)lastKey=key({state:'known',...previous});
           if(!current?.terminalId)restore(legacy.record?.value);
-        }catch(e){if(!disposed)error('目录位置恢复失败：'+e.message);}
+        }catch(e){if(!disposed)error(t("location.restoreFailed", {}, "目录位置恢复失败：")+e.message);}
         if(disposed)return;
         initialized=true;publishDirectory();for(const topic of slots.keys())pump(topic);
       })();return initializing;

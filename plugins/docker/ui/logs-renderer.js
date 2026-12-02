@@ -1,15 +1,16 @@
+import {t,htmlT} from './localization.js';
 import {LogLayout} from './logs-layout.js';
 export function createLogRenderer(viewport,root,onDetail,onContext) {
   const layout=new LogLayout();let revision='',ids=[],following=true,anchor;let painting=false,disposed=false,generation=0;
   const localTime=value=>new Date(value).toLocaleString('zh-CN',{hour12:false,month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit'});
   function visibleAnchor(){const {top,bottom}=viewport.getBoundingClientRect();const node=[...root.querySelectorAll('.log-line')].find(n=>{const row=n.getBoundingClientRect();return row.bottom>top&&row.top<bottom;});return node?{id:node.dataset.id,pixel:top-node.getBoundingClientRect().top}:layout.anchor(viewport.scrollTop-root.offsetTop);}
   function line(row,showSource,contextual){const node=document.createElement('div');node.className='log-line'+(row.context?' is-context':'');node.dataset.id=row.id;
-    const time=document.createElement('button');time.className='log-time';time.textContent=localTime(row.time??row.receivedAt);time.title=row.time?'源时间：'+row.time:'接收时间';time.onclick=()=>onDetail(row.id);node.append(time);
+    const time=document.createElement('button');time.className='log-time';time.textContent=localTime(row.time??row.receivedAt);time.title=row.time?t("ui.source.time",{},"源时间：")+row.time:t("ui.received.time.2",{},"接收时间");time.onclick=()=>onDetail(row.id);node.append(time);
     const body=document.createElement('div');body.className='log-body';if(showSource){const source=document.createElement('span');source.className='log-origin';source.textContent=row.source;body.append(source);}
     const text=document.createElement('span');text.className='log-text'+(['ERROR','FATAL','WARN'].includes(row.level)?' level-'+row.level:'');let at=0;
     for(const [a,b] of row.matches||[]){text.append(document.createTextNode(row.text.slice(at,a)));const mark=document.createElement('mark');mark.textContent=row.text.slice(a,b);text.append(mark);at=b;}text.append(document.createTextNode(row.text.slice(at)));body.append(text);
-    if(row.length>row.text.length||row.incomplete){const full=document.createElement('button');full.className='log-context';full.textContent=row.incomplete?'查看已保留部分':'查看全文';full.onclick=()=>onDetail(row.id);body.append(full);}
-    if(onContext&&contextual&&row.matches?.length){const button=document.createElement('button');button.className='log-context';button.textContent='上下文';button.onclick=()=>onContext(row.id);body.append(button);}
+    if(row.length>row.text.length||row.incomplete){const full=document.createElement('button');full.className='log-context';full.textContent=row.incomplete?t("ui.view.retained.portion",{},"查看已保留部分"):t("ui.view.full.text",{},"查看全文");full.onclick=()=>onDetail(row.id);body.append(full);}
+    if(onContext&&contextual&&row.matches?.length){const button=document.createElement('button');button.className='log-context';button.textContent=t("ui.context",{},"上下文");button.onclick=()=>onContext(row.id);body.append(button);}
     node.append(body);return node;}
   async function paint(client,state,showSource){if(disposed||painting||!state.revision)return;painting=true;const current=generation,scroll=viewport.scrollTop;
     try{const selection=getSelection();if(selection?.toString()&&root.contains(selection.anchorNode))return;

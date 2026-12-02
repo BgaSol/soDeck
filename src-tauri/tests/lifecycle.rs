@@ -103,7 +103,11 @@ fn load_stop_reload_and_persist() {
     )
     .unwrap();
     assert_eq!(initialization["coreVersion"], "test");
-    assert_eq!(initialization["coreApiVersion"], "2.2");
+    assert_eq!(initialization["coreApiVersion"], sodeck::API_VERSION);
+    assert!(
+        initialization.get("locale").is_none(),
+        "API2.2 keeps its strict initialization envelope"
+    );
     assert!(initialization.get("capabilities").is_none());
     wait_for(|| !core.messages().is_empty());
     assert_eq!(
@@ -142,6 +146,84 @@ fn load_stop_reload_and_persist() {
     assert!(!reopened.messages().is_empty());
 }
 #[test]
+fn runtime_failures_localize_at_source_and_preserve_earlier_messages() {
+    for kind in ["startup", "init-error", "api-mismatch"] {
+        let f = Fixture::new(if kind == "init-error" { kind } else { "" });
+        if kind == "startup" {
+            let binary = format!("fixture{}", std::env::consts::EXE_SUFFIX);
+            fs::write(f.plugin.join(binary), b"not a native executable").unwrap();
+        } else if kind == "api-mismatch" {
+            f.set_manifest_field("apiVersion", "2.3");
+        }
+        let core = f.open();
+        core.set_language("en").unwrap();
+        let english = core.load(&f.plugin).unwrap_err();
+        let (en, zh) = match kind {
+            "startup" => ("Unable to start the plugin program: ", "无法启动插件程序："),
+            "init-error" => ("Plugin initialization failed: ", "插件初始化失败："),
+            _ => (
+                "The plugin initialization response API version does not match.",
+                "插件初始化响应的 API 版本不匹配",
+            ),
+        };
+        assert!(english.starts_with(en), "{kind}: {english}");
+        if kind == "init-error" {
+            assert!(english.contains("fixture init failure"));
+        }
+        let first = core
+            .messages()
+            .into_iter()
+            .find(|message| message.plugin_id.as_deref() == Some("test.fixture"))
+            .unwrap();
+        assert_eq!(first.body, english);
+        assert!(core.snapshot().plugins[0].cleanup_complete);
+        if kind != "startup" {
+            assert!(!alive(f.pid("pid")));
+        }
+        core.set_language("zh-CN").unwrap();
+        assert_eq!(
+            core.messages()
+                .iter()
+                .find(|message| message.id == first.id)
+                .unwrap()
+                .body,
+            english
+        );
+        assert!(core
+            .logs(&LogFilter::default())
+            .iter()
+            .any(|log| log.message == english));
+        f.set_manifest_field("id", "test.second");
+        let chinese = core.load(&f.plugin).unwrap_err();
+        assert!(chinese.starts_with(zh), "{kind}: {chinese}");
+        if kind == "init-error" {
+            assert!(chinese.contains("fixture init failure"));
+        }
+        assert_eq!(
+            core.messages()
+                .iter()
+                .find(|message| message.id == first.id)
+                .unwrap()
+                .body,
+            english
+        );
+        assert_eq!(
+            core.messages()
+                .iter()
+                .find(|message| message.plugin_id.as_deref() == Some("test.second"))
+                .unwrap()
+                .body,
+            chinese
+        );
+        assert!(core
+            .snapshot()
+            .plugins
+            .iter()
+            .all(|plugin| plugin.cleanup_complete));
+        core.shutdown().unwrap();
+    }
+}
+#[test]
 fn invalid_manifest_and_api_are_rejected_without_starting() {
     let f = Fixture::new("");
     let core = f.open();
@@ -166,6 +248,53 @@ fn invalid_manifest_and_api_are_rejected_without_starting() {
             "{key}={value}"
         );
         fs::write(&path, &original).unwrap();
+    }
+    core.shutdown().unwrap();
+}
+
+#[test]
+fn manifest_failures_use_the_saved_language_and_preserve_the_source_manifest() {
+    let fixture = Fixture::new("");
+    let core = fixture.open();
+    let path = fixture.plugin.join("plugin.json");
+    for (field, value, english, chinese) in [
+        (
+            "target",
+            "wrong",
+            "The plugin targets wrong",
+            "插件适用 wrong",
+        ),
+        (
+            "version",
+            "01.2.3",
+            "The plugin version must",
+            "插件版本应为",
+        ),
+        (
+            "entry",
+            "../escape",
+            "The plugin entry must",
+            "插件入口必须",
+        ),
+    ] {
+        fixture.set_manifest_field(field, value);
+        let original = fs::read(&path).unwrap();
+        core.set_language("en").unwrap();
+        let error = core.add_plugin(&fixture.plugin).unwrap_err();
+        assert!(error.starts_with(english), "{error}");
+        core.set_language("zh-CN").unwrap();
+        let translated = core.load(&fixture.plugin).unwrap_err();
+        assert!(translated.starts_with(chinese), "{translated}");
+        assert!(
+            error.starts_with(english),
+            "Already produced errors stay unchanged"
+        );
+        assert_eq!(fs::read(&path).unwrap(), original);
+        assert!(core.snapshot().plugins.is_empty());
+        // Restore the valid original fields before testing the next failure.
+        fixture.set_manifest_field("target", TARGET);
+        fixture.set_manifest_field("version", "0.1.0");
+        fixture.set_manifest_field("entry", &format!("fixture{}", std::env::consts::EXE_SUFFIX));
     }
     core.shutdown().unwrap();
 }
@@ -337,6 +466,7 @@ fn crashes_and_broken_protocol_leave_core_usable() {
 fn oversized_stderr_is_omitted_and_later_diagnostics_keep_working() {
     let f = Fixture::new("oversized-stderr");
     let core = f.open();
+    core.set_language("zh-CN").unwrap();
     let loaded = core.load(&f.plugin).unwrap();
     wait_for(|| {
         core.logs(&LogFilter::default())

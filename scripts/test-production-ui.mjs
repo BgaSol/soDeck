@@ -206,6 +206,7 @@ await page.addInitScript(() => {
         return Promise.resolve();
       }
       return window.desktopInvoke(command, args).then(result=>{
+        if(command==='set_language')window.emitTestEvent('core-locale-changed',result);
         if(command==='add_plugin')window.localPluginAdded=true;
         if(command==='snapshot')window.snapshotReplies=(window.snapshotReplies||0)+1;
         if(command==='server_catalog')(window.receivedCatalogRevisions??=[]).push(result.revision);
@@ -289,6 +290,7 @@ const close = async () => {
   await page.locator("dialog[open]").waitFor({ state: "hidden" });
 };
 try {
+  await call('set_language',{language:'zh-CN'});
   await call("set_theme", { theme: "dopamine" });
   await page.goto(server.resolvedUrls.local[0]);
   await page.waitForFunction(() => document.documentElement.dataset.theme === "dopamine");
@@ -462,6 +464,22 @@ try {
   }finally{await page.evaluate(()=>{Element.prototype.animate=navigationAnimate;delete window.navigationAnimate;delete window.navigationMotion;});}
   assert.equal(await page.locator('#settings-nav-general').getAttribute('aria-current'), 'page', 'Settings initially opens preferences');
   assert.equal(await page.locator('[data-console-page=settings]').getAttribute('aria-expanded'),'true');
+  await page.evaluate(()=>{window.languageNodes={app:document.querySelector('#app'),catalog:document.querySelector('#catalog-tab'),select:document.querySelector('#language-preference')};});
+  await page.locator('#language-preference').selectOption('en');
+  await page.waitForFunction(()=>document.documentElement.lang==='en'&&!document.querySelector('#language-preference').disabled);
+  await page.getByRole('heading',{name:'General',exact:true}).waitFor();
+  assert.equal((await call('get_locale')).preference,'en');
+  assert.equal(await page.locator('#settings-nav-general').textContent(),'General');
+  await page.reload();
+  await page.locator('#settings-button').click();
+  await page.locator('#settings-nav-general').click();
+  await page.locator('#language-preference').waitFor();
+  assert.equal(await page.locator('html').getAttribute('lang'),'en','Production reload reads the persisted preference before rendering');
+  await page.evaluate(()=>{window.languageNodes={app:document.querySelector('#app'),catalog:document.querySelector('#catalog-tab'),select:document.querySelector('#language-preference')};});
+  await page.locator('#language-preference').selectOption('zh-CN');
+  await page.waitForFunction(()=>document.documentElement.lang==='zh-CN'&&!document.querySelector('#language-preference').disabled);
+  assert.equal(await page.evaluate(()=>Object.entries(languageNodes).every(([key,node])=>node===document.querySelector(key==='app'?'#app':key==='catalog'?'#catalog-tab':'#language-preference'))),true,'Language changes retain the actual bundled application and control nodes');
+  checks.push('Bundled language preference: English and Chinese apply immediately, retain application/control nodes and survive reload');
   const appearanceNav = page.locator('[data-action="section"][data-id="general"]');
   await appearanceNav.focus(); await page.keyboard.press('Enter');
   assert.equal(await appearanceNav.evaluate(el => el === document.activeElement), true, 'Changed settings pages retain navigation focus');
@@ -1149,6 +1167,7 @@ async function waitUpdate(id,phase) {
   testWindow='main'; statusSnapshot=undefined; statusNetwork=undefined; failCatalog=false; failReadCommand='';
   const automaticStart=requests.length;
   child=launchCore(automaticDirectory,true);
+  await call('set_language',{language:'zh-CN'});
   await page.goto(server.resolvedUrls.local[0]);
   await page.getByRole('heading',{name:'插件管理',exact:true}).waitFor();
   await page.getByRole('status').filter({hasText:'正在获取官方插件，随后自动安装'}).waitFor();

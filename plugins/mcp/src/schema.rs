@@ -333,7 +333,11 @@ fn patch() -> Value {
     },"additionalProperties":false})
 }
 
-pub fn validate(name: &str, params: &Value) -> Result<(), Value> {
+pub fn validate(
+    language: sodeck_plugin_client::protocol::localization::Language,
+    name: &str,
+    params: &Value,
+) -> Result<(), Value> {
     static VALIDATORS: std::sync::OnceLock<
         std::collections::HashMap<String, jsonschema::Validator>,
     > = std::sync::OnceLock::new();
@@ -357,7 +361,15 @@ pub fn validate(name: &str, params: &Value) -> Result<(), Value> {
         } else {
             "invalidParams"
         };
-        crate::tasks::failure(code, "工具参数类型、范围或字段无效")
+        crate::tasks::failure(
+            code,
+            crate::localization::in_language(
+                language,
+                "mcp.invalidToolParams",
+                serde_json::json!({}),
+                "工具参数类型、范围或字段无效",
+            ),
+        )
     })
 }
 
@@ -365,10 +377,26 @@ pub fn validate(name: &str, params: &Value) -> Result<(), Value> {
 mod tests {
     use super::*;
     fn valid(name: &str, value: Value) {
-        assert!(validate(name, &value).is_ok(), "{name}: invalid shape");
+        assert!(
+            validate(
+                sodeck_plugin_client::protocol::localization::Language::ZhCn,
+                name,
+                &value
+            )
+            .is_ok(),
+            "{name}: invalid shape"
+        );
     }
     fn invalid(name: &str, value: Value) {
-        assert!(validate(name, &value).is_err(), "{name}: {value}");
+        assert!(
+            validate(
+                sodeck_plugin_client::protocol::localization::Language::ZhCn,
+                name,
+                &value
+            )
+            .is_err(),
+            "{name}: {value}"
+        );
     }
     #[test]
     fn every_tool_has_a_compiled_schema_and_required_fields() {
@@ -508,9 +536,17 @@ mod tests {
     fn byte_limits_and_execution_semantics_remain_in_handlers() {
         let value = json!({"targetId":"id","requestId":"r","command":"中".repeat(6000)});
         valid("sodeck_exec_start", value.clone());
-        assert!(crate::tasks::parse_exec_start(&value).is_err());
+        assert!(crate::tasks::parse_exec_start(
+            sodeck_plugin_client::protocol::localization::Language::ZhCn,
+            &value
+        )
+        .is_err());
         let value = json!({"targetId":"id","requestId":"r","command":"true","cols":80});
         valid("sodeck_exec_start", value.clone());
-        assert!(crate::tasks::parse_exec_start(&value).is_err());
+        assert!(crate::tasks::parse_exec_start(
+            sodeck_plugin_client::protocol::localization::Language::ZhCn,
+            &value
+        )
+        .is_err());
     }
 }

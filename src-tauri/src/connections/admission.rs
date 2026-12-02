@@ -12,10 +12,15 @@ impl AppCore {
     ) -> Result<Context, Error> {
         let mut servers = self.servers.lock().unwrap();
         if !servers
-            .connection_snapshot(&profile.server_id)
+            .connection_snapshot_localized(self.locale().language, &profile.server_id)
             .is_ok_and(|p| p.matches(profile))
         {
-            return Err(Error::new("profileChanged", "连接资料已修改，请重新连接"));
+            return Err(Error::source(
+                "profileChanged",
+                "profileChanged",
+                serde_json::json!({}),
+                "连接资料已修改，请重新连接",
+            ));
         }
         let mut registry = self.connections.registry.lock().unwrap();
         if self.is_closing()
@@ -39,27 +44,39 @@ impl AppCore {
         }
         let existing = workspaces.by_server(&profile.server_id).cloned();
         if existing.as_ref().map(|w| &w.context) != a.expected_context.as_ref() {
-            return Err(Error::new("workspaceChanged", "工作区已关闭或会话已改变"));
+            return Err(Error::source(
+                "workspaceChanged",
+                "workspaceChanged",
+                serde_json::json!({}),
+                "工作区已关闭或会话已改变",
+            ));
         }
         if existing
             .as_ref()
             .is_some_and(|w| ui.frozen(&w.context.workspace_id))
         {
-            return Err(Error::new("workspaceClosing", "工作区正在关闭"));
+            return Err(Error::source(
+                "workspaceClosing",
+                "workspaceClosing",
+                serde_json::json!({}),
+                "工作区正在关闭",
+            ));
         }
         workspaces
             .projection(&a.source_window)
             .map_err(|_| Error::cancelled())?;
         let saved = servers
-            .save_connection_credentials(authenticated)
+            .save_connection_credentials_localized(self.locale().language, authenticated)
             .map_err(|message| {
-                Error::new(
+                Error::source(
                     "credentialsSave",
-                    format!("认证已成功，但保存连接凭据失败：{message}。请重试连接。"),
+                    "credentialsSave",
+                    serde_json::json!({"message":message}),
+                    "认证已成功，但保存连接凭据失败：{message}。请重试连接。",
                 )
             })?;
         let identity = servers
-            .connection_snapshot(&profile.server_id)
+            .connection_snapshot_localized(self.locale().language, &profile.server_id)
             .map_err(|message| Error::new("profileChanged", message))?
             .identity;
         let target = session.target.clone();
@@ -79,7 +96,14 @@ impl AppCore {
         let name = servers
             .workspace_names()
             .remove(&profile.server_id)
-            .ok_or_else(|| Error::new("profileChanged", "服务器资料已删除"))?;
+            .ok_or_else(|| {
+                Error::source(
+                    "profileChanged",
+                    "serverDeleted",
+                    serde_json::json!({}),
+                    "服务器资料已删除",
+                )
+            })?;
         // Reserve the fallible shared scope before committing the workspace/session identity.
         self.shared_state
             .adopt_scope(next_context.clone(), Instant::now())
@@ -94,7 +118,15 @@ impl AppCore {
                 )
                 .expect("reconnect identity validated under the workbench lock");
             workspaces.set_target_identity(&context.workspace_id, identity);
-            commands.invalidate_context(&w.context, "连接代次已改变");
+            commands.invalidate_context(
+                &w.context,
+                &localization::text(
+                    self.locale().language,
+                    "generationChanged",
+                    &serde_json::json!({}),
+                    "连接代次已改变",
+                ),
+            );
             commands.retain_contexts(&workspaces.contexts());
             ui.rebind_context(&context);
             a.state.lock().unwrap().view.window_id = w.window_id;
@@ -129,7 +161,7 @@ impl AppCore {
             s.view.state = "connected".into();
             s.view.stage = "connected".into();
         }
-        registry.freeze(&a.view());
+        registry.freeze(&a.view(), self.locale().language);
         drop(_workbench);
         drop(registry);
         drop(servers);
@@ -138,7 +170,7 @@ impl AppCore {
             self.event("server-catalog-changed", serde_json::Value::Null);
         }
         self.workspace_changed();
-        self.log(None,"info","远程连接已通过认证",Some(serde_json::json!({"serverId":profile.server_id,"connectionId":context.connection_id,"nodeCount":profile.nodes.len()})));
+        self.log(None,"info",&localization::text(self.locale().language,"authenticated",&serde_json::json!({}),"远程连接已通过认证"),Some(serde_json::json!({"serverId":profile.server_id,"connectionId":context.connection_id,"nodeCount":profile.nodes.len()})));
         Ok(context)
     }
 }

@@ -9,27 +9,32 @@ pub fn command(group: &str, paths: &[String]) -> String {
  "uptime"=>"s uptime cat /proc/uptime; s boot cat /proc/sys/kernel/random/boot_id".into(),
  "capacity"=>paths.iter().take(16).enumerate().map(|(i,p)|format!("s fs{i} df -Pk {}",quote(p))).collect::<Vec<_>>().join("; "),_=>unreachable!()}
 }
-pub fn meminfo(text: &str) -> std::collections::HashMap<String, u64> {
+pub fn meminfo(language: Language, text: &str) -> std::collections::HashMap<String, u64> {
     text.lines()
         .filter_map(|s| {
             let (k, v) = s.split_once(':')?;
             Some((
                 k.into(),
-                number(v.split_whitespace().next()?)
+                number(language, v.split_whitespace().next()?)
                     .ok()?
                     .checked_mul(1024)?,
             ))
         })
         .collect()
 }
-fn interfaces(s: &Sections) -> Result<Vec<Device>, String> {
-    let text = required(s, "interfaces")?;
-    let addresses = required(s, "addresses").unwrap_or("");
+fn interfaces(language: Language, s: &Sections) -> Result<Vec<Device>, String> {
+    let text = required(language, s, "interfaces")?;
+    let addresses = required(language, s, "addresses").unwrap_or("");
     let mut rows = Vec::new();
     for line in text.lines() {
         let f: Vec<_> = line.split('|').collect();
         if f.len() < 4 {
-            return Err("接口记录无效".into());
+            return Err(t(
+                language,
+                "collector.interfaceInvalid",
+                json!({}),
+                "接口记录无效",
+            ));
         }
         let ips = addresses
             .lines()
@@ -50,18 +55,24 @@ fn interfaces(s: &Sections) -> Result<Vec<Device>, String> {
             counter_instance: false,
         });
         if rows.len() > 256 {
-            return Err("接口超过预算".into());
+            return Err(t(
+                language,
+                "collector.interfaceBudget",
+                json!({}),
+                "接口超过预算",
+            ));
         }
     }
     Ok(rows)
 }
 pub fn decode(group: &str, s: &Sections, ctx: &DecodeContext) -> Sample {
+    let language = ctx.language;
     match group {
         "identity" => {
-            let mut v = identity(s, false);
+            let mut v = identity(language, s, false);
             if let Ok(v) = &mut v {
-                let cpu = required(s, "cpuinfo").unwrap_or("");
-                v.system = required(s, "os")
+                let cpu = required(language, s, "cpuinfo").unwrap_or("");
+                v.system = required(language, s, "os")
                     .ok()
                     .and_then(|s| s.lines().find_map(|s| s.strip_prefix("PRETTY_NAME=")))
                     .map(|s| s.trim_matches(['\"', '\'']).to_string())
@@ -84,32 +95,49 @@ pub fn decode(group: &str, s: &Sections, ctx: &DecodeContext) -> Sample {
             Sample::Identity(v.into())
         }
         "dynamic" => {
-            let cpu = required(s, "cpu").and_then(|s| {
-                let l = s
-                    .lines()
-                    .find(|s| s.starts_with("cpu "))
-                    .ok_or("缺少 CPU 总计")?;
+            let cpu = required(language, s, "cpu").and_then(|s| {
+                let l = s.lines().find(|s| s.starts_with("cpu ")).ok_or(t(
+                    language,
+                    "collector.cpuMissing",
+                    json!({}),
+                    "缺少 CPU 总计",
+                ))?;
                 let n = l
                     .split_whitespace()
                     .skip(1)
                     .take(8)
-                    .map(number)
+                    .map(|value| number(language, value))
                     .collect::<Result<Vec<_>, _>>()?;
                 if n.len() < 4 {
-                    return Err("CPU 计数缺项".into());
+                    return Err(t(
+                        language,
+                        "collector.cpuIncomplete",
+                        json!({}),
+                        "CPU 计数缺项",
+                    ));
                 }
-                let total = n
-                    .iter()
-                    .try_fold(0u64, |a, b| a.checked_add(*b))
-                    .ok_or("CPU 计数溢出")?;
-                let idle = n[3]
-                    .checked_add(n.get(4).copied().unwrap_or(0))
-                    .ok_or("CPU idle 溢出")?;
+                let total = n.iter().try_fold(0u64, |a, b| a.checked_add(*b)).ok_or(t(
+                    language,
+                    "collector.cpuOverflow",
+                    json!({}),
+                    "CPU 计数溢出",
+                ))?;
+                let idle = n[3].checked_add(n.get(4).copied().unwrap_or(0)).ok_or(t(
+                    language,
+                    "collector.cpuIdleOverflow",
+                    json!({}),
+                    "CPU idle 溢出",
+                ))?;
                 Ok(Cpu::Counter(total, idle))
             });
-            let m = required(s, "memory").map(meminfo);
+            let m = required(language, s, "memory").map(|value| meminfo(language, value));
             let memory = m.as_ref().map_err(Clone::clone).and_then(|m| {
-                let total = *m.get("MemTotal").ok_or("缺少内存总量")?;
+                let total = *m.get("MemTotal").ok_or(t(
+                    language,
+                    "collector.memoryTotalMissing",
+                    json!({}),
+                    "缺少内存总量",
+                ))?;
                 let available = m
                     .get("MemAvailable")
                     .copied()
@@ -122,8 +150,14 @@ pub fn decode(group: &str, s: &Sections, ctx: &DecodeContext) -> Sample {
                                 .saturating_sub(m.get("Shmem").copied().unwrap_or(0)),
                         )
                     })
-                    .ok_or("缺少可用内存")?;
+                    .ok_or(t(
+                        language,
+                        "collector.memoryAvailableMissing",
+                        json!({}),
+                        "缺少可用内存",
+                    ))?;
                 memory(
+                    language,
                     total,
                     available,
                     !m.contains_key("MemAvailable"),
@@ -131,13 +165,14 @@ pub fn decode(group: &str, s: &Sections, ctx: &DecodeContext) -> Sample {
                     String::new(),
                 )
             });
-            let network =
-                required(s, "network").and_then(|text| procfs::network(text, ctx.interfaces));
-            let disks = required(s, "disk").and_then(procfs::disks);
-            let up = required(s, "uptime")
+            let network = required(language, s, "network")
+                .and_then(|text| procfs::network(language, text, ctx.interfaces));
+            let disks =
+                required(language, s, "disk").and_then(|value| procfs::disks(language, value));
+            let up = required(language, s, "uptime")
                 .ok()
                 .and_then(|s| s.split_whitespace().next())
-                .and_then(|s| finite(s).ok());
+                .and_then(|s| finite(language, s).ok());
             let swap = m
                 .ok()
                 .map(|m| (m.get("SwapTotal").copied(), m.get("SwapFree").copied()));
@@ -146,7 +181,7 @@ pub fn decode(group: &str, s: &Sections, ctx: &DecodeContext) -> Sample {
                 memory: memory.into(),
                 network: network.into(),
                 disks: disks.into(),
-                boot: required(s, "boot").unwrap_or("").trim().into(),
+                boot: required(language, s, "boot").unwrap_or("").trim().into(),
                 remote_seconds: up,
                 uptime: up.map(|seconds| Uptime {
                     seconds,
@@ -157,19 +192,21 @@ pub fn decode(group: &str, s: &Sections, ctx: &DecodeContext) -> Sample {
             })
         }
         "topology" => Sample::Topology(Topology {
-            interfaces: interfaces(s).into(),
-            mounts: required(s, "mounts").map(mounts).into(),
-            load: required(s, "load")
+            interfaces: interfaces(language, s).into(),
+            mounts: required(language, s, "mounts")
+                .map(|value| mounts(language, value))
+                .into(),
+            load: required(language, s, "load")
                 .and_then(|s| {
                     s.split_whitespace()
                         .take(3)
-                        .map(finite)
+                        .map(|value| finite(language, value))
                         .collect::<Result<Vec<_>, _>>()
                 })
                 .and_then(|v| {
                     v.try_into()
                         .map(Load::Values)
-                        .map_err(|_| "负载缺项".into())
+                        .map_err(|_| t(language, "collector.loadIncomplete", json!({}), "负载缺项"))
                 })
                 .into(),
         }),
@@ -177,12 +214,22 @@ pub fn decode(group: &str, s: &Sections, ctx: &DecodeContext) -> Sample {
             let mut rows = Vec::new();
             let mut failures = Vec::new();
             for (i, path) in ctx.paths.iter().take(16).enumerate() {
-                match required(s, &format!("fs{i}")).and_then(capacities) {
+                match required(language, s, &format!("fs{i}"))
+                    .and_then(|value| capacities(language, value))
+                {
                     Ok(v) => {
                         if v.len() == 1 && v[0].path == *path {
                             rows.extend(v);
                         } else {
-                            failures.push((path.clone(), "容量路径与目标不一致".into()));
+                            failures.push((
+                                path.clone(),
+                                t(
+                                    language,
+                                    "collector.capacityTargetMismatch",
+                                    json!({}),
+                                    "容量路径与目标不一致",
+                                ),
+                            ));
                         }
                     }
                     Err(e) => failures.push((path.clone(), e)),
@@ -191,8 +238,8 @@ pub fn decode(group: &str, s: &Sections, ctx: &DecodeContext) -> Sample {
             Sample::Capacity(Read::Value(CapacitySample { rows, failures }))
         }
         "uptime" => Sample::Uptime(
-            required(s, "uptime")
-                .and_then(|s| finite(s.split_whitespace().next().unwrap_or("")))
+            required(language, s, "uptime")
+                .and_then(|s| finite(language, s.split_whitespace().next().unwrap_or("")))
                 .map(|seconds| Uptime {
                     seconds,
                     estimated: false,

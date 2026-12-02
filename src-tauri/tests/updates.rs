@@ -1977,6 +1977,26 @@ fn pause_write_failure_is_visible_and_preserves_previous_durable_choice() {
 }
 
 #[test]
+fn cache_write_failure_uses_the_explicit_app_language_and_preserves_the_target() {
+    for (language, prefix) in [("en", "Could not save"), ("zh-CN", "无法保存")] {
+        let fixture = Fixture::new();
+        let core = fixture.open();
+        core.set_language(language).unwrap();
+        let path = fixture.root.join("data/updates-cache.json");
+        fs::create_dir(&path).unwrap();
+        fs::write(path.join("preserve.txt"), b"original <>&").unwrap();
+        let error = core.pause_update_downloads(true).unwrap_err();
+        assert!(error.starts_with(prefix), "{language}: {error}");
+        assert!(error.contains("updates-cache.json"));
+        assert_eq!(
+            fs::read(path.join("preserve.txt")).unwrap(),
+            b"original <>&"
+        );
+        assert_eq!(core.locale().language.as_str(), language);
+    }
+}
+
+#[test]
 fn higher_candidate_failure_keeps_old_prepared_plugin_then_replaces_only_after_success() {
     let fixture = Fixture::new();
     fixture.add();

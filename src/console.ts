@@ -1,3 +1,4 @@
+import {t,ht} from './localization.ts';
 import { enterMotion, exitMotion, captureMotion, settleMotion } from './motion.js';
 import { listen, type UnlistenFn, type EventCallback } from "@tauri-apps/api/event";
 import type { Window } from "@tauri-apps/api/window";
@@ -69,7 +70,7 @@ function renderTop() {
   const {count, pending, label} = snapshot ? updateNotice(snapshot, state) : {count: 0, pending: false, label: ""};
   const notice = root.querySelector<HTMLElement>("#updates-button")!;
   notice.hidden = !count && !pending;
-  notice.setAttribute("aria-label", label || "软件更新");
+  notice.setAttribute("aria-label", label || t("console.software.updates",{},"软件更新"));
   notice.title = label;
   root.querySelector("#update-notice-label")!.textContent = label;
   const updatesBadge = root.querySelector<HTMLElement>('#console-update-count')!;
@@ -79,8 +80,8 @@ function renderTop() {
   messagesBadge.textContent = snapshot?.unreadCount ? snapshot.unreadCount > 99 ? '99+' : String(snapshot.unreadCount) : '';
   messagesBadge.hidden = !snapshot?.unreadCount;
   document.querySelector("#message-count")!.textContent = snapshot?.unreadCount
-    ? `消息 ${snapshot.unreadCount > 99 ? "99+" : snapshot.unreadCount}`
-    : "消息";
+    ? t("console.messages.2",{value0:(snapshot.unreadCount > 99 ? "99+" : snapshot.unreadCount)},"消息 {value0}")
+    : t("console.messages",{},"消息");
   if (snapshot) {
     document.body.classList.toggle("macos", snapshot.os === "macos");
     document.querySelector<HTMLElement>("#window-controls")!.hidden =
@@ -90,7 +91,7 @@ function renderTop() {
 
 function content() {
   if (!snapshot)
-    return `<div class="error-box">无法读取应用状态：${e(lastError)}<br>${b("refresh", "重新读取")}</div>`;
+    return `<div class="error-box">${ht("console.unable.to.read.application.status",{value0:(e(lastError))},"无法读取应用状态：{value0}")}<br>${b("refresh", t("console.read.again",{},"重新读取"))}</div>`;
   if (currentPage === "status") return views.status(pausedStatus ?? snapshot, statusView);
   if (currentPage === "settings") return settingsViews.settings(snapshot, settingsSection,generalSettings.state);
   if (currentPage === "plugins" || currentPage === "updates") return views.maintenance(snapshot, state, currentPage);
@@ -103,7 +104,7 @@ function syncSettingsActivity() {
 function renderPage(navigating = false) {
   shell.updateSettingsNavigation(settingsViews.settingsNavigation(currentPage === "settings" ? settingsSection : null,componentSettings.navigation(currentPage === "settings" && settingsSection === "components")));
   const error = document.querySelector<HTMLElement>("#layer-error");
-  if (error) { error.textContent = lastError ? `${lastError}；保留上次读取结果。` : ""; error.hidden = !lastError || !snapshot; }
+  if (error) { error.textContent = lastError ? t("console.showing.the.previous.result",{value0:(lastError)},"{value0}；保留上次读取结果。") : ""; error.hidden = !lastError || !snapshot; }
   const target = document.querySelector<HTMLElement>("#layer-content");
   if (target) {
     const activity=currentPage==='logs'||currentPage==='messages';
@@ -253,7 +254,7 @@ async function loadOfficialPlugins(force = false) {
 }
 const restartFromUpdate = () => workspaces.restartUpdates();
 const copy = (text: string) =>
-  navigator.clipboard.writeText(text).then(() => toast("已复制"));
+  navigator.clipboard.writeText(text).then(() => toast(t("console.copied",{},"已复制")));
 
 root.addEventListener("click", (event) => {
   const link = (event.target as Element).closest<HTMLAnchorElement>("a[data-update-link]");
@@ -517,7 +518,7 @@ async function start() {
   });
   await subscribe("login-startup-changed",()=>{void generalSettings.refresh();});
   await subscribe<string>("core-exit-error", (event) =>
-    toast(`退出未完成：${event.payload}`, undefined, true),
+    toast(t("console.quit.incomplete",{value0:(event.payload)},"退出未完成：{value0}"), undefined, true),
   );
   const unresize=await win.onResized(async () => {
     document.querySelector("#maximize-button")!.innerHTML = icon(

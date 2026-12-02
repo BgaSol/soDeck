@@ -103,7 +103,15 @@ impl CheckBatch {
 impl Drop for CheckBatch {
     fn drop(&mut self) {
         if !self.completed {
-            self.complete(Some("更新检查已中断，请重试".into()));
+            self.complete(Some(
+                update_text(
+                    self.core.locale().language,
+                    "check.interrupted",
+                    &serde_json::json!({}),
+                    "更新检查已中断，请重试",
+                )
+                .into(),
+            ));
         }
     }
 }
@@ -127,7 +135,15 @@ impl Drop for Operation {
                     .into(),
                 );
                 view.phase = "error".into();
-                view.error = Some("更新任务已中断，请重试".into());
+                view.error = Some(
+                    update_text(
+                        self.core.locale().language,
+                        "task.interrupted",
+                        &serde_json::json!({}),
+                        "更新任务已中断，请重试",
+                    )
+                    .into(),
+                );
             }
         }
         drop(state);
@@ -327,23 +343,52 @@ impl AppCore {
         ids: &[String],
     ) -> Result<Vec<(String, Operation)>, String> {
         if ids.is_empty() || ids.len() > 200 {
-            return Err("请选择要下载的更新".into());
+            return Err(update_text(
+                self.locale().language,
+                "task.choose",
+                &serde_json::json!({}),
+                "请选择要下载的更新",
+            )
+            .into());
         }
         let mut state = self.updates.inner.lock().unwrap();
         if state.checking_all || state.official_installing || !state.busy.is_empty() {
-            return Err("已有更新任务在处理中，请完成后继续".into());
+            return Err(update_text(
+                self.locale().language,
+                "task.wait",
+                &serde_json::json!({}),
+                "已有更新任务在处理中，请完成后继续",
+            )
+            .into());
         }
         let mut unique = HashSet::new();
         for id in ids {
             if self.is_closing() || !unique.insert(id) || state.busy.contains(id) {
-                return Err("更新任务已在处理中".into());
+                return Err(update_text(
+                    self.locale().language,
+                    "task.running",
+                    &serde_json::json!({}),
+                    "更新任务已在处理中",
+                )
+                .into());
             }
-            let view = state.items.get(id).ok_or("请先检查更新")?;
+            let view = state.items.get(id).ok_or(update_text(
+                self.locale().language,
+                "check.first",
+                &serde_json::json!({}),
+                "请先检查更新",
+            ))?;
             if !["available", "error", "waiting"].contains(&view.phase.as_str())
                 || view.version.is_none()
                 || view.error_stage.as_deref() == Some("check")
             {
-                return Err("所选更新的状态已改变，请刷新后重试".into());
+                return Err(update_text(
+                    self.locale().language,
+                    "task.changed",
+                    &serde_json::json!({}),
+                    "所选更新的状态已改变，请刷新后重试",
+                )
+                .into());
             }
         }
         let mut tasks = Vec::new();
@@ -401,10 +446,22 @@ impl AppCore {
     pub(crate) fn update_operation(self: &Arc<Self>, id: &str) -> Result<Operation, String> {
         let mut updates = self.updates.inner.lock().unwrap();
         if self.is_closing() {
-            return Err("应用正在退出或重启".into());
+            return Err(update_text(
+                self.locale().language,
+                "app.closing",
+                &serde_json::json!({}),
+                "应用正在退出或重启",
+            )
+            .into());
         }
         if !updates.busy.insert(id.into()) {
-            return Err("该组件正在检查或下载更新".into());
+            return Err(update_text(
+                self.locale().language,
+                "task.componentActive",
+                &serde_json::json!({}),
+                "该组件正在检查或下载更新",
+            )
+            .into());
         }
         Ok(Operation {
             core: self.clone(),

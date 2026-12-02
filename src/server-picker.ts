@@ -1,3 +1,5 @@
+import {withLanguageUpdate} from './dom-update';
+import {t,ht,subscribeLocale,locale} from './localization.ts';
 import { address, serverApi, type Catalog } from "./server-api";
 import type { ConnectionView } from "./connections";
 import { escape as e } from "./ui";
@@ -5,6 +7,7 @@ import { attachMenuPosition, type MenuPosition } from "./menu-position.js";
 
 /** A view of the saved catalog; connection and authentication stay in ConnectionsUi. */
 export class ServerPicker {
+  private stopLocale=subscribeLocale(()=>withLanguageUpdate(()=>{this.node.setAttribute('aria-label',t('server.picker.choose.server'));this.search.placeholder=t('server.picker.search.name.address.account.or.tag');this.search.setAttribute('aria-label',t('server.picker.search.servers'));this.render();}));
   private node = document.createElement("div");
   private search: HTMLInputElement;
   private list: HTMLElement;
@@ -19,8 +22,8 @@ export class ServerPicker {
     this.node.id = "server-picker";
     this.node.popover = "auto";
     this.node.setAttribute("role", "dialog");
-    this.node.setAttribute("aria-label", "选择服务器");
-    this.node.innerHTML = `<input type="search" aria-label="搜索服务器" placeholder="搜索名称、地址、账号或标签" autofocus><div class="server-picker-list"></div>`;
+    this.node.setAttribute("aria-label", t("server.picker.choose.server",{},"选择服务器"));
+    this.node.innerHTML = `<input type="search" aria-label="${ht("server.picker.search.servers",{},"搜索服务器")}" placeholder="${ht("server.picker.search.name.address.account.or.tag",{},"搜索名称、地址、账号或标签")}" autofocus><div class="server-picker-list"></div>`;
     this.search = this.node.querySelector("input")!;
     this.list = this.node.querySelector(".server-picker-list")!;
     document.body.append(this.node);
@@ -61,15 +64,15 @@ export class ServerPicker {
   private render() {
     const focused = this.list.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.serverId : undefined;
     const query = this.search.value.trim().toLocaleLowerCase();
-    const tags = (ids: string[]) => ids.map(id=>this.catalog?.tags.find(t=>t.id===id)?.name??id).join("、") || "无标签";
+    const tags = (ids: string[]) => ids.map(id=>this.catalog?.tags.find(t=>t.id===id)?.name??id).join("、") || t("server.picker.no.tags",{},"无标签");
     const servers = (this.catalog?.servers ?? []).filter(s => [s.name, address(s), s.username, tags(s.tagIds)].join(" ").toLocaleLowerCase().includes(query))
-      .sort((a, b) => a.name.localeCompare(b.name, "zh-CN", { numeric: true }));
-    this.list.innerHTML = this.error ? `<p role="alert">${e(this.error)}</p><button data-picker-retry>重新读取</button>`
-      : this.loading && !this.catalog ? `<p role="status">正在读取服务器…</p>` : servers.length ? servers.map(s => {
+      .sort((a, b) => a.name.localeCompare(b.name, locale().language, { numeric: true }));
+    this.list.innerHTML = this.error ? `<p role="alert">${e(this.error)}</p><button data-picker-retry>${ht("server.picker.read.again",{},"重新读取")}</button>`
+      : this.loading && !this.catalog ? `<p role="status">${ht("server.picker.reading.servers",{},"正在读取服务器…")}</p>` : servers.length ? servers.map(s => {
         const v = this.connections.find(v => v.serverId === s.id), busy = v?.state === "connecting";
-        const status = busy ? v.question ? "等待确认" : "正在连接" : v?.state === "connected" ? "已打开" : v?.state === "disconnected" ? "已断线" : "";
+        const status = busy ? v.question ? t("server.picker.awaiting.confirmation",{},"等待确认") : t("server.picker.connecting",{},"正在连接") : v?.state === "connected" ? t("server.picker.open",{},"已打开") : v?.state === "disconnected" ? t("server.picker.disconnected",{},"已断线") : "";
         return `<button data-server-id="${e(s.id)}" ${busy ? "disabled" : ""} title="${e(`${s.username}@${address(s)} · ${tags(s.tagIds)}`)}"><span class="server-picker-record"><strong>${e(s.name)}</strong><span>${e(s.username)}@${e(address(s))} · ${e(tags(s.tagIds))}</span></span><span class="server-picker-state">${status}</span></button>`;
-      }).join("") : `<p role="status">${this.catalog?.servers.length ? "没有匹配的服务器" : "暂无服务器，请先在服务器管理中添加"}</p>`;
+      }).join("") : `<p role="status">${this.catalog?.servers.length ? t("server.picker.no.matching.servers",{},"没有匹配的服务器") : t("server.picker.no.servers.add.one.in.server.management.first",{},"暂无服务器，请先在服务器管理中添加")}</p>`;
     if (focused) (this.list.querySelector<HTMLButtonElement>(`[data-server-id="${CSS.escape(focused)}"]:not(:disabled)`) ?? this.search).focus();
     this.position();
   }
@@ -86,7 +89,7 @@ export class ServerPicker {
     }
   }
   private close(focus: boolean) { this.stopPosition(); this.node.hidePopover(); if (focus && this.anchor.isConnected) this.anchor.focus(); }
-  dispose() { this.generation++; this.stopPosition(); this.node.remove(); }
+  dispose() {this.stopLocale(); this.generation++; this.stopPosition(); this.node.remove(); }
   private stopPosition() { this.positioner?.dispose(); this.positioner = undefined; }
   private startPosition() {
     this.stopPosition();

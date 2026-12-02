@@ -2,6 +2,7 @@ use super::*;
 use sodeck_plugin_client::protocol::requests as api;
 impl Collector<'_> {
     pub(super) fn files(&mut self) -> Result<Outcome, Value> {
+        let language = self.app.client.locale().language;
         let existing = self
             .task
             .target
@@ -15,9 +16,19 @@ impl Collector<'_> {
         } else {
             let opened =
                 serde_json::from_value::<api::FileOpen>(json!({"viewId":self.task.target.view}))
-                    .map_err(|_| failure("invalidParams", "核心请求参数无效"))
+                    .map_err(|_| {
+                        failure(
+                            "invalidParams",
+                            crate::localization::in_language(
+                                language,
+                                "mcp.coreParams",
+                                serde_json::json!({}),
+                                "核心请求参数无效",
+                            ),
+                        )
+                    })
                     .and_then(|params| self.app.rpc(api::call::FileOpen(params)))?;
-            let file = text(&opened, "id", 256)?.to_owned();
+            let file = text(language, &opened, "id", 256)?.to_owned();
             self.task
                 .target
                 .admission(Kind::Download)
@@ -30,7 +41,17 @@ impl Collector<'_> {
         serde_json::from_value::<api::BatchBegin>(
             json!({"id":file,"batchId":self.task.id,"context":self.task.target.context}),
         )
-        .map_err(|_| failure("invalidParams", "核心请求参数无效"))
+        .map_err(|_| {
+            failure(
+                "invalidParams",
+                crate::localization::in_language(
+                    language,
+                    "mcp.coreParams",
+                    serde_json::json!({}),
+                    "核心请求参数无效",
+                ),
+            )
+        })
         .and_then(|params| self.app.rpc(api::call::BatchBegin(params)))?;
         let operation = match &self.task.spec.operation {
             TaskOperation::File(FileSpec::Download { remote_path }) => {
@@ -49,17 +70,31 @@ impl Collector<'_> {
         let lookup =
             json!({"id":file,"action":"lookup","batchId":self.task.id,"requestId":self.task.id});
         let accepted = self.accept(
-            api::call::FileOperation(
-                serde_json::from_value(request)
-                    .map_err(|_| failure("invalidParams", "文件参数无效"))?,
-            ),
-            api::call::FileOperation(
-                serde_json::from_value(lookup)
-                    .map_err(|_| failure("invalidParams", "文件票据无效"))?,
-            ),
+            api::call::FileOperation(serde_json::from_value(request).map_err(|_| {
+                failure(
+                    "invalidParams",
+                    crate::localization::in_language(
+                        language,
+                        "collector.fileParams",
+                        serde_json::json!({}),
+                        "文件参数无效",
+                    ),
+                )
+            })?),
+            api::call::FileOperation(serde_json::from_value(lookup).map_err(|_| {
+                failure(
+                    "invalidParams",
+                    crate::localization::in_language(
+                        language,
+                        "collector.fileTicket",
+                        serde_json::json!({}),
+                        "文件票据无效",
+                    ),
+                )
+            })?),
             "id",
         )?;
-        let operation = text(&accepted, "id", 256)?.to_owned();
+        let operation = text(language, &accepted, "id", 256)?.to_owned();
         self.native = Some(Native::File {
             file: file.clone(),
             operation: operation.clone(),
@@ -67,20 +102,45 @@ impl Collector<'_> {
         let mut cancelled = false;
         loop {
             if self.app.shutdown.is_cancelled() || self.app.client.is_closed() {
-                return Err(error("通信结束，最终结果未知"));
+                return Err(error(crate::localization::in_language(
+                    language,
+                    "collector.finalUnknown",
+                    serde_json::json!({}),
+                    "通信结束，最终结果未知",
+                )));
             }
             if self.app.stopped(self.task) && !cancelled {
                 cancelled = serde_json::from_value::<api::FileRequest>(
                     json!({"id":file,"action":"cancel","operationId":operation}),
                 )
-                .map_err(|_| failure("invalidParams", "核心请求参数无效"))
+                .map_err(|_| {
+                    failure(
+                        "invalidParams",
+                        crate::localization::in_language(
+                            language,
+                            "mcp.coreParams",
+                            serde_json::json!({}),
+                            "核心请求参数无效",
+                        ),
+                    )
+                })
                 .and_then(|params| self.app.rpc(api::call::FileOperation(params)))
                 .is_ok();
             }
             let native = match serde_json::from_value::<api::FileRequest>(
                 json!({"id":file,"action":"poll","operationId":operation}),
             )
-            .map_err(|_| failure("invalidParams", "核心请求参数无效"))
+            .map_err(|_| {
+                failure(
+                    "invalidParams",
+                    crate::localization::in_language(
+                        language,
+                        "mcp.coreParams",
+                        serde_json::json!({}),
+                        "核心请求参数无效",
+                    ),
+                )
+            })
             .and_then(|params| self.app.rpc(api::call::FileOperation(params)))
             {
                 Ok(value) => value,

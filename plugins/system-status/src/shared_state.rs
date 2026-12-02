@@ -57,7 +57,7 @@ impl Publisher {
             .sum();
         if self.bytes() + pending_bytes > 960 * 1024 {
             *self = previous;
-            self.scan = json!({"kind":"scanStatus","coverage":"partial","reason":"共享发布缓存超过预算，保留旧观测","state":"failed","observedAt":observed,"staleAfterMs":60000,"publishState":"limited"});
+            self.scan = json!({"kind":"scanStatus","coverage":"partial","reason":crate::localization::in_language(catalog.language, "collector.publishCacheLimit", serde_json::json!({}), "共享发布缓存超过预算，保留旧观测"),"state":"failed","observedAt":observed,"staleAfterMs":60000,"publishState":"limited"});
             self.desired.insert(
                 ("filesystem.mounts.v1".into(), "scan-status".into()),
                 Some(self.scan.clone()),

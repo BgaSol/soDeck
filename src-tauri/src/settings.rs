@@ -12,6 +12,7 @@ use serde_json::{json, Map, Value};
 use std::{fs, sync::Arc};
 
 fn runtime_snapshot(
+    language: crate::localization::Language,
     plugin: &str,
     page: &str,
     token: &str,
@@ -24,7 +25,12 @@ fn runtime_snapshot(
         .len()
         > declaration::PAGE_BYTES
     {
-        return Err("单页设置快照超过 24 KiB".into());
+        return Err(crate::localization::text(
+            language,
+            "backend.settings.snapshotLimit",
+            &json!({}),
+            "单页设置快照超过 24 KiB",
+        ));
     }
     Ok(snapshot)
 }
@@ -65,30 +71,68 @@ impl AppCore {
             .settings_plugins()
             .into_iter()
             .find(|p| p.manifest.id == plugin)
-            .ok_or("插件未安装")?;
-        let raw = p
-            .manifest
-            .settings
-            .as_ref()
-            .ok_or("此版本尚未提供组件设置，请更新插件")?;
+            .ok_or_else(|| {
+                self.text(
+                    "backend.settings.plugin.is.not.installed",
+                    &serde_json::json!({}),
+                    "插件未安装",
+                )
+            })?;
+        let raw = p.manifest.settings.as_ref().ok_or_else(|| {
+            self.text(
+                "backend.settings.this.version.does.not.provide.component.settings.update",
+                &serde_json::json!({}),
+                "此版本尚未提供组件设置，请更新插件",
+            )
+        })?;
         let schema = raw["schemaVersion"]
             .as_u64()
             .filter(|n| *n > 0)
-            .ok_or("设置 schemaVersion 无效")?;
+            .ok_or_else(|| {
+                self.text(
+                    "backend.settings.invalid.settings.schemaversion",
+                    &serde_json::json!({}),
+                    "设置 schemaVersion 无效",
+                )
+            })?;
         if raw.get("apiVersion").is_some() {
-            return Err("此插件设置需要更新版本的核心".into());
+            return Err(self
+                .text(
+                    "backend.settings.these.plugin.settings.require.a.newer.core.version",
+                    &serde_json::json!({}),
+                    "此插件设置需要更新版本的核心",
+                )
+                .into());
         }
         let pages = raw["pages"]
             .as_array()
             .filter(|p| !p.is_empty() && p.len() <= 8)
-            .ok_or("设置页面数量无效")?;
+            .ok_or_else(|| {
+                self.text(
+                    "backend.settings.invalid.number.of.settings.pages",
+                    &serde_json::json!({}),
+                    "设置页面数量无效",
+                )
+            })?;
         if pages.iter().filter(|v| v["id"] == page_id).count() != 1 {
-            return Err("设置页面不存在或重复".into());
+            return Err(self
+                .text(
+                    "backend.settings.settings.page.is.missing.or.duplicated",
+                    &serde_json::json!({}),
+                    "设置页面不存在或重复",
+                )
+                .into());
         }
         let page: Page =
             serde_json::from_value(pages.iter().find(|v| v["id"] == page_id).unwrap().clone())
-                .map_err(|e| format!("设置声明无效：{e}"))?;
-        page.validate()?;
+                .map_err(|e| {
+                    self.text(
+                        "backend.settings.invalid.settings.declaration",
+                        &serde_json::json!({"e":e.to_string()}),
+                        "设置声明无效：{e}",
+                    )
+                })?;
+        page.validate_localized(self.locale().language)?;
         for view in &page.view_types {
             if pages
                 .iter()
@@ -100,7 +144,13 @@ impl AppCore {
                 .count()
                 != 1
             {
-                return Err("一个视图只能关联一个设置页".into());
+                return Err(self
+                    .text(
+                        "backend.settings.a.view.can.only.be.associated.with.one",
+                        &serde_json::json!({}),
+                        "一个视图只能关联一个设置页",
+                    )
+                    .into());
             }
             if !p
                 .manifest
@@ -108,7 +158,13 @@ impl AppCore {
                 .as_ref()
                 .is_some_and(|u| u.views.iter().any(|d| d.id == *view))
             {
-                return Err("设置关联的视图不存在".into());
+                return Err(self
+                    .text(
+                        "backend.settings.the.view.associated.with.these.settings.does.not",
+                        &serde_json::json!({}),
+                        "设置关联的视图不存在",
+                    )
+                    .into());
             }
         }
         let token = page.token(plugin, &p.manifest.version, schema);
@@ -126,10 +182,10 @@ impl AppCore {
                 for raw in pages {
                     let id = raw["id"].as_str().unwrap_or("");
                     let error = self.settings_definition(&p.manifest.id, id).err();
-                    entries.push(json!({"pluginId":p.manifest.id,"pluginName":p.manifest.name,"version":p.manifest.version,"pageId":id,"title":raw["title"].as_str().unwrap_or("组件设置"),"icon":raw["icon"],"iconUrl":crate::plugin_icons::url(&p.manifest,raw["icon"].as_str().unwrap_or("")),"order":raw["order"].as_u64().unwrap_or(1000),"enabled":p.enabled,"available":error.is_none(),"error":error}));
+                    entries.push(json!({"pluginId":p.manifest.id,"pluginName":sodeck_plugin_protocol::localization::translate(&p.manifest.localizations,self.locale().language,"plugin.name",&json!({}),&p.manifest.name),"version":p.manifest.version,"pageId":id,"title":sodeck_plugin_protocol::localization::translate(&p.manifest.localizations,self.locale().language,&format!("settings.{id}.title"),&json!({}),raw["title"].as_str().unwrap_or("组件设置")),"localizations":p.manifest.localizations,"icon":raw["icon"],"iconUrl":crate::plugin_icons::url(&p.manifest,raw["icon"].as_str().unwrap_or("")),"order":raw["order"].as_u64().unwrap_or(1000),"enabled":p.enabled,"available":error.is_none(),"error":error}));
                 }
             } else {
-                entries.push(json!({"pluginId":p.manifest.id,"pluginName":p.manifest.name,"version":p.manifest.version,"pageId":"","title":p.manifest.name,"order":1000,"enabled":p.enabled,"available":false,"error":"此版本尚未提供可用组件设置，请更新插件"}));
+                entries.push(json!({"pluginId":p.manifest.id,"pluginName":p.manifest.name,"version":p.manifest.version,"pageId":"","title":p.manifest.name,"order":1000,"enabled":p.enabled,"available":false,"error":self.text("backend.settings.settingsUnavailable",&json!({}),"此版本尚未提供可用组件设置，请更新插件")}));
             }
         }
         entries.sort_by_key(|v| {
@@ -155,7 +211,15 @@ impl AppCore {
             .lock()
             .unwrap()
             .reconcile(&key, &page, &token)?;
-        let (values, warnings) = page.effective(&saved.values);
+        let display_page: Page = serde_json::from_value(crate::localization::project_settings(
+            &json!(page),
+            &p.manifest.localizations,
+            self.locale().language,
+            page_id,
+        ))
+        .map_err(|error| error.to_string())?;
+        let (values, warnings) =
+            display_page.effective_localized(self.locale().language, &saved.values);
         let surfaces = self.ui_data_surface_ids();
         let applications: Vec<Value> = self
             .settings
@@ -177,7 +241,7 @@ impl AppCore {
             .cloned()
             .collect();
         Ok(
-            json!({"pluginId":plugin,"pageId":page_id,"version":p.manifest.version,"definitionToken":token,"revision":saved.revision.to_string(),"declaration":page,"values":values,"savedValues":saved.values,"warnings":warnings,"applications":applications,"application":if page.fields().all(|f| f.apply == "newInstance") { "newInstance" } else if p.status != PluginStatus::Running { "nextInstance" } else { "pending" }}),
+            json!({"pluginId":plugin,"pageId":page_id,"version":p.manifest.version,"definitionToken":token,"revision":saved.revision.to_string(),"declaration":crate::localization::project_settings(&json!(page),&p.manifest.localizations,self.locale().language,page_id),"sourceDeclaration":page,"localizations":p.manifest.localizations,"values":values,"savedValues":saved.values,"warnings":warnings,"applications":applications,"application":if page.fields().all(|f| f.apply == "newInstance") { "newInstance" } else if p.status != PluginStatus::Running { "nextInstance" } else { "pending" }}),
         )
     }
     pub fn settings_page(&self, plugin: &str, page_id: &str) -> Result<Value, String> {
@@ -218,7 +282,13 @@ impl AppCore {
         let request = input["requestId"]
             .as_str()
             .filter(|s| !s.is_empty() && s.len() <= 128)
-            .ok_or("保存请求 ID 无效")?;
+            .ok_or_else(|| {
+                self.text(
+                    "backend.settings.invalid.save.request.id",
+                    &serde_json::json!({}),
+                    "保存请求 ID 无效",
+                )
+            })?;
         // A completed write can be acknowledged during closing without
         // admitting a new write or replaying its side effects.
         if let Some(receipt) = self
@@ -232,7 +302,13 @@ impl AppCore {
             return if receipt.body == input {
                 Ok(receipt.result.clone())
             } else {
-                Err("相同请求 ID 的正文不同".into())
+                Err(self
+                    .text(
+                        "backend.settings.the.same.request.id.was.used.with.different",
+                        &serde_json::json!({}),
+                        "相同请求 ID 的正文不同",
+                    )
+                    .into())
             };
         }
         if self.is_closing() || window.is_some_and(|w| self.ui_state().lifecycle.window_closing(w))
@@ -254,14 +330,43 @@ impl AppCore {
                         })
                 });
             if !allowed {
-                return Err("应用正在关闭，不能开始新的设置保存".into());
+                return Err(self
+                    .text(
+                        "backend.settings.the.application.is.closing.a.new.settings.save",
+                        &serde_json::json!({}),
+                        "应用正在关闭，不能开始新的设置保存",
+                    )
+                    .into());
             }
         }
-        let (_, page, token) = self.settings_definition(plugin, page_id)?;
-        let values: Map<String, Value> = input["values"].as_object().ok_or("缺少设置值")?.clone();
+        let (p, page, token) = self.settings_definition(plugin, page_id)?;
+        let values: Map<String, Value> = input["values"]
+            .as_object()
+            .ok_or_else(|| {
+                self.text(
+                    "backend.settings.settings.values.are.missing",
+                    &serde_json::json!({}),
+                    "缺少设置值",
+                )
+            })?
+            .clone();
         let mut s = self.settings.lock().unwrap();
-        page.validate_values(&values)?;
-        runtime_snapshot(plugin, page_id, &token, u64::MAX, &values)?;
+        let display_page: Page = serde_json::from_value(crate::localization::project_settings(
+            &json!(page),
+            &p.manifest.localizations,
+            self.locale().language,
+            page_id,
+        ))
+        .map_err(|error| error.to_string())?;
+        display_page.validate_values_localized(self.locale().language, &values)?;
+        runtime_snapshot(
+            self.locale().language,
+            plugin,
+            page_id,
+            &token,
+            u64::MAX,
+            &values,
+        )?;
         let mut saved = s.reconcile(&key, &page, &token)?;
         if input["definitionToken"] != token || input["baseRevision"] != saved.revision.to_string()
         {
@@ -282,7 +387,13 @@ impl AppCore {
             saved.history.truncate(2);
         }
         saved.values = values;
-        saved.revision = saved.revision.checked_add(1).ok_or("设置修订已耗尽")?;
+        saved.revision = saved.revision.checked_add(1).ok_or_else(|| {
+            self.text(
+                "backend.settings.settings.revision.limit.reached",
+                &serde_json::json!({}),
+                "设置修订已耗尽",
+            )
+        })?;
         let mut doc = s.document.clone();
         doc.pages.insert(key.clone(), saved);
         s.commit(doc)?;
@@ -332,7 +443,13 @@ impl AppCore {
     ) -> Result<Value, String> {
         let snapshot = self.settings_page(plugin, page)?;
         if snapshot["revision"] != revision {
-            return Err("设置已变更，请刷新后重试".into());
+            return Err(self
+                .text(
+                    "backend.settings.settings.changed.refresh.and.retry",
+                    &serde_json::json!({}),
+                    "设置已变更，请刷新后重试",
+                )
+                .into());
         }
         self.settings_broadcast(snapshot.clone());
         Ok(snapshot)
@@ -350,18 +467,43 @@ impl AppCore {
             .get(plugin)
             .is_some_and(|i| i.view().instance_id.as_deref() == Some(instance))
         {
-            return Err("插件实例已失效".into());
+            return Err(self
+                .text(
+                    "backend.settings.plugin.instance.expired",
+                    &serde_json::json!({}),
+                    "插件实例已失效",
+                )
+                .into());
         }
         let snapshot = self.settings_page(plugin, page)?;
         runtime_snapshot(
+            self.locale().language,
             plugin,
             page,
-            snapshot["definitionToken"].as_str().ok_or("缺少设置定义")?,
+            snapshot["definitionToken"].as_str().ok_or_else(|| {
+                self.text(
+                    "backend.settings.settings.definition.is.missing",
+                    &serde_json::json!({}),
+                    "缺少设置定义",
+                )
+            })?,
             snapshot["revision"]
                 .as_str()
                 .and_then(|s| s.parse().ok())
-                .ok_or("设置修订无效")?,
-            snapshot["values"].as_object().ok_or("设置值无效")?,
+                .ok_or_else(|| {
+                    self.text(
+                        "backend.settings.invalid.settings.revision",
+                        &serde_json::json!({}),
+                        "设置修订无效",
+                    )
+                })?,
+            snapshot["values"].as_object().ok_or_else(|| {
+                self.text(
+                    "backend.settings.invalid.settings.values",
+                    &serde_json::json!({}),
+                    "设置值无效",
+                )
+            })?,
         )
     }
     pub fn settings_for_surface(&self, window: &str, surface: &str) -> Result<Value, String> {
@@ -373,14 +515,26 @@ impl AppCore {
             .get(&view.plugin_id)
             .is_some_and(|i| i.view().instance_id.as_ref() == Some(&view.plugin_instance_id))
         {
-            return Err("组件实例已失效".into());
+            return Err(self
+                .text(
+                    "backend.settings.component.instance.expired",
+                    &serde_json::json!({}),
+                    "组件实例已失效",
+                )
+                .into());
         }
         let kind = view.definition_key.split(':').nth(1).unwrap_or("");
         let p = self
             .settings_plugins()
             .into_iter()
             .find(|p| p.manifest.id == view.plugin_id)
-            .ok_or("插件未安装")?;
+            .ok_or_else(|| {
+                self.text(
+                    "backend.settings.plugin.is.not.installed",
+                    &serde_json::json!({}),
+                    "插件未安装",
+                )
+            })?;
         let page = p
             .manifest
             .settings
@@ -405,9 +559,15 @@ impl AppCore {
         input: Value,
     ) -> Result<Value, String> {
         let view = self.ui_data_writable(window, surface)?;
-        let _call = view.calls.enter()?;
+        let _call = view.calls.enter_localized(self.locale().language)?;
         let snapshot = self.settings_for_surface(window, surface)?;
-        let page = snapshot["pageId"].as_str().ok_or("此页面没有关联设置")?;
+        let page = snapshot["pageId"].as_str().ok_or_else(|| {
+            self.text(
+                "backend.settings.no.settings.are.associated.with.this.page",
+                &serde_json::json!({}),
+                "此页面没有关联设置",
+            )
+        })?;
         self.save_settings_impl(Some(window), &view.plugin_id, page, input)
     }
     pub fn settings_applied(
@@ -422,7 +582,13 @@ impl AppCore {
                 .iter()
                 .any(|k| input[*k] != snapshot[*k])
         {
-            return Err("设置应用回报已过期".into());
+            return Err(self
+                .text(
+                    "backend.settings.settings.application.report.expired",
+                    &serde_json::json!({}),
+                    "设置应用回报已过期",
+                )
+                .into());
         }
         let error = input["error"]
             .as_str()
@@ -463,13 +629,25 @@ impl AppCore {
             .settings_plugins()
             .into_iter()
             .find(|p| p.manifest.id == plugin)
-            .ok_or("插件未安装")?;
+            .ok_or_else(|| {
+                self.text(
+                    "backend.settings.plugin.is.not.installed",
+                    &serde_json::json!({}),
+                    "插件未安装",
+                )
+            })?;
         let pages = p
             .manifest
             .settings
             .as_ref()
             .and_then(|s| s["pages"].as_array())
-            .ok_or("插件没有设置资源")?;
+            .ok_or_else(|| {
+                self.text(
+                    "backend.settings.plugin.has.no.settings.resources",
+                    &serde_json::json!({}),
+                    "插件没有设置资源",
+                )
+            })?;
         for raw in pages {
             if let Ok((_, page, actual)) =
                 self.settings_definition(plugin, raw["id"].as_str().unwrap_or(""))
@@ -482,12 +660,24 @@ impl AppCore {
                 {
                     let path = crate::component_ui::resource(&p.directory, relative)?;
                     if fs::metadata(&path).map_err(|e| e.to_string())?.len() > 4 * 1024 * 1024 {
-                        return Err("字体资源超过 4 MiB".into());
+                        return Err(self
+                            .text(
+                                "backend.settings.font.resource.exceeds.4.mib",
+                                &serde_json::json!({}),
+                                "字体资源超过 4 MiB",
+                            )
+                            .into());
                     }
                     return Ok((fs::read(path).map_err(|e| e.to_string())?, "font/woff2"));
                 }
             }
         }
-        Err("设置资源不存在或版本已变更".into())
+        Err(self
+            .text(
+                "backend.settings.settings.resource.does.not.exist.or.its.version",
+                &serde_json::json!({}),
+                "设置资源不存在或版本已变更",
+            )
+            .into())
     }
 }

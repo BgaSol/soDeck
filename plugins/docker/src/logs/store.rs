@@ -23,12 +23,23 @@ impl Budget {
             limit,
         })
     }
-    fn reserve(self: &Arc<Self>, bytes: usize) -> Result<Reservation, String> {
+    fn reserve(
+        self: &Arc<Self>,
+        language: sodeck_plugin_client::protocol::localization::Language,
+        bytes: usize,
+    ) -> Result<Reservation, String> {
         self.used
             .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
                 n.checked_add(bytes).filter(|n| *n <= self.limit)
             })
-            .map_err(|_| "多个日志页的数据达到容量上限，请关闭其他日志页后重试")?;
+            .map_err(|_| {
+                crate::localization::in_language(
+                    language,
+                    "logs.sharedBudget",
+                    serde_json::json!({}),
+                    "多个日志页的数据达到容量上限，请关闭其他日志页后重试",
+                )
+            })?;
         Ok(Reservation {
             budget: self.clone(),
             bytes,
@@ -82,6 +93,7 @@ struct Export {
     length: usize,
 }
 pub struct Store {
+    pub language: sodeck_plugin_client::protocol::localization::Language,
     pub mode: Mode,
     pub conditions: Conditions,
     pub revision: u64,
@@ -106,6 +118,7 @@ pub struct Store {
 impl Store {
     pub fn new(budget: Arc<Budget>, ids: Arc<AtomicU64>) -> Self {
         Self {
+            language: sodeck_plugin_client::protocol::localization::Language::En,
             mode: Mode::Latest,
             conditions: Conditions::default(),
             revision: 0,
@@ -130,13 +143,15 @@ impl Store {
     }
     pub fn record(&mut self, data: Draft) -> Result<Arc<Record>, String> {
         let cost = data.raw.capacity() + data.text.capacity() + 512;
-        let reservation = match self.budget.reserve(cost) {
+        let reservation = match self.budget.reserve(self.language, cost) {
             Ok(r) => r,
             Err(error) => {
                 if self.held.is_some() {
                     self.recent.clear();
                 }
-                self.budget.reserve(cost).map_err(|_| error)?
+                self.budget
+                    .reserve(self.language, cost)
+                    .map_err(|_| error)?
             }
         };
         Ok(Arc::new(Record {
@@ -204,7 +219,14 @@ impl Store {
             self.hold();
             return Ok(());
         };
-        let revision = revision.parse::<u64>().map_err(|_| "阅读窗口版本无效")?;
+        let revision = revision.parse::<u64>().map_err(|_| {
+            crate::localization::in_language(
+                self.language,
+                "logs.readingRevision",
+                serde_json::json!({}),
+                "阅读窗口版本无效",
+            )
+        })?;
         let (rows, received) = if revision == self.revision {
             (self.published_all.clone(), self.published_received)
         } else {
@@ -212,7 +234,12 @@ impl Store {
                 .snapshots
                 .iter()
                 .find(|s| s.revision == revision)
-                .ok_or("原阅读窗口已退出保留范围，请重试")?;
+                .ok_or(crate::localization::in_language(
+                    self.language,
+                    "logs.readingExpired",
+                    serde_json::json!({}),
+                    "原阅读窗口已退出保留范围，请重试",
+                ))?;
             (snapshot.all.clone(), snapshot.received)
         };
         self.held = Some(rows);
@@ -254,7 +281,12 @@ impl Store {
     }
     pub fn set_history(&mut self, mut rows: Vec<Arc<Record>>, mode: Mode) -> Result<(), String> {
         if rows.len() > ROW_LIMIT || rows.iter().map(|r| r.cost()).sum::<usize>() > READING_BYTES {
-            return Err("当前阅读窗口达到容量，请缩小时间范围".into());
+            return Err(crate::localization::in_language(
+                self.language,
+                "logs.readingCapacity",
+                serde_json::json!({}),
+                "当前阅读窗口达到容量，请缩小时间范围",
+            ));
         }
         rows.sort_by_key(|r| {
             r.data
@@ -305,7 +337,12 @@ impl Store {
                 .map(|(i, _)| i)
                 .collect();
             if before.len() > indexes.len() {
-                return Err("同时间戳边界已改变，无法确认连续补读，请重新选择时段".into());
+                return Err(crate::localization::in_language(
+                    self.language,
+                    "logs.boundaryChanged",
+                    serde_json::json!({}),
+                    "同时间戳边界已改变，无法确认连续补读，请重新选择时段",
+                ));
             }
             let offset = if earlier {
                 indexes.len() - before.len()
@@ -315,7 +352,12 @@ impl Store {
             for (n, row) in before.iter().enumerate() {
                 let at = indexes[n + offset];
                 if replacements[at].data.raw != row.data.raw {
-                    return Err("同时间戳边界已改变，无法确认连续补读，请重新选择时段".into());
+                    return Err(crate::localization::in_language(
+                        self.language,
+                        "logs.boundaryChanged",
+                        serde_json::json!({}),
+                        "同时间戳边界已改变，无法确认连续补读，请重新选择时段",
+                    ));
                 }
                 replacements[at] = (*row).clone();
             }
@@ -407,7 +449,14 @@ impl Store {
         json!({"revision":self.revision.to_string(),"mode":self.mode,"following":self.held.is_none(),"total":self.projected.len(),"windowTotal":self.held.as_ref().map_or(self.recent.len(),Vec::len),"matches":self.matched,"newCount":self.received.saturating_sub(self.held_at),"countKnown":self.count_known,"conditions":self.conditions,"first":first.map(Stamp::text),"last":last.map(Stamp::text),"hasPrevious":self.has_previous(),"retainedPartial":self.retained_partial,"exporting":self.export.is_some()})
     }
     fn projection(&self, revision: &str) -> Result<&[Projected], String> {
-        let revision = revision.parse::<u64>().map_err(|_| "日志投影版本无效")?;
+        let revision = revision.parse::<u64>().map_err(|_| {
+            crate::localization::in_language(
+                self.language,
+                "logs.projectionRevision",
+                serde_json::json!({}),
+                "日志投影版本无效",
+            )
+        })?;
         if revision == self.revision {
             return Ok(&self.projected);
         }
@@ -415,7 +464,14 @@ impl Store {
             .iter()
             .find(|p| p.revision == revision)
             .map(|p| p.rows.as_slice())
-            .ok_or_else(|| "日志投影已更新，请读取当前版本".into())
+            .ok_or_else(|| {
+                crate::localization::in_language(
+                    self.language,
+                    "logs.projectionChanged",
+                    serde_json::json!({}),
+                    "日志投影已更新，请读取当前版本",
+                )
+            })
     }
     pub fn layout(&self, revision: &str, start: usize) -> Result<Value, String> {
         let projected = self.projection(revision)?;
@@ -464,9 +520,19 @@ impl Store {
         })
     }
     pub fn detail(&self, id: &str, offset: usize) -> Result<Value, String> {
-        let row = self.find(id).ok_or("日志记录已退出当前窗口")?;
+        let row = self.find(id).ok_or(crate::localization::in_language(
+            self.language,
+            "logs.recordExpired",
+            serde_json::json!({}),
+            "日志记录已退出当前窗口",
+        ))?;
         if offset > row.data.raw.len() {
-            return Err("日志详情偏移无效".into());
+            return Err(crate::localization::in_language(
+                self.language,
+                "logs.detailOffset",
+                serde_json::json!({}),
+                "日志详情偏移无效",
+            ));
         }
         let end = (offset + 12 * 1024).min(row.data.raw.len());
         Ok(
@@ -475,7 +541,12 @@ impl Store {
     }
     pub fn navigate(&self, id: Option<&str>, direction: i8) -> Result<Value, String> {
         if ![-1, 1].contains(&direction) {
-            return Err("匹配导航方向无效".into());
+            return Err(crate::localization::in_language(
+                self.language,
+                "logs.matchDirection",
+                serde_json::json!({}),
+                "匹配导航方向无效",
+            ));
         }
         let len = self.projected.len();
         if len == 0 {
@@ -500,7 +571,7 @@ impl Store {
         Ok(Value::Null)
     }
     pub fn locate_time(&self, at: &str) -> Result<Value, String> {
-        let at = Stamp::parse(at)?;
+        let at = Stamp::parse(self.language, at)?;
         if self.projected.is_empty() {
             return Ok(Value::Null);
         }
@@ -511,7 +582,12 @@ impl Store {
         Ok(json!({"id":self.projected[index].record.id.to_string(),"index":index}))
     }
     pub fn context(&mut self, id: &str) -> Result<(), String> {
-        let row = self.find(id).ok_or("日志记录已退出当前窗口")?;
+        let row = self.find(id).ok_or(crate::localization::in_language(
+            self.language,
+            "logs.recordExpired",
+            serde_json::json!({}),
+            "日志记录已退出当前窗口",
+        ))?;
         let all = self.all();
         let at = all.iter().position(|r| r.id == row.id).unwrap();
         self.expanded.extend(
@@ -530,10 +606,20 @@ impl Store {
         header: String,
     ) -> Result<Value, String> {
         if self.export.is_some() {
-            return Err("已有日志导出正在进行".into());
+            return Err(crate::localization::in_language(
+                self.language,
+                "logs.exportBusy",
+                serde_json::json!({}),
+                "已有日志导出正在进行",
+            ));
         }
         let rows = if let Some(id) = id {
-            let row = self.find(id).ok_or("日志记录已退出当前窗口")?;
+            let row = self.find(id).ok_or(crate::localization::in_language(
+                self.language,
+                "logs.recordExpired",
+                serde_json::json!({}),
+                "日志记录已退出当前窗口",
+            ))?;
             if context {
                 let all = self.all();
                 let at = all.iter().position(|r| r.id == row.id).unwrap();
@@ -551,7 +637,12 @@ impl Store {
                 .collect::<Vec<_>>()
         };
         if rows.iter().any(|r| r.data.incomplete) {
-            return Err("当前结果包含未完整保留的长记录，不能导出为原文证据".into());
+            return Err(crate::localization::in_language(
+                self.language,
+                "logs.exportIncomplete",
+                serde_json::json!({}),
+                "当前结果包含未完整保留的长记录，不能导出为原文证据",
+            ));
         }
         let token = self.ids.fetch_add(1, Ordering::Relaxed).to_string();
         let header = (header + "\n\n").into_bytes();
@@ -571,13 +662,21 @@ impl Store {
         Ok(json!({"token":token,"length":length}))
     }
     pub fn export_read(&self, token: &str, offset: usize) -> Result<Value, String> {
-        let export = self
-            .export
-            .as_ref()
-            .filter(|e| e.token == token)
-            .ok_or("日志导出快照已释放")?;
+        let export = self.export.as_ref().filter(|e| e.token == token).ok_or(
+            crate::localization::in_language(
+                self.language,
+                "logs.exportReleased",
+                serde_json::json!({}),
+                "日志导出快照已释放",
+            ),
+        )?;
         if offset > export.length {
-            return Err("日志导出偏移无效".into());
+            return Err(crate::localization::in_language(
+                self.language,
+                "logs.exportOffset",
+                serde_json::json!({}),
+                "日志导出偏移无效",
+            ));
         }
         let mut bytes = Vec::new();
         let mut at = offset;
@@ -597,7 +696,12 @@ impl Store {
     }
     pub fn export_end(&mut self, token: &str) -> Result<(), String> {
         if self.export.as_ref().is_some_and(|e| e.token != token) {
-            return Err("日志导出快照已改变".into());
+            return Err(crate::localization::in_language(
+                self.language,
+                "logs.exportChanged",
+                serde_json::json!({}),
+                "日志导出快照已改变",
+            ));
         }
         self.export = None;
         Ok(())

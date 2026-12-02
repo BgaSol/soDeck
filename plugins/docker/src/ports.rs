@@ -13,19 +13,37 @@ pub struct Binding {
     pub host_port: u16,
 }
 impl Binding {
-    pub fn target(&self) -> Result<Value, String> {
+    pub fn target(
+        &self,
+        language: sodeck_plugin_client::protocol::localization::Language,
+    ) -> Result<Value, String> {
         if self.protocol != "tcp" {
-            return Err("当前快捷隧道仅支持 TCP".into());
+            return Err(crate::localization::in_language(
+                language,
+                "ports.tcpOnly",
+                serde_json::json!({}),
+                "当前快捷隧道仅支持 TCP",
+            ));
         }
         if self.container_port == 0 || self.host_port == 0 {
-            return Err("实际发布端口无效".into());
+            return Err(crate::localization::in_language(
+                language,
+                "ports.portInvalid",
+                serde_json::json!({}),
+                "实际发布端口无效",
+            ));
         }
         let ip = if self.host_ip.is_empty() {
             IpAddr::V4(Ipv4Addr::LOCALHOST)
         } else {
-            self.host_ip
-                .parse::<IpAddr>()
-                .map_err(|_| "发布 IP 无效或缺少作用域")?
+            self.host_ip.parse::<IpAddr>().map_err(|_| {
+                crate::localization::in_language(
+                    language,
+                    "ports.ipScope",
+                    serde_json::json!({}),
+                    "发布 IP 无效或缺少作用域",
+                )
+            })?
         };
         let ip = match ip {
             IpAddr::V4(v) if v.is_unspecified() => IpAddr::V4(Ipv4Addr::LOCALHOST),
@@ -36,7 +54,12 @@ impl Binding {
             || matches!(ip,IpAddr::V4(v)if v.is_broadcast())
             || matches!(ip,IpAddr::V6(v)if v.is_unicast_link_local())
         {
-            return Err("发布 IP 无法用于快捷转发".into());
+            return Err(crate::localization::in_language(
+                language,
+                "ports.ipUnavailable",
+                serde_json::json!({}),
+                "发布 IP 无法用于快捷转发",
+            ));
         }
         Ok(json!({"host":ip.to_string(),"port":self.host_port}))
     }
@@ -52,7 +75,10 @@ fn port_key(key: &str) -> Option<(u16, &str)> {
     let port = port.parse::<u16>().ok().filter(|p| *p > 0)?;
     Some((port, protocol))
 }
-pub fn catalog(container: &Value) -> Value {
+pub fn catalog(
+    language: sodeck_plugin_client::protocol::localization::Language,
+    container: &Value,
+) -> Value {
     let ports = container["NetworkSettings"]["Ports"].as_object();
     let keys = ports
         .into_iter()
@@ -100,14 +126,24 @@ pub fn catalog(container: &Value) -> Value {
             if !seen.insert(identity.clone()) {
                 continue;
             }
-            let target = binding.as_ref().map(Binding::target);
+            let target = binding.as_ref().map(|binding| binding.target(language));
             let reason = match &target {
                 Some(Err(e)) => Some(e.clone()),
                 None => Some(
                     if published.is_null() {
-                        "此端口未发布到服务器，暂不支持快捷创建"
+                        crate::localization::in_language(
+                            language,
+                            "ports.unpublished",
+                            serde_json::json!({}),
+                            "此端口未发布到服务器，暂不支持快捷创建",
+                        )
                     } else {
-                        "实际发布绑定无效或不完整"
+                        crate::localization::in_language(
+                            language,
+                            "ports.bindingInvalid",
+                            serde_json::json!({}),
+                            "实际发布绑定无效或不完整",
+                        )
                     }
                     .to_owned(),
                 ),
@@ -128,12 +164,21 @@ pub fn catalog(container: &Value) -> Value {
     }
     json!({"rows":rows,"partial":partial})
 }
-pub fn verify(container: &Value, expected: &Binding) -> Result<Value, String> {
+pub fn verify(
+    language: sodeck_plugin_client::protocol::localization::Language,
+    container: &Value,
+    expected: &Binding,
+) -> Result<Value, String> {
     if container["State"]["Running"] != true
         || container["State"]["Paused"] == true
         || container["State"]["Restarting"] == true
     {
-        return Err("容器当前未处于可转发的运行状态".into());
+        return Err(crate::localization::in_language(
+            language,
+            "ports.containerNotRunning",
+            serde_json::json!({}),
+            "容器当前未处于可转发的运行状态",
+        ));
     }
     let key = format!("{}/{}", expected.container_port, expected.protocol);
     let matches = container["NetworkSettings"]["Ports"][&key]
@@ -146,9 +191,14 @@ pub fn verify(container: &Value, expected: &Binding) -> Result<Value, String> {
             })
         });
     if !matches {
-        return Err("端口绑定已变化，请刷新后重新选择".into());
+        return Err(crate::localization::in_language(
+            language,
+            "ports.bindingChanged",
+            serde_json::json!({}),
+            "端口绑定已变化，请刷新后重新选择",
+        ));
     }
-    expected.target()
+    expected.target(language)
 }
 #[cfg(test)]
 mod tests {
@@ -158,7 +208,10 @@ mod tests {
     }
     #[test]
     fn actual_binding_addresses_and_declarations() {
-        let c = catalog(&container());
+        let c = catalog(
+            sodeck_plugin_client::protocol::localization::Language::ZhCn,
+            &container(),
+        );
         let rows = c["rows"].as_array().unwrap();
         assert_eq!(rows.len(), 4);
         assert_eq!(rows.iter().filter(|r| r["target"].is_object()).count(), 2);
@@ -174,12 +227,30 @@ mod tests {
             host_port: 8080,
         };
         let mut c = container();
-        assert_eq!(verify(&c, &binding).unwrap()["port"], 8080);
+        assert_eq!(
+            verify(
+                sodeck_plugin_client::protocol::localization::Language::ZhCn,
+                &c,
+                &binding
+            )
+            .unwrap()["port"],
+            8080
+        );
         c["NetworkSettings"]["Ports"]["80/tcp"] = json!([]);
-        assert!(verify(&c, &binding).is_err());
+        assert!(verify(
+            sodeck_plugin_client::protocol::localization::Language::ZhCn,
+            &c,
+            &binding
+        )
+        .is_err());
         c = container();
         c["State"]["Paused"] = json!(true);
-        assert!(verify(&c, &binding).is_err());
+        assert!(verify(
+            sodeck_plugin_client::protocol::localization::Language::ZhCn,
+            &c,
+            &binding
+        )
+        .is_err());
     }
     #[test]
     fn invalid_and_scoped_bindings_cannot_be_guessed() {
@@ -190,11 +261,16 @@ mod tests {
                 host_ip: host.into(),
                 host_port: 8080,
             };
-            assert!(b.target().is_err());
+            assert!(b
+                .target(sodeck_plugin_client::protocol::localization::Language::ZhCn)
+                .is_err());
         }
         let mut c = container();
         c["NetworkSettings"]["Ports"] = json!({"80/tcp":[{"HostPort":"8080"}]});
-        assert!(catalog(&c)["rows"]
+        assert!(catalog(
+            sodeck_plugin_client::protocol::localization::Language::ZhCn,
+            &c
+        )["rows"]
             .as_array()
             .unwrap()
             .iter()
@@ -207,7 +283,10 @@ mod tests {
             .map(|port| json!({"HostIp":"127.0.0.1","HostPort":port.to_string()}))
             .collect::<Vec<_>>();
         c["NetworkSettings"]["Ports"] = json!({"80/tcp":bindings});
-        let p = catalog(&c);
+        let p = catalog(
+            sodeck_plugin_client::protocol::localization::Language::ZhCn,
+            &c,
+        );
         assert!(p["rows"].as_array().unwrap().len() <= 100);
         assert_eq!(p["partial"], true);
     }

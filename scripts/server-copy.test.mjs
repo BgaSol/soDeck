@@ -1,3 +1,5 @@
+import {acceptLocale} from '../src/localization.ts';
+acceptLocale({preference:'zh-CN',language:'zh-CN',revision:'1'});
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {newCopyDraft,toInput,canCopySecret} from '../src/server-api.ts';

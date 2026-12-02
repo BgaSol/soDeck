@@ -90,8 +90,14 @@ fn probe(
     let task = client
         .request(api::call::ExecStart(api::ExecStart {
             view_id: view.into(),
-            expected_context: serde_json::from_value(context.clone())
-                .map_err(|_| "终端上下文无效")?,
+            expected_context: serde_json::from_value(context.clone()).map_err(|_| {
+                crate::localization::text(
+                    client.locale().language,
+                    "validation.context",
+                    &serde_json::json!({}),
+                    "终端上下文无效",
+                )
+            })?,
             operation_id: format!("shell-{id_hint}"),
             sequence: sequence.to_string(),
             command: command.into(),

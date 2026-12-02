@@ -7,8 +7,9 @@ use crate::{
 };
 use std::net::IpAddr;
 
-fn failure(code: FailureCode, message: &str) -> NetworkFailure {
-    NetworkFailure::new(code, FailureStage::TargetConnect, message)
+fn failure(code: FailureCode, message: impl Into<String>) -> NetworkFailure {
+    let message = message.into();
+    NetworkFailure::new(code, FailureStage::TargetConnect, &message)
 }
 pub(super) async fn lookup(
     l: &Arc<Listener>,
@@ -21,11 +22,16 @@ pub(super) async fn lookup(
         .resolve_slots
         .clone()
         .try_acquire_owned()
-        .map_err(|_| failure(FailureCode::ResourceLimit, "域名解析繁忙，请稍后重试"))?;
+        .map_err(|_| {
+            failure(
+                FailureCode::ResourceLimit,
+                l.text("network.dnsBusy", &json!({}), "域名解析繁忙，请稍后重试"),
+            )
+        })?;
     let guard = l
         .tasks
         .enter()
-        .map_err(|_| NetworkFailure::cancelled(FailureStage::TargetConnect))?;
+        .map_err(|_| cancelled(l.language(), FailureStage::TargetConnect))?;
     let cancel = s.cancel.child_token();
     let worker_cancel = cancel.clone();
     let listener = l.clone();
@@ -36,10 +42,10 @@ pub(super) async fn lookup(
     });
     let parent = l.session.cancellation();
     tokio::select! {biased;
-        _=s.cancel.cancelled()=>{cancel.cancel();Err(NetworkFailure::cancelled(FailureStage::TargetConnect))},
-        _=parent.cancelled()=>{cancel.cancel();Err(NetworkFailure::session_lost(FailureStage::TargetConnect))},
-        _=tokio::time::sleep_until(deadline.into())=>{cancel.cancel();Err(failure(FailureCode::Timeout,"远端域名解析超时"))},
-        result=&mut worker=>result.unwrap_or_else(|e|Err(failure(FailureCode::IoFailed,"解析任务异常结束").with_diagnostic(e))),
+        _=s.cancel.cancelled()=>{cancel.cancel();Err(cancelled(l.language(),FailureStage::TargetConnect))},
+        _=parent.cancelled()=>{cancel.cancel();Err(session_lost(l.language(),FailureStage::TargetConnect))},
+        _=tokio::time::sleep_until(deadline.into())=>{cancel.cancel();Err(failure(FailureCode::Timeout,l.text("network.dnsTimeout",&json!({}),"远端域名解析超时")))},
+        result=&mut worker=>result.unwrap_or_else(|e|Err(failure(FailureCode::IoFailed,l.text("network.dnsTask",&json!({}),"解析任务异常结束")).with_diagnostic(e))),
     }
 }
 
@@ -65,22 +71,41 @@ async fn lookup_owned(
     let adapter = adapter.ok_or_else(|| {
         failure(
             FailureCode::ForwardingUnsupported,
-            "此服务器暂不支持限时域名解析；可使用目标 IP",
+            l.text(
+                "network.dnsUnsupported",
+                &json!({}),
+                "此服务器暂不支持限时域名解析；可使用目标 IP",
+            ),
         )
     })?;
     let (bytes, code) = execute(l, resolve::command(adapter, host), deadline, cancel).await?;
     match resolve::decode(&bytes, code).map_err(|e| {
-        failure(FailureCode::ProtocolError, "远端域名解析返回无效结果").with_diagnostic(e)
+        failure(
+            FailureCode::ProtocolError,
+            l.text(
+                "network.dnsInvalidResult",
+                &json!({}),
+                "远端域名解析返回无效结果",
+            ),
+        )
+        .with_diagnostic(e)
     })? {
         ResultFrame::Addresses(addresses) => Ok(addresses),
-        ResultFrame::Timeout => Err(failure(FailureCode::Timeout, "远端域名解析超时")),
+        ResultFrame::Timeout => Err(failure(
+            FailureCode::Timeout,
+            l.text("network.dnsTimeout", &json!({}), "远端域名解析超时"),
+        )),
         ResultFrame::NotFound => Err(failure(
             FailureCode::TargetConnectFailed,
-            "远端无法解析此域名",
+            l.text("network.dnsNotFound", &json!({}), "远端无法解析此域名"),
         )),
         ResultFrame::Ready => Err(failure(
             FailureCode::ProtocolError,
-            "远端域名解析返回无效状态",
+            l.text(
+                "network.dnsInvalidState",
+                &json!({}),
+                "远端域名解析返回无效状态",
+            ),
         )),
     }
 }
@@ -92,14 +117,18 @@ async fn execute(
     cancel: &CancellationToken,
 ) -> Result<(Vec<u8>, u32), NetworkFailure> {
     if cancel.is_cancelled() || Instant::now() >= deadline {
-        return Err(failure(FailureCode::Timeout, "远端域名解析超时"));
+        return Err(failure(
+            FailureCode::Timeout,
+            l.text("network.dnsTimeout", &json!({}), "远端域名解析超时"),
+        ));
     }
-    let (execution, input) = Execution::create_control(l.owner.clone(), cancel.child_token());
+    let (execution, input) =
+        Execution::create_control_localized(l.owner.clone(), cancel.child_token(), l.core.clone());
     let output = Arc::new(Mutex::new(MemoryOutput::new(resolve::LIMIT, false)));
     let guard = l
         .tasks
         .enter()
-        .map_err(|_| NetworkFailure::cancelled(FailureStage::TargetConnect))?;
+        .map_err(|_| cancelled(l.language(), FailureStage::TargetConnect))?;
     let completion = remote_execution::collect(
         l.core.clone(),
         execution,
@@ -118,18 +147,34 @@ async fn execute(
     if !completion.remote_ended() {
         // Unknown remote cleanup retains this lookup's permit and listener guard.
         l.session.cancellation().cancelled().await;
-        return Err(NetworkFailure::session_lost(FailureStage::TargetConnect));
+        return Err(session_lost(l.language(), FailureStage::TargetConnect));
     }
     if let Some(error) = completion.error {
         let code = error.split(':').next().unwrap_or_default();
         let (code, message) = match code {
-            "deadlineExceeded" => (FailureCode::Timeout, "远端域名解析超时"),
-            "cancelled" => (FailureCode::Cancelled, "域名解析已取消"),
-            "outputLimit" => (FailureCode::ProtocolError, "远端域名解析输出超限"),
-            "resourceLimit" => (FailureCode::ResourceLimit, "SSH 通道资源不足"),
+            "deadlineExceeded" => (
+                FailureCode::Timeout,
+                l.text("network.dnsTimeout", &json!({}), "远端域名解析超时"),
+            ),
+            "cancelled" => (
+                FailureCode::Cancelled,
+                l.text("network.dnsCancelled", &json!({}), "域名解析已取消"),
+            ),
+            "outputLimit" => (
+                FailureCode::ProtocolError,
+                l.text("network.dnsOutputLimit", &json!({}), "远端域名解析输出超限"),
+            ),
+            "resourceLimit" => (
+                FailureCode::ResourceLimit,
+                l.text("network.channelLimit", &json!({}), "SSH 通道资源不足"),
+            ),
             _ => (
                 FailureCode::ForwardingUnsupported,
-                "此服务器暂不支持限时域名解析；可使用目标 IP",
+                l.text(
+                    "network.dnsUnsupported",
+                    &json!({}),
+                    "此服务器暂不支持限时域名解析；可使用目标 IP",
+                ),
             ),
         };
         return Err(failure(code, message).with_diagnostic(error));

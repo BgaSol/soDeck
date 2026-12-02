@@ -191,6 +191,18 @@ npm run plugin:build -- --plugin mcp
 
 产物位于 `artifacts/plugins/sodeck-<插件名>_<版本>_<target>`。在应用设置中添加对应目录并重启；正在运行的插件不能原位覆盖，需要关闭并重启后构建，或指定其他输出目录。宿主测试夹具只用于回归，不发行。
 
+## 界面翻译维护
+
+用户规则见[界面语言](features/internationalization.md)，共享字段和兼容策略见[插件 API](plugin-api.md#语言与显示投影)。核心、各插件和公共编辑器分别维护自身 `locales/zh-CN.json` / `en.json`。在文案产生处调用语义 key；动态计数使用完整句子和命名参数，不能用中文词序拼接英文。HTML 和属性需转义，不扫描 DOM 或匹配用户文本来翻译。
+
+`packages/localization` 是无额外依赖的 JS 格式化运行时；Rust 使用 `plugin-protocol::localization` 的同一占位符和 one/other 约定。插件打包工具生成自己的 `ui/locales.js` 及宿主声明子集，release.json 保留目录所需的名称/说明翻译。共享编辑器和菜单资源随消费插件独立构建，不依赖核心 dist。
+
+修改翻译或语言链路后运行 `npm run localization:test`，检查实际字典键、非空文案、命名参数、计数形式及生产模块的首次语言/保存失败/即时切换。该入口已纳入 `ui:test`；`terminal:input:test` 和 `docker:ui:test` 分别包含六插件的真实 SDK 双向切换回归。编辑器的 `files:editor:test` 检查正式构建后的页面、同一模型、搜索、焦点和撤销连续性。既有中文夹具显式选择 zh-CN，新增用例同时检查生产默认 system；不能为旧断言改变生产默认。
+
+独立插件包验收对 API 2.3 检查包内字典、宿主翻译、真实进程语言回调及资源连续性；兼容的历史 2.x 包继续按其原始契约验证。格式、类型、业务及五平台原生包检查仍按本文件和 [AGENTS.md](../AGENTS.md) 的范围执行，语言测试不替代它们。
+
+核心实际包烟测核对系统偏好下的首次界面，以及主窗口和临时独立窗口的中英双向同步、同一 Shell 节点和偏好恢复；失败不能生成通过回执。报告中的 `localizationNative` 记录这两窗口范围，不代表真实 IME、读屏或 Touch Bar 硬件验收。
+
 ## 版本与持续集成
 
 macOS 登录项包专项为 `scripts/test-macos-login-package.mjs`，仅在干净原生 CI 用户的 Applications 安装中执行；实际包入口自动调用。它核验主应用登记/取消、2.5.0 文件迁移、幂等和进程存续，采集系统登记及可用的系统设置截图。合成登录 Apple Event 启动专项及其 Objective-C 夹具已移除。普通包烟测只读 Service Management 与校验隔离 plist，不修改真实登录项；真实注销登录、旧 macOS 和用户机器的系统 UI 仍须另记专项结果。

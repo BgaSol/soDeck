@@ -1,3 +1,5 @@
+import {withLanguageUpdate} from './dom-update';
+import {t,ht,subscribeLocale} from './localization.ts';
 import { updateDOM } from './dom-update';
 import { enterMotion, exitMotion } from './motion.js';
 import { invoke } from "@tauri-apps/api/core";
@@ -12,18 +14,20 @@ export interface ConnectionView {
   attemptId: string; serverId: string; windowId: string; state: string; stage: string; nodeIndex: number; nodeCount: number; endpoint: string;
   question: Question | null; context: Context | null; error: { code: string; stage: string; message: string } | null; sentBytes: string; receivedBytes: string;
 }
-const stages: Record<string, string> = { preparing: "准备连接资料", credentials: "补充连接凭据", dns: "解析第一站地址", tcp: "访问第一站", sshHandshake: "SSH 握手与主机检查", authentication: "SSH 认证", privateKey: "读取私钥", sshTunnel: "建立 SSH 隧道", socks5: "通过 SOCKS5 访问下一站", connected: "已连接" };
+const stages: Record<string, string> = { get preparing(){return t("connections.preparing.connection.details",{},"准备连接资料");}, get credentials(){return t("connections.waiting.for.credentials",{},"补充连接凭据");}, get dns(){return t("connections.resolving.first.hop.address",{},"解析第一站地址");}, get tcp(){return t("connections.connecting.to.first.hop",{},"访问第一站");}, get sshHandshake(){return t("connections.ssh.handshake.and.host.verification",{},"SSH 握手与主机检查");}, get authentication(){return t("connections.ssh.authentication",{},"SSH 认证");}, get privateKey(){return t("connections.reading.private.key",{},"读取私钥");}, get sshTunnel(){return t("connections.opening.ssh.tunnel",{},"建立 SSH 隧道");}, get socks5(){return t("connections.connecting.to.next.hop.through.socks5",{},"通过 SOCKS5 访问下一站");}, get connected(){return t("connections.connected",{},"已连接");} };
 export function connectionSummary(v: ConnectionView) {
-  const node = v.nodeCount > 0 ? `第 ${v.nodeIndex + 1} / ${v.nodeCount} 站 · ` : "";
-  return v.state === "connecting" ? `${node}${v.question ? "等待确认" : stages[v.stage] ?? v.stage}` : v.state === "connected" ? "已连接" : v.state === "cancelled" ? "已取消" : v.error ? `${node}${stages[v.error.stage] ?? v.error.stage}失败 · ${v.endpoint}：${v.error.message}` : "已断开";
+  const node = v.nodeCount > 0 ? t("connections.hop",{value0:(v.nodeIndex + 1),value1:(v.nodeCount)},"第 {value0} / {value1} 站 · ") : "";
+  return v.state === "connecting" ? `${node}${v.question ? t("connections.awaiting.confirmation",{},"等待确认") : stages[v.stage] ?? v.stage}` : v.state === "connected" ? t("connections.connected",{},"已连接") : v.state === "cancelled" ? t("connections.cancelled",{},"已取消") : v.error ? t("connections.failed",{value0:(node),value1:(stages[v.error.stage] ?? v.error.stage),value2:(v.endpoint),value3:(v.error.message)},"{value0}{value1}失败 · {value2}：{value3}") : t("connections.disconnected",{},"已断开");
 }
 type Call = <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
 interface Navigation { begin: () => number; accept: (context:Context, revision:number) => Promise<void> }
 export class ConnectionsUi {
+  private events=new AbortController();
+  private stopLocale=subscribeLocale(()=>withLanguageUpdate(()=>{this.progress.setAttribute('aria-label',t('connections.connection.progress'));this.apply(this.views);this.dialog?.repaint();}));
   views: ConnectionView[] = [];
   private refreshing?: Promise<void>;
   private again = false;
-  private dialog?: { node: HTMLDialogElement; id: string; attempt: string; submitted: boolean };
+  private dialog?: { node: HTMLDialogElement; id: string; attempt: string; submitted: boolean;repaint:()=>void };
   private dismissed = new Set<string>();
   private starting = new Set<string>();
   private navigation?: Navigation;
@@ -32,19 +36,19 @@ export class ConnectionsUi {
   private progress = document.createElement("div");
   constructor(private windowId: string, private update: (views: ConnectionView[]) => void, private notify: (text: string) => void, private call: Call = invoke) {
     this.progress.className = "connection-progress sd-notice";
-    this.progress.setAttribute("role", "status"); this.progress.setAttribute("aria-label", "连接进度");
+    this.progress.setAttribute("role", "status"); this.progress.setAttribute("aria-label", t("connections.connection.progress",{},"连接进度"));
     this.progress.hidden = true; document.body.append(this.progress);
     document.addEventListener("dblclick", event => {
       if ((event.target as Element).closest('.catalog-page')) return;
       const row = (event.target as Element).closest<HTMLButtonElement>("[data-connect-server-on-double-click]");
       const server = row && !row.disabled ? row.dataset.connectServerOnDoubleClick : undefined;
       if (server) void this.connect(server).catch(error => notify(String(error)));
-    });
+    },{signal:this.events.signal});
     document.addEventListener("click", event => {
       if ((event.target as Element).closest('.catalog-page')) return;
       const b = (event.target as Element).closest<HTMLElement>("[data-connect-server],[data-connection-cancel],[data-connection-prompt],[data-disconnect-context],[data-reconnect-server]");
       if (b) void this.action(b).catch(error => notify(String(error)));
-    });
+    },{signal:this.events.signal});
   }
   async refresh(): Promise<void> {
     if (this.refreshing) { this.again = true; return this.refreshing; }
@@ -77,12 +81,12 @@ export class ConnectionsUi {
   async cancelAttempt(attemptId:string){await this.send({op:'cancel',attemptId});}
   async continueAttempt(attemptId:string,questionId:string){
     await this.refresh();const view=this.views.find(v=>v.attemptId===attemptId&&v.question?.id===questionId&&v.state==='connecting');
-    if(!view)throw new Error('连接问题已变化，请重新打开菜单');await this.prompt(view);
+    if(!view)throw new Error(t("connections.connection.question.changed.reopen.it",{},"连接问题已变化，请重新打开菜单"));await this.prompt(view);
   }
   async focusWorkspace(serverId:string,attemptId:string){
     const revision=this.navigation?.begin()??0;await this.refresh();
     const view=this.views.find(v=>v.serverId===serverId&&v.attemptId===attemptId&&v.state==='connected');
-    if(!view?.context)throw new Error('工作区连接已变化，请重新选择');
+    if(!view?.context)throw new Error(t("connections.workspace.connection.changed.please.choose.again",{},"工作区连接已变化，请重新选择"));
     if(this.navigation)await this.navigation.accept(view.context,revision);
     else await this.call('connection',{command:{op:'focus',context:view.context}});
   }
@@ -102,12 +106,12 @@ export class ConnectionsUi {
     this.dismissed = new Set([...this.dismissed].filter(id => views.some(v => v.question?.id === id)));
     this.views = views; this.update(views);
     const pending = views.filter(v => v.windowId === this.windowId && v.state === "connecting");
-    updateDOM(this.progress, pending.map(v => `<div data-dom-key="attempt:${e(v.attemptId)}" data-motion="item"><span>${e(v.endpoint)} · ${e(connectionSummary(v))}</span><button class="sd-quiet" data-connection-cancel="${e(v.attemptId)}">取消连接</button></div>`).join(""));
+    updateDOM(this.progress, pending.map(v => `<div data-dom-key="attempt:${e(v.attemptId)}" data-motion="item"><span>${e(v.endpoint)} · ${e(connectionSummary(v))}</span><button class="sd-quiet" data-connection-cancel="${e(v.attemptId)}">${ht("connections.cancel.connection",{},"取消连接")}</button></div>`).join(""));
     this.progress.hidden = pending.length === 0;
     for (const v of views) {
       const old = previous.find(old => old.attemptId === v.attemptId);
       if (old?.state === "connecting" && old.windowId === this.windowId) {
-        if (v.state === "failed") this.notify(v.error?.message ?? "连接失败，请重试");
+        if (v.state === "failed") this.notify(v.error?.message ?? t("connections.connection.failed.please.retry",{},"连接失败，请重试"));
       }
     }
     this.acceptIntents();
@@ -134,13 +138,15 @@ export class ConnectionsUi {
     if(!this.views.some(view=>view.attemptId===v.attemptId&&view.question?.id===q.id))return;
     this.closePrompt();
     const node = document.createElement("dialog"); node.className = "catalog-dialog connection-dialog";
-    const title = q.kind === "credentials" ? "补充连接凭据" : q.kind === "targetChange" ? "重连目标已变更" : q.previousFingerprint ? "SSH 主机密钥已变化" : "确认 SSH 主机身份";
+    const repaint=()=>{
+    const title = q.kind === "credentials" ? t("connections.waiting.for.credentials",{},"补充连接凭据") : q.kind === "targetChange" ? t("connections.reconnect.target.changed",{},"重连目标已变更") : q.previousFingerprint ? t("connections.ssh.host.key.changed",{},"SSH 主机密钥已变化") : t("connections.confirm.ssh.host.identity",{},"确认 SSH 主机身份");
     node.setAttribute("aria-label", title);
-    const content = q.kind === "credentials" ? `<p>第 ${q.nodeIndex + 1} 站 · ${e(q.name)} · ${e(q.endpoint)}</p><p class="hint">账号 ${e(q.username)}</p>${q.message ? `<p class="error-box" role="alert">${e(q.message)}</p>` : ""}<form id="connection-auth">${q.authentication === "privateKey" ? `<label>私钥文件<div class="connection-key-path"><input name="path" value="${e(q.privateKeyPath ?? "")}" required><button type="button" data-key-picker>选择文件</button></div></label>` : ""}<label>${q.authentication === "privateKey" ? "私钥口令" : "密码"}<input name="secret" type="password" autocomplete="new-password" ${q.authentication === "privateKey" ? "" : "required"}></label><label class="connection-remember"><input name="remember" type="checkbox" ${q.remember ? "checked" : ""}>在此设备上记住${q.authentication === "privateKey" ? "口令" : "密码"}</label><p class="hint">连接成功后保存到对应资料，替换原凭据；以明文保存在本机文件。取消勾选则仅用于本次连接。</p></form>`
-      : q.kind === "targetChange" ? `<p>服务器的地址、账号、认证方式或访问路径已修改。</p><dl><dt>原连接</dt><dd>${e(q.previousEndpoint)}</dd><dt>当前目标</dt><dd>${e(q.endpoint)}</dd></dl><p>按新资料重连后，旧会话资源仍会失效。</p>`
-      : `<p>第 ${q.nodeIndex + 1} 站 · ${e(q.name)} · ${e(q.endpoint)}</p>${q.previousFingerprint ? `<p class="error-box">已记录的主机密钥与本次不同，请核对服务器身份后再更新。</p><div class="connection-fingerprint"><span>原指纹</span><code>${e(q.previousFingerprint)}</code><button data-copy-fingerprint="${e(q.previousFingerprint)}" aria-label="复制原指纹">复制原指纹</button></div>` : "<p>请核对该服务器的主机指纹。信任后才会提交此节点的认证凭据。</p>"}<div class="connection-fingerprint"><span>新指纹 · ${e(q.algorithm)}</span><code>${e(q.fingerprint)}</code><button data-copy-fingerprint="${e(q.fingerprint)}" aria-label="复制新指纹">复制新指纹</button></div>`;
-    node.innerHTML = `<header class="catalog-dialog-heading"><h2>${title}</h2></header><section class="connection-prompt-body">${content}<p class="connection-prompt-error error-box" role="alert" hidden></p></section><footer class="catalog-dialog-footer"><button data-prompt-cancel>取消连接</button><button class="primary" data-prompt-accept>${q.kind === "credentials" ? "继续连接" : q.kind === "targetChange" ? "按新资料重连" : q.previousFingerprint ? "更新指纹并继续" : "信任并继续"}</button></footer>`;
-    const current = { node, id: q.id, attempt: v.attemptId, submitted: false }; this.dialog = current;
+    const content = q.kind === "credentials" ? `<p>${ht("connections.hop.2",{value0:(q.nodeIndex + 1),value1:(e(q.name)),value2:(e(q.endpoint))},"第 {value0} 站 · {value1} · {value2}")}</p><p class="hint">${ht("connections.account",{value3:(e(q.username))},"账号 {value3}")}</p>${q.message ? `<p class="error-box" role="alert">${e(q.message)}</p>` : ""}<form id="connection-auth">${q.authentication === "privateKey" ? `<label>${ht("connections.private.key.file",{},"私钥文件")}<div class="connection-key-path"><input name="path" value="${e(q.privateKeyPath ?? "")}" required><button type="button" data-key-picker>${ht("connections.choose.file",{},"选择文件")}</button></div></label>` : ""}<label>${q.authentication === "privateKey" ? t("connections.private.key.passphrase",{},"私钥口令") : t("connections.password",{},"密码")}<input name="secret" type="password" autocomplete="new-password" ${q.authentication === "privateKey" ? "" : "required"}></label><label class="connection-remember"><input name="remember" type="checkbox" ${q.remember ? "checked" : ""}>${ht("connections.remember.on.this.device",{value9:(q.authentication === "privateKey" ? t("connections.passphrase",{},"口令") : t("connections.password",{},"密码"))},"在此设备上记住{value9}")}</label><p class="hint">${ht("connections.save.to.this.connection.after.success.replacing.existing",{},"连接成功后保存到对应资料，替换原凭据；以明文保存在本机文件。取消勾选则仅用于本次连接。")}</p></form>`
+      : q.kind === "targetChange" ? `<p>${ht("connections.the.server.address.account.authentication.method.or.access",{},"服务器的地址、账号、认证方式或访问路径已修改。")}</p><dl><dt>${ht("connections.original.connection",{},"原连接")}</dt><dd>${e(q.previousEndpoint)}</dd><dt>${ht("connections.current.target",{},"当前目标")}</dt><dd>${e(q.endpoint)}</dd></dl><p>${ht("connections.reconnecting.with.new.details.will.invalidate.the.old",{},"按新资料重连后，旧会话资源仍会失效。")}</p>`
+      : `<p>${ht("connections.hop.2",{value0:(q.nodeIndex + 1),value1:(e(q.name)),value2:(e(q.endpoint))},"第 {value0} 站 · {value1} · {value2}")}</p>${q.previousFingerprint ? `<p class="error-box">${ht("connections.the.saved.host.key.differs.verify.the.server",{},"已记录的主机密钥与本次不同，请核对服务器身份后再更新。")}</p><div class="connection-fingerprint"><span>${ht("connections.previous.fingerprint",{},"原指纹")}</span><code>${e(q.previousFingerprint)}</code><button data-copy-fingerprint="${e(q.previousFingerprint)}" aria-label="${ht("connections.copy.previous.fingerprint",{},"复制原指纹")}">${ht("connections.copy.previous.fingerprint",{},"复制原指纹")}</button></div>` : `<p>${ht("connections.verify.this.server.s.host.fingerprint.credentials.are",{},"请核对该服务器的主机指纹。信任后才会提交此节点的认证凭据。")}</p>`}<div class="connection-fingerprint"><span>${ht("connections.new.fingerprint",{value4:(e(q.algorithm))},"新指纹 · {value4}")}</span><code>${e(q.fingerprint)}</code><button data-copy-fingerprint="${e(q.fingerprint)}" aria-label="${ht("connections.copy.new.fingerprint",{},"复制新指纹")}">${ht("connections.copy.new.fingerprint",{},"复制新指纹")}</button></div>`;
+    updateDOM(node, `<header class="catalog-dialog-heading"><h2>${title}</h2></header><section class="connection-prompt-body">${content}<p class="connection-prompt-error error-box" role="alert" hidden></p></section><footer class="catalog-dialog-footer"><button data-prompt-cancel>${ht("connections.cancel.connection",{},"取消连接")}</button><button class="primary" data-prompt-accept>${q.kind === "credentials" ? t("connections.continue.connecting",{},"继续连接") : q.kind === "targetChange" ? t("connections.reconnect.with.new.details",{},"按新资料重连") : q.previousFingerprint ? t("connections.update.fingerprint.and.continue",{},"更新指纹并继续") : t("connections.trust.and.continue",{},"信任并继续")}</button></footer>`);
+    };repaint();
+    const current = { node, id: q.id, attempt: v.attemptId, submitted: false,repaint }; this.dialog = current;
     const submit = async (cancel: boolean) => {
       if (current.submitted || this.dialog !== current) return;
       if (!cancel && q.kind === "credentials" && !node.querySelector<HTMLFormElement>("form")!.reportValidity()) return;
@@ -169,10 +175,12 @@ export class ConnectionsUi {
     node.querySelector("form")?.addEventListener("submit", event => { event.preventDefault(); void submit(false); });
     node.querySelector("[data-key-picker]")?.addEventListener("click", () => { void chooseLocalPath("privateKey").then(path => { if (typeof path === "string" && this.dialog === current) node.querySelector<HTMLInputElement>('[name="path"]')!.value = path; }).catch(error => this.notify(String(error))); });
     node.querySelectorAll<HTMLButtonElement>("[data-copy-fingerprint]").forEach(button => button.addEventListener("click", () => {
-      void this.call("clipboard_text", { operation: "write", text: button.dataset.copyFingerprint }).then(() => { button.textContent = "已复制"; }).catch(error => {
-        const target = node.querySelector<HTMLElement>(".connection-prompt-error")!; target.hidden = false; target.textContent = `复制失败：${error}`;
+      void this.call("clipboard_text", { operation: "write", text: button.dataset.copyFingerprint }).then(() => { button.textContent = t("connections.copied",{},"已复制"); }).catch(error => {
+        const target = node.querySelector<HTMLElement>(".connection-prompt-error")!; target.hidden = false; target.textContent = t("connections.copy.failed",{value0:(error)},"复制失败：{value0}");
       });
     }));
     document.body.append(node); node.showModal();enterMotion(node); node.querySelector<HTMLElement>("input,button")?.focus();
   }
+  dispose(){this.stopLocale();this.events.abort();this.closePrompt();this.progress.remove();this.intents.clear();}
+
 }

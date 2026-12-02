@@ -61,6 +61,10 @@ fn main() {
         let request: Value = serde_json::from_str(&line.unwrap()).unwrap();
         let args = &request["args"];
         let result = match request["command"].as_str().unwrap() {
+            "get_locale" => Ok(json!(core.locale())),
+            "set_language" => core
+                .set_language(args["language"].as_str().unwrap_or_default())
+                .map(|state| json!(state)),
             "login_startup_state" => Ok(
                 json!({"enabled":false,"state":"unavailable","reason":"无界面测试不修改系统启动项"}),
             ),
@@ -260,6 +264,7 @@ fn main() {
                     Some(sink),
                 ))
                 .map(|_| Value::Null)
+                .map_err(|error| error.message)
             }
             "update_snapshot" => Ok(json!(core.update_snapshot())),
             "set_update_network" => core

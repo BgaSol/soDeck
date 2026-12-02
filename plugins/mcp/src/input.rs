@@ -75,49 +75,132 @@ pub(crate) struct Request {
     pub sequence: u64,
     pub operation: NormalizedInput,
 }
-pub(crate) fn parse(p: &Value) -> Result<Request, Value> {
-    let task_id = crate::tasks::text(p, "taskId", 256)?.to_owned();
-    let raw = crate::tasks::text(p, "sequence", 20)?;
+pub(crate) fn parse(
+    language: sodeck_plugin_client::protocol::localization::Language,
+    p: &Value,
+) -> Result<Request, Value> {
+    let task_id = crate::tasks::text(language, p, "taskId", 256)?.to_owned();
+    let raw = crate::tasks::text(language, p, "sequence", 20)?;
     if !raw.bytes().all(|b| b.is_ascii_digit()) {
-        return Err(failure("invalidSequence", "sequence 必须是十进制字符串"));
+        return Err(failure(
+            "invalidSequence",
+            crate::localization::in_language(
+                language,
+                "input.sequenceString",
+                serde_json::json!({}),
+                "sequence 必须是十进制字符串",
+            ),
+        ));
     }
-    let sequence = raw
-        .parse::<u64>()
-        .ok()
-        .filter(|n| *n > 0)
-        .ok_or_else(|| failure("invalidSequence", "输入序号从 1 开始"))?;
-    let action = crate::tasks::text(p, "action", 16)?;
+    let sequence = raw.parse::<u64>().ok().filter(|n| *n > 0).ok_or_else(|| {
+        failure(
+            "invalidSequence",
+            crate::localization::in_language(
+                language,
+                "input.sequenceStartsAtOne",
+                serde_json::json!({}),
+                "输入序号从 1 开始",
+            ),
+        )
+    })?;
+    let action = crate::tasks::text(language, p, "action", 16)?;
     let fields: &[&str] = match action {
         "write" => &["taskId", "sequence", "action", "text", "dataBase64"],
         "eof" => &["taskId", "sequence", "action"],
         "resize" => &["taskId", "sequence", "action", "cols", "rows"],
-        _ => return Err(failure("invalidParams", "action 无效")),
+        _ => {
+            return Err(failure(
+                "invalidParams",
+                crate::localization::in_language(
+                    language,
+                    "input.actionInvalid",
+                    serde_json::json!({}),
+                    "action 无效",
+                ),
+            ))
+        }
     };
     if !p
         .as_object()
         .is_some_and(|v| v.keys().all(|k| fields.contains(&k.as_str())))
     {
-        return Err(failure("invalidParams", "输入包含不适用参数"));
+        return Err(failure(
+            "invalidParams",
+            crate::localization::in_language(
+                language,
+                "input.extraParams",
+                serde_json::json!({}),
+                "输入包含不适用参数",
+            ),
+        ));
     }
     let operation = match action {
         "write" => {
             let data = match (p.get("text"), p.get("dataBase64")) {
                 (Some(text), None) => text
                     .as_str()
-                    .ok_or_else(|| failure("invalidParams", "text 必须是文字"))?
+                    .ok_or_else(|| {
+                        failure(
+                            "invalidParams",
+                            crate::localization::in_language(
+                                language,
+                                "input.textString",
+                                serde_json::json!({}),
+                                "text 必须是文字",
+                            ),
+                        )
+                    })?
                     .as_bytes()
                     .to_vec(),
                 (None, Some(data)) => {
                     let data = data
                         .as_str()
                         .filter(|s| s.len() <= 24 * 1024)
-                        .ok_or_else(|| failure("invalidParams", "输入编码无效或超限"))?;
-                    unbase64(data).map_err(|_| failure("invalidParams", "Base64 输入无效"))?
+                        .ok_or_else(|| {
+                            failure(
+                                "invalidParams",
+                                crate::localization::in_language(
+                                    language,
+                                    "input.encoding",
+                                    serde_json::json!({}),
+                                    "输入编码无效或超限",
+                                ),
+                            )
+                        })?;
+                    unbase64(data).map_err(|_| {
+                        failure(
+                            "invalidParams",
+                            crate::localization::in_language(
+                                language,
+                                "input.base64",
+                                serde_json::json!({}),
+                                "Base64 输入无效",
+                            ),
+                        )
+                    })?
                 }
-                _ => return Err(failure("invalidParams", "text 和 dataBase64 必须二选一")),
+                _ => {
+                    return Err(failure(
+                        "invalidParams",
+                        crate::localization::in_language(
+                            language,
+                            "input.textOrBase64",
+                            serde_json::json!({}),
+                            "text 和 dataBase64 必须二选一",
+                        ),
+                    ))
+                }
             };
             if data.len() > 16 * 1024 {
-                return Err(failure("invalidParams", "输入超过 16 KiB"));
+                return Err(failure(
+                    "invalidParams",
+                    crate::localization::in_language(
+                        language,
+                        "input.limit",
+                        serde_json::json!({}),
+                        "输入超过 16 KiB",
+                    ),
+                ));
             }
             NormalizedInput::Write(data.into())
         }
@@ -126,11 +209,31 @@ pub(crate) fn parse(p: &Value) -> Result<Request, Value> {
             let cols = p["cols"]
                 .as_u64()
                 .filter(|n| (2..=1000).contains(n))
-                .ok_or_else(|| failure("invalidParams", "cols 超出范围"))?;
+                .ok_or_else(|| {
+                    failure(
+                        "invalidParams",
+                        crate::localization::in_language(
+                            language,
+                            "input.cols",
+                            serde_json::json!({}),
+                            "cols 超出范围",
+                        ),
+                    )
+                })?;
             let rows = p["rows"]
                 .as_u64()
                 .filter(|n| (1..=500).contains(n))
-                .ok_or_else(|| failure("invalidParams", "rows 超出范围"))?;
+                .ok_or_else(|| {
+                    failure(
+                        "invalidParams",
+                        crate::localization::in_language(
+                            language,
+                            "input.rows",
+                            serde_json::json!({}),
+                            "rows 超出范围",
+                        ),
+                    )
+                })?;
             NormalizedInput::Resize(cols as u32, rows as u32)
         }
     };
@@ -145,13 +248,28 @@ pub async fn submit(
     p: &Value,
     cancel: CancellationToken,
 ) -> Result<CapturedTask, TaskFailure> {
-    let request = parse(p)?;
+    let language = app.client.locale().language;
+    let request = parse(language, p)?;
     let task = app.resolve(&json!({"taskId":request.task_id}), None)?;
     if cancel.is_cancelled() {
-        return Err(failure("requestCancelled", "输入调用已取消").into());
+        return Err(failure(
+            "requestCancelled",
+            crate::localization::in_language(
+                language,
+                "input.cancelled",
+                serde_json::json!({}),
+                "输入调用已取消",
+            ),
+        )
+        .into());
     }
     let dispatch = task
-        .input_dispatch(request.sequence, request.operation.clone(), &app.io)
+        .input_dispatch(
+            language,
+            request.sequence,
+            request.operation.clone(),
+            &app.io,
+        )
         .map_err(|error| TaskFailure {
             error,
             captured: Some(CapturedTask::new(task.clone())),
@@ -169,7 +287,17 @@ pub async fn submit(
             let app = app.clone();
             move || {
                 let result = serde_json::from_value::<api::ProcessInput>(params)
-                    .map_err(|_| failure("invalidParams", "核心请求参数无效"))
+                    .map_err(|_| {
+                        failure(
+                            "invalidParams",
+                            crate::localization::in_language(
+                                language,
+                                "mcp.coreParams",
+                                serde_json::json!({}),
+                                "核心请求参数无效",
+                            ),
+                        )
+                    })
                     .and_then(|params| app.rpc(api::call::ProcessInput(params)));
                 let error = match result {
                     Ok(native) => {
@@ -182,7 +310,15 @@ pub async fn submit(
                             task.observe(native, None);
                             None
                         } else {
-                            let e = failure("inputUnknown", "核心输入回包缺少原序号或动作");
+                            let e = failure(
+                                "inputUnknown",
+                                crate::localization::in_language(
+                                    language,
+                                    "input.replyIdentity",
+                                    serde_json::json!({}),
+                                    "核心输入回包缺少原序号或动作",
+                                ),
+                            );
                             task.input_error(sequence, e.clone(), true);
                             Some(e)
                         }
@@ -227,9 +363,12 @@ mod tests {
     use super::*;
     #[test]
     fn input_preserves_bytes_and_validates_action() {
-        let text = parse(&json!({"taskId":"task","sequence":"1","action":"write","text":"中\0\r"}))
-            .unwrap();
-        let raw=parse(&json!({"taskId":"task","sequence":"1","action":"write","dataBase64":base64("中\0\r".as_bytes())})).unwrap();
+        let text = parse(
+            sodeck_plugin_client::protocol::localization::Language::ZhCn,
+            &json!({"taskId":"task","sequence":"1","action":"write","text":"中\0\r"}),
+        )
+        .unwrap();
+        let raw=parse(sodeck_plugin_client::protocol::localization::Language::ZhCn, &json!({"taskId":"task","sequence":"1","action":"write","dataBase64":base64("中\0\r".as_bytes())})).unwrap();
         assert_eq!(text.operation, raw.operation);
         for p in [
             json!({"taskId":"task","sequence":"0","action":"eof"}),
@@ -238,7 +377,11 @@ mod tests {
             json!({"taskId":"task","sequence":"1","action":"resize","cols":1,"rows":30}),
             json!({"taskId":"task","sequence":"1","action":"barrier"}),
         ] {
-            assert!(parse(&p).is_err());
+            assert!(parse(
+                sodeck_plugin_client::protocol::localization::Language::ZhCn,
+                &p
+            )
+            .is_err());
         }
     }
 }

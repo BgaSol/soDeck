@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import test from 'node:test';
+import {acceptLocale} from '../src/localization.ts';
+acceptLocale({preference:'zh-CN',language:'zh-CN',revision:'1'});
 import { date, localTime, parseLocalTime } from '../src/datetime.ts';
 
 test('empty filters and invalid dates do not become timestamps', () => {
@@ -32,12 +34,13 @@ for (const [timezone, expected] of Object.entries(zones)) {
     const source = `
       import assert from 'node:assert/strict';
       import { date, localTime, parseLocalTime } from ${JSON.stringify(new URL('../src/datetime.ts', import.meta.url).href)};
+      const {acceptLocale}=await import(${JSON.stringify(new URL('../src/localization.ts',import.meta.url).href)});acceptLocale({preference:'zh-CN',language:'zh-CN',revision:'1'});
       const instants = ${JSON.stringify(instants)}, expected = ${JSON.stringify(expected)};
       for (const [index, iso] of instants.entries()) {
         const millis = Date.parse(iso);
         assert.equal(localTime(millis), expected[index], iso);
         assert.equal(parseLocalTime(expected[index]), Math.floor(millis / 60000) * 60000, iso);
-        const display = new Date(millis).toLocaleString('zh-CN', { hour12: false });
+        const display = new Intl.DateTimeFormat('zh-CN',{year:'numeric',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).format(millis);
         assert.equal(date(millis), display, iso);
         assert.equal(date(iso), display, iso);
       }

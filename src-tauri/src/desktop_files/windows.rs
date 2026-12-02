@@ -10,11 +10,14 @@ use windows_sys::Win32::{
     },
     UI::Shell::DragQueryFileW,
 };
-pub(super) fn read(files: bool) -> Result<Clipboard, String> {
+pub(super) fn read(files: bool) -> Result<Clipboard, SourceText> {
     let revision = unsafe { GetClipboardSequenceNumber() }.to_string();
     let has_files = unsafe { IsClipboardFormatAvailable(CF_HDROP.into()) } != 0;
     if revision != unsafe { GetClipboardSequenceNumber() }.to_string() {
-        return Err("系统文件剪贴板在读取期间变化，请重试".into());
+        return Err(source(
+            "desktop.files.changedRetry",
+            "系统文件剪贴板在读取期间变化，请重试",
+        ));
     }
     if !files {
         return Ok(Clipboard {
@@ -39,7 +42,7 @@ pub(super) fn read(files: bool) -> Result<Clipboard, String> {
         std::thread::sleep(Duration::from_millis(20));
     }
     if !opened {
-        return Err("系统剪贴板正忙，请重试".into());
+        return Err(source("desktop.files.busyRetry", "系统剪贴板正忙，请重试"));
     }
     struct Guard;
     impl Drop for Guard {
@@ -53,23 +56,29 @@ pub(super) fn read(files: bool) -> Result<Clipboard, String> {
     let start = unsafe { GetClipboardSequenceNumber() };
     let handle = unsafe { GetClipboardData(CF_HDROP.into()) };
     if handle.is_null() {
-        return Err("无法读取系统文件剪贴板".into());
+        return Err(source("desktop.files.readSystem", "无法读取系统文件剪贴板"));
     }
     let count = unsafe { DragQueryFileW(handle, u32::MAX, std::ptr::null_mut(), 0) };
     if count > 4096 {
-        return Err("复制条目超过 4096 项".into());
+        return Err(source("desktop.files.itemLimit", "复制条目超过 4096 项"));
     }
     let mut paths = Vec::new();
     for index in 0..count {
         let length = unsafe { DragQueryFileW(handle, index, std::ptr::null_mut(), 0) };
         if length == 0 || length > 32768 {
-            return Err("系统文件剪贴板路径长度无效".into());
+            return Err(source(
+                "desktop.files.pathLength",
+                "系统文件剪贴板路径长度无效",
+            ));
         }
         let mut buffer = vec![0u16; length as usize + 1];
         let actual =
             unsafe { DragQueryFileW(handle, index, buffer.as_mut_ptr(), buffer.len() as u32) };
         if actual != length {
-            return Err("系统文件剪贴板在读取期间变化".into());
+            return Err(source(
+                "desktop.files.changed",
+                "系统文件剪贴板在读取期间变化",
+            ));
         }
         paths.push(PathBuf::from(std::ffi::OsString::from_wide(
             &buffer[..length as usize],
@@ -77,7 +86,10 @@ pub(super) fn read(files: bool) -> Result<Clipboard, String> {
     }
     let end = unsafe { GetClipboardSequenceNumber() };
     if start != end {
-        return Err("系统文件剪贴板在读取期间变化，请重试".into());
+        return Err(source(
+            "desktop.files.changedRetry",
+            "系统文件剪贴板在读取期间变化，请重试",
+        ));
     }
     Ok(Clipboard {
         has_files: !paths.is_empty(),

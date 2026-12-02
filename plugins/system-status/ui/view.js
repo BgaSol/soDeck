@@ -1,3 +1,4 @@
+import {t,htmlT} from './localization.js';
 import { createRenderer } from './render.js';
 import { createInterfacePicker } from './interface-picker.js';
 
@@ -34,15 +35,15 @@ async function lists(localEpoch) {
   picker.update(interfaces, snapshot.network.device);
   options($('disk'), disks, snapshot.disk.device);
   const summary = snapshot.filesystemSummary || {};
-  text('filesystem-warnings', summary.warnings ? summary.warnings + ' 项空间偏紧' : '');
+  text('filesystem-warnings', summary.warnings ? t('status.spaceWarnings',{count:summary.warnings},'{count} 项空间偏紧') : '');
   const hidden = (summary.auxiliary || 0) + (summary.system || 0);
   $('other-mounts').hidden = !hidden;
-  text('other-mounts-label', '其他挂载（' + hidden + '）');
+  text('other-mounts-label', t('status.otherMounts',{count:hidden},'其他挂载（{count}）'));
   const focused = document.activeElement, focusedRow = focused?.closest('.filesystem'), previousParent = focusedRow?.parentElement;
   await filesystemList(filesystemMode, 'filesystems', '', localEpoch);
   if (localEpoch !== epoch || !visible) return;
   $('all-filesystems').hidden = !summary.primary || (filesystemMode === 'overview' && summary.primary <= filePages.overview.total);
-  text('all-filesystems', filesystemMode === 'overview' ? '展开主要存储（' + summary.primary + '）' : '收起主要存储');
+  text('all-filesystems', filesystemMode === 'overview' ? t('status.primaryStorage',{count:summary.primary},'展开主要存储（{count}）') : t("ui.hide.primary.storage",{},"收起主要存储"));
   if ($('other-mounts').open && hidden) {
     await Promise.all(['auxiliary', 'system'].map(name => filesystemList(name, name + '-filesystems', name + '-', localEpoch)));
   }
@@ -59,7 +60,7 @@ async function filesystemList(name, rootId, prefix, localEpoch) {
   try { page = await list('filesystems', state.offset, name); }
   catch (error) {
     if (localEpoch !== epoch || !visible) return;
-    if (!state.offset || !String(error.message).includes('游标已过期')) throw error;
+    if (!state.offset || error.data?.code !== 'cursorExpired') throw error;
     state.offset = 0; state.previous = []; page = await list('filesystems', 0, name);
   }
   if (localEpoch !== epoch || !visible) return;
@@ -106,7 +107,7 @@ async function poll(force = false) {
       if (restoreScroll) { restoreScroll = false; $('scroll').scrollTop = snapshot.navigation?.scrollTop || 0; }
     }
     freshness();
-  } catch (error) { if (localEpoch === epoch) { if (String(error.message).includes('修订已过期')) queued = true; else { pollError = error.message || String(error); freshness(); } } }
+  } catch (error) { if (localEpoch === epoch) { if (error.data?.code === 'revisionExpired') queued = true; else { pollError = error.message || String(error); freshness(); } } }
   finally { pending = false; if (queued) { queued = false; void poll(true); } }
 }
 function freshness() {
@@ -173,6 +174,7 @@ addEventListener('sodeck:mount', e => {
   render();
   sodeck.prepared(); void poll(true); schedule();
 });
+addEventListener('sodeck:localeChanged',()=>{render();renderHistory();picker.localize();for(const id of ['filesystems','auxiliary-filesystems','system-filesystems'])renderer.localizeFiles($(id));});
 addEventListener('sodeck:themeChanged', e => { picker.close(); tokens(e.detail.tokens); });
 addEventListener('sodeck:settingsChanged', e => { settingsApplied(e.detail.settings); void poll(true); });
 addEventListener('sodeck:visibilityChanged', e => { picker.close(); visible = e.detail.visible; epoch++; schedule(); if (visible) void poll(true); });

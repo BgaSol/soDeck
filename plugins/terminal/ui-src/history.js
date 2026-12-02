@@ -1,3 +1,4 @@
+const t=(key,args={},fallback='')=>globalThis.pluginT?.(key,args,fallback)??fallback.replace(/\{([A-Za-z][A-Za-z0-9_]*)\}/g,(token,name)=>Object.hasOwn(args,name)?String(args[name]):token);
 import {createBufferState} from './buffer-state.js';
 export function rowText(line,cell){let end=0;for(let x=0;x<line.length;x++){line.getCell(x,cell);if(cell.getChars())end=x+Math.max(1,cell.getWidth());}return line.translateToString(false,0,end);}
 export function textColumns(line,offset,end=false){
@@ -9,7 +10,7 @@ export function createHistory(terminal,onMessage,sharedBuffers){
   const buffers=sharedBuffers||createBufferState(terminal);
   let worker,disposed=false,epoch=0,head=0,lastScreen=0,dirty=0,revision=0,job=false,timer,sequence=0,bufferType;
   const pending=new Map();
-  function start(){const instance=worker=new Worker(new URL('./history-worker.js',import.meta.url),{type:'module'});worker.onmessage=event=>{if(disposed||instance!==worker)return;const m=event.data;if(m.type==='ack'){pending.get(m.id)?.();pending.delete(m.id);}else onMessage(m);};worker.onerror=()=>{if(disposed||instance!==worker)return;onMessage({type:'error',fatal:true,message:'历史索引任务已停止'});for(const done of pending.values())done();pending.clear();};}
+  function start(){const instance=worker=new Worker(new URL('./history-worker.js',import.meta.url),{type:'module'});worker.onmessage=event=>{if(disposed||instance!==worker)return;const m=event.data;if(m.type==='ack'){pending.get(m.id)?.();pending.delete(m.id);}else onMessage(m);};worker.onerror=()=>{if(disposed||instance!==worker)return;onMessage({type:'error',fatal:true,message:t("history.stopped", {}, "历史索引任务已停止")});for(const done of pending.values())done();pending.clear();};}
   start();
   function invalidate(previousHead){const previousType=bufferType;bufferType=terminal.buffer.active.type;epoch++;lastScreen=0;dirty=0;worker.postMessage({type:'reset',epoch});onMessage({type:'reset',epoch,previousHead,previousType});}
   function update(reset=false){

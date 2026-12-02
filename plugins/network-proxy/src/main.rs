@@ -1,6 +1,7 @@
 mod checks;
 mod commands;
 mod failure;
+mod localization;
 mod publication;
 mod rules;
 mod runtime;
@@ -15,14 +16,30 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     sodeck_plugin_client::run_with_commands(commands::HANDLERS, move |client, callback| {
         let (method, p) = callback.into_parts();
         if method == "initialize" {
-            let directory = p["dataDirectory"].as_str().ok_or("缺少数据目录")?;
+            let directory = p["dataDirectory"]
+                .as_str()
+                .ok_or(crate::localization::text(
+                    client.locale().language,
+                    "params.directory",
+                    &json!({}),
+                    "缺少数据目录",
+                ))?;
             *holder.lock().unwrap() = Some(service::Service::new(directory.into(), client.clone()));
             return Ok(json!({}));
         }
         if method == "settings.changed" {
             return settings.changed(&p, &["defaults"]).map_err(Into::into);
         }
-        let service = holder.lock().unwrap().clone().ok_or("插件尚未初始化")?;
+        let service = holder
+            .lock()
+            .unwrap()
+            .clone()
+            .ok_or(crate::localization::text(
+                client.locale().language,
+                "plugin.uninitialized",
+                &json!({}),
+                "插件尚未初始化",
+            ))?;
         if method == "commands.handle" {
             commands::handle(&service, client, &p)
         } else {

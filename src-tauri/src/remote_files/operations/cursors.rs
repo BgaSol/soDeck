@@ -27,7 +27,7 @@ impl Drop for Page {
     }
 }
 impl Page {
-    async fn read(&mut self) -> Result<Value, OperationError> {
+    async fn read(&mut self, core: &AppCore) -> Result<Value, OperationError> {
         self.touched = Instant::now();
         let mut entries = Vec::new();
         let mut bytes = 0;
@@ -36,10 +36,17 @@ impl Page {
                 match &mut self.reader {
                     Reader::Local(directory) => match directory.next_entry().await.map_err(err)? {
                         Some(entry) => {
-                            let name = entry
-                                .file_name()
-                                .into_string()
-                                .map_err(|_| failure("invalidName", "文件名无法用 UTF-8 表示"))?;
+                            let name = entry.file_name().into_string().map_err(|_| {
+                                failure(
+                                    "invalidName",
+                                    localization::text(
+                                        core.locale().language,
+                                        "operation.filenameUtf8",
+                                        &json!({}),
+                                        "文件名无法用 UTF-8 表示",
+                                    ),
+                                )
+                            })?;
                             let attrs = local_attrs(
                                 &tokio::fs::symlink_metadata(entry.path())
                                     .await
@@ -72,7 +79,15 @@ impl Page {
             };
             let size = serde_json::to_vec(entry).map_err(err)?.len();
             if size > PAGE_BYTES {
-                return Err(failure("invalidName", "目录条目超过单页大小限制"));
+                return Err(failure(
+                    "invalidName",
+                    localization::text(
+                        core.locale().language,
+                        "directory.entryTooLarge",
+                        &json!({}),
+                        "目录条目超过单页大小限制",
+                    ),
+                ));
             }
             if entries.len() >= 100 || bytes + size > PAGE_BYTES {
                 break;
@@ -86,6 +101,7 @@ impl Page {
 impl Operations {
     fn register_cursor(
         &self,
+        core: &AppCore,
         id: String,
         cursor: Cursor,
         cancel: &CancellationToken,
@@ -96,7 +112,15 @@ impl Operations {
             || cancelled.contains(&cursor.batch)
             || batches.get(&cursor.batch) != Some(&cursor.context)
         {
-            return Err(failure("expired", "文件批次已结束或上下文改变"));
+            return Err(failure(
+                "expired",
+                localization::text(
+                    core.locale().language,
+                    "operation.batchExpired",
+                    &json!({}),
+                    "文件批次已结束或上下文改变",
+                ),
+            ));
         }
         let mut cursors = self.cursors.lock().unwrap();
         cursors.retain(|_, cursor| {
@@ -105,7 +129,15 @@ impl Operations {
             })
         });
         if cursors.len() >= 4 {
-            return Err(failure("busy", "目录游标已满，请关闭已完成的遍历"));
+            return Err(failure(
+                "busy",
+                localization::text(
+                    core.locale().language,
+                    "directory.cursorLimit",
+                    &json!({}),
+                    "目录游标已满，请关闭已完成的遍历",
+                ),
+            ));
         }
         cursors.insert(id, Arc::new(cursor));
         Ok(())
@@ -137,7 +169,15 @@ impl Io {
             .await?
             .is_none_or(|a| a["kind"] != "directory")
         {
-            return Err(failure("invalid", "此条目不是普通目录"));
+            return Err(failure(
+                "invalid",
+                localization::text(
+                    self.core.locale().language,
+                    "directory.notOrdinary",
+                    &json!({}),
+                    "此条目不是普通目录",
+                ),
+            ));
         }
         let reader = match endpoint {
             Endpoint::Local(path) => Reader::Local(tokio::fs::read_dir(path).await.map_err(err)?),
@@ -152,7 +192,7 @@ impl Io {
             eof: false,
             touched: Instant::now(),
         };
-        let mut result = page.read().await?;
+        let mut result = page.read(&self.core).await?;
         if result["more"] == true {
             let id = self.core.next_id();
             let cursor = Cursor {
@@ -160,15 +200,19 @@ impl Io {
                 context: self.owner.context.clone(),
                 page: tokio::sync::Mutex::new(page),
             };
-            self.resource
-                .operations
-                .register_cursor(id.clone(), cursor, &self.operation.cancel)?;
+            self.resource.operations.register_cursor(
+                &self.core,
+                id.clone(),
+                cursor,
+                &self.operation.cancel,
+            )?;
             result["cursor"] = json!(id);
         }
         Ok(result)
     }
 }
 pub(super) async fn action(
+    core: &AppCore,
     operations: &Operations,
     context: &Context,
     batch: &str,
@@ -186,13 +230,31 @@ pub(super) async fn action(
         .get(id)
         .cloned()
         .filter(|c| c.context == *context && c.batch == batch)
-        .ok_or_else(|| failure("expired", "目录游标已失效"))?;
+        .ok_or_else(|| {
+            failure(
+                "expired",
+                localization::text(
+                    core.locale().language,
+                    "directory.operationCursorExpired",
+                    &json!({}),
+                    "目录游标已失效",
+                ),
+            )
+        })?;
     let mut page = cursor.page.lock().await;
     if page.touched.elapsed() > Duration::from_secs(120) {
         operations.retire_cursor(id, batch, context);
-        return Err(failure("expired", "目录游标已失效，请重新枚举"));
+        return Err(failure(
+            "expired",
+            localization::text(
+                core.locale().language,
+                "directory.reenumerate",
+                &json!({}),
+                "目录游标已失效，请重新枚举",
+            ),
+        ));
     }
-    let result = page.read().await;
+    let result = page.read(core).await;
     let mut result = match result {
         Ok(result) => result,
         Err(error) => {
@@ -210,7 +272,15 @@ pub(super) async fn action(
             .is_some_and(|current| Arc::ptr_eq(current, &cursor))
     {
         cursors.remove(id);
-        return Err(failure("expired", "文件批次或目录游标已结束"));
+        return Err(failure(
+            "expired",
+            localization::text(
+                core.locale().language,
+                "directory.batchEnded",
+                &json!({}),
+                "文件批次或目录游标已结束",
+            ),
+        ));
     }
     if result["more"] == true {
         result["cursor"] = json!(id);

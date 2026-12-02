@@ -15,7 +15,7 @@ impl AppCore {
     ) -> Result<Value, String> {
         let mut cursor = p["cursor"].as_str().unwrap_or("").to_string();
         if p["next"] != true {
-            let target = path(&p)?.to_string();
+            let target = path(self.locale().language, &p)?.to_string();
             let old = s.directories.remove(&cursor);
             if let Some(mut old) = old {
                 if let Some(f) = &s.session {
@@ -38,7 +38,7 @@ impl AppCore {
                     }
                 }
             }
-            let resolved = canonical(&f.raw, &target).await?;
+            let resolved = canonical(self, &f.raw, &target).await?;
             let handle = f.raw.opendir(resolved.clone()).await.map_err(err)?.handle;
             let directory = Directory {
                 path: resolved,
@@ -54,13 +54,27 @@ impl AppCore {
             directories,
             ..
         } = &mut *s;
-        let f = session.as_ref().ok_or("文件会话已失效，请刷新目录")?;
+        let f = session.as_ref().ok_or(localization::text(
+            self.locale().language,
+            "directory.sessionExpired",
+            &json!({}),
+            "文件会话已失效，请刷新目录",
+        ))?;
         if f.context != *context {
-            return Err("连接已更换，请刷新目录".into());
+            return Err(localization::text(
+                self.locale().language,
+                "directory.connectionChanged",
+                &json!({}),
+                "连接已更换，请刷新目录",
+            )
+            .into());
         }
-        let d = directories
-            .get_mut(&cursor)
-            .ok_or("目录游标已失效，请刷新此目录")?;
+        let d = directories.get_mut(&cursor).ok_or(localization::text(
+            self.locale().language,
+            "directory.cursorExpired",
+            &json!({}),
+            "目录游标已失效，请刷新此目录",
+        ))?;
         let mut entries = Vec::new();
         while entries.len() < 100 {
             if let Some(v) = d.pending.pop_front() {

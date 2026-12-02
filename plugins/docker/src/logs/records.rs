@@ -18,8 +18,19 @@ impl Stamp {
     pub fn next(self) -> Self {
         Self(self.0 + 1)
     }
-    pub fn parse(value: &str) -> Result<Self, String> {
-        let invalid = || "日志源时间无效".to_owned();
+    pub fn parse(
+        language: sodeck_plugin_client::protocol::localization::Language,
+        value: &str,
+    ) -> Result<Self, String> {
+        let invalid = || {
+            crate::localization::in_language(
+                language,
+                "logs.sourceTime",
+                serde_json::json!({}),
+                "日志源时间无效",
+            )
+            .to_owned()
+        };
         // Keep the Docker source contract stricter than chrono's RFC3339 parser.
         if !value.is_ascii()
             || value.len() < 20
@@ -97,20 +108,40 @@ impl Parser {
         self.sequence = None;
         self.skip = [true; 2];
     }
-    pub fn append(&mut self, chunks: &[OutputChunk]) -> Result<Vec<Draft>, String> {
+    pub fn append(
+        &mut self,
+        language: sodeck_plugin_client::protocol::localization::Language,
+        chunks: &[OutputChunk],
+    ) -> Result<Vec<Draft>, String> {
         let mut rows = Vec::new();
         for chunk in chunks {
-            let sequence = chunk
-                .sequence
-                .parse::<u64>()
-                .map_err(|_| "日志输出序号无效")?;
+            let sequence = chunk.sequence.parse::<u64>().map_err(|_| {
+                crate::localization::in_language(
+                    language,
+                    "logs.outputSequence",
+                    serde_json::json!({}),
+                    "日志输出序号无效",
+                )
+            })?;
             if chunk.v != 1 || self.sequence.is_some_and(|old| sequence != old + 1) {
-                return Err("日志输出版本或序号不连续".into());
+                return Err(crate::localization::in_language(
+                    language,
+                    "logs.outputContinuity",
+                    serde_json::json!({}),
+                    "日志输出版本或序号不连续",
+                ));
             }
             let channel = match chunk.source.as_str() {
                 "stdout" => 0,
                 "stderr" => 1,
-                _ => return Err("日志输出来源无效".into()),
+                _ => {
+                    return Err(crate::localization::in_language(
+                        language,
+                        "logs.outputSource",
+                        serde_json::json!({}),
+                        "日志输出来源无效",
+                    ))
+                }
             };
             self.sequence = Some(sequence);
             let bytes = unbase64(&chunk.data_base64)?;
@@ -179,7 +210,13 @@ fn display(raw: &[u8], plain: &mut super::plain::Plain) -> (Option<Stamp>, Strin
     let decoded = String::from_utf8_lossy(raw);
     let line = decoded.trim_end_matches(['\r', '\n']);
     let prefix = line.split_once(' ');
-    let time = prefix.and_then(|(time, _)| Stamp::parse(time).ok());
+    let time = prefix.and_then(|(time, _)| {
+        Stamp::parse(
+            sodeck_plugin_client::protocol::localization::Language::En,
+            time,
+        )
+        .ok()
+    });
     let text = plain.text(if time.is_some() {
         prefix.unwrap().1
     } else {
@@ -288,7 +325,11 @@ mod tests {
     }
     #[test]
     fn source_time_keeps_nanoseconds_calendar_and_zones() {
-        let time = Stamp::parse("2026-11-24T08:00:00.123456789+08:00").unwrap();
+        let time = Stamp::parse(
+            sodeck_plugin_client::protocol::localization::Language::En,
+            "2026-11-24T08:00:00.123456789+08:00",
+        )
+        .unwrap();
         assert_eq!(time.text(), "2026-11-24T00:00:00.123456789Z");
         assert_eq!(Stamp::seconds(0).text(), "1970-01-01T00:00:00.000000000Z");
         for s in [
@@ -302,12 +343,29 @@ mod tests {
             "中文中文中文中文中文中文中文中文",
             "2026-11-24T00:00:00--1:00",
         ] {
-            assert!(Stamp::parse(s).is_err());
+            assert!(Stamp::parse(
+                sodeck_plugin_client::protocol::localization::Language::En,
+                s
+            )
+            .is_err());
         }
         let maximum = "9999-12-31T23:59:59.999999999Z";
-        assert_eq!(Stamp::parse(maximum).unwrap().text(), maximum);
         assert_eq!(
-            Stamp::parse("2000-02-29T00:00:00.1Z").unwrap().text(),
+            Stamp::parse(
+                sodeck_plugin_client::protocol::localization::Language::En,
+                maximum
+            )
+            .unwrap()
+            .text(),
+            maximum
+        );
+        assert_eq!(
+            Stamp::parse(
+                sodeck_plugin_client::protocol::localization::Language::En,
+                "2000-02-29T00:00:00.1Z"
+            )
+            .unwrap()
+            .text(),
             "2000-02-29T00:00:00.100000000Z"
         );
     }
@@ -315,15 +373,18 @@ mod tests {
     fn terminal_sequences_cross_records_without_leaking_payload_or_sources() {
         let mut p = Parser::new(false);
         let rows = p
-            .append(&[
-                chunk(1, "stdout", b"2026-11-24T00:00:00Z INFO\t\x1bPqsecret\n"),
-                chunk(2, "stderr", b"2026-11-24T00:00:00Z WARN independent\n"),
-                chunk(
-                    3,
-                    "stdout",
-                    b"2026-11-24T00:00:01Z more\x1b\\\x1b(0lqqk\x1b(B\n",
-                ),
-            ])
+            .append(
+                sodeck_plugin_client::protocol::localization::Language::ZhCn,
+                &[
+                    chunk(1, "stdout", b"2026-11-24T00:00:00Z INFO\t\x1bPqsecret\n"),
+                    chunk(2, "stderr", b"2026-11-24T00:00:00Z WARN independent\n"),
+                    chunk(
+                        3,
+                        "stdout",
+                        b"2026-11-24T00:00:01Z more\x1b\\\x1b(0lqqk\x1b(B\n",
+                    ),
+                ],
+            )
             .unwrap();
         assert_eq!(rows[0].text, "INFO\t");
         assert_eq!(rows[1].text, "WARN independent");
@@ -336,15 +397,21 @@ mod tests {
         let text = "2026-11-24T00:00:00.000000001Z INFO 中文\n";
         let at = text.len() - 3;
         assert!(p
-            .append(&[chunk(1, "stdout", &text.as_bytes()[..at])])
+            .append(
+                sodeck_plugin_client::protocol::localization::Language::ZhCn,
+                &[chunk(1, "stdout", &text.as_bytes()[..at])]
+            )
             .unwrap()
             .is_empty());
         let rows = p
-            .append(&[
-                chunk(2, "stderr", b"WARN elsewhere\n"),
-                chunk(3, "stdout", &text.as_bytes()[at..]),
-                chunk(4, "stdout", text.as_bytes()),
-            ])
+            .append(
+                sodeck_plugin_client::protocol::localization::Language::ZhCn,
+                &[
+                    chunk(2, "stderr", b"WARN elsewhere\n"),
+                    chunk(3, "stdout", &text.as_bytes()[at..]),
+                    chunk(4, "stdout", text.as_bytes()),
+                ],
+            )
             .unwrap();
         assert_eq!(rows.len(), 3);
         assert_eq!(rows[1].raw, text.as_bytes());
@@ -354,19 +421,35 @@ mod tests {
     #[test]
     fn gaps_do_not_join_records_and_oversized_lines_are_explicit() {
         let mut p = Parser::new(false);
-        p.append(&[chunk(1, "stdout", b"broken")]).unwrap();
+        p.append(
+            sodeck_plugin_client::protocol::localization::Language::ZhCn,
+            &[chunk(1, "stdout", b"broken")],
+        )
+        .unwrap();
         p.gap();
         let rows = p
-            .append(&[chunk(4, "stdout", b"fragment\nINFO valid\n")])
+            .append(
+                sodeck_plugin_client::protocol::localization::Language::ZhCn,
+                &[chunk(4, "stdout", b"fragment\nINFO valid\n")],
+            )
             .unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].text, "INFO valid");
         let mut p = Parser::new(false);
         let bytes = vec![b'x'; RECORD_BYTES];
         for (i, b) in bytes.chunks(8192).enumerate() {
-            p.append(&[chunk(i as u64 + 1, "stdout", b)]).unwrap();
+            p.append(
+                sodeck_plugin_client::protocol::localization::Language::ZhCn,
+                &[chunk(i as u64 + 1, "stdout", b)],
+            )
+            .unwrap();
         }
-        let rows = p.append(&[chunk(129, "stdout", b"overflow\n")]).unwrap();
+        let rows = p
+            .append(
+                sodeck_plugin_client::protocol::localization::Language::ZhCn,
+                &[chunk(129, "stdout", b"overflow\n")],
+            )
+            .unwrap();
         assert!(rows[0].incomplete);
         assert_eq!(rows[0].raw.len(), RECORD_BYTES);
     }
@@ -374,7 +457,10 @@ mod tests {
     fn invalid_utf8_ansi_and_tty_keep_safe_text_and_raw() {
         let raw = b"\x1b[31mINFO \xff\x1b[0m\n";
         let rows = Parser::new(true)
-            .append(&[chunk(1, "stderr", raw)])
+            .append(
+                sodeck_plugin_client::protocol::localization::Language::ZhCn,
+                &[chunk(1, "stderr", raw)],
+            )
             .unwrap();
         assert_eq!(rows[0].source, "combined");
         assert_eq!(rows[0].text, "INFO �");
@@ -384,24 +470,42 @@ mod tests {
     fn fragmented_osc_truncation_and_gaps_keep_bounded_parser_state() {
         let mut p = Parser::new(false);
         assert!(p
-            .append(&[chunk(1, "stdout", b"\x1b]0;hidden")])
+            .append(
+                sodeck_plugin_client::protocol::localization::Language::ZhCn,
+                &[chunk(1, "stdout", b"\x1b]0;hidden")]
+            )
             .unwrap()
             .is_empty());
         let rows = p
-            .append(&[chunk(2, "stdout", b"title\x07INFO ok\n")])
+            .append(
+                sodeck_plugin_client::protocol::localization::Language::ZhCn,
+                &[chunk(2, "stdout", b"title\x07INFO ok\n")],
+            )
             .unwrap();
         assert_eq!(rows[0].text, "INFO ok");
         let mut oversized = b"\x1b]0;".to_vec();
         oversized.extend(vec![b'x'; RECORD_BYTES]);
         oversized.extend_from_slice(b"\x07\nINFO next\n");
-        let rows = p.append(&[chunk(3, "stdout", &oversized)]).unwrap();
+        let rows = p
+            .append(
+                sodeck_plugin_client::protocol::localization::Language::ZhCn,
+                &[chunk(3, "stdout", &oversized)],
+            )
+            .unwrap();
         assert!(rows[0].incomplete);
         assert_eq!(rows[0].text, "");
         assert_eq!(rows[1].text, "INFO next");
-        p.append(&[chunk(4, "stdout", b"\x1bPqhidden\n")]).unwrap();
+        p.append(
+            sodeck_plugin_client::protocol::localization::Language::ZhCn,
+            &[chunk(4, "stdout", b"\x1bPqhidden\n")],
+        )
+        .unwrap();
         p.gap();
         let rows = p
-            .append(&[chunk(6, "stdout", b"unknown fragment\nWARN recovered\n")])
+            .append(
+                sodeck_plugin_client::protocol::localization::Language::ZhCn,
+                &[chunk(6, "stdout", b"unknown fragment\nWARN recovered\n")],
+            )
             .unwrap();
         assert_eq!(rows[0].text, "WARN recovered");
     }

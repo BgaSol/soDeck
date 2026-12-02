@@ -211,30 +211,66 @@ mod tests {
         task.set_process("process".into(), native(0, "running", "sent"));
         for sequence in 1..=5000 {
             let guard = match task
-                .input_dispatch(sequence, operation.clone(), &pool)
+                .input_dispatch(
+                    sodeck_plugin_client::protocol::localization::Language::ZhCn,
+                    sequence,
+                    operation.clone(),
+                    &pool,
+                )
                 .unwrap()
             {
                 Dispatch::Send { guard, .. } => guard,
                 _ => panic!("expected dispatch"),
             };
             assert!(matches!(
-                task.input_dispatch(sequence, operation.clone(), &pool)
-                    .unwrap(),
+                task.input_dispatch(
+                    sodeck_plugin_client::protocol::localization::Language::ZhCn,
+                    sequence,
+                    operation.clone(),
+                    &pool
+                )
+                .unwrap(),
                 Dispatch::Existing(_)
             ));
             assert!(task
-                .input_dispatch(sequence + 1, operation.clone(), &pool)
+                .input_dispatch(
+                    sodeck_plugin_client::protocol::localization::Language::ZhCn,
+                    sequence + 1,
+                    operation.clone(),
+                    &pool
+                )
                 .is_err());
             task.observe(native(sequence, "running", "sent"), Some(sequence));
             drop(guard);
             assert!(task.snapshot().control.unwrap().attempt.is_none());
         }
-        assert!(task.input_dispatch(4999, operation.clone(), &pool).is_err());
+        assert!(task
+            .input_dispatch(
+                sodeck_plugin_client::protocol::localization::Language::ZhCn,
+                4999,
+                operation.clone(),
+                &pool
+            )
+            .is_err());
         assert!(matches!(
-            task.input_dispatch(5000, operation.clone(), &pool).unwrap(),
+            task.input_dispatch(
+                sodeck_plugin_client::protocol::localization::Language::ZhCn,
+                5000,
+                operation.clone(),
+                &pool
+            )
+            .unwrap(),
             Dispatch::Existing(_)
         ));
-        let guard = match task.input_dispatch(5001, operation.clone(), &pool).unwrap() {
+        let guard = match task
+            .input_dispatch(
+                sodeck_plugin_client::protocol::localization::Language::ZhCn,
+                5001,
+                operation.clone(),
+                &pool,
+            )
+            .unwrap()
+        {
             Dispatch::Send { guard, .. } => guard,
             _ => panic!(),
         };
@@ -250,7 +286,14 @@ mod tests {
         assert_eq!(record.native["input"]["last"]["sequence"], "5000");
         assert_eq!(record.committed, 5000);
         task.seal_input();
-        assert!(task.input_dispatch(5001, operation, &pool).is_err());
+        assert!(task
+            .input_dispatch(
+                sodeck_plugin_client::protocol::localization::Language::ZhCn,
+                5001,
+                operation,
+                &pool
+            )
+            .is_err());
     }
     #[test]
     fn cancellation_receipt_is_the_same_record_as_its_revision_notification() {
@@ -582,16 +625,24 @@ impl Task {
     }
     pub(crate) fn input_dispatch(
         self: &Arc<Self>,
+        language: sodeck_plugin_client::protocol::localization::Language,
         sequence: u64,
         operation: crate::input::NormalizedInput,
         pool: &Arc<Semaphore>,
     ) -> Result<crate::input::Dispatch, Value> {
         use crate::input::{Dispatch, InputAttempt, InputCallGuard, NormalizedInput};
         let mut r = self.state.lock().unwrap();
-        let control = r
-            .control
-            .as_ref()
-            .ok_or_else(|| crate::tasks::failure("unsupported", "文件任务不支持输入"))?;
+        let control = r.control.as_ref().ok_or_else(|| {
+            crate::tasks::failure(
+                "unsupported",
+                crate::localization::in_language(
+                    language,
+                    "task.fileInput",
+                    serde_json::json!({}),
+                    "文件任务不支持输入",
+                ),
+            )
+        })?;
         if let Some((last, original)) = &control.last_accepted {
             if sequence == *last {
                 return if original == &operation {
@@ -600,19 +651,51 @@ impl Task {
                         record: r.clone(),
                     }))
                 } else {
-                    Err(crate::tasks::failure("inputConflict", "同序号输入内容不同"))
+                    Err(crate::tasks::failure(
+                        "inputConflict",
+                        crate::localization::in_language(
+                            language,
+                            "task.inputConflict",
+                            serde_json::json!({}),
+                            "同序号输入内容不同",
+                        ),
+                    ))
                 };
             }
             if sequence < *last {
-                return Err(crate::tasks::failure("inputExpired", "旧输入不会重新发送"));
+                return Err(crate::tasks::failure(
+                    "inputExpired",
+                    crate::localization::in_language(
+                        language,
+                        "task.inputExpired",
+                        serde_json::json!({}),
+                        "旧输入不会重新发送",
+                    ),
+                ));
             }
         }
         if control.sealed || r.phase != Phase::Collecting {
-            return Err(crate::tasks::failure("inputClosed", "任务输入已封闭"));
+            return Err(crate::tasks::failure(
+                "inputClosed",
+                crate::localization::in_language(
+                    language,
+                    "task.inputClosed",
+                    serde_json::json!({}),
+                    "任务输入已封闭",
+                ),
+            ));
         }
         if let Some(attempt) = &control.attempt {
             if attempt.sequence != sequence || attempt.operation != operation {
-                return Err(crate::tasks::failure("resourceBusy", "上一项输入尚未确认"));
+                return Err(crate::tasks::failure(
+                    "resourceBusy",
+                    crate::localization::in_language(
+                        language,
+                        "task.inputPending",
+                        serde_json::json!({}),
+                        "上一项输入尚未确认",
+                    ),
+                ));
             }
             if attempt.rpc_in_flight {
                 return Ok(Dispatch::Existing(CapturedTask {
@@ -631,41 +714,107 @@ impl Task {
         {
             return Err(crate::tasks::failure(
                 "unsupported",
-                "执行模式不支持输入动作",
+                crate::localization::in_language(
+                    language,
+                    "task.inputMode",
+                    serde_json::json!({}),
+                    "执行模式不支持输入动作",
+                ),
             ));
         }
-        let process = control
-            .process_id
-            .clone()
-            .ok_or_else(|| crate::tasks::failure("inputNotReady", "原进程尚未接纳"))?;
+        let process = control.process_id.clone().ok_or_else(|| {
+            crate::tasks::failure(
+                "inputNotReady",
+                crate::localization::in_language(
+                    language,
+                    "task.processNotAdmitted",
+                    serde_json::json!({}),
+                    "原进程尚未接纳",
+                ),
+            )
+        })?;
         if control.attempt.is_none() {
             if r.native["launchAccepted"] != true {
-                return Err(crate::tasks::failure("inputNotReady", "远端启动尚未确认"));
+                return Err(crate::tasks::failure(
+                    "inputNotReady",
+                    crate::localization::in_language(
+                        language,
+                        "task.launchUnconfirmed",
+                        serde_json::json!({}),
+                        "远端启动尚未确认",
+                    ),
+                ));
             }
             let next = r.native["input"]["nextInputSequence"]
                 .as_str()
                 .and_then(|s| s.parse::<u64>().ok())
-                .ok_or_else(|| crate::tasks::failure("inputNotReady", "尚未取得输入序号"))?;
+                .ok_or_else(|| {
+                    crate::tasks::failure(
+                        "inputNotReady",
+                        crate::localization::in_language(
+                            language,
+                            "task.inputSequenceMissing",
+                            serde_json::json!({}),
+                            "尚未取得输入序号",
+                        ),
+                    )
+                })?;
             if sequence < next {
-                return Err(crate::tasks::failure("inputExpired", "旧输入不会重新发送"));
+                return Err(crate::tasks::failure(
+                    "inputExpired",
+                    crate::localization::in_language(
+                        language,
+                        "task.inputExpired",
+                        serde_json::json!({}),
+                        "旧输入不会重新发送",
+                    ),
+                ));
             }
             if sequence > next {
-                return Err(crate::tasks::failure("invalidSequence", "输入序号不连续"));
+                return Err(crate::tasks::failure(
+                    "invalidSequence",
+                    crate::localization::in_language(
+                        language,
+                        "task.inputSequenceGap",
+                        serde_json::json!({}),
+                        "输入序号不连续",
+                    ),
+                ));
             }
             if r.native["input"]["last"]["state"] == "pending" {
                 return Err(crate::tasks::failure(
                     "resourceBusy",
-                    "上一项输入尚未发送确认",
+                    crate::localization::in_language(
+                        language,
+                        "task.inputUnacknowledged",
+                        serde_json::json!({}),
+                        "上一项输入尚未发送确认",
+                    ),
                 ));
             }
             if r.native["input"]["available"] != true {
-                return Err(crate::tasks::failure("inputClosed", "远端不再接受输入"));
+                return Err(crate::tasks::failure(
+                    "inputClosed",
+                    crate::localization::in_language(
+                        language,
+                        "task.remoteInputClosed",
+                        serde_json::json!({}),
+                        "远端不再接受输入",
+                    ),
+                ));
             }
         }
-        let permit = pool
-            .clone()
-            .try_acquire_owned()
-            .map_err(|_| crate::tasks::failure("resourceBusy", "短 IO 调用已满"))?;
+        let permit = pool.clone().try_acquire_owned().map_err(|_| {
+            crate::tasks::failure(
+                "resourceBusy",
+                crate::localization::in_language(
+                    language,
+                    "task.ioFull",
+                    serde_json::json!({}),
+                    "短 IO 调用已满",
+                ),
+            )
+        })?;
         let control = r.control.as_mut().unwrap();
         control.attempt = Some(InputAttempt {
             sequence,

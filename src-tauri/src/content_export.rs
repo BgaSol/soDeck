@@ -1,4 +1,5 @@
 //! User-chosen local byte exports; content interpretation belongs to the plugin.
+use crate::localization::{text, Language};
 use crate::{resource_owner::Owner, resource_tasks::Tasks, AppCore};
 use serde_json::{json, Value};
 use std::{
@@ -6,7 +7,7 @@ use std::{
     fs::{File, OpenOptions},
     io::Write,
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, Weak},
     time::{Instant, SystemTime},
 };
 struct Output {
@@ -45,9 +46,11 @@ mod tests {
             crate::core::now()
         ));
         let core = AppCore::open(directory.clone(), "test".into()).unwrap();
+        core.set_language("zh-CN").unwrap();
         let mut output = waiting();
         output.touched -= std::time::Duration::from_secs(301);
         let export = Arc::new(Export {
+            core: Arc::downgrade(&core),
             owner: Owner {
                 plugin: "test".into(),
                 instance: "test".into(),
@@ -97,7 +100,7 @@ mod tests {
         let mut output = waiting();
         output.state = "receiving";
         output.temporary = Some(temporary.clone());
-        fail(&mut output, "写入失败".into());
+        fail(&mut output, "写入失败".into(), Language::ZhCn);
         assert_eq!(output.state, "failed");
         assert!(output
             .error
@@ -135,7 +138,7 @@ mod tests {
                 last: None,
                 touched: Instant::now() - std::time::Duration::from_secs(301),
             };
-            expire(&mut output);
+            expire(&mut output, Language::ZhCn);
             if state == "completed" {
                 assert_eq!(output.state, "completed");
                 assert!(output.error.is_none());
@@ -147,8 +150,23 @@ mod tests {
         }
         std::fs::remove_dir_all(directory).unwrap();
     }
+    #[test]
+    fn newly_expired_exports_use_current_language_and_keep_the_original_failure() {
+        let mut output = waiting();
+        output.touched -= std::time::Duration::from_secs(301);
+        expire(&mut output, Language::En);
+        assert_eq!(
+            output.error.as_deref(),
+            Some("The export timed out while waiting. Export it again.")
+        );
+        let before = value(&output);
+        expire(&mut output, Language::ZhCn);
+        cancel(&mut output, Language::ZhCn);
+        assert_eq!(value(&output), before);
+    }
 }
 struct Export {
+    core: Weak<AppCore>,
     owner: Owner,
     surface: String,
     request: String,
@@ -156,6 +174,14 @@ struct Export {
     name: String,
     output: Mutex<Output>,
     tasks: Arc<Tasks>,
+}
+impl Export {
+    fn language(&self) -> Language {
+        self.core
+            .upgrade()
+            .map(|core| core.locale().language)
+            .unwrap_or(Language::En)
+    }
 }
 impl Drop for Output {
     fn drop(&mut self) {
@@ -175,14 +201,19 @@ fn metadata(p: &PathBuf) -> Option<(u64, Option<SystemTime>)> {
         .ok()
         .map(|m| (m.len(), m.modified().ok()))
 }
-fn cancel(o: &mut Output) {
+fn cancel(o: &mut Output, language: Language) {
     if !active(o) {
         return;
     }
     o.file.take();
     if let Some(p) = o.temporary.as_ref() {
         if let Err(e) = std::fs::remove_file(&p) {
-            o.error = Some(format!("临时导出文件清理失败：{e}"));
+            o.error = Some(text(
+                language,
+                "export.cleanupFailed",
+                &json!({"error":e.to_string()}),
+                "临时导出文件清理失败：{error}",
+            ));
             o.state = "failed";
             return;
         }
@@ -190,8 +221,8 @@ fn cancel(o: &mut Output) {
     }
     o.state = "cancelled";
 }
-fn fail(o: &mut Output, error: String) {
-    cancel(o);
+fn fail(o: &mut Output, error: String, language: Language) {
+    cancel(o, language);
     let cleanup = o.error.take();
     o.state = "failed";
     o.error = Some(match cleanup {
@@ -202,10 +233,19 @@ fn fail(o: &mut Output, error: String) {
 fn value(o: &Output) -> Value {
     json!({"state":o.state,"error":o.error,"receivedBytes":o.offset.to_string()})
 }
-fn expire(o: &mut Output) {
+fn expire(o: &mut Output, language: Language) {
     let deadline = if o.state == "waitingInput" { 300 } else { 60 };
     if active(o) && o.touched.elapsed().as_secs() > deadline {
-        fail(o, "导出等待超时，请重新导出".into());
+        fail(
+            o,
+            text(
+                language,
+                "export.timeout",
+                &json!({}),
+                "导出等待超时，请重新导出",
+            ),
+            language,
+        );
     }
 }
 impl Exports {
@@ -217,7 +257,7 @@ impl Exports {
             .values()
             .filter(|e| matches(&e.owner))
         {
-            cancel(&mut e.output.lock().unwrap());
+            cancel(&mut e.output.lock().unwrap(), e.language());
             e.tasks.close();
         }
     }
@@ -232,7 +272,7 @@ impl Exports {
 }
 impl AppCore {
     pub fn content_export_begin(
-        &self,
+        self: &Arc<Self>,
         window: &str,
         token: &str,
         p: &Value,
@@ -258,12 +298,12 @@ impl AppCore {
             })
             .ok_or("文件名无效")?;
         if length > 128 * 1024 * 1024 {
-            return Err("导出超过128MiB，请缩小范围".into());
+            return Err(self.text("export.limit", &json!({}), "导出超过128MiB，请缩小范围"));
         }
         let mut entries = self.content_exports.0.lock().unwrap();
         entries.retain(|_, e| {
             let mut o = e.output.lock().unwrap();
-            expire(&mut o);
+            expire(&mut o, self.locale().language);
             active(&o) || o.touched.elapsed().as_secs() < 300
         });
         for (id, e) in entries.iter() {
@@ -286,10 +326,11 @@ impl AppCore {
                 .values()
                 .any(|e| e.owner.view == view.id && active(&e.output.lock().unwrap()))
         {
-            return Err("导出资源已满".into());
+            return Err(self.text("export.full", &json!({}), "导出资源已满"));
         }
         let id = self.next_id();
         let e = Arc::new(Export {
+            core: Arc::downgrade(self),
             owner: Owner {
                 view: view.id,
                 plugin: view.plugin_id,
@@ -321,13 +362,13 @@ impl AppCore {
             return;
         };
         let mut o = e.output.lock().unwrap();
-        expire(&mut o);
+        expire(&mut o, self.locale().language);
         if o.state != "waitingInput" {
             return;
         }
         let result = (|| {
             let Some(target) = chosen? else {
-                cancel(&mut o);
+                cancel(&mut o, self.locale().language);
                 return Ok(());
             };
             let temp = target
@@ -367,7 +408,7 @@ impl AppCore {
             .unwrap()
             .get(id)
             .cloned()
-            .ok_or("导出已释放")?;
+            .ok_or_else(|| self.text("export.released", &json!({}), "导出已释放"))?;
         if e.owner.view != view.id
             || e.owner.instance != view.plugin_instance_id
             || e.surface != token
@@ -376,11 +417,11 @@ impl AppCore {
         }
         if p["action"] == "status" {
             let mut o = e.output.lock().unwrap();
-            expire(&mut o);
+            expire(&mut o, self.locale().language);
             return Ok(value(&o));
         }
         drop(self.surface_write_admission(window, token)?);
-        let task = e.tasks.enter()?;
+        let task = e.tasks.enter_localized(self.locale().language)?;
         let core = self.clone();
         let window = window.to_owned();
         let token = token.to_owned();
@@ -388,15 +429,15 @@ impl AppCore {
             let _task = task;
             let _admission = core.surface_write_admission(&window, &token)?;
             let mut o = e.output.lock().unwrap();
-            expire(&mut o);
+            expire(&mut o, core.locale().language);
             if p["action"] == "cancel" {
-                cancel(&mut o);
+                cancel(&mut o, core.locale().language);
                 return Ok(value(&o));
             }
             let result = (|| {
                 if p["action"] == "append" {
                     if o.state != "receiving" {
-                        return Err("导出尚不可写入".into());
+                        return Err(core.text("export.notWritable", &json!({}), "导出尚不可写入"));
                     }
                     let offset = p["offset"]
                         .as_str()
@@ -436,7 +477,11 @@ impl AppCore {
                         return Ok(());
                     }
                     if o.state != "receiving" || o.offset != e.length {
-                        return Err("导出内容尚未完整接收".into());
+                        return Err(core.text(
+                            "export.incomplete",
+                            &json!({}),
+                            "导出内容尚未完整接收",
+                        ));
                     }
                     o.state = "committing";
                     o.file
@@ -447,7 +492,11 @@ impl AppCore {
                     o.file.take();
                     let target = o.target.as_ref().unwrap();
                     if metadata(target) != o.before {
-                        return Err("目标文件已变化，未覆盖".into());
+                        return Err(core.text(
+                            "export.targetChanged",
+                            &json!({}),
+                            "目标文件已变化，未覆盖",
+                        ));
                     }
                     std::fs::rename(o.temporary.as_ref().unwrap(), target)
                         .map_err(|e| e.to_string())?;
@@ -460,7 +509,7 @@ impl AppCore {
                 Ok::<_, String>(())
             })();
             if let Err(error) = result {
-                fail(&mut o, error);
+                fail(&mut o, error, core.locale().language);
             }
             Ok(value(&o))
         })

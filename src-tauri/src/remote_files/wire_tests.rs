@@ -1,6 +1,12 @@
 //! Controlled wire peers exercise application code with opaque handles and failures.
 use super::*;
 use tokio::io::{AsyncReadExt, DuplexStream};
+pub(super) fn test_core(language: &str) -> (tempfile::TempDir, Arc<AppCore>) {
+    let root = tempfile::tempdir().unwrap();
+    let core = AppCore::open(root.path().join("data"), "0.0.0".into()).unwrap();
+    core.set_language(language).unwrap();
+    (root, core)
+}
 pub(super) const HANDLE: &[u8] = b"\0\xff\x80opaque";
 pub(super) fn context() -> Context {
     Context {
@@ -95,7 +101,93 @@ pub(super) async fn name(stream: &mut DuplexStream, request: &[u8], count: u32, 
     send(stream, &bytes).await;
 }
 #[tokio::test]
+async fn read_failure_uses_language_at_receipt_and_preserves_recorded_result() {
+    let (_root, core) = test_core("zh-CN");
+    let (session, mut server) = session().await;
+    let switched = core.clone();
+    let peer = tokio::spawn(async move {
+        let open = packet(&mut server).await;
+        let mut bytes = vec![102];
+        bytes.extend_from_slice(&open[1..5]);
+        string(&mut bytes, HANDLE);
+        send(&mut server, &bytes).await;
+        let read = packet(&mut server).await;
+        switched.set_language("en").unwrap();
+        let mut bytes = vec![103];
+        bytes.extend_from_slice(&read[1..5]);
+        string(&mut bytes, b"");
+        send(&mut server, &bytes).await;
+        let close = packet(&mut server).await;
+        assert_handle(&close, 4, HANDLE);
+        status(&mut server, &close, StatusCode::Ok).await;
+        closed(&mut server).await;
+    });
+    let failure = read_small(
+        &core,
+        &session.raw,
+        "/literal 中文",
+        &FileAttributes::default(),
+        |_| {},
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(
+        failure,
+        "The server returned an empty block before the file ended."
+    );
+    core.set_language("zh-CN").unwrap();
+    assert_eq!(
+        failure,
+        "The server returned an empty block before the file ended."
+    );
+    let attrs = FileAttributes {
+        size: Some((LIMIT + 1) as u64),
+        ..Default::default()
+    };
+    assert_eq!(
+        read_small(&core, &session.raw, "/literal 中文", &attrs, |_| {})
+            .await
+            .unwrap_err(),
+        "文件超过 1 MiB，请下载后查看"
+    );
+    drop(session);
+    peer.await.unwrap();
+}
+#[tokio::test]
+async fn expired_browser_cursor_is_localized_without_discarding_directory_state() {
+    let (_root, core) = test_core("en");
+    let (session, mut server) = session().await;
+    let mut state = State {
+        session: Some(session),
+        ..Default::default()
+    };
+    let params = json!({"next":true,"cursor":"expired"});
+    let english = core
+        .list_directory(&mut state, &params, &context())
+        .await
+        .unwrap_err();
+    assert_eq!(
+        english,
+        "The directory cursor expired. Refresh this directory."
+    );
+    assert!(state.session.is_some());
+    core.set_language("zh-CN").unwrap();
+    assert_eq!(
+        core.list_directory(&mut state, &params, &context())
+            .await
+            .unwrap_err(),
+        "目录游标已失效，请刷新此目录"
+    );
+    assert_eq!(
+        english,
+        "The directory cursor expired. Refresh this directory."
+    );
+    drop(state);
+    closed(&mut server).await;
+}
+#[tokio::test]
 async fn small_read_keeps_binary_handle_and_closes_after_eof() {
+    let (_root, core) = test_core("zh-CN");
     let (session, mut server) = session().await;
     let peer = tokio::spawn(async move {
         let open = packet(&mut server).await;
@@ -125,9 +217,15 @@ async fn small_read_keeps_binary_handle_and_closes_after_eof() {
         closed(&mut server).await;
     });
     assert_eq!(
-        read_small(&session.raw, "/file", &FileAttributes::default(), |_| {})
-            .await
-            .unwrap(),
+        read_small(
+            &core,
+            &session.raw,
+            "/file",
+            &FileAttributes::default(),
+            |_| {}
+        )
+        .await
+        .unwrap(),
         b"text"
     );
     drop(session);
@@ -201,6 +299,7 @@ fn attributes_do_not_treat_special_types_as_files_or_directories() {
 }
 #[tokio::test]
 async fn read_failure_closes_opaque_handle_without_hiding_primary_error() {
+    let (_root, core) = test_core("zh-CN");
     let (session, mut server) = session().await;
     let peer = tokio::spawn(async move {
         let open = packet(&mut server).await;
@@ -216,9 +315,15 @@ async fn read_failure_closes_opaque_handle_without_hiding_primary_error() {
         status(&mut server, &close, StatusCode::Failure).await;
         closed(&mut server).await;
     });
-    let result = read_small(&session.raw, "/file", &FileAttributes::default(), |_| {})
-        .await
-        .unwrap_err();
+    let result = read_small(
+        &core,
+        &session.raw,
+        "/file",
+        &FileAttributes::default(),
+        |_| {},
+    )
+    .await
+    .unwrap_err();
     assert!(result.contains("Permission denied"), "{result}");
     drop(session);
     peer.await.unwrap();

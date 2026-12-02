@@ -13,6 +13,7 @@ mod resources;
 mod runtime;
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
+mod localization;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let holder = Arc::new(Mutex::new(None::<runtime::Shared>));
     let log_holder = Arc::new(Mutex::new(None::<Arc<logs::Logs>>));
@@ -20,8 +21,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     sodeck_plugin_client::run(move |client, callback| {
         let (method, p) = callback.into_parts();
         if method == "initialize" {
-            let directory = p["dataDirectory"].as_str().ok_or("缺少插件数据目录")?;
-            let mut state = runtime::App::new(directory.into())?;
+            let directory = p["dataDirectory"].as_str().ok_or(localization::t(
+                client,
+                "backend.missing.plugin.data.directory",
+                json!({}),
+                "缺少插件数据目录",
+            ))?;
+            let mut state = runtime::App::new(client.locale().language, directory.into())?;
             let settings = client.request(api::call::Settings(api::Page {
                 page_id: "display".to_string(),
             }))?;
@@ -33,20 +39,34 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             *holder.lock().unwrap() = Some(app);
             return Ok(json!({}));
         }
-        let app = holder
-            .lock()
-            .unwrap()
-            .clone()
-            .ok_or("Docker 插件未初始化")?;
+        let app = holder.lock().unwrap().clone().ok_or(localization::t(
+            client,
+            "backend.docker.plugin.is.not.initialized",
+            json!({}),
+            "Docker 插件未初始化",
+        ))?;
         if method == "settings.changed" {
             let mut a = app.lock().unwrap();
+            a.language = client.locale().language;
+            a.language = client.locale().language;
             if p["pageId"] != "display" {
-                return Err("未知设置页".into());
+                return Err(localization::t(
+                    client,
+                    "backend.unknown.settings.page",
+                    json!({}),
+                    "未知设置页",
+                )
+                .into());
             }
             let revision = p["revision"]
                 .as_str()
                 .and_then(|s| s.parse::<u64>().ok())
-                .ok_or("设置修订无效")?;
+                .ok_or(localization::t(
+                    client,
+                    "backend.invalid.settings.revision",
+                    json!({}),
+                    "设置修订无效",
+                ))?;
             if revision > a.settings_revision {
                 apply_settings(&mut a, &p["values"])?;
                 a.settings_revision = revision;
@@ -56,9 +76,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             return Ok(json!({"accepted":true,"revision":revision.to_string()}));
         }
-        let id = p["viewId"].as_str().ok_or("缺少 viewId")?;
+        let id = p["viewId"].as_str().ok_or(localization::t(
+            client,
+            "backend.missing.viewid",
+            json!({}),
+            "缺少 viewId",
+        ))?;
         if method == "ui.getView" && p["data"].get("read").is_some() {
-            let logs = log_holder.lock().unwrap().clone().ok_or("日志服务未就绪")?;
+            let logs = log_holder.lock().unwrap().clone().ok_or(localization::t(
+                client,
+                "backend.log.service.is.not.ready",
+                json!({}),
+                "日志服务未就绪",
+            ))?;
             let value = logs.read(id, &p["data"]["read"])?;
             return Ok(json!({"data":value}));
         }
@@ -75,11 +105,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .as_str()
                 .is_some_and(|s| s.starts_with("pull."))
         {
-            let service = pull_holder
-                .lock()
-                .unwrap()
-                .clone()
-                .ok_or("拉取服务未就绪")?;
+            let service = pull_holder.lock().unwrap().clone().ok_or(localization::t(
+                client,
+                "backend.pull.service.is.not.ready",
+                json!({}),
+                "拉取服务未就绪",
+            ))?;
             let result = service.event(id, &p["data"])?;
             return app.lock().unwrap().response(id, result).map_err(Into::into);
         }
@@ -90,20 +121,38 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         {
             let target = {
                 let a = app.lock().unwrap();
-                let v = a.views.get(id).ok_or("日志页已关闭")?;
+                let v = a.views.get(id).ok_or(localization::t(
+                    client,
+                    "backend.log.page.is.closed",
+                    json!({}),
+                    "日志页已关闭",
+                ))?;
                 if v.kind != "logs" {
-                    return Err("不是日志页面".into());
+                    return Err(localization::t(
+                        client,
+                        "backend.this.is.not.a.log.page",
+                        json!({}),
+                        "不是日志页面",
+                    )
+                    .into());
                 }
                 if v.frozen && p["data"]["action"] != "logs.status" {
-                    return Err("日志页面正在关闭".into());
+                    return Err(localization::t(
+                        client,
+                        "backend.log.page.is.closing",
+                        json!({}),
+                        "日志页面正在关闭",
+                    )
+                    .into());
                 }
                 a.snapshot(id)?
             };
-            let service = log_holder
-                .lock()
-                .unwrap()
-                .clone()
-                .ok_or("日志服务尚未就绪")?;
+            let service = log_holder.lock().unwrap().clone().ok_or(localization::t(
+                client,
+                "backend.log.service.is.not.ready",
+                json!({}),
+                "日志服务尚未就绪",
+            ))?;
             let result = service.event(id, target, &p["data"])?;
             return app.lock().unwrap().response(id, result).map_err(Into::into);
         }
@@ -112,11 +161,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let (context, resource) = {
                 let a = app.lock().unwrap();
                 a.check_scope(id, d)?;
-                let v = a.views.get(id).ok_or("视图已关闭")?;
-                let container = d["id"].as_str().ok_or("缺少容器 ID")?;
-                commands::id(container)?;
+                let v = a.views.get(id).ok_or(localization::t(
+                    client,
+                    "backend.view.is.closed",
+                    json!({}),
+                    "视图已关闭",
+                ))?;
+                let container = d["id"].as_str().ok_or(localization::t(
+                    client,
+                    "backend.missing.container.id",
+                    json!({}),
+                    "缺少容器 ID",
+                ))?;
+                commands::id(client.locale().language, container)?;
                 if v.kind != "browser" || !v.container_rows().iter().any(|r| r["id"] == container) {
-                    return Err("请从资源树选择容器".into());
+                    return Err(localization::t(
+                        client,
+                        "backend.select.a.container.in.the.resource.tree",
+                        json!({}),
+                        "请从资源树选择容器",
+                    )
+                    .into());
                 }
                 (
                     v.context.clone(),
@@ -127,8 +192,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let request = d["requestId"]
                 .as_str()
                 .filter(|s| !s.is_empty() && s.len() <= 128)
-                .ok_or("请求 ID 无效")?;
-            let result=serde_json::from_value::<api::OpenView>(json!({"expectedContext":context,"requestId":request,"viewType":"logs","resourceKey":resource,"sourceViewId":id})).map_err(|_| sodeck_plugin_client::RpcError::invalid("核心请求参数无效")).and_then(|params| client.request(api::call::OpenView(params))).map_err(|e|e.message)?;
+                .ok_or(localization::t(
+                    client,
+                    "backend.invalid.request.id",
+                    json!({}),
+                    "请求 ID 无效",
+                ))?;
+            let result=serde_json::from_value::<api::OpenView>(json!({"expectedContext":context,"requestId":request,"viewType":"logs","resourceKey":resource,"sourceViewId":id})).map_err(|_| sodeck_plugin_client::RpcError::invalid(localization::t(client, "backend.invalid.core.request.parameters", json!({}), "核心请求参数无效"))).and_then(|params| client.request(api::call::OpenView(params))).map_err(|e|e.message)?;
             return app
                 .lock()
                 .unwrap()
@@ -164,7 +234,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     v.cancelled = true;
                     v.busy = false;
                     v.data["state"] = json!("stale");
-                    v.data["error"] = json!("连接代次改变，请刷新");
+                    v.data["error"] = json!(localization::t(
+                        client,
+                        "backend.connection.generation.changed.refresh.to.retry",
+                        json!({}),
+                        "连接代次改变，请刷新"
+                    ));
                     if matches!(
                         v.data["operation"]["state"].as_str(),
                         Some("checking" | "running")
@@ -176,24 +251,55 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 "failed"
                             });
                         v.data["operation"]["message"] =
-                            json!("连接上下文改变；操作不会自动重发，请刷新状态");
+                            json!(localization::t(client, "backend.connection.context.changed.operations.are.not.replayed.refresh.the.state", json!({}), "连接上下文改变；操作不会自动重发，请刷新状态"));
                     }
                     v.revision += 1;
                 }
             }
             "ui.beforeClose" => {
-                a.views.get_mut(id).ok_or("视图已关闭")?.frozen = true;
+                a.views
+                    .get_mut(id)
+                    .ok_or(localization::t(
+                        client,
+                        "backend.view.is.closed",
+                        json!({}),
+                        "视图已关闭",
+                    ))?
+                    .frozen = true;
             }
             "ui.save" => {
-                if a.views.get(id).ok_or("视图已关闭")?.busy {
-                    return Err("请等待 Docker 请求结束，或取消请求后关闭".into());
+                if a.views
+                    .get(id)
+                    .ok_or(localization::t(
+                        client,
+                        "backend.view.is.closed",
+                        json!({}),
+                        "视图已关闭",
+                    ))?
+                    .busy
+                {
+                    return Err(localization::t(
+                        client,
+                        "backend.wait.for.the.docker.request.to.finish.or.cancel.it.before.closing",
+                        json!({}),
+                        "请等待 Docker 请求结束，或取消请求后关闭",
+                    )
+                    .into());
                 }
             }
             "ui.event" => {
                 let data = a.event(id, &p["data"])?;
                 return a.response(id, data).map_err(Into::into);
             }
-            _ => return Err("未知 Docker 方法".into()),
+            _ => {
+                return Err(localization::t(
+                    client,
+                    "backend.unknown.docker.method",
+                    json!({}),
+                    "未知 Docker 方法",
+                )
+                .into())
+            }
         }
         let data = a.snapshot(id)?;
         a.prune_bindings();
@@ -219,7 +325,12 @@ fn apply_settings(a: &mut runtime::App, values: &Value) -> Result<(), String> {
     let refresh = read("refreshSeconds", 5);
 
     if ![5, 10, 30].contains(&refresh) {
-        return Err("Docker 设置值无效".into());
+        return Err(crate::localization::in_language(
+            a.language,
+            "backend.invalidDockerSettings",
+            serde_json::json!({}),
+            "Docker 设置值无效",
+        ));
     }
     a.refresh_seconds = refresh;
     Ok(())

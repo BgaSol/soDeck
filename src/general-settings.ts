@@ -1,5 +1,7 @@
+import {t,ht} from './localization.ts';
 import { invoke } from '@tauri-apps/api/core';
 import { core } from './core';
+import {acceptLocale,locale,subscribeLocale,type LanguagePreference} from './localization.ts';
 
 export interface StartupState {
   enabled: boolean;
@@ -8,6 +10,7 @@ export interface StartupState {
 }
 interface PreferenceChange<T extends string> { saving: boolean; requested?: T; error: string }
 export interface GeneralSettingsState {
+  language: PreferenceChange<LanguagePreference> & {saved:boolean};
   theme: PreferenceChange<string>;
   close: PreferenceChange<'background' | 'exit'>;
   startup: { status?: StartupState; reading: boolean; saving: boolean; requested: boolean; error: string; readError: string; feedback: string };
@@ -16,6 +19,7 @@ export interface GeneralSettingsState {
 /** OS reads follow the visible general page; preference values remain owned by the core. */
 export class GeneralSettings {
   readonly state: GeneralSettingsState = {
+    language: {saving:false,error:'',saved:false},
     theme: { saving: false, error: '' },
     close: { saving: false, error: '' },
     startup: { reading: false, saving: false, requested: false, error: '', readError: '', feedback: '' },
@@ -24,8 +28,19 @@ export class GeneralSettings {
   private disposed = false;
   private revision = 0;
   private readAgain = false;
+  private unsubscribe:()=>void;
   constructor(private changed: () => void, private refreshApplication: () => Promise<unknown>) {
     window.addEventListener('focus', this.focus);
+    document.addEventListener('change',this.languageChange);
+    this.unsubscribe=subscribeLocale(()=>this.notify());
+  }
+  private languageChange=(event:Event)=>{const node=event.target;if(node instanceof HTMLSelectElement&&node.id==='language-preference')void this.setLanguage(node.value);};
+  async setLanguage(value:string){
+    if(!['system','zh-CN','en'].includes(value)||this.disposed||!this.active||this.state.language.saving||value===locale().preference)return;
+    const field=this.state.language;field.saving=true;field.requested=value as LanguagePreference;field.error='';field.saved=false;this.notify();
+    try{const state=await core.language(value as LanguagePreference);if(!this.disposed){acceptLocale(state);field.saved=true;}}
+    catch(error){if(!this.disposed)field.error=String(error);}
+    finally{field.saving=false;delete field.requested;this.notify();}
   }
   private focus = () => { void this.refresh(); };
   private notify() { if (this.active && !this.disposed) this.changed(); }
@@ -90,7 +105,7 @@ export class GeneralSettings {
       const status = await invoke<StartupState>('set_login_startup', { enabled });
       if (!this.disposed) {
         startup.status = status;
-        startup.feedback = status.state === 'enabled' ? '已开启，下次登录系统时生效。' : status.state === 'disabled' ? '已关闭，不影响当前运行。' : '';
+        startup.feedback = status.state === 'enabled' ? t("general.settings.enabled.takes.effect.at.your.next.system.login",{},"已开启，下次登录系统时生效。") : status.state === 'disabled' ? t("general.settings.disabled.the.current.session.is.unchanged",{},"已关闭，不影响当前运行。") : '';
       }
     } catch (error) {
       if (!this.disposed) {
@@ -104,5 +119,5 @@ export class GeneralSettings {
       }
     } finally { startup.saving = false; this.finishRead(); }
   }
-  dispose() { this.disposed = true; ++this.revision; window.removeEventListener('focus', this.focus); }
+  dispose() { this.disposed = true; ++this.revision; window.removeEventListener('focus', this.focus);document.removeEventListener('change',this.languageChange);this.unsubscribe(); }
 }

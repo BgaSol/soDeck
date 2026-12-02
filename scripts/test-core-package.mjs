@@ -100,6 +100,7 @@ try {
   report.logsMessagesNative = true;
   report.workbenchSelectionNative = {styles:true,childText:true,childField:true,hostDiagnostic:true,input:'DOM selection; no physical pointer or clipboard'};
   report.updatesNative = {discovery:true,readsDuringCommit:true,navigation:true,controlSettled:true,network:false,installer:false};
+  report.localizationNative = {initialLanguage:true,languages:['en','zh-CN'],windows:2,retainedShell:true,systemPreference:true,physicalIme:false,touchBarHardware:false};
   report.serverSharingNative = true;
   report.desktopShellNative = true;
   report.desktopStartupNative = true;

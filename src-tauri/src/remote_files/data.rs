@@ -37,9 +37,15 @@ impl AppCore {
             let view = state.ui.resource_view(&surface.view)?.clone();
             state.workspaces.validate_owned(window, &view.context)?;
             if state.ui.lifecycle.view_frozen(&view.id) {
-                return Err("文件页面正在关闭".into());
+                return Err(localization::text(
+                    self.locale().language,
+                    "files.pageClosing",
+                    &json!({}),
+                    "文件页面正在关闭",
+                )
+                .into());
             }
-            let task = view.calls.enter()?;
+            let task = view.calls.enter_localized(self.locale().language)?;
             (view, Some(task))
         } else if [
             "home",
@@ -59,7 +65,7 @@ impl AppCore {
             (v, Some(task))
         };
         let r = self.file_resource(&view.plugin_id, &view.plugin_instance_id, string(&p, "id")?)?;
-        let _task = r.tasks.enter()?;
+        let _task = r.tasks.enter_localized(self.locale().language)?;
         if r.owner.view != view.id {
             return Err("文件资源不属于此页面".into());
         }
@@ -93,7 +99,11 @@ impl AppCore {
             } else {
                 Some(self.surface_write_admission(window, token)?)
             };
-            return r.editor.lock().unwrap().draft(token, &p);
+            return r
+                .editor
+                .lock()
+                .unwrap()
+                .draft(self.locale().language, token, &p);
         }
         if action.starts_with("save.") || action.starts_with("export.") {
             return self
@@ -107,7 +117,7 @@ impl AppCore {
             match action {
                 "home" => {
                     let f = sftp(self, &mut s, &view.context).await?;
-                    Ok(json!({"path":canonical(&f.raw,".").await?}))
+                    Ok(json!({"path":canonical(self, &f.raw,".").await?}))
                 }
                 "list" => self.list_directory(&mut s, &p, &view.context).await,
                 "closeDirectory" => {
@@ -120,12 +130,12 @@ impl AppCore {
                 }
                 "stat" => {
                     let f = sftp(self, &mut s, &view.context).await?;
-                    let target = path(&p)?;
+                    let target = path(self.locale().language, &p)?;
                     let a = f.raw.stat(target).await.map_err(err)?.attrs;
-                    Ok(json!({"path":canonical(&f.raw,target).await?,"attrs":attrs(&a)}))
+                    Ok(json!({"path":canonical(self, &f.raw,target).await?,"attrs":attrs(&a)}))
                 }
                 "resolveLocation" => {
-                    let target = location::normalize(&p)?;
+                    let target = location::normalize(self.locale().language, &p)?;
                     let f = sftp(self, &mut s, &view.context).await?;
                     if p["filesystemView"] == "shell-reported" {
                         let witness = &p["witness"];
@@ -136,33 +146,58 @@ impl AppCore {
                                     && s.len() <= 4096
                                     && !s.chars().any(char::is_control)
                             })
-                            .ok_or("unsupportedLocation: 缺少文件系统对应标记")?;
+                            .ok_or(localization::text(
+                                self.locale().language,
+                                "location.noWitness",
+                                &json!({}),
+                                "unsupportedLocation: 缺少文件系统对应标记",
+                            ))?;
                         let expected = witness["value"]
                             .as_str()
                             .filter(|s| !s.is_empty() && s.len() <= 128)
-                            .ok_or("unsupportedLocation: 文件系统标记无效")?;
+                            .ok_or(localization::text(
+                                self.locale().language,
+                                "location.invalidWitness",
+                                &json!({}),
+                                "unsupportedLocation: 文件系统标记无效",
+                            ))?;
                         let a = f
                             .raw
                             .lstat(marker)
                             .await
-                            .map_err(|_| "unsupportedLocation: 终端与文件服务的文件系统无法对应")?
+                            .map_err(|_| {
+                                localization::text(
+                                    self.locale().language,
+                                    "location.mismatch",
+                                    &json!({}),
+                                    "unsupportedLocation: 终端与文件服务的文件系统无法对应",
+                                )
+                            })?
                             .attrs;
                         if !a.file_type().is_file() || a.size != Some(expected.len() as u64) {
-                            return Err(
-                                "unsupportedLocation: 终端与文件服务的文件系统无法对应".into()
-                            );
+                            return Err(localization::text(
+                                self.locale().language,
+                                "location.mismatch",
+                                &json!({}),
+                                "unsupportedLocation: 终端与文件服务的文件系统无法对应",
+                            )
+                            .into());
                         }
-                        let bytes = read_small(&f.raw, marker, &a, |n| {
+                        let bytes = read_small(self, &f.raw, marker, &a, |n| {
                             self.record_business(&r.owner, 0, n as u64)
                         })
                         .await?;
                         if bytes != expected.as_bytes() {
-                            return Err(
-                                "unsupportedLocation: 终端与文件服务的文件系统无法对应".into()
-                            );
+                            return Err(localization::text(
+                                self.locale().language,
+                                "location.mismatch",
+                                &json!({}),
+                                "unsupportedLocation: 终端与文件服务的文件系统无法对应",
+                            )
+                            .into());
                         }
                     }
-                    let resolved = canonical(&f.raw, &target).await?;
+                    let resolved = canonical(self, &f.raw, &target).await?;
                     let a = f.raw.stat(resolved.clone()).await.map_err(err)?.attrs;
                     self.workspace_state().validate_identity(&view.context)?;
                     Ok(json!({"path":resolved,"attrs":attrs(&a)}))
@@ -174,7 +209,7 @@ impl AppCore {
                 _ => Err("未知文件数据方法".into()),
             }
         };
-        let result = tokio::select! {biased;_=cancel.cancelled()=>Err("文件页面已关闭".into()),v=tokio::time::timeout(Duration::from_secs(35),work)=>v.map_err(|_|"文件操作超时；请刷新后重试".to_string()).and_then(|v|v)};
+        let result = tokio::select! {biased;_=cancel.cancelled()=>Err(localization::text(self.locale().language, "files.pageClosed", &json!({}), "文件页面已关闭").into()),v=tokio::time::timeout(Duration::from_secs(35),work)=>v.map_err(|_|localization::text(self.locale().language, "files.timeout", &json!({}), "文件操作超时；请刷新后重试").to_string()).and_then(|v|v)};
         if result.is_err() && ["list", "home", "stat", "document.load"].contains(&action) {
             let mut state = r.state.lock().await;
             if let Some(session) = state.session.take() {

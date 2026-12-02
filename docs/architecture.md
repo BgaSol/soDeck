@@ -20,6 +20,12 @@
 
 共享 [plugin-protocol](../crates/plugin-protocol/src/lib.rs) 定义 API 版本、Context、请求和错误，核心与插件客户端使用同一契约。[页面 SDK](../packages/plugin-sdk/src/index.js) 随每个插件独立打包，负责 Surface 身份、等待请求与清理。
 
+## 语言状态与显示资源
+
+核心 [localization.rs](../src-tauri/src/localization.rs) 持有每个 AppCore 实例的语言状态与提交序列；[平台适配](../src-tauri/src/platform/locale.rs)读取 Windows、Linux、macOS 的首选 UI 语言。偏好保存成功后才发布新状态，系统刷新与显式保存串行提交，语言状态锁不跨存储操作持有。不可变字典可共享缓存，不使用可变的进程全局语言。
+
+宿主在第一次创建 Shell 前确定语言，通过事件和带修订的快照同步各窗口；插件后端和 Surface 接收相同状态，原地更新显示。翻译由产生文案的组件负责，核心不存六插件业务词库；核心独立构建不需要插件资源。静态声明保留原始版本，仅投影显示字段，用户数据、资源身份、设置 token 和已产生的记录不随语言变动。完整字段与旧 API 兼容只在[插件 API](plugin-api.md#语言与显示投影)定义，用户规则见[界面语言](features/internationalization.md)。
+
 核心两级标签从同一次 `component_ui(snapshot)` 读取工作区与组件位置，由原工作台锁提供一致事实；Shell 继续拥有可见路由。屏幕、键盘与 Touch Bar 共用准确 Context/Host/Group 的选择和默认新建入口，[page-creation.ts](../src/page-creation.ts)只观察已有命令回执并派生组级等待，不登记第二套业务资源。核心的[标签目标校验](../src-tauri/src/tab_navigation.rs)在原接纳锁内拒绝已变更的位置。
 
 [标签投影](../src/tab-navigation.ts)与[Touch Bar 前端桥接](../src/touchbar.ts)只发布只读状态和明确动作；[原生适配](../src-tauri/src/touchbar.rs)按真实窗口文档代次、投影 revision 拒绝乱序更新和陈旧点击，macOS 模块在主线程使用 NSTouchBar 和原生控件，管理展开、翻页与显示编号。Tauri 继续拥有窗口/网页和 delegate；插件 API、连接/关闭/迁移服务保持原边界。原生模态创建和释放刷新所属窗口可用性，原生对象与布局烟测不代表实体 Touch Bar 已通过。用户行为见[工作台](features/workbench.md#macos-touch-bar-标签导航)。

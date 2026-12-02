@@ -65,8 +65,14 @@ impl App {
         self.client
             .request(request)
             .and_then(|reply| {
-                serde_json::to_value(reply)
-                    .map_err(|_| RpcError::local("核心回复无法写入 MCP 证据"))
+                serde_json::to_value(reply).map_err(|_| {
+                    RpcError::local(crate::localization::t(
+                        &self.client,
+                        "mcp.evidenceSerialize",
+                        serde_json::json!({}),
+                        "核心回复无法写入 MCP 证据",
+                    ))
+                })
             })
             .map_err(|e: RpcError| json!({"code":e.code,"message":e.message,"details":e.data}))
     }

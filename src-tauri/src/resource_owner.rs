@@ -19,7 +19,11 @@ impl AppCore {
             || view.context != owner.context
             || view.plugin_instance_id != owner.instance
         {
-            return Err("资源目标正在关闭或上下文已改变".into());
+            return Err(self.text(
+                "resources.targetChanged",
+                &serde_json::json!({}),
+                "资源目标正在关闭或上下文已改变",
+            ));
         }
         Ok(ui)
     }
@@ -30,7 +34,11 @@ impl AppCore {
         view: &str,
     ) -> Result<Owner, String> {
         if self.is_closing() {
-            return Err("应用正在退出".into());
+            return Err(self.text(
+                "resources.appQuitting",
+                &serde_json::json!({}),
+                "应用正在退出",
+            ));
         }
         let live = self
             .instances
@@ -43,15 +51,27 @@ impl AppCore {
                     && p.status == crate::model::PluginStatus::Running
             });
         if !live {
-            return Err("插件实例已停止".into());
+            return Err(self.text(
+                "resources.instanceStopped",
+                &serde_json::json!({}),
+                "插件实例已停止",
+            ));
         }
         let ui = self.ui_state();
         let v = ui.resource_view(view)?;
         if v.plugin_id != plugin || v.plugin_instance_id != instance {
-            return Err("资源视图不属于此插件实例".into());
+            return Err(self.text(
+                "resources.viewNotOwned",
+                &serde_json::json!({}),
+                "资源视图不属于此插件实例",
+            ));
         }
         if ui.lifecycle.view_frozen(&v.id) {
-            return Err("工作区正在关闭".into());
+            return Err(self.text(
+                "resources.workspaceClosing",
+                &serde_json::json!({}),
+                "工作区正在关闭",
+            ));
         }
         Ok(Owner {
             plugin: plugin.into(),

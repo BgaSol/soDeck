@@ -127,6 +127,7 @@ async fn td(core: &Arc<AppCore>, window: &str, token: &str, p: Value) -> Result<
         None,
     )
     .await
+    .map_err(|error|error.message)
 }
 async fn subscribe(
     core: &Arc<AppCore>,

@@ -5,6 +5,7 @@ use crate::{
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
+use sodeck_plugin_protocol::localization::Language;
 use std::sync::{Arc, Mutex};
 use tokio_util::sync::CancellationToken;
 
@@ -65,13 +66,22 @@ impl OutputTarget {
         stderr: bool,
         bytes: &[u8],
         cancel: &CancellationToken,
+        language: Language,
     ) -> Result<(), String> {
         match self {
             Self::Memory(out) => {
                 let mut out = out.lock().unwrap();
-                for (stderr, bytes) in out.decoder.push(stderr, bytes)? {
+                for (stderr, bytes) in out.decoder.push_localized(language, stderr, bytes)? {
                     if out.stdout.len() + out.stderr.len() + bytes.len() > out.limit {
-                        return Err("outputLimit:命令输出超过预算".into());
+                        return Err(format!(
+                            "outputLimit:{}",
+                            crate::terminal::localization::text(
+                                language,
+                                "outputBudget",
+                                &json!({}),
+                                "命令输出超过预算"
+                            )
+                        ));
                     }
                     if stderr {
                         out.stderr.extend(bytes);
@@ -82,7 +92,11 @@ impl OutputTarget {
                 Ok(())
             }
             Self::Capture(out) => {
-                let chunks = out.decoder.lock().unwrap().push(stderr, bytes)?;
+                let chunks = out
+                    .decoder
+                    .lock()
+                    .unwrap()
+                    .push_localized(language, stderr, bytes)?;
                 let mut encoded = Vec::new();
                 for (stderr, bytes) in chunks {
                     for bytes in bytes.chunks(8192) {
@@ -111,14 +125,44 @@ impl OutputTarget {
             Self::Terminal(out) => out.push(bytes, cancel).await,
         }
     }
-    pub fn finish(&self, terminal_result: Value) -> Result<(), String> {
+    pub fn finish(&self, terminal_result: Value, language: Language) -> Result<(), String> {
         match self {
-            Self::Memory(out) => out.lock().unwrap().decoder.finish(),
-            Self::Capture(out) => out.decoder.lock().unwrap().finish(),
+            Self::Memory(out) => out.lock().unwrap().decoder.finish_localized(language),
+            Self::Capture(out) => out.decoder.lock().unwrap().finish_localized(language),
             Self::Terminal(out) => {
                 out.finish(terminal_result);
                 Ok(())
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[tokio::test]
+    async fn output_limits_keep_captured_bytes_and_use_the_feedback_language() {
+        let memory = Arc::new(Mutex::new(MemoryOutput::new(3, false)));
+        let target = OutputTarget::Memory(memory.clone());
+        let cancel = CancellationToken::new();
+        target
+            .append(false, b"a\0\xff", &cancel, Language::En)
+            .await
+            .unwrap();
+        let english = target
+            .append(true, b"x", &cancel, Language::En)
+            .await
+            .unwrap_err();
+        assert_eq!(english, "outputLimit:Command output exceeds the budget.");
+        assert_eq!(
+            target
+                .append(true, b"x", &cancel, Language::ZhCn)
+                .await
+                .unwrap_err(),
+            "outputLimit:命令输出超过预算"
+        );
+        assert_eq!(memory.lock().unwrap().stdout, b"a\0\xff");
+        assert!(memory.lock().unwrap().stderr.is_empty());
+        assert_eq!(english, "outputLimit:Command output exceeds the budget.");
     }
 }

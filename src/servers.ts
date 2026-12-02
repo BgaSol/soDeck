@@ -1,3 +1,5 @@
+import {withLanguageUpdate} from './dom-update';
+import {t,ht,subscribeLocale} from './localization.ts';
 import {enterMotion} from './motion.js';
 import {ServerDialogs} from './server-dialogs';
 import {ServerSharing} from './server-sharing';
@@ -16,13 +18,14 @@ type EditorIntent={kind:'new-server';path?:string}|{kind:'new-proxy';parent?:Fra
 interface LocalAction {name:string;id:string;path?:string;index?:string}
 
 
-interface Frame {
+interface Frame {refresh?:()=>void;
   dialog: HTMLDialogElement; kind: "editor" | "confirm";
   draft?: Draft; initial?: string; proxy?: boolean;
   revision: number; busy: boolean; error: string;
   returnFocus?: HTMLElement; returnPath?:string; notice?: string; parent?:Frame;
 }
 export class ServerManager {
+  private stopLocale=subscribeLocale(()=>withLanguageUpdate(()=>{if(this.catalog)this.tree=connectionTree(this.catalog);this.render();for(const f of this.frames){if(f.kind==='editor')this.renderEditor(f);else f.refresh?.();}}));
   onSelection?:()=>void;
   private connections: ConnectionView[] = [];
   setConnections(views: ConnectionView[]) { this.connections = views; this.render(); }
@@ -88,7 +91,7 @@ export class ServerManager {
       this.acceptCatalog(catalog); this.render(); return !catalog.error;
     } catch (error) {
       if (this.disposed || generation !== this.generation) return false;
-      this.readError = `无法读取服务器目录：${error}`; this.render(); return false;
+      this.readError = t("servers.unable.to.read.server.catalog.2",{value0:(error)},"无法读取服务器目录：{value0}"); this.render(); return false;
     }
   }
   private acceptCatalog(catalog:Catalog) {
@@ -98,7 +101,7 @@ export class ServerManager {
     this.catalog=catalog;this.tree=connectionTree(catalog);this.readError='';this.sharing.catalogChanged();
     const tree=this.tree!,used=new Set(catalog.servers.flatMap(server=>server.tagIds));
     this.state.tags=this.state.tags.filter(id=>used.has(id));
-    if(this.state.selected&&!tree.index.has(this.state.selected)){this.state.selected=previous?this.recordPath(previous.recordId):'';if(!this.state.selected){this.state.detailOpen=false;this.notify('所选资料已不存在');}}
+    if(this.state.selected&&!tree.index.has(this.state.selected)){this.state.selected=previous?this.recordPath(previous.recordId):'';if(!this.state.selected){this.state.detailOpen=false;this.notify(t("servers.selected.entry.no.longer.exists",{},"所选资料已不存在"));}}
     this.state.collapsed=new Set([...this.state.collapsed].filter(key=>tree.index.has(key)));
   }
   private recordPath(id:string,preferred=this.state.selected) {
@@ -145,7 +148,7 @@ export class ServerManager {
   }
   private render(motion=false) {
     if (this.disposed) return;
-    updateDOM(this.host, this.catalog ? page({...this.catalog,error:this.readError||this.catalog.error}, this.state, this.connections,this.tree,this.importedTargets,this.copyingAll) : this.readError ? `<div class="error-box" role="alert">${e(this.readError)} ${action("reload", "重试")}</div>` : "", motion);
+    updateDOM(this.host, this.catalog ? page({...this.catalog,error:this.readError||this.catalog.error}, this.state, this.connections,this.tree,this.importedTargets,this.copyingAll) : this.readError ? `<div class="error-box" role="alert">${e(this.readError)} ${action("reload", t("servers.retry",{},"重试"))}</div>` : "", motion);
     const tree=this.host.querySelector<HTMLElement>('.connection-tree')??undefined;
     if(this.linesTree!==tree){if(this.linesTree)this.linesObserver.unobserve(this.linesTree);this.linesTree=tree;if(tree)this.linesObserver.observe(tree);}
     const route = this.host.querySelector('.catalog-detail .route-preview') ?? undefined;
@@ -153,11 +156,11 @@ export class ServerManager {
     this.updateMenu();
     this.scheduleLines();
   }
-  dispose() { this.sharing.close(true);this.menu.dispose();this.linesObserver.disconnect();this.routeObserver.disconnect();this.routeEvents.abort();this.host.classList.add('route-motion-paused');if(this.linesFrame!==undefined)cancelAnimationFrame(this.linesFrame);this.disposed = true; this.generation++; clearTimeout(this.selectionTimer); while(this.frames.length)this.dismiss(this.frames[this.frames.length-1]);this.dialogs.dispose(); }
+  dispose() {this.stopLocale(); this.sharing.dispose();this.menu.dispose();this.linesObserver.disconnect();this.routeObserver.disconnect();this.routeEvents.abort();this.host.classList.add('route-motion-paused');if(this.linesFrame!==undefined)cancelAnimationFrame(this.linesFrame);this.disposed = true; this.generation++; clearTimeout(this.selectionTimer); while(this.frames.length)this.dismiss(this.frames[this.frames.length-1]);this.dialogs.dispose(); }
   private top() { return this.frames.at(-1); }
   private frame(kind: Frame["kind"]): Frame {
     this.menu.close('immediate');
-    const dialog = this.dialogs.create(kind === "editor" ? "编辑资料" : "确认操作", kind === "editor" ? "endpoint-dialog" : "small-dialog", () => {void this.cancel(frame);});
+    const dialog = this.dialogs.create(kind === "editor" ? t("servers.edit.details",{},"编辑资料") : t("servers.confirm.action",{},"确认操作"), kind === "editor" ? "endpoint-dialog" : "small-dialog", () => {void this.cancel(frame);});
     const frame: Frame = { dialog, kind, revision: this.catalog!.revision, busy: false, error: "" };
     dialog.addEventListener("click", event => {
       if (frame !== this.top()) return;
@@ -188,7 +191,7 @@ export class ServerManager {
   private openEditor(intent:EditorIntent,returnPath?:string) {
     const copy=intent.kind==='copy',id='id'in intent?intent.id:undefined;
     const record=id?[...(this.catalog?.servers??[]),...(this.catalog?.proxies??[])].find(r=>r.id===id):undefined;
-    if(id&&!record)throw new Error('资料已不存在，请刷新目录');
+    if(id&&!record)throw new Error(t("servers.entry.no.longer.exists.refresh.the.catalog",{},"资料已不存在，请刷新目录"));
     const proxy=intent.kind==='new-proxy'||record?.protocol==='socks5';
     const draft=intent.kind==='new-server'&&intent.path?newViaDraft(routeTo(this.tree!,intent.path),this.state.tags):copy&&record?.protocol==='ssh'?newCopyDraft(record):newDraft(record);
     if(proxy&&!record){draft.port='1080';draft.authType='none';}
@@ -197,8 +200,8 @@ export class ServerManager {
     this.menu.close('immediate');this.onSelection?.();const f=this.frame('editor');
     f.proxy=proxy;f.draft=draft;f.returnPath=returnPath;f.returnFocus=returnFocus;
     if(intent.kind==='new-proxy'&&intent.parent){f.parent=intent.parent;f.revision=intent.parent.revision;}
-    if(intent.kind==='new-server'&&intent.path)f.notice=`已带入经「${this.tree!.index.get(intent.path)!.record!.name}」的访问路径，可调整。`;
-    if(copy)f.dialog.setAttribute('aria-label','复制服务器');
+    if(intent.kind==='new-server'&&intent.path)f.notice=t("servers.access.path.through.is.prefilled.and.can.be",{value0:(this.tree!.index.get(intent.path)!.record!.name)},"已带入经「{value0}」的访问路径，可调整。");
+    if(copy)f.dialog.setAttribute('aria-label',t("servers.duplicate.server",{},"复制服务器"));
     f.initial=JSON.stringify(draft);this.renderEditor(f);this.dialogs.show(f.dialog);
     const host=f.dialog.querySelector<HTMLInputElement>('[data-field="host"]');host?.focus();if(copy)host?.select();
   }
@@ -227,9 +230,11 @@ export class ServerManager {
   private dirty(f: Frame) {
     return !!f.draft && f.initial !== JSON.stringify(f.draft);
   }
-  private confirm(title: string, text: string, accept = "确定"): Promise<boolean> {
+  private confirm(title: string|(()=>string), text: string|(()=>string), accept: string|(()=>string) = t("servers.confirm",{},"确定")): Promise<boolean> {
     const f = this.frame("confirm");
-    f.dialog.innerHTML = `<header class="catalog-dialog-heading"><h2>${e(title)}</h2></header><div class="confirmation-body"><p>${e(text)}</p></div><footer class="catalog-dialog-footer">${action("confirm-no", "取消")}${action("confirm-yes", e(accept), "", "primary")}</footer>`;
+    const read=(value:string|(()=>string))=>typeof value==='function'?value():value;
+    f.refresh=()=>updateDOM(f.dialog,`<header class="catalog-dialog-heading"><h2>${e(read(title))}</h2></header><div class="confirmation-body"><p>${e(read(text))}</p></div><footer class="catalog-dialog-footer">${action("confirm-no",t("servers.cancel",{},"取消"))}${action("confirm-yes",e(read(accept)),"","primary")}</footer>`);
+    f.refresh();
     return new Promise(resolve => {
       const finish = (value: boolean) => { this.dismiss(f); resolve(value); };
       f.dialog.addEventListener("click", event => {
@@ -242,14 +247,14 @@ export class ServerManager {
   }
   private async cancel(f: Frame) {
     if (f.busy || f.kind === "confirm") return;
-    if (!this.dirty(f) || await this.confirm("放弃未保存的修改？", "当前表单的修改尚未保存。已经单独保存的代理会保留；未保存的标签会随表单丢弃。", "放弃修改")) this.dismiss(f);
+    if (!this.dirty(f) || await this.confirm(()=>(t("servers.discard.unsaved.changes",{},"放弃未保存的修改？")), ()=>(t("servers.changes.in.this.form.are.unsaved.proxies.saved",{},"当前表单的修改尚未保存。已经单独保存的代理会保留；未保存的标签会随表单丢弃。")), ()=>(t("servers.discard.changes",{},"放弃修改")))) this.dismiss(f);
   }
   setCloseBlocked(blocked:boolean) {if(blocked)this.menu.close('immediate');this.dialogs.block(blocked);}
   async closeInputs(decision:"collect"|"save"|"discard") {
-    if(decision!=="collect"&&(this.busy||this.sharing.submitting||this.frames.some(f=>f.busy)))throw new Error("服务器资料正在保存，请等待原操作结束");
-    const drafts=this.frames.filter(f=>this.dirty(f)||f.busy).map((f,index)=>({id:`server:${index}`,title:"服务器资料表单",dirty:this.dirty(f),busy:f.busy}));
-    if(this.sharing.submitting)drafts.push({id:"server:import",title:"导入服务器连接",dirty:false,busy:true});
-    if(decision==="save"&&drafts.length)throw new Error("请返回服务器资料表单保存，然后重新关闭");
+    if(decision!=="collect"&&(this.busy||this.sharing.submitting||this.frames.some(f=>f.busy)))throw new Error(t("servers.server.details.are.saving.wait.for.the.original",{},"服务器资料正在保存，请等待原操作结束"));
+    const drafts=this.frames.filter(f=>this.dirty(f)||f.busy).map((f,index)=>({id:`server:${index}`,title:t("servers.server.details.form",{},"服务器资料表单"),dirty:this.dirty(f),busy:f.busy}));
+    if(this.sharing.submitting)drafts.push({id:"server:import",title:t("servers.import.server.connections",{},"导入服务器连接"),dirty:false,busy:true});
+    if(decision==="save"&&drafts.length)throw new Error(t("servers.save.in.the.server.details.form.then.close",{},"请返回服务器资料表单保存，然后重新关闭"));
     if(decision==="discard"){this.sharing.close();while(this.frames.length)this.dismiss(this.frames[this.frames.length-1]);}
     return decision==="discard"?[]:drafts;
   }
@@ -266,9 +271,9 @@ export class ServerManager {
         if(this.readError||this.catalog?.error)throw new Error(this.readError||this.catalog!.error!);
         const d = f.draft!;
         if(!f.proxy)commitTagInput(d,this.catalog!);
-        if (d.routed && !f.proxy && !d.route.length) throw new Error("请添加中转节点，或选择直接连接");
-        if (d.routed && d.route.some(r => r.kind === "ssh" ? !r.serverId : !r.proxyId)) throw new Error("请为每一站选择已保存的资料");
-        if (!/^\d+$/.test(d.port) || +d.port < 1 || +d.port > 65535) throw new Error("端口范围为 1–65535");
+        if (d.routed && !f.proxy && !d.route.length) throw new Error(t("servers.add.a.hop.or.choose.a.direct.connection",{},"请添加中转节点，或选择直接连接"));
+        if (d.routed && d.route.some(r => r.kind === "ssh" ? !r.serverId : !r.proxyId)) throw new Error(t("servers.choose.a.saved.entry.for.each.hop",{},"请为每一站选择已保存的资料"));
+        if (!/^\d+$/.test(d.port) || +d.port < 1 || +d.port > 65535) throw new Error(t("servers.port.must.be.between.1.and.65535",{},"端口范围为 1–65535"));
         this.renderEditor(f);
         const id = await this.mutate({ op: f.proxy ? "saveProxy" : "saveServer", draft: toInput(d, !!f.proxy) }, f.revision);
         if(this.disposed||f!==this.top())return;
@@ -277,7 +282,7 @@ export class ServerManager {
           parent.revision = this.catalog!.revision;
           parent.draft.routed = true; parent.draft.route.push({ id: crypto.randomUUID(), kind: "socks5", proxyId: id! }); this.renderEditor(parent);
         } else { const saved=this.catalog!.servers.find(s=>s.id===id);this.selectRecord(id!,d.id&&f.returnPath?f.returnPath:saved?targetPath(saved):undefined); this.render(); }
-        this.notify(f.proxy ? "代理资料已保存" : !d.id ? "服务器资料已创建"+(this.state.query||this.state.tags.length?"；当前筛选未显示时可点击显示此资料":"") : "服务器资料已保存");
+        this.notify(f.proxy ? t("servers.proxy.details.saved",{},"代理资料已保存") : !d.id ? t("servers.server.entry.created",{},"服务器资料已创建")+(this.state.query||this.state.tags.length?t("servers.if.hidden.by.filters.click.show.this.entry",{},"；当前筛选未显示时可点击显示此资料"):"") : t("servers.server.details.saved",{},"服务器资料已保存"));
         if (d.copySource) this.host.querySelector<HTMLElement>('.catalog-detail [data-connect-server]')?.focus();
       }
     } catch (error) {
@@ -292,14 +297,14 @@ export class ServerManager {
     const choices=[this.host.querySelector<HTMLElement>(selector),...this.host.querySelectorAll<HTMLElement>('.connection-node[tabindex="0"],.connection-node,#tree-origin,#catalog-query')];
     choices.find((node):node is HTMLElement=>!!node&&visible(node))?.focus({preventScroll:true});
   }
-  private unavailable(){return this.readError||this.catalog?.error||(this.busy?'资料正在保存，请等待完成':'');}
+  private unavailable(){return this.readError||this.catalog?.error||(this.busy?t("servers.entry.is.saving.wait.for.it.to.finish",{},"资料正在保存，请等待完成"):'');}
   private pathStamp(path:string){
     return JSON.stringify([...ancestors(this.tree?.index.get(path),this.tree!.index)].map(key=>{
       const node=this.tree!.index.get(key)!,r=node.record;
       return [key,node.target,r?.host,r?.port,r&&'username'in r?r.username:undefined,r?.authentication.type,r?.authentication.privateKeyPath,r?.authentication.username];
     }));
   }
-  private actions(path?:string){return serverActions(path?this.tree?.index.get(path):undefined,this.tree!,this.connections.find(v=>v.serverId===this.tree?.index.get(path??'')?.recordId),this.unavailable()).map(a=>a.command.kind==='copy-all'?{...a,disabled:a.disabled||(!this.catalog?.servers.length?'暂无可分享的服务器':'')}:a);}
+  private actions(path?:string){return serverActions(path?this.tree?.index.get(path):undefined,this.tree!,this.connections.find(v=>v.serverId===this.tree?.index.get(path??'')?.recordId),this.unavailable()).map(a=>a.command.kind==='copy-all'?{...a,disabled:a.disabled||(!this.catalog?.servers.length?t("servers.no.servers.available.to.share",{},"暂无可分享的服务器"):'')}:a);}
   private contextMenu(event:MouseEvent){
     const anchor=(event.target as Element).closest<HTMLElement>('.connection-node,.tree-origin');if(!anchor||!this.catalog)return;
     event.preventDefault();this.openNodeMenu(anchor,{x:event.clientX,y:event.clientY,contextElement:anchor});
@@ -317,9 +322,9 @@ export class ServerManager {
       restore:()=>this.focusPath(path??'@root'),valid:()=>this.menuSourceValid(source)});
   }
   private menuTitle(source:MenuSource){
-    if(source.kind==='toolbar')return '新增资料';if(source.kind==='root')return '本机';
+    if(source.kind==='toolbar')return t("servers.add.entry",{},"新增资料");if(source.kind==='root')return t("servers.this.device",{},"本机");
     const node=this.tree!.index.get(source.path)!;
-    return `${node.record?.name??'资料已不存在'} · ${node.kind==='ssh'?'SSH':'SOCKS5'}`;
+    return `${node.record?.name??t("servers.entry.no.longer.exists",{},"资料已不存在")} · ${node.kind==='ssh'?'SSH':'SOCKS5'}`;
   }
   private openMenu(anchor:HTMLElement){
     if(this.menu.source?.kind==='toolbar'){this.menu.close('cancel');return;}
@@ -329,7 +334,7 @@ export class ServerManager {
   }
   private updateMenu(){
     const source=this.menu.source;if(!source)return;
-    if(!this.menuSourceValid(source)){this.menu.close('immediate');if(source.kind==='node')this.notify('节点位置已变化，请重新打开菜单');return;}
+    if(!this.menuSourceValid(source)){this.menu.close('immediate');if(source.kind==='node')this.notify(t("servers.node.position.changed.reopen.the.menu",{},"节点位置已变化，请重新打开菜单"));return;}
     this.menu.update(this.actions(source.kind==='node'?source.path:undefined).filter(a=>source.kind==='root'?a.command.kind!=='copy-all':source.kind!=='toolbar'||a.group==='create'),this.menuTitle(source));
   }
   private async handleButton(button:HTMLElement){
@@ -343,15 +348,15 @@ export class ServerManager {
   }
   private async execute(command:ServerCommand,source?:MenuSource){
     if(this.disposed||this.busy||this.top()?.busy)return;
-    if(source&&!this.menuSourceValid(source))throw new Error('菜单来源已变化，请重新选择');
+    if(source&&!this.menuSourceValid(source))throw new Error(t("servers.menu.source.changed.please.choose.again",{},"菜单来源已变化，请重新选择"));
     const path='path'in command?command.path:undefined;
-    if(path&&!this.tree?.index.has(path))throw new Error('节点位置已变化，请重新打开菜单');
+    if(path&&!this.tree?.index.has(path))throw new Error(t("servers.node.position.changed.reopen.the.menu",{},"节点位置已变化，请重新打开菜单"));
     const item=this.actions(path).find(a=>a.command.kind===command.kind&&(!('id'in command)||'id'in a.command&&a.command.id===command.id));
     if(item?.disabled)throw new Error(item.disabled);
     if(['share','copy-all','import-share','edit','copy','delete','new-server','new-proxy','new-via','connect'].includes(command.kind)&&this.unavailable())throw new Error(this.unavailable());
     const origin=source?.kind==='node'?source.path:source?.kind==='root'?'@root':source?.kind==='toolbar'?'@new':undefined;
     const id='id'in command?command.id:'',record=[...(this.catalog?.servers??[]),...(this.catalog?.proxies??[])].find(r=>r.id===id);
-    if(['share','edit','copy','delete','locate-target'].includes(command.kind)&&!record)throw new Error('资料已不存在，请刷新目录');
+    if(['share','edit','copy','delete','locate-target'].includes(command.kind)&&!record)throw new Error(t("servers.entry.no.longer.exists.refresh.the.catalog",{},"资料已不存在，请刷新目录"));
     switch(command.kind){
       case 'share':this.menu.close('immediate');this.onSelection?.();await this.sharing.export(id);break;
       case 'copy-all':
@@ -365,23 +370,23 @@ export class ServerManager {
       case 'new-proxy':this.openEditor({kind:'new-proxy'},origin);break;
       case 'new-via':this.openEditor({kind:'new-server',path:command.path},command.path);break;
       case 'edit':this.openEditor({kind:'edit',id},origin);break;
-      case 'copy':if(record!.protocol==='ssh')this.openEditor({kind:'copy',id},origin);else{await this.listMutation({op:'copyProxy',id});this.notify('已复制代理资料，未复制密码或口令');}break;
+      case 'copy':if(record!.protocol==='ssh')this.openEditor({kind:'copy',id},origin);else{await this.listMutation({op:'copyProxy',id});this.notify(t("servers.proxy.details.copied.without.passwords.or.passphrases",{},"已复制代理资料，未复制密码或口令"));}break;
       case 'locate-target':await this.perform({name:'locate-target',id});break;
       case 'delete':{
-        if(this.connections.some(v=>v.serverId===id&&v.state==='connecting'))throw new Error('请先取消连接并等待结束');
-        const deps=referenced(this.catalog!,id);if(deps.length){await this.confirm('此资料正在被引用',`请先编辑以下服务器的路径：${deps.map(s=>s.name).join('、')}`,'知道了');if(path)this.focusPath(path);break;}
+        if(this.connections.some(v=>v.serverId===id&&v.state==='connecting'))throw new Error(t("servers.cancel.the.connection.and.wait.for.it.to",{},"请先取消连接并等待结束"));
+        const deps=referenced(this.catalog!,id);if(deps.length){await this.confirm(()=>(t("servers.this.entry.is.referenced",{},"此资料正在被引用")),()=>(t("servers.edit.these.server.paths.first",{value0:(deps.map(s=>s.name).join('、'))},"请先编辑以下服务器的路径：{value0}")),()=>(t("servers.got.it",{},"知道了")));if(path)this.focusPath(path);break;}
         const revision=this.catalog!.revision;
-        if(await this.confirm('删除这条资料？',`删除「${record!.name}」及其当前凭据。远端服务器和本机私钥文件不受影响。`,'删除资料')){
-          this.busy=true;try{await this.mutate({op:record!.protocol==='socks5'?'deleteProxy':'deleteServer',id},revision);this.state.selected='';this.render();this.focusPath(path??'');this.notify('资料已删除');}finally{this.busy=false;this.render();}
+        if(await this.confirm(()=>(t("servers.delete.this.entry",{},"删除这条资料？")),()=>(t("servers.delete.and.its.current.credentials.remote.servers.and",{count:(record!.name),value0:(record!.name)},"删除「{value0}」及其当前凭据。远端服务器和本机私钥文件不受影响。")),()=>(t("servers.delete.details",{},"删除资料")))){
+          this.busy=true;try{await this.mutate({op:record!.protocol==='socks5'?'deleteProxy':'deleteServer',id},revision);this.state.selected='';this.render();this.focusPath(path??'');this.notify(t("servers.entry.deleted",{},"资料已删除"));}finally{this.busy=false;this.render();}
         }else if(path)this.focusPath(path);break;
       }
       case 'connect':{
-        const node=this.tree!.index.get(command.path);if(!node?.target||node.kind!=='ssh'||node.recordId!==id)throw new Error('此位置不是服务器目标');
-        if(!this.connectionActions)throw new Error('连接服务尚未就绪');await this.connectionActions.connect(id);break;
+        const node=this.tree!.index.get(command.path);if(!node?.target||node.kind!=='ssh'||node.recordId!==id)throw new Error(t("servers.this.location.is.not.a.server.target",{},"此位置不是服务器目标"));
+        if(!this.connectionActions)throw new Error(t("servers.connection.service.is.not.ready",{},"连接服务尚未就绪"));await this.connectionActions.connect(id);break;
       }
-      case 'focus':if(!this.connectionActions)throw new Error('连接服务尚未就绪');await this.connectionActions.focusWorkspace(id,command.attempt);break;
-      case 'cancel-attempt':if(!this.connectionActions)throw new Error('连接服务尚未就绪');await this.connectionActions.cancelAttempt(command.attempt);break;
-      case 'continue-attempt':if(!this.connectionActions)throw new Error('连接服务尚未就绪');await this.connectionActions.continueAttempt(command.attempt,command.question);break;
+      case 'focus':if(!this.connectionActions)throw new Error(t("servers.connection.service.is.not.ready",{},"连接服务尚未就绪"));await this.connectionActions.focusWorkspace(id,command.attempt);break;
+      case 'cancel-attempt':if(!this.connectionActions)throw new Error(t("servers.connection.service.is.not.ready",{},"连接服务尚未就绪"));await this.connectionActions.cancelAttempt(command.attempt);break;
+      case 'continue-attempt':if(!this.connectionActions)throw new Error(t("servers.connection.service.is.not.ready",{},"连接服务尚未就绪"));await this.connectionActions.continueAttempt(command.attempt,command.question);break;
     }
   }
   private async performEditor(input:LocalAction){
@@ -393,15 +398,15 @@ export class ServerManager {
       case "cancel": if (f) await this.cancel(f); break;
       case "reload-editor": {
         if (f && d && !d.id) {
-          if (!await this.start()) throw new Error(this.readError || "无法读取服务器目录");
+          if (!await this.start()) throw new Error(this.readError || t("servers.unable.to.read.server.catalog",{},"无法读取服务器目录"));
           f.revision = this.catalog!.revision; f.error = "";
-          f.notice = d.copySource?"输入已保留；沿用凭据时将使用原服务器当前的值，记住选项保持当前选择。":"输入已保留，请核对路径与标签后再次保存。";
+          f.notice = d.copySource?t("servers.input.is.preserved.reused.credentials.use.the.original",{},"输入已保留；沿用凭据时将使用原服务器当前的值，记住选项保持当前选择。"):t("servers.input.is.preserved.review.paths.and.tags.before",{},"输入已保留，请核对路径与标签后再次保存。");
           this.renderEditor(f); break;
         }
-        if (!f || !await this.confirm("重新读取表单？", "当前输入将被目录中最新保存的资料替换。", "重新读取")) break;
-        if (!await this.start()) throw new Error(this.readError || "无法读取服务器目录");
+        if (!f || !await this.confirm(()=>(t("servers.read.the.form.again",{},"重新读取表单？")), ()=>(t("servers.current.input.will.be.replaced.by.the.latest",{},"当前输入将被目录中最新保存的资料替换。")), ()=>(t("servers.read.again",{},"重新读取")))) break;
+        if (!await this.start()) throw new Error(this.readError || t("servers.unable.to.read.server.catalog",{},"无法读取服务器目录"));
         const r = (f.proxy ? this.catalog!.proxies : this.catalog!.servers).find(r => r.id === d?.id);
-        if (d?.id && !r) throw new Error("资料已被删除，当前草稿已保留");
+        if (d?.id && !r) throw new Error(t("servers.entry.deleted.current.draft.is.preserved",{},"资料已被删除，当前草稿已保留"));
         f.draft = newDraft(r); if (f.proxy && !r) { f.draft.port = "1080"; f.draft.authType = "none"; }
         f.initial = JSON.stringify(f.draft); f.revision = this.catalog!.revision; f.error = ""; this.renderEditor(f); this.render(); break;
       }
@@ -455,12 +460,12 @@ export class ServerManager {
       case "reveal":this.state.query="";this.state.tags=[];this.selectRecord(this.tree!.index.get(this.state.selected)?.recordId??"");this.render();break;
       case "clear-filters": this.state.query = ""; this.state.tags = []; this.render(); this.host.querySelector<HTMLElement>("#catalog-query")?.focus(); break;
       case "locate": case "locate-target": {
-        if (f) { if (await this.confirm("离开当前表单？", "先关闭表单，再定位这条资料；未保存的修改将被放弃。", "定位资料")) { this.dismiss(f); } else break; }
+        if (f) { if (await this.confirm(()=>(t("servers.leave.this.form",{},"离开当前表单？")), ()=>(t("servers.close.the.form.before.locating.this.entry.unsaved",{},"先关闭表单，再定位这条资料；未保存的修改将被放弃。")), ()=>(t("servers.locate.entry",{},"定位资料")))) { this.dismiss(f); } else break; }
         this.onSelection?.();this.selectRecord(id,name==="locate"?input.path:this.catalog!.servers.find(s=>s.id===id)?targetPath(this.catalog!.servers.find(s=>s.id===id)!):undefined);
         const filtered=filterTree(this.tree!,this.catalog!,{query:this.state.query,tags:this.state.tags});if(!filtered.index.has(this.state.selected)||name==="locate-target"&&!filtered.index.get(this.state.selected)?.target){this.state.tags=[];this.state.query="";}this.render();break;
       }
       case "recover":
-        if (await this.confirm("从备份恢复目录？", "会恢复上一份有效目录，当前文件另存保留。备份可能包含旧密码。", "恢复目录")) { this.acceptCatalog(await this.api.recover()); this.render(); this.notify("目录已恢复"); } break;
+        if (await this.confirm(()=>(t("servers.restore.catalog.from.backup",{},"从备份恢复目录？")), ()=>(t("servers.restore.the.last.valid.catalog.and.keep.the",{},"会恢复上一份有效目录，当前文件另存保留。备份可能包含旧密码。")), ()=>(t("servers.restore.catalog",{},"恢复目录")))) { this.acceptCatalog(await this.api.recover()); this.render(); this.notify(t("servers.catalog.restored",{},"目录已恢复")); } break;
     }
   }
   private async listMutation(change: Change) {

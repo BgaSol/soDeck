@@ -1,4 +1,5 @@
 import {packageSdkAssets} from "./plugin-sdk-assets.mjs";
+import {packageLocalizationAssets} from './plugin-localization-assets.mjs';
 import {currentPluginApi} from './plugin-api-version.mjs';
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -56,6 +57,7 @@ export async function buildPlugin({ plugin, target, output, release, installDepe
   if (fs.existsSync(`${pluginRoot}/ui`)) fs.cpSync(`${pluginRoot}/ui`, path.join(directory, "ui"), { recursive: true });
   if (metadata.ui) packageStyles(directory);
   if (metadata.ui) packageSdkAssets(directory);
+  const localizations=packageLocalizationAssets(pluginRoot,directory,metadata);
   if (metadata.build?.fileEditor) packageFileEditor(directory);
   if (metadata.ui) await packageMenuAssets(directory);
   if (['network-proxy','docker'].includes(plugin)) await packageDomAssets(directory);
@@ -74,6 +76,7 @@ export async function buildPlugin({ plugin, target, output, release, installDepe
       {
         id: metadata.id,
         name: metadata.name,
+        localizations,
         ...(metadata.icon ? {icon:metadata.icon} : {}),
         ...(metadata.icons ? {icons:metadata.icons} : {}),
         version,

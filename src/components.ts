@@ -1,4 +1,6 @@
+import {t as tr,ht} from './localization.ts';
 import {surfaceError} from "./plugin-errors";
+import {locale,subscribeLocale} from './localization.ts';
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { subscribeTheme, themeTokens } from "./theme";
@@ -9,7 +11,7 @@ import { ComponentState } from "./component-state";
 import { attachMenuPosition, type MenuPosition, type MenuReference } from "./menu-position.js";
 import { escape as e, icon } from "./ui";
 import {resourceIcon} from './plugin-icons';
-import { updateDOM, DomRegion } from "./dom-update";
+import { updateDOM, DomRegion,withLanguageUpdate } from "./dom-update";
 import type { Context, Projection, Workspace } from "./workspaces";
 import type { CloseTarget } from "./close";
 import { panelGeometry, type PanelWidths, type PanelSide } from "./panel-layout";
@@ -77,6 +79,7 @@ export class Components {
   private focusEpoch = 0;
   private interactedViews=new Map<string,string>();
   private interaction = () => { this.focusEpoch++; this.clipboard.retain(); };
+  private localeUnsubscribe?:()=>void;
   private themeUnsubscribe?: () => void;
   private hostVisible = true;
   private settingsListener?: UnlistenFn;
@@ -93,6 +96,7 @@ export class Components {
     void listen<{workspaceId:string;viewId:string}>("workbench-locate-view",event=>{void this.refresh().then(()=>{const surface=this.shells.get(event.payload.workspaceId)?.surfaces.get(event.payload.viewId);if(surface)this.focusSurface(surface,true);});}).then(unlisten=>{if(this.disposed)unlisten();else this.locateListener=unlisten;});
     window.addEventListener("message", this.message);
     this.themeUnsubscribe=subscribeTheme(()=>this.broadcast());
+    this.localeUnsubscribe=subscribeLocale(()=>withLanguageUpdate(()=>{this.closeMenu();for(const shell of this.shells.values()){for(const surface of shell.surfaces.values())this.post(surface,{type:'localeChanged',locale:locale()});this.paint(shell);}void this.refresh();}));
     content.addEventListener("click", event => {
       const button = (event.target as Element).closest<HTMLElement>("[data-component-action]");
       const shell = button?.closest<HTMLElement>(".server-workbench");
@@ -124,7 +128,7 @@ export class Components {
       let shell = this.shells.get(id);
       if (!shell) {
         const node = document.createElement("section"); node.className = "server-workbench"; node.dataset.id = id;
-        node.innerHTML = `<aside class="workbench-rail left-rail sd-edge-right" aria-label="左侧组件"></aside><aside class="workbench-panel left-panel sd-edge-right"><div class="workbench-panel-content"><header class="sd-panel-header sd-edge-bottom"></header><div class="component-slot"></div></div><div role="separator" aria-label="左侧面板宽度" aria-orientation="vertical" tabindex="0" data-resize="left"></div></aside><section class="workbench-center workbench-layout"></section><aside class="workbench-panel right-panel sd-edge-left"><div class="workbench-panel-content"><header class="sd-panel-header sd-edge-bottom"></header><div class="component-slot"></div></div><div role="separator" aria-label="右侧面板宽度" aria-orientation="vertical" tabindex="0" data-resize="right"></div></aside><aside class="workbench-rail right-rail sd-edge-left" aria-label="右侧组件"></aside>`;
+        node.innerHTML = `<aside class="workbench-rail left-rail sd-edge-right" aria-label="${ht("components.left.components",{},"左侧组件")}"></aside><aside class="workbench-panel left-panel sd-edge-right"><div class="workbench-panel-content"><header class="sd-panel-header sd-edge-bottom"></header><div class="component-slot"></div></div><div role="separator" aria-label="${ht("components.left.panel.width",{},"左侧面板宽度")}" aria-orientation="vertical" tabindex="0" data-resize="left"></div></aside><section class="workbench-center workbench-layout"></section><aside class="workbench-panel right-panel sd-edge-left"><div class="workbench-panel-content"><header class="sd-panel-header sd-edge-bottom"></header><div class="component-slot"></div></div><div role="separator" aria-label="${ht("components.right.panel.width",{},"右侧面板宽度")}" aria-orientation="vertical" tabindex="0" data-resize="right"></div></aside><aside class="workbench-rail right-rail sd-edge-left" aria-label="${ht("components.right.components",{},"右侧组件")}"></aside>`;
         const observer = new ResizeObserver(() => this.scheduleLayout(id)); observer.observe(node);
         node.querySelectorAll(".component-slot").forEach(slot => observer.observe(slot));
         shell = { region: new DomRegion(node, () => this.paint(shell!)), node, surfaces: new Map(), observer, workspace: w, ui: empty() }; this.shells.set(id, shell); this.content.append(node);
@@ -135,29 +139,32 @@ export class Components {
       const incoming = incomingWorkspaces.some(w=>w.context.workspaceId===id) && !state.workspaces.some(w=>w.context.workspaceId===id);
       shell.node.hidden = !incoming && state.window.activeWorkspace !== id;
       shell.node.classList.toggle("incoming-component-workspace", incoming);
-      shell.node.setAttribute("aria-label", `${w.name} 的工作区`);
+      shell.node.setAttribute("aria-label", tr("components.workspace.for",{value0:(w.name)},"{value0} 的工作区"));
       this.paint(shell);
       this.setCloseBlocked([...this.closeBlocked]);
     }
-    if (!wanted.length) { const placeholder = document.createElement("div"); placeholder.className = "workspace-empty receiving-workspace"; placeholder.textContent = "此窗口没有工作区"; this.content.append(placeholder); }
+    if (!wanted.length) { const placeholder = document.createElement("div"); placeholder.className = "workspace-empty receiving-workspace"; placeholder.textContent = tr("components.no.workspace.in.this.window",{},"此窗口没有工作区"); this.content.append(placeholder); }
     this.drag.validate();
     this.syncTransfers();
     this.onNavigationChanged?.();
   }
   private paint(shell: Shell) {
     const { node, ui: w } = shell;
+    node.setAttribute('aria-label',tr('components.workspace.for',{value0:shell.workspace.name}));
     shell.layoutBefore ??= captureMotion(node, '.view-group');
     for (const side of ["left", "right"]) {
+      node.querySelector(`.${side}-rail`)?.setAttribute('aria-label',tr(`components.${side}.components`));
+      node.querySelector(`[data-resize="${side}"]`)?.setAttribute('aria-label',tr(`components.${side}.panel.width`));
       const selected = side === "left" ? w.left : w.right;
       const entries = this.sideTools(shell,side).filter(t=>t.pinned||t.active),capacity=shell.railCapacity??20;
       let visible=entries.slice(0,capacity);const active=entries.find(t=>t.active);
       if(active&&!visible.includes(active))visible=[...visible.slice(0,Math.max(0,capacity-1)),active].sort((a,b)=>(a.location?.order??0)-(b.location?.order??0));
       shell.region.update(node.querySelector(`.${side}-rail`)!, visible.map(t => {
         const d=this.definitions[t.key];
-        return `<button class="sd-icon tool-entry" data-motion="item" data-tool-key="${e(t.key)}" data-component-action="toggle" data-key="${e(t.key)}" aria-label="${e(d.title)}" aria-expanded="${t.active}" title="${e(d.title)} · ${e(d.pluginName)}${t.pinned?'':' · 临时入口'}" ${!t.available ? "disabled" : ""}>${icon(resourceIcon(d.iconUrl,d.icon))}</button>`;
-      }).join("") + (w.unavailableTools??[]).filter(t=>t.side===side).map(t=>`<button class="sd-icon" disabled title="${e(t.key)} 未安装或未启用；已保留停靠位置" aria-label="${e(t.key)} 不可用">${icon('plug')}</button>`).join('')+ `<button class="component-more sd-icon" data-component-action="more" data-key="${side}" aria-label="${side === "left" ? "左" : "右"}侧更多组件">${icon("more")}</button>`);
+        return `<button class="sd-icon tool-entry" data-motion="item" data-tool-key="${e(t.key)}" data-component-action="toggle" data-key="${e(t.key)}" aria-label="${e(d.title)}" aria-expanded="${t.active}" title="${e(d.title)} · ${e(d.pluginName)}${t.pinned?'':tr("components.temporary.entry",{}," · 临时入口")}" ${!t.available ? "disabled" : ""}>${icon(resourceIcon(d.iconUrl,d.icon))}</button>`;
+      }).join("") + (w.unavailableTools??[]).filter(t=>t.side===side).map(t=>`<button class="sd-icon" disabled title="${ht("components.is.not.installed.or.enabled.dock.position.is",{value0:(e(t.key))},"{value0} 未安装或未启用；已保留停靠位置")}" aria-label="${ht("components.unavailable.2",{value1:(e(t.key))},"{value1} 不可用")}">${icon('plug')}</button>`).join('')+ `<button class="component-more sd-icon" data-component-action="more" data-key="${side}" aria-label="${ht("components.more.components.on.the",{value1:(side === "left" ? tr("components.left",{},"左") : tr("components.right",{},"右"))},"{value1}侧更多组件")}">${icon("more")}</button>`);
       const view = w.views.find(v => v.id === selected);
-      shell.region.update(node.querySelector(`.${side}-panel header`)!, view ? `<span title="${e(this.definitions[view.definitionKey]?.pluginName)}">${e(view.title)}</span><button class="sd-icon" data-component-action="collapse" data-key="${side}" aria-label="收起${e(view.title)}">${icon("minus")}</button>` : node.querySelector(`.${side}-panel header`)!.innerHTML);
+      shell.region.update(node.querySelector(`.${side}-panel header`)!, view ? `<span title="${e(this.definitions[view.definitionKey]?.pluginName)}">${e(view.title)}</span><button class="sd-icon" data-component-action="collapse" data-key="${side}" aria-label="${ht("components.collapse.2",{value3:(e(view.title))},"收起{value3}")}">${icon("minus")}</button>` : node.querySelector(`.${side}-panel header`)!.innerHTML);
     }
     this.paintCenter(shell);
     for (const [id, surface] of shell.surfaces) if (!w.views.some(v => v.id === id)) { this.removeSurface(surface); shell.surfaces.delete(id); }
@@ -178,12 +185,12 @@ export class Components {
         frame.src = new URL(`${d.pluginId}/${d.entry}`, convertFileSrc("", "sodeck-plugin")).href;
         if(d.container === "dialog") {
           const modal=document.createElement("dialog"); modal.className="plugin-view-dialog";modal.setAttribute("aria-label",v.title);
-          const header=document.createElement("header"),title=document.createElement("span"),close=document.createElement("button");title.textContent=v.title;close.textContent="×";close.setAttribute("aria-label","关闭弹窗");
+          const header=document.createElement("header"),title=document.createElement("span"),close=document.createElement("button");title.textContent=v.title;close.textContent="×";close.setAttribute("aria-label",tr("components.close.dialog",{},"关闭弹窗"));
           const requestClose=()=>void this.run(()=>this.close([shell.workspace.context.workspaceId],v.id));
           close.addEventListener("click",requestClose);modal.addEventListener("cancel",event=>{event.preventDefault();requestClose();});header.append(title,close);modal.append(header,frame);host.append(modal);
         } else host.append(frame);
         this.surfaceLayer.append(host);
-        surface = { node: host, frame, view: v, chain: Promise.resolve(), deferred:new Map(), visible: false, initialized: false, timeout: setTimeout(() => this.surfaceError(surface!, "组件界面未在 8 秒内就绪"), 8000) };
+        surface = { node: host, frame, view: v, chain: Promise.resolve(), deferred:new Map(), visible: false, initialized: false, timeout: setTimeout(() => this.surfaceError(surface!, tr("components.component.ui.was.not.ready.within.8.seconds",{},"组件界面未在 8 秒内就绪")), 8000) };
         surface.transferEpoch=this.transfers.find(t=>t.target===this.state?.window.id&&t.viewIds.includes(v.id)&&t.phase==="restoring")?.id;
         shell.surfaces.set(v.id, surface);
       }
@@ -194,14 +201,16 @@ export class Components {
       surface.readOnly=Boolean(transfer);
       surface.view = v;
       surface.frame.title = `${v.title} · ${shell.workspace.name}`;
-      if (!d.available) this.surfaceError(surface, "插件已停止，页面状态仍保留。请查看应用状态与日志。");
+      const modal=surface.node.querySelector<HTMLDialogElement>('.plugin-view-dialog');
+      if(modal){modal.setAttribute('aria-label',v.title);modal.querySelector('header span')!.textContent=v.title;modal.querySelector('header button')!.setAttribute('aria-label',tr('components.close.dialog'));}
+      if (!d.available) this.surfaceError(surface, tr("components.plugin.stopped.page.state.is.preserved.check.application",{},"插件已停止，页面状态仍保留。请查看应用状态与日志。"));
     }
     this.scheduleLayout(shell.workspace.context.workspaceId);
   }
   private paintCenter(shell:Shell) {
     if(this.splitGesture?.shell===shell)return;
     const host=shell.ui.host,center=shell.node.querySelector<HTMLElement>(".workbench-center")!;
-    if(!host){shell.region.update(center,'<div class="workspace-empty">正在准备工作台…</div>');return;}
+    if(!host){shell.region.update(center,`<div class="workspace-empty">${ht("components.preparing.workbench",{},"正在准备工作台…")}</div>`);return;}
     const scrolls=new Map([...center.querySelectorAll<HTMLElement>(".view-group")].map(g=>[g.dataset.group,g.querySelector(".component-tab-list")?.scrollLeft??0]));
     const strips = shell.tabStrips ??= new Map();
     for (const [key, saved] of strips) {
@@ -213,19 +222,19 @@ export class Components {
       const missing=(shell.ui.unavailableTools??[]).filter(t=>t.groupId===id);
       const create=this.createState({context:shell.workspace.context,hostId:host.id,groupId:id});
       const canCreate=create.enabled,createTitle=create.reason||create.title;
-      return `<section class="view-group ${host.focusedGroupId===id?'focused':''}" data-group="${e(id)}" aria-label="标签组"><header class="component-tabs sd-tab-strip sd-edge-bottom" tabindex="0" aria-label="分屏标签栏"><div class="tab-navigation"><div class="component-tab-list" role="tablist" aria-label="标签组页面">${missing.map(t=>`<button class="sd-quiet" data-tab-id="missing:${e(t.key)}" disabled title="${e(t.key)} 未安装或未启用">${icon('plug')}${e(t.key)}</button>`).join('')}${pages.map(v=>`<div class="component-tab sd-tab ${g.activeViewId===v.id?'selected':''}" data-motion="item" data-view="${e(v.id)}" data-tab-id="${e(v.id)}"><button role="tab" aria-selected="${g.activeViewId===v.id}" tabindex="${g.activeViewId===v.id?0:-1}" data-component-action="select" data-key="${e(v.id)}" title="${e(v.title)}">${icon(resourceIcon(this.definitions[v.definitionKey]?.iconUrl,this.definitions[v.definitionKey]?.icon))}<span>${e(v.title)}${v.dirty?' ●':''}</span></button><button class="sd-icon" data-component-action="close" data-key="${e(v.id)}" aria-label="${this.definitions[v.definitionKey]?.container==='sidebar'?'隐藏':'关闭'} ${e(v.title)}">${icon('close')}</button></div>`).join('')}</div>${tabControls('本组页面')}</div><button class="sd-icon" data-component-action="create" title="${e(createTitle)}" aria-label="${e(this.defaultAction?.title||'新建页面')}" ${canCreate?'':'disabled'}>${icon('plus')}</button></header><div class="component-slot central-slot">${missing.map(t=>`<div class="unavailable-tool" role="status">${icon('plug')}<span>${e(t.key)} 未安装或未启用；已保留此工具位置。</span></div>`).join('')}${pages.length?'':`<div class="workspace-empty"><p>${shell.workspace.connected?'点击＋新建，或拖入标签。':'连接已断开；仍可整理分屏。'}</p></div>`}</div></section>`;
+      return `<section class="view-group ${host.focusedGroupId===id?'focused':''}" data-group="${e(id)}" aria-label="${ht("components.tab.group",{},"标签组")}"><header class="component-tabs sd-tab-strip sd-edge-bottom" tabindex="0" aria-label="${ht("components.split.tab.bar",{},"分屏标签栏")}"><div class="tab-navigation"><div class="component-tab-list" role="tablist" aria-label="${ht("components.pages.in.tab.group",{},"标签组页面")}">${missing.map(t=>`<button class="sd-quiet" data-tab-id="missing:${e(t.key)}" disabled title="${ht("components.is.not.installed.or.enabled",{value1:(e(t.key))},"{value1} 未安装或未启用")}">${icon('plug')}${e(t.key)}</button>`).join('')}${pages.map(v=>`<div class="component-tab sd-tab ${g.activeViewId===v.id?'selected':''}" data-motion="item" data-view="${e(v.id)}" data-tab-id="${e(v.id)}"><button role="tab" aria-selected="${g.activeViewId===v.id}" tabindex="${g.activeViewId===v.id?0:-1}" data-component-action="select" data-key="${e(v.id)}" title="${e(v.title)}">${icon(resourceIcon(this.definitions[v.definitionKey]?.iconUrl,this.definitions[v.definitionKey]?.icon))}<span>${e(v.title)}${v.dirty?' ●':''}</span></button><button class="sd-icon" data-component-action="close" data-key="${e(v.id)}" aria-label="${this.definitions[v.definitionKey]?.container==='sidebar'?tr("components.hide",{},"隐藏"):tr("components.close",{},"关闭")} ${e(v.title)}">${icon('close')}</button></div>`).join('')}</div>${tabControls(tr("components.pages.in.this.group",{},"本组页面"),'components.pages.in.this.group')}</div><button class="sd-icon" data-component-action="create" title="${e(createTitle)}" aria-label="${e(this.defaultAction?.title||tr("components.new.page",{},"新建页面"))}" ${canCreate?'':'disabled'}>${icon('plus')}</button></header><div class="component-slot central-slot">${missing.map(t=>`<div class="unavailable-tool" role="status">${icon('plug')}<span>${ht("components.is.not.installed.or.enabled.tool.position.is",{value1:(e(t.key))},"{value1} 未安装或未启用；已保留此工具位置。")}</span></div>`).join('')}${pages.length?'':`<div class="workspace-empty"><p>${shell.workspace.connected?tr("components.click.to.create.a.page.or.drag.a",{},"点击＋新建，或拖入标签。"):tr("components.disconnected.you.can.still.arrange.splits",{},"连接已断开；仍可整理分屏。")}</p></div>`}</div></section>`;
     };
     const render=(n:CenterNode,width:number,height:number):string=>{
       if(n.type==='group')return group(n.groupId);
       const ratio=effectiveRatio(n,width,height),bounds=ratioBounds(n,width,height),space=(n.axis==='x'?width:height)-splitWidth;
-      return `<div class="workbench-split axis-${n.axis}" data-split="${e(n.id)}" data-axis="${n.axis}" style="${n.axis==='x'?'grid-template-columns':'grid-template-rows'}:minmax(0,${ratio}fr) ${splitWidth}px minmax(0,${1-ratio}fr)">${render(n.first,n.axis==='x'?space*ratio:width,n.axis==='y'?space*ratio:height)}<div class="split-handle" role="separator" tabindex="0" data-split-ratio="${e(n.id)}" aria-label="调整${n.axis==='x'?'左右':'上下'}分屏比例" aria-orientation="${n.axis==='x'?'vertical':'horizontal'}" aria-valuemin="${Math.ceil(bounds.min*100)}" aria-valuemax="${Math.floor(bounds.max*100)}" aria-valuenow="${Math.round(ratio*100)}"></div>${render(n.second,n.axis==='x'?space*(1-ratio):width,n.axis==='y'?space*(1-ratio):height)}</div>`;
+      return `<div class="workbench-split axis-${n.axis}" data-split="${e(n.id)}" data-axis="${n.axis}" style="${n.axis==='x'?'grid-template-columns':'grid-template-rows'}:minmax(0,${ratio}fr) ${splitWidth}px minmax(0,${1-ratio}fr)">${render(n.first,n.axis==='x'?space*ratio:width,n.axis==='y'?space*ratio:height)}<div class="split-handle" role="separator" tabindex="0" data-split-ratio="${e(n.id)}" aria-label="${ht("components.adjust.split.ratio",{value9:(n.axis==='x'?tr("components.horizontal",{},"左右"):tr("components.vertical",{},"上下"))},"调整{value9}分屏比例")}" aria-orientation="${n.axis==='x'?'vertical':'horizontal'}" aria-valuemin="${Math.ceil(bounds.min*100)}" aria-valuemax="${Math.floor(bounds.max*100)}" aria-valuenow="${Math.round(ratio*100)}"></div>${render(n.second,n.axis==='x'?space*(1-ratio):width,n.axis==='y'?space*(1-ratio):height)}</div>`;
     };
     const minimum=centerMinimum(host.center);
     const compact=center.clientWidth>0&&(center.clientWidth<minimum.width||center.clientHeight<minimum.height)&&Object.keys(host.groups).length>1;
     const zoom=host.zoomGroupId||(compact?host.focusedGroupId:null);
     const hiddenViews=zoom?Object.values(host.groups).filter(g=>g.id!==zoom).flatMap(g=>g.viewIds).map(id=>shell.ui.views.find(v=>v.id===id)).filter(Boolean) as View[]:[];
-    const hiddenStatus=[hiddenViews.filter(v=>v.dirty).length?`${hiddenViews.filter(v=>v.dirty).length} 页未保存`:'',hiddenViews.filter(v=>v.error).length?`${hiddenViews.filter(v=>v.error).length} 页错误`:''].filter(Boolean).join(' · ');
-    shell.region.update(center,zoom?`<div class="compact-group-bar"><span role="status">当前分屏${hiddenStatus?` · 其他分屏：${e(hiddenStatus)}`:''}</span><button class="sd-quiet" data-component-action="hidden-groups">其他分屏（${Object.keys(host.groups).length-1}）</button></div>${group(zoom)}`:render(host.center,center.clientWidth,center.clientHeight));
+    const hiddenStatus=[hiddenViews.filter(v=>v.dirty).length?tr("components.unsaved.pages",{count:(hiddenViews.filter(v=>v.dirty).length),value0:(hiddenViews.filter(v=>v.dirty).length)},"{value0} 页未保存"):'',hiddenViews.filter(v=>v.error).length?tr("components.pages.with.errors",{count:(hiddenViews.filter(v=>v.error).length),value0:(hiddenViews.filter(v=>v.error).length)},"{value0} 页错误"):''].filter(Boolean).join(' · ');
+    shell.region.update(center,zoom?`<div class="compact-group-bar"><span role="status">${ht("components.current.split",{value0:(hiddenStatus?tr("components.other.split",{value0:(e(hiddenStatus))}," · 其他分屏：{value0}"):'')},"当前分屏{value0}")}</span><button class="sd-quiet" data-component-action="hidden-groups">${ht("components.other.splits",{value1:(Object.keys(host.groups).length-1)},"其他分屏（{value1}）")}</button></div>${group(zoom)}`:render(host.center,center.clientWidth,center.clientHeight));
     for(const node of center.querySelectorAll<HTMLElement>(".view-group")){
       const list=node.querySelector<HTMLElement>(".component-tab-list")!, key=host.id+':'+node.dataset.group;
       let saved=strips.get(key);
@@ -263,10 +272,10 @@ export class Components {
       return [...group.viewIds.flatMap(id=>{
         const v=shell.ui.views.find(v=>v.id===id);if(!v)return [];
         const d=this.definitions[v.definitionKey];
-        return [{id,title:v.title,detail:v.resourceKey||d?.pluginName||d?.title||v.definitionKey,icon:resourceIcon(d?.iconUrl,d?.icon),current:group.activeViewId===id,status:[!shell.workspace.connected?'已断开':'',v.dirty?'未保存':'',v.error?'错误':'',!d?.available?'不可用':'',v.busy?'忙碌':''].filter(Boolean).join(' · '),disabled:this.closeBlocked.has(id)||this.movingViews.has(id),closeLabel:d?.container==='sidebar'?'隐藏':'关闭'}];
-      }),...(shell.ui.unavailableTools??[]).filter(t=>t.groupId===groupId).map(t=>({id:'missing:'+t.key,title:t.key,detail:'未安装或未启用',status:'不可用',disabled:true,icon:'plug'}))];
+        return [{id,title:v.title,detail:v.resourceKey||d?.pluginName||d?.title||v.definitionKey,icon:resourceIcon(d?.iconUrl,d?.icon),current:group.activeViewId===id,status:[!shell.workspace.connected?tr("components.disconnected.2",{},"已断开"):'',v.dirty?tr("components.unsaved",{},"未保存"):'',v.error?tr("components.error.2",{},"错误"):'',!d?.available?tr("components.unavailable",{},"不可用"):'',v.busy?tr("components.busy",{},"忙碌"):''].filter(Boolean).join(' · '),disabled:this.closeBlocked.has(id)||this.movingViews.has(id),closeLabel:d?.container==='sidebar'?tr("components.hide",{},"隐藏"):tr("components.close",{},"关闭")}];
+      }),...(shell.ui.unavailableTools??[]).filter(t=>t.groupId===groupId).map(t=>({id:'missing:'+t.key,title:t.key,detail:tr("components.not.installed.or.enabled",{},"未安装或未启用"),status:tr("components.unavailable",{},"不可用"),disabled:true,icon:'plug'}))];
     };
-    this.picker=new TabPicker(anchor,'本组页面',records,async id=>{const target=this.pageTarget(shell,id);if(target&&target.groupId===groupId)await this.run(()=>this.selectPage(target,id,'tab'));},
+    this.picker=new TabPicker(anchor,()=>(tr("components.pages.in.this.group",{},"本组页面")),records,async id=>{const target=this.pageTarget(shell,id);if(target&&target.groupId===groupId)await this.run(()=>this.selectPage(target,id,'tab'));},
       id=>this.run(async()=>{if(!shell.ui.host?.groups[groupId]?.viewIds.includes(id))return;const v=shell.ui.views.find(v=>v.id===id);if(this.definitions[v?.definitionKey??'']?.container==='sidebar')await this.perform(shell,{op:'hideTool',viewId:id});else await this.close([shell.workspace.context.workspaceId],id);}),
       ()=>!shell.node.hidden&&shell.ui.host?.id===hostId&&Boolean(shell.ui.host?.groups[groupId])&&!document.querySelector('dialog[open]'),this.notify);
   }
@@ -290,22 +299,22 @@ export class Components {
     const affected=[...g.viewIds,...(host.groups[target]?.viewIds??[])];
     const busy=()=>affected.some(id=>this.closeBlocked.has(id)||this.transfers.some(t=>t.viewIds.includes(id)))||[...this.pendingMoves.keys()].some(key=>key.startsWith(`${shell.workspace.context.workspaceId}:`));
     this.showMenu(anchor,[
-      {label:'左右分屏',disabled:!x||busy(),action:()=>this.perform(shell,{op:'split',axis:'x',groupId:id,revision:host.revision})},
-      {label:'上下分屏',disabled:!y||busy(),action:()=>this.perform(shell,{op:'split',axis:'y',groupId:id,revision:host.revision})},
-      ...(target?[{label:'取消此分屏',disabled:busy(),separatorBefore:true,action:()=>this.perform(shell,{op:'mergeGroup',sourceGroupId:id,groupId:target,revision:host.revision})}]:[]),
-    ],false,!x||!y?'窗口空间不足，扩大窗口后再分屏。':undefined,keyboard,reference,()=>shell.ui.host?.revision===host.revision&&!busy());
+      {label:tr("components.split.horizontally",{},"左右分屏"),disabled:!x||busy(),action:()=>this.perform(shell,{op:'split',axis:'x',groupId:id,revision:host.revision})},
+      {label:tr("components.split.vertically",{},"上下分屏"),disabled:!y||busy(),action:()=>this.perform(shell,{op:'split',axis:'y',groupId:id,revision:host.revision})},
+      ...(target?[{label:tr("components.remove.this.split",{},"取消此分屏"),disabled:busy(),separatorBefore:true,action:()=>this.perform(shell,{op:'mergeGroup',sourceGroupId:id,groupId:target,revision:host.revision})}]:[]),
+    ],false,!x||!y?tr("components.not.enough.window.space.enlarge.the.window.to.2",{},"窗口空间不足，扩大窗口后再分屏。"):undefined,keyboard,reference,()=>shell.ui.host?.revision===host.revision&&!busy());
   }
   private returnEntry(shell:Shell,id:string):MenuEntry[] {
     const location=shell.ui.returnLocations?.[id],current=this.state?.window.id,wid=shell.workspace.context.workspaceId;
     const valid=(windowId:string)=>windowId!==current&&this.state?.windows?.some(w=>w.id===windowId&&w.ready&&w.workspaceIds.includes(wid));
-    if(location&&valid(location.windowId))return [{label:'返回原窗口',action:()=>this.moveWindow(shell,{kind:'view',id},undefined,true)}];
-    return valid('main')?[{label:'返回主窗口',action:()=>this.moveWindow(shell,{kind:'view',id},'main')}]:[];
+    if(location&&valid(location.windowId))return [{label:tr("components.return.to.original.window",{},"返回原窗口"),action:()=>this.moveWindow(shell,{kind:'view',id},undefined,true)}];
+    return valid('main')?[{label:tr("components.return.to.main.window",{},"返回主窗口"),action:()=>this.moveWindow(shell,{kind:'view',id},'main')}]:[];
   }
   private hiddenGroupsMenu(shell:Shell,anchor:HTMLElement,keyboard=false) {
     const host=shell.ui.host!;
     this.showMenu(anchor,this.groupIds(host.center).filter(id=>id!==host.focusedGroupId).map(id=>{
       const group=host.groups[id],views=group.viewIds.map(id=>shell.ui.views.find(v=>v.id===id)).filter(Boolean) as View[];
-      return {label:(views.map(v=>v.title).join('、')||'空分屏')+(views.some(v=>v.dirty)?' · 未保存':'')+(views.some(v=>v.error)?' · 错误':''),action:async()=>{if(shell.ui.host?.zoomGroupId)await this.perform(shell,{op:'zoom',groupId:shell.ui.host.zoomGroupId});await this.perform(shell,{op:'focusGroup',groupId:id});}};
+      return {label:(views.map(v=>v.title).join('、')||tr("components.empty.split",{},"空分屏"))+(views.some(v=>v.dirty)?tr("components.unsaved.2",{}," · 未保存"):'')+(views.some(v=>v.error)?tr("components.error",{}," · 错误"):''),action:async()=>{if(shell.ui.host?.zoomGroupId)await this.perform(shell,{op:'zoom',groupId:shell.ui.host.zoomGroupId});await this.perform(shell,{op:'focusGroup',groupId:id});}};
     }),false,undefined,keyboard);
   }
   private viewMenu(shell:Shell,id:string,anchor:HTMLElement,keyboard=false,reference:MenuReference=anchor) {
@@ -317,14 +326,14 @@ export class Components {
     const x=this.canSplit(shell,group?.id??host.focusedGroupId,'x'),y=this.canSplit(shell,group?.id??host.focusedGroupId,'y');
     const busy=()=>this.closeBlocked.has(id)||this.transfers.some(t=>t.viewIds.includes(id))||[...this.pendingMoves.keys()].some(key=>key.startsWith(`${shell.workspace.context.workspaceId}:`));
     this.showMenu(anchor,[
-      ...(tool?[{label:'停靠到侧栏',action:()=>this.perform(shell,{op:'dock',viewId:id,side:shell.ui.preferences[view.definitionKey]?.side??'right'})}]:[
-        {label:'移到右侧分屏',disabled:!x,action:()=>this.perform(shell,{op:'split',axis:'x',groupId:group?.id,viewId:id})},
-        {label:'移到下方分屏',disabled:!y,action:()=>this.perform(shell,{op:'split',axis:'y',groupId:group?.id,viewId:id})},
+      ...(tool?[{label:tr("components.dock.in.sidebar",{},"停靠到侧栏"),action:()=>this.perform(shell,{op:'dock',viewId:id,side:shell.ui.preferences[view.definitionKey]?.side??'right'})}]:[
+        {label:tr("components.move.to.right.split",{},"移到右侧分屏"),disabled:!x,action:()=>this.perform(shell,{op:'split',axis:'x',groupId:group?.id,viewId:id})},
+        {label:tr("components.move.to.lower.split",{},"移到下方分屏"),disabled:!y,action:()=>this.perform(shell,{op:'split',axis:'y',groupId:group?.id,viewId:id})},
       ]),
-      ...(canDetach?[{label:'移到新窗口',action:()=>this.moveWindow(shell,{kind:'view',id})}]:[]),
+      ...(canDetach?[{label:tr("components.move.to.new.window",{},"移到新窗口"),action:()=>this.moveWindow(shell,{kind:'view',id})}]:[]),
       ...this.returnEntry(shell,id),
-      {label:tool?'隐藏工具':'关闭标签',separatorBefore:true,action:()=>tool?this.perform(shell,{op:'hideTool',viewId:id}):this.close([shell.workspace.context.workspaceId],id)},
-    ].map(entry=>({...entry,disabled:entry.disabled||busy()})),false,!tool&&(!x||!y)?'窗口空间不足，扩大窗口后再分屏。':undefined,keyboard,reference,()=>shell.ui.host?.revision===host.revision&&shell.ui.views.some(v=>v.id===id)&&!busy());
+      {label:tool?tr("components.hide.tool",{},"隐藏工具"):tr("components.close.tab",{},"关闭标签"),separatorBefore:true,action:()=>tool?this.perform(shell,{op:'hideTool',viewId:id}):this.close([shell.workspace.context.workspaceId],id)},
+    ].map(entry=>({...entry,disabled:entry.disabled||busy()})),false,!tool&&(!x||!y)?tr("components.not.enough.window.space.enlarge.the.window.to.2",{},"窗口空间不足，扩大窗口后再分屏。"):undefined,keyboard,reference,()=>shell.ui.host?.revision===host.revision&&shell.ui.views.some(v=>v.id===id)&&!busy());
   }
   async confirmMove(requestId:string,operation:()=>Promise<unknown>) {
     try { await operation(); }
@@ -345,9 +354,9 @@ export class Components {
     const job=this.confirmMove(requestId,()=>this.call('workbench_move',{id:shell.workspace.context.workspaceId,context:shell.workspace.context,requestId,scope,target:target??null,destination:returnToSource?{returnToSource:true}:null})).finally(()=>this.pendingMoves.delete(key));
     this.pendingMoves.set(key,job);return job;
   }
-  moveHost(id:string,target?:string) {const shell=this.shells.get(id);if(!shell)return Promise.reject(new Error('工作台已关闭'));return this.moveWindow(shell,{kind:'host'},target);}
+  moveHost(id:string,target?:string) {const shell=this.shells.get(id);if(!shell)return Promise.reject(new Error(tr("components.workbench.closed",{},"工作台已关闭")));return this.moveWindow(shell,{kind:'host'},target);}
   returnWindow() {const existing=this.pendingMoves.get('@window');if(existing)return existing;const requestId=crypto.randomUUID(),job=this.confirmMove(requestId,()=>this.call('workbench_return_window',{requestId})).finally(()=>this.pendingMoves.delete('@window'));this.pendingMoves.set('@window',job);return job;}
-  restoreLayout(id:string) {const shell=this.shells.get(id);if(!shell)return Promise.reject(new Error('工作台已关闭'));return this.call('workbench_restore_layout',{context:shell.workspace.context});}
+  restoreLayout(id:string) {const shell=this.shells.get(id);if(!shell)return Promise.reject(new Error(tr("components.workbench.closed",{},"工作台已关闭")));return this.call('workbench_restore_layout',{context:shell.workspace.context});}
   private syncTransfers() {
     const previous=this.movingViews;
     this.movingViews=new Set(this.transfers.filter(t=>t.source===this.state?.window.id&&t.phase!=='preparing').flatMap(t=>t.viewIds));
@@ -402,7 +411,7 @@ export class Components {
     let target:ReturnType<Components['toolDrop']>;
     this.drag.begin(event, {
       workspaceId:shell.workspace.context.workspaceId,scope,trigger,threshold:6,
-      label:button?this.definitions[scope.id]?.title??'工具':id?shell.ui.views.find(v=>v.id===id)?.title??'页面':'标签组',
+      label:button?this.definitions[scope.id]?.title??tr("components.tool",{},"工具"):id?shell.ui.views.find(v=>v.id===id)?.title??tr("components.page",{},"页面"):tr("components.tab.group",{},"标签组"),
       valid:()=>!this.disposed&&this.hostVisible&&this.shells.get(shell.workspace.context.workspaceId)===shell&&!shell.node.hidden&&!shell.node.inert&&this.state?.window.activeWorkspace===shell.workspace.context.workspaceId&&shell.ui.host?.id===hostId&&shell.ui.host.revision===revision&&JSON.stringify(shell.workspace.context)===context&&!affected.some(view=>this.closeBlocked.has(view)||this.transfers.some(t=>t.viewIds.includes(view)))&&(!instance||this.definitions[button?.dataset.toolKey??shell.ui.views.find(v=>v.id===id)?.definitionKey??'']?.pluginInstanceId===instance),
       start:()=>this.closeMenu(),confirm:(token,operation)=>this.confirmMove(token,operation),
       local:button?{preview:point=>{if(point)target=this.toolDrop(shell,point.x,point.y,scope.id);this.previewTool(shell,point?target:undefined);},commit:async()=>{if(target)await this.moveTool(shell,scope.id,target.side,target.beforeKey,revision);}}:undefined,
@@ -564,7 +573,7 @@ export class Components {
   canBackground(){return !this.drag.busy&&!this.transfers.length&&!this.pendingMoves.size;}
   async retryLayoutSave() {
     const result=await this.invoke<{persistence:string}>('retryLayoutSave');
-    if(result.persistence==='saved'){this.layoutSaveFailed=false;this.notify('工作台布局已保存');await this.refresh();}
+    if(result.persistence==='saved'){this.layoutSaveFailed=false;this.notify(tr("components.workbench.layout.saved",{},"工作台布局已保存"));await this.refresh();}
   }
   private tokens() { return themeTokens(); }
   private post(surface: Surface, message: Record<string, unknown>) { surface.frame.contentWindow?.postMessage({ channel: "sodeck-ui-v2", surfaceId: surface.token, ...message }, new URL(surface.frame.src).origin === "null" ? "*" : new URL(surface.frame.src).origin); }
@@ -572,7 +581,7 @@ export class Components {
   private async refreshSettings(surface: Surface) {
     const token = surface.token; if (!token || this.disposed) return;
     try { const settings = await this.call("settings_for_surface", {surfaceId: token}); if(surface.token===token && !this.disposed && settings) this.post(surface,{type:"settingsChanged",settings}); }
-    catch(error) { if(surface.token===token && !this.disposed)this.surfaceError(surface,'读取组件设置失败：'+surfaceError(error).message); }
+    catch(error) { if(surface.token===token && !this.disposed)this.surfaceError(surface,tr("components.unable.to.read.component.settings",{},"读取组件设置失败：")+surfaceError(error).message); }
   }
   private outside = (event: PointerEvent) => { if (this.menu && !this.menu.contains(event.target as Node) && !this.menuAnchor?.contains(event.target as Node)) this.closeMenu(); };
   private message = (event: MessageEvent) => {
@@ -588,7 +597,7 @@ export class Components {
         surface.token = result.surfaceId; surface.readOnly=result.readOnly;
         this.shared.attach(result.surfaceId,result.view.context,message=>this.post(surface,message));
         const settings = await this.call("settings_for_surface", {surfaceId: result.surfaceId});
-        this.post(surface, { type: "mount", readOnly:result.readOnly, capabilities:result.capabilities, connected: this.shells.get(surface.view.context.workspaceId)?.workspace.connected, context: result.view.context, serverName: this.shells.get(surface.view.context.workspaceId)?.workspace.name, viewId: surface.view.id, viewType: surface.view.definitionKey.split(":")[1], data: result.data, tokens: this.tokens(), settings, visible: surface.visible });
+        this.post(surface, { type: "mount", locale:locale(), readOnly:result.readOnly, capabilities:result.capabilities, connected: this.shells.get(surface.view.context.workspaceId)?.workspace.connected, context: result.view.context, serverName: this.shells.get(surface.view.context.workspaceId)?.workspace.name, viewId: surface.view.id, viewType: surface.view.definitionKey.split(":")[1], data: result.data, tokens: this.tokens(), settings, visible: surface.visible });
         surface.frame.dataset.surfaceId = result.surfaceId;
       }).catch(error => this.surfaceError(surface, String(error)));
       return;
@@ -601,7 +610,7 @@ export class Components {
     const requestId = message.id;
     if(message.method === 'read'){
       const token=surface.token,context=JSON.stringify(surface.view.context);
-      if((surface.readPending??0)>=2){this.post(surface,{type:'response',id:requestId,error:surfaceError(new Error('只读页面查询达到在途上限'))});return;}
+      if((surface.readPending??0)>=2){this.post(surface,{type:'response',id:requestId,error:surfaceError(new Error(tr("components.too.many.read.only.page.queries.in.flight",{},"只读页面查询达到在途上限")))});return;}
       surface.readPending=(surface.readPending??0)+1;
       void this.invoke('read',{surfaceId:token,query:message.params??{}})
         .then(data=>{if(surface.token===token && JSON.stringify(surface.view.context)===context)this.post(surface,{type:'response',id:requestId,data});})
@@ -616,7 +625,7 @@ export class Components {
       return;
     }
     if((this.closeBlocked.has(surface.view.id)||this.movingViews.has(surface.view.id))&&!surface.flushing) {
-      if(surface.deferred.size>=64&&!surface.deferred.has(requestId))this.post(surface,{type:"response",id:requestId,error:surfaceError(new Error("组件等待请求已满，请在关闭决定后重试"))});
+      if(surface.deferred.size>=64&&!surface.deferred.has(requestId))this.post(surface,{type:"response",id:requestId,error:surfaceError(new Error(tr("components.component.request.queue.is.full.retry.after.resolving",{},"组件等待请求已满，请在关闭决定后重试")))});
       else surface.deferred.set(requestId,event);
       return;
     }
@@ -624,7 +633,7 @@ export class Components {
       const params = message.params ?? {};
       const command = params.op === "get" ? "settings_for_surface" : params.op === "applied" ? "settings_applied" : params.op === "save" ? "save_settings_for_surface" : "";
       const {op:_,...input}=params;
-      void (command ? this.call(command, {surfaceId:surface.token,input}) : Promise.reject(new Error("未知设置操作")))
+      void (command ? this.call(command, {surfaceId:surface.token,input}) : Promise.reject(new Error(tr("components.unknown.settings.operation",{},"未知设置操作"))))
         .then(data=>this.post(surface,{type:"response",id:requestId,data}))
         .catch(error=>this.post(surface,{type:"response",id:requestId,error:surfaceError(error)}));
       return;
@@ -647,11 +656,11 @@ export class Components {
       const ticket = crypto.randomUUID(), ids = message.params?.viewIds;
       this.post(surface, {type:"response",id:requestId,data:{ticket}});
       void (async()=>{
-        if(!Array.isArray(ids) || ids.length>64)throw new Error("关闭页面集合无效");
+        if(!Array.isArray(ids) || ids.length>64)throw new Error(tr("components.invalid.page.set.to.close",{},"关闭页面集合无效"));
         const shell=this.shells.get(surface.view.context.workspaceId);
         for(const id of ids) {
           const view=shell?.ui.views.find(v=>v.id===id);
-          if(!view || view.definitionKey.split(':')[0]!==surface.view.definitionKey.split(':')[0] || id===surface.view.id)throw new Error("页面不属于当前插件工作区");
+          if(!view || view.definitionKey.split(':')[0]!==surface.view.definitionKey.split(':')[0] || id===surface.view.id)throw new Error(tr("components.page.does.not.belong.to.this.plugin.workspace",{},"页面不属于当前插件工作区"));
         }
         return !ids.length||this.requestClose({kind:"views",ids});
       })().then(accepted=>this.post(surface,{type:"viewsClosed",ticket,accepted})).catch(error=>this.post(surface,{type:"viewsClosed",ticket,error:surfaceError(error)}));
@@ -670,7 +679,7 @@ export class Components {
         const shell = this.shells.get(surface.view.context.workspaceId)!;
         if (message.method === "openView") { const key = `${this.definitions[surface.view.definitionKey].pluginId}:${message.params.viewType}`; data = await this.perform(shell, { op: "open", key, params: message.params.params, resourceKey: message.params.resourceKey,sourceViewId:surface.view.id,groupId:shell.ui.host?.focusedGroupId }); if (this.focusEpoch === requestFocusEpoch && this.state?.window.activeWorkspace === shell.workspace.context.workspaceId) this.focus(shell,key); }
         else if (message.method === "event") { data = await this.invoke("event", { surfaceId: surface.token, event: message.params }); await this.refresh(); const viewId=(data as {viewId?:string})?.viewId; if(viewId && this.focusEpoch===requestFocusEpoch && this.state?.window.activeWorkspace===shell.workspace.context.workspaceId){const target=shell.surfaces.get(viewId);if(target)this.focusSurface(target,true);} }
-        else throw new Error("未知插件 UI bridge 方法");
+        else throw new Error(tr("components.unknown.plugin.ui.bridge.method",{},"未知插件 UI bridge 方法"));
         this.post(surface, { type: "response", id: requestId, data });
       } catch (error) { this.post(surface, { type: "response", id: requestId, error: surfaceError(error) }); }
     };
@@ -682,12 +691,12 @@ export class Components {
     let error = s.node.querySelector<HTMLElement>(".component-error");
     if (!error) { error = document.createElement("div"); error.className = "component-error"; error.setAttribute("role", "alert"); s.node.append(error); }
     const definition = this.definitions[s.view.definitionKey];
-    error.innerHTML = `<p>${e(message)}</p>${definition ? `<button data-action="locate-plugin" data-id="${e(definition.pluginId)}">查看插件</button><button data-action="plugin-logs" data-id="${e(definition.pluginId)}">查看日志</button>` : '<button data-action="manage-plugins">打开插件管理</button>'}`;
-    if(definition?.available){const retry=document.createElement('button');retry.textContent='重试显示';retry.addEventListener('click',()=>{if(this.closeBlocked.has(s.view.id)||s.readOnly)return;const shell=this.shells.get(s.view.context.workspaceId);if(!shell||shell.surfaces.get(s.view.id)!==s)return;this.removeSurface(s);shell.surfaces.delete(s.view.id);this.paint(shell);});error.prepend(retry);}
+    error.innerHTML = `<p>${e(message)}</p>${definition ? `<button data-action="locate-plugin" data-id="${e(definition.pluginId)}">${ht("components.view.plugin",{},"查看插件")}</button><button data-action="plugin-logs" data-id="${e(definition.pluginId)}">${ht("components.view.logs",{},"查看日志")}</button>` : `<button data-action="manage-plugins">${ht("components.open.plugin.management",{},"打开插件管理")}</button>`}`;
+    if(definition?.available){const retry=document.createElement('button');retry.textContent=tr("components.retry.display",{},"重试显示");retry.addEventListener('click',()=>{if(this.closeBlocked.has(s.view.id)||s.readOnly)return;const shell=this.shells.get(s.view.context.workspaceId);if(!shell||shell.surfaces.get(s.view.id)!==s)return;this.removeSurface(s);shell.surfaces.delete(s.view.id);this.paint(shell);});error.prepend(retry);}
   }
   private async perform(shell: Shell, action: Record<string, unknown>) {
     if(action.op==='split') {
-      if(!this.canSplit(shell,String(action.groupId??shell.ui.host!.focusedGroupId),action.axis as 'x'|'y'))throw new Error('窗口空间不足，请扩大窗口后再拆分');
+      if(!this.canSplit(shell,String(action.groupId??shell.ui.host!.focusedGroupId),action.axis as 'x'|'y'))throw new Error(tr("components.not.enough.window.space.enlarge.the.window.to",{},"窗口空间不足，请扩大窗口后再拆分"));
     }
     const focusEpoch=this.focusEpoch;
     const result = await this.invoke<{viewId?:string;windowId?:string}>("action", { context: shell.workspace.context, action: { requestId: crypto.randomUUID(), ...action } });
@@ -704,8 +713,8 @@ export class Components {
       try{result=await this.invoke<ToolResult>('action',{context:shell.workspace.context,action:{op:'moveTool',requestId,key,side,beforeKey,revision}});}
       catch(error){const receipt=await this.invoke<ToolResult>('moveStatus',{id:requestId}).catch(()=>null);if(!receipt)throw error;result=receipt;}
       await this.refresh();
-      if(result.status!=='completed')throw new Error(result.error??'工具位置已改变，请重新操作');
-      if(result.persistence==='failed'&&this.layoutSaveFailed)this.notify('布局已调整，但未能保存，重启后可能恢复原位置。可点击状态栏重试保存。');
+      if(result.status!=='completed')throw new Error(result.error??tr("components.tool.position.changed.please.retry",{},"工具位置已改变，请重新操作"));
+      if(result.persistence==='failed'&&this.layoutSaveFailed)this.notify(tr("components.layout.changed.but.could.not.be.saved.it",{},"布局已调整，但未能保存，重启后可能恢复原位置。可点击状态栏重试保存。"));
       if(this.focusEpoch===focusEpoch&&this.state?.window.activeWorkspace===shell.workspace.context.workspaceId){
         const surface=entry?.active&&entry.viewId?shell.surfaces.get(entry.viewId):undefined;
         if(surface)this.focusSurface(surface,true);else shell.node.querySelector<HTMLElement>(`[data-tool-key="${CSS.escape(key)}"]`)?.focus({preventScroll:true});
@@ -718,11 +727,11 @@ export class Components {
     const entry=shell.ui.tools?.find(t=>t.key===key),side=entry?.location?.side,host=shell.ui.host;if(!entry||!side||!host)return;
     const keys=this.sideTools(shell,side).map(t=>t.key),index=keys.indexOf(key),revision=host.revision;
     this.showMenu(anchor,[
-      {label:side==='left'?'移到右侧':'移到左侧',action:()=>this.moveTool(shell,key,side==='left'?'right':'left',null,revision)},
-      {label:'上移',disabled:index<=0,action:()=>this.moveTool(shell,key,side,keys[index-1],revision)},
-      {label:'下移',disabled:index<0||index>=keys.length-1,action:()=>this.moveTool(shell,key,side,keys[index+2]??null,revision)},
-      {label:'入口置顶',disabled:index===0,action:()=>this.moveTool(shell,key,side,keys[0],revision)},
-      {label:entry.pinned?'取消固定':'固定入口',separatorBefore:true,action:()=>this.perform(shell,{op:'preference',key,pinned:!entry.pinned})},
+      {label:side==='left'?tr("components.move.right",{},"移到右侧"):tr("components.move.left",{},"移到左侧"),action:()=>this.moveTool(shell,key,side==='left'?'right':'left',null,revision)},
+      {label:tr("components.move.up",{},"上移"),disabled:index<=0,action:()=>this.moveTool(shell,key,side,keys[index-1],revision)},
+      {label:tr("components.move.down",{},"下移"),disabled:index<0||index>=keys.length-1,action:()=>this.moveTool(shell,key,side,keys[index+2]??null,revision)},
+      {label:tr("components.pin.entry.to.top",{},"入口置顶"),disabled:index===0,action:()=>this.moveTool(shell,key,side,keys[0],revision)},
+      {label:entry.pinned?tr("components.unpin",{},"取消固定"):tr("components.pin.entry",{},"固定入口"),separatorBefore:true,action:()=>this.perform(shell,{op:'preference',key,pinned:!entry.pinned})},
     ],false,undefined,keyboard,anchor,()=>shell.ui.host?.revision===revision&&!this.pendingMoves.has(`${shell.workspace.context.workspaceId}:tool:${key}`));
   }
   private canSplit(shell:Shell,id:string,axis:'x'|'y') {
@@ -736,7 +745,7 @@ export class Components {
     const focusEpoch = this.focusEpoch;
     const groupId=anchor.closest<HTMLElement>("[data-group]")?.dataset.group;
     if(action==="hidden-groups"){this.hiddenGroupsMenu(shell,anchor,keyboard);return;}
-    if (["toggle", "locate"].includes(action) && !this.definitions[key]?.available) { this.notify("组件不可用，请查看应用状态"); return; }
+    if (["toggle", "locate"].includes(action) && !this.definitions[key]?.available) { this.notify(tr("components.component.unavailable.check.application.status",{},"组件不可用，请查看应用状态")); return; }
     if (["toggle", "locate", "collapse"].includes(action)) { await this.perform(shell, { op: action, key, side: key }); if (this.focusEpoch === focusEpoch && this.state?.window.activeWorkspace === id) this.focus(shell, action === "collapse" ? undefined : key); return; }
     if (action === "pages") { if(groupId)this.pagesPicker(shell,groupId,anchor);return; }
     if (action === "select") { const target=this.pageTarget(shell,key);if(target)await this.selectPage(target,key,'content');return; }
@@ -744,8 +753,8 @@ export class Components {
     if (action === "more") {
       this.showMenu(anchor,(shell.ui.tools??[]).map(t=>{
         const d=this.definitions[t.key],local=t.location?.hostId===shell.ui.host?.id,side=t.location?.side;
-        const position=!t.location?'未打开':!local?'其他窗口':side?`${side==='left'?'左侧':'右侧'} · ${t.active?'展开':'收起'}`:'主区域';
-        return {label:`${d.title} · ${position}`,disabled:!t.available,action:()=>this.perform(shell,{op:'open',key:t.key}),extra:local&&side?{label:t.pinned?'取消固定':'固定入口',action:()=>this.perform(shell,{op:'preference',key:t.key,pinned:!t.pinned})}:local&&t.viewId?{label:`停靠到${key==='left'?'左':'右'}侧`,action:()=>this.perform(shell,{op:'dock',viewId:t.viewId,side:key})}:undefined};
+        const position=!t.location?tr("components.not.open",{},"未打开"):!local?tr("components.other.window",{},"其他窗口"):side?`${side==='left'?tr("components.left.2",{},"左侧"):tr("components.right.2",{},"右侧")} · ${t.active?tr("components.expand",{},"展开"):tr("components.collapse",{},"收起")}`:tr("components.main.area",{},"主区域");
+        return {label:`${d.title} · ${position}`,disabled:!t.available,action:()=>this.perform(shell,{op:'open',key:t.key}),extra:local&&side?{label:t.pinned?tr("components.unpin",{},"取消固定"):tr("components.pin.entry",{},"固定入口"),action:()=>this.perform(shell,{op:'preference',key:t.key,pinned:!t.pinned})}:local&&t.viewId?{label:tr("components.dock.on.the",{value0:(key==='left'?tr("components.left",{},"左"):tr("components.right",{},"右"))},"停靠到{value0}侧"),action:()=>this.perform(shell,{op:'dock',viewId:t.viewId,side:key})}:undefined};
       }),true,undefined,keyboard);return;
     }
 
@@ -757,7 +766,7 @@ export class Components {
   private async finishAction(result: ActionResult, focusEpoch?: number) {
     const id=result.context.workspaceId;
     await this.refresh();
-    if(result.error)this.notify(`${result.error}${result.viewId?'；页面已创建':''}`);
+    if(result.error)this.notify(`${result.error}${result.viewId?tr("components.page.created",{},"；页面已创建"):''}`);
     const shell=this.shells.get(id),surface=result.viewId? shell?.surfaces.get(result.viewId):undefined;
     if(surface && focusEpoch!==undefined && this.focusEpoch===focusEpoch && this.state?.window.activeWorkspace===id){
       if(shell)this.revealView(shell,result.viewId!);
@@ -776,8 +785,8 @@ export class Components {
   }
   createState(target:TabTarget){
     const shell=this.targetShell(target),pending=this.creation.state(target),action=this.defaultAction;
-    const reason=!shell?'工作台已变化':!shell.workspace.connected?'连接已断开':!action?.available?action?.reason||'未设置默认行为':pending?pending.submitting?'正在创建…':'结果尚未确认':this.targetBlocked(shell,target)?'工作台正在关闭或交接':'';
-    return {enabled:!reason,title:action?.title||'新建页面',reason};
+    const reason=!shell?tr("components.workbench.changed",{},"工作台已变化"):!shell.workspace.connected?tr("components.disconnected",{},"连接已断开"):!action?.available?action?.reason||tr("components.no.default.action.selected",{},"未设置默认行为"):pending?pending.submitting?tr("components.creating",{},"正在创建…"):tr("components.result.not.yet.confirmed",{},"结果尚未确认"):this.targetBlocked(shell,target)?tr("components.workbench.is.closing.or.transferring",{},"工作台正在关闭或交接"):'';
+    return {busy:!!pending?.submitting,enabled:!reason,title:action?.title||tr("components.new.page",{},"新建页面"),reason};
   }
   private targetBlocked(shell:Shell,target:TabTarget){return this.transfers.some(t=>t.workspaceId===target.context.workspaceId)||shell.ui.host!.groups[target.groupId].viewIds.some(id=>this.closeBlocked.has(id)||this.movingViews.has(id));}
   noteUserIntent(){this.focusEpoch++;this.clipboard.retain();return this.focusEpoch;}
@@ -801,7 +810,7 @@ export class Components {
     const shell=this.shells.get(this.state?.window.activeWorkspace??''),target=shell?this.pageTarget(shell):undefined;
     if(!shell||!target)return {pages:[],liveIds};
     const group=shell.ui.host!.groups[target.groupId],blocked=this.targetBlocked(shell,target),create=this.createState(target);
-    return {target,liveIds,pages:group.viewIds.flatMap(id=>{const view=shell.ui.views.find(v=>v.id===id);return view?[{id,title:view.title,detail:[view.resourceKey,view.error,view.dirty?'未保存':''].filter(Boolean).join(' · '),selected:group.activeViewId===id,enabled:!blocked,action:{kind:'page' as const,target,viewId:id}}]:[];}),create:{...create,action:{kind:'create',target,actionKey:this.defaultAction?.key??''}}};
+    return {target,liveIds,pages:group.viewIds.flatMap(id=>{const view=shell.ui.views.find(v=>v.id===id);return view?[{id,title:view.title,detail:[view.resourceKey,view.error,view.dirty?tr("components.unsaved",{},"未保存"):''].filter(Boolean).join(' · '),selected:group.activeViewId===id,enabled:!blocked,action:{kind:'page' as const,target,viewId:id}}]:[];}),create:{...create,action:{kind:'create',target,actionKey:this.defaultAction?.key??''}}};
   }
   private async command(args:Record<string,unknown>):Promise<ActionResult> {
     const reply=await this.invoke<{result?:ActionResult;error?:{code:string;message:string}}>('command',args);
@@ -827,10 +836,10 @@ export class Components {
     this.closeMenu(); const node = document.createElement("div"); node.className = "workspace-menu component-menu sd-menu"; node.tabIndex = -1;
     node.setAttribute("role", "menu");
     if (detail) { const text=document.createElement("p");text.textContent=detail;node.append(text); }
-    if (searchable) { const input = document.createElement("input"); input.placeholder = "查找组件或页面"; input.setAttribute("aria-label", "查找组件或页面"); input.addEventListener("input", () => { node.querySelectorAll<HTMLElement>(".component-menu-row").forEach(r => r.hidden = !r.textContent!.toLowerCase().includes(input.value.toLowerCase())); void this.menuPosition?.update(); }); node.append(input); }
+    if (searchable) { const input = document.createElement("input"); input.placeholder = tr("components.find.component.or.page",{},"查找组件或页面"); input.setAttribute("aria-label", tr("components.find.component.or.page",{},"查找组件或页面")); input.addEventListener("input", () => { node.querySelectorAll<HTMLElement>(".component-menu-row").forEach(r => r.hidden = !r.textContent!.toLowerCase().includes(input.value.toLowerCase())); void this.menuPosition?.update(); }); node.append(input); }
     const list = document.createElement("div"); list.className = "component-menu-list sd-menu-list"; node.append(list);
     for (const item of entries) { if (item.separatorBefore) list.append(document.createElement("hr")); const row = document.createElement("div"); row.className = "component-menu-row"; for (const entry of [item, item.extra].filter(Boolean) as MenuEntry[]) { const b = document.createElement("button"); b.setAttribute("role", entry.checked === undefined ? "menuitem" : "menuitemcheckbox"); if (entry.checked !== undefined) { b.setAttribute("aria-checked", String(entry.checked)); b.classList.add("menu-check"); } b.textContent = entry.label; b.disabled = entry.disabled === true; b.addEventListener("click", () => { const accepted=valid();this.closeMenu();if(accepted)void this.run(entry.action); }); row.append(b); } list.append(row); }
-    if (!entries.length) { const text = document.createElement("p"); text.textContent = "暂无可用组件"; node.append(text); }
+    if (!entries.length) { const text = document.createElement("p"); text.textContent = tr("components.no.components.available",{},"暂无可用组件"); node.append(text); }
     node.addEventListener("keydown", event => {
       if(event.key==='Tab'){event.preventDefault();this.closeMenu();anchor.focus({preventScroll:true});return;}
       if (event.key === "Escape") { event.preventDefault(); this.closeMenu(); if (anchor.isConnected) anchor.focus({ preventScroll: true }); else this.content.querySelector<HTMLElement>(".server-workbench:not([hidden]) .workbench-rail button")?.focus(); return; }
@@ -854,18 +863,18 @@ export class Components {
     const deadline=Date.now()+45000;
     const job=(async()=>{
       await Promise.all(surfaces.filter(s => s.flushable && s.token).map(s => new Promise<void>((resolve,reject) => {
-        const id=crypto.randomUUID(), timer=setTimeout(() => {s.flushing=undefined;reject(new Error("草稿同步超时，请返回处理或明确放弃"));}, Math.max(1,deadline-Date.now()));
+        const id=crypto.randomUUID(), timer=setTimeout(() => {s.flushing=undefined;reject(new Error(tr("components.draft.synchronization.timed.out.resolve.it.or.explicitly",{},"草稿同步超时，请返回处理或明确放弃")));}, Math.max(1,deadline-Date.now()));
         s.flushing={id,done:error=>{clearTimeout(timer);s.flushing=undefined;error?reject(new Error(error)):resolve();}};
         this.resumeRequests(s);
         this.post(s,{type:"flush",id,freeze});
       })));
       let timer:ReturnType<typeof setTimeout>|undefined;
-      try{await Promise.race([Promise.all(surfaces.map(f => f.chain)),new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error("组件输入结果尚未确认")),Math.max(1,deadline-Date.now()));})]);}
+      try{await Promise.race([Promise.all(surfaces.map(f => f.chain)),new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error(tr("components.component.input.result.is.not.yet.confirmed",{},"组件输入结果尚未确认"))),Math.max(1,deadline-Date.now()));})]);}
       finally{clearTimeout(timer);}
-      if(this.disposed||surfaces.some(s=>!s.mounted||s.token!==identities.get(s)))throw new Error("部分组件界面尚未就绪，无法确认输入");
+      if(this.disposed||surfaces.some(s=>!s.mounted||s.token!==identities.get(s)))throw new Error(tr("components.some.component.uis.are.not.ready.input.cannot",{},"部分组件界面尚未就绪，无法确认输入"));
     })();
     this.flushing=job;
-    try{await job;return surfaces.flatMap(s=>s.token?[s.token]:[]);}finally{for(const surface of surfaces)surface.flushing?.done("输入同步已结束");if(this.flushing===job)this.flushing=undefined;}
+    try{await job;return surfaces.flatMap(s=>s.token?[s.token]:[]);}finally{for(const surface of surfaces)surface.flushing?.done(tr("components.input.synchronization.ended",{},"输入同步已结束"));if(this.flushing===job)this.flushing=undefined;}
   }
   close(workspaceIds: string[], viewId?: string) {
     return this.requestClose(viewId?{kind:"views",ids:[viewId]}:{kind:"workspace",id:workspaceIds[0]});
@@ -883,7 +892,7 @@ export class Components {
     for(const event of waiting)this.message(event);
   }
   private async run(action: () => Promise<unknown>) { try { await action(); } catch (error) { this.notify(String(error)); } }
-  private removeSurface(s: Surface) { if(s.token)void this.invoke("detach",{surfaceId:s.token}).catch(()=>{}); s.deferred.clear();s.flushing?.done("原有界面已卸载，输入无法确认");clearTimeout(s.timeout); if(s.token)this.clipboard.discard(s.token); this.shared.detach(s.token); this.data.detach(s.token); this.post(s, { type: "unmount" }); s.node.remove(); }
+  private removeSurface(s: Surface) { if(s.token)void this.invoke("detach",{surfaceId:s.token}).catch(()=>{}); s.deferred.clear();s.flushing?.done(tr("components.original.ui.was.unloaded.input.cannot.be.confirmed",{},"原有界面已卸载，输入无法确认"));clearTimeout(s.timeout); if(s.token)this.clipboard.discard(s.token); this.shared.detach(s.token); this.data.detach(s.token); this.post(s, { type: "unmount" }); s.node.remove(); }
   private destroy(shell: Shell) { if(this.drag.source?.workspaceId===shell.workspace.context.workspaceId)void this.drag.cancel();shell.region.dispose(); for(const saved of shell.tabStrips?.values()??[])saved.strip?.dispose(); if (shell.layoutFrame !== undefined) cancelAnimationFrame(shell.layoutFrame); shell.observer.disconnect(); for (const f of shell.surfaces.values()) this.removeSurface(f); shell.node.remove(); }
-  dispose() { this.content.removeEventListener("contextmenu",this.toolMenuEvent);this.content.removeEventListener("keydown",this.toolMenuEvent);this.cancelGestures();window.removeEventListener("blur",this.cancelGestures);this.surfaceLayer.remove(); this.creation.dispose(); this.shared.dispose();this.content.removeEventListener("pointerdown",this.dragDown);document.removeEventListener("keydown",this.layoutKey); this.settingsListener?.();this.locateListener?.(); this.fileDrop.dispose(); this.disposed = true; this.closeMenu(); window.removeEventListener("message", this.message); document.removeEventListener("pointerdown", this.outside); document.removeEventListener("pointerdown", this.interaction, true); document.removeEventListener("keydown", this.interaction, true); this.themeUnsubscribe?.(); for (const shell of this.shells.values()) this.destroy(shell); }
+  dispose() { this.content.removeEventListener("contextmenu",this.toolMenuEvent);this.content.removeEventListener("keydown",this.toolMenuEvent);this.cancelGestures();window.removeEventListener("blur",this.cancelGestures);this.surfaceLayer.remove(); this.creation.dispose(); this.shared.dispose();this.content.removeEventListener("pointerdown",this.dragDown);document.removeEventListener("keydown",this.layoutKey); this.settingsListener?.();this.locateListener?.(); this.fileDrop.dispose(); this.disposed = true; this.closeMenu(); window.removeEventListener("message", this.message); document.removeEventListener("pointerdown", this.outside); document.removeEventListener("pointerdown", this.interaction, true); document.removeEventListener("keydown", this.interaction, true); this.themeUnsubscribe?.();this.localeUnsubscribe?.(); for (const shell of this.shells.values()) this.destroy(shell); }
 }

@@ -46,47 +46,101 @@ impl Pulls {
         service
     }
     pub fn event(&self, view: &str, input: &Value) -> Result<Value, String> {
+        let language = self.client.locale().language;
         if input["action"] == "pull.cancel" {
             let mut items = self.items.lock().unwrap();
-            let p = items.get_mut(view).ok_or("没有拉取任务")?;
+            let p = items.get_mut(view).ok_or(crate::localization::in_language(
+                language,
+                "pulls.none",
+                serde_json::json!({}),
+                "没有拉取任务",
+            ))?;
             p.cancelled = true;
             return Ok(json!({"accepted":true}));
         }
         if input["action"] != "pull.start" {
-            return Err("未知拉取动作".into());
+            return Err(crate::localization::in_language(
+                language,
+                "pulls.action",
+                serde_json::json!({}),
+                "未知拉取动作",
+            ));
         }
-        let reference =
-            resources::pull_reference(input["reference"].as_str().ok_or("缺少镜像引用")?)?;
+        let reference = resources::pull_reference(
+            self.client.locale().language,
+            input["reference"]
+                .as_str()
+                .ok_or(crate::localization::in_language(
+                    language,
+                    "pulls.referenceMissing",
+                    serde_json::json!({}),
+                    "缺少镜像引用",
+                ))?,
+        )?;
         // Reserve the view and capacity together without nesting App/items locks.
         let admission = self.admission.lock().unwrap();
         let a = self.app.lock().unwrap();
-        let v = a.views.get(view).ok_or("页面已关闭")?;
+        let v = a.views.get(view).ok_or(crate::localization::in_language(
+            language,
+            "pulls.viewClosed",
+            serde_json::json!({}),
+            "页面已关闭",
+        ))?;
         if let Some((_, _, old)) = v.intent_receipt(input["requestId"].as_str().unwrap_or("")) {
             if *old != *input {
-                return Err("相同请求参数不同".into());
+                return Err(crate::localization::in_language(
+                    language,
+                    "pulls.requestConflict",
+                    serde_json::json!({}),
+                    "相同请求参数不同",
+                ));
             }
             return Ok(json!({"accepted":true,"replayed":true}));
         }
         a.check_scope(view, input)?;
         if a.views[view].kind != "browser" {
-            return Err("请从资源树拉取镜像".into());
+            return Err(crate::localization::in_language(
+                language,
+                "pulls.useTree",
+                serde_json::json!({}),
+                "请从资源树拉取镜像",
+            ));
         }
         drop(a);
         {
             let items = self.items.lock().unwrap();
             if items.get(view).is_some_and(|p| !p.finished) {
-                return Err("当前资源树已有拉取任务".into());
+                return Err(crate::localization::in_language(
+                    language,
+                    "pulls.treeBusy",
+                    serde_json::json!({}),
+                    "当前资源树已有拉取任务",
+                ));
             }
             if items.values().filter(|p| !p.finished).count() >= 2 {
-                return Err("插件已有两个镜像拉取任务，请稍后重试".into());
+                return Err(crate::localization::in_language(
+                    language,
+                    "pulls.limit",
+                    serde_json::json!({}),
+                    "插件已有两个镜像拉取任务，请稍后重试",
+                ));
             }
         }
         let mut a = self.app.lock().unwrap();
         a.check_scope(view, input)?;
         a.record_intent(view, input, input.clone())?;
         let v = a.views.get_mut(view).unwrap();
-        let target = v.target.as_ref().ok_or("Docker 连接尚未识别")?.clone();
-        v.pull = json!({"state":"opening","reference":reference,"context":v.context,"endpoint":v.endpoint,"engineId":v.expected_engine,"scopeEpoch":v.epoch.to_string(),"message":"正在启动公开镜像拉取","requestId":input["requestId"]});
+        let target = v
+            .target
+            .as_ref()
+            .ok_or(crate::localization::in_language(
+                language,
+                "pulls.unidentified",
+                serde_json::json!({}),
+                "Docker 连接尚未识别",
+            ))?
+            .clone();
+        v.pull = json!({"state":"opening","reference":reference,"context":v.context,"endpoint":v.endpoint,"engineId":v.expected_engine,"scopeEpoch":v.epoch.to_string(),"message":crate::localization::in_language(language, "pulls.starting", serde_json::json!({}), "正在启动公开镜像拉取"),"requestId":input["requestId"]});
         v.revision += 1;
         let epoch = v.epoch;
         drop(a);
@@ -132,6 +186,7 @@ impl Pulls {
         }
     }
     fn poll(&self) {
+        let language = self.client.locale().language;
         let mut items = self.items.lock().unwrap().clone();
         let alive = self
             .app
@@ -196,32 +251,61 @@ impl Pulls {
             }
             if p.ticket.is_none() {
                 p.finished = true;
-                self.finish(view, p, "failed", "拉取尚未发送，已取消或目标改变");
+                self.finish(
+                    view,
+                    p,
+                    "failed",
+                    crate::localization::in_language(
+                        language,
+                        "pulls.cancelledBeforeSend",
+                        serde_json::json!({}),
+                        "拉取尚未发送，已取消或目标改变",
+                    ),
+                );
                 continue;
             }
             if p.id.is_none() {
                 let found = serde_json::from_value::<
                     sodeck_plugin_client::protocol::session::ProcessStart,
                 >(p.ticket.as_ref().unwrap().clone())
-                .map_err(|_| sodeck_plugin_client::RpcError::invalid("核心请求参数无效"))
+                .map_err(|_| {
+                    sodeck_plugin_client::RpcError::invalid(crate::localization::in_language(
+                        language,
+                        "pulls.coreParams",
+                        serde_json::json!({}),
+                        "核心请求参数无效",
+                    ))
+                })
                 .and_then(|params| self.client.request(api::call::ProcessLookup(params)));
                 let result = match found {
                     Ok(r) if r.known => Ok(json!(r)),
-                    Ok(_) if !p.cancelled && !expired => {
-                        serde_json::from_value::<
-                            sodeck_plugin_client::protocol::session::ProcessStart,
-                        >(p.ticket.as_ref().unwrap().clone())
-                        .map_err(|_| sodeck_plugin_client::RpcError::invalid("核心请求参数无效"))
-                        .and_then(|params| self.client.request(api::call::ProcessStart(params)))
-                        .map(|reply| json!(reply))
-                    }
+                    Ok(_) if !p.cancelled && !expired => serde_json::from_value::<
+                        sodeck_plugin_client::protocol::session::ProcessStart,
+                    >(
+                        p.ticket.as_ref().unwrap().clone()
+                    )
+                    .map_err(|_| {
+                        sodeck_plugin_client::RpcError::invalid(crate::localization::in_language(
+                            language,
+                            "pulls.coreParams",
+                            serde_json::json!({}),
+                            "核心请求参数无效",
+                        ))
+                    })
+                    .and_then(|params| self.client.request(api::call::ProcessStart(params)))
+                    .map(|reply| json!(reply)),
                     Ok(_) => {
                         p.finished = true;
                         self.finish(
                             view,
                             p,
                             "unknown",
-                            "原拉取启动回执未确认；不会生成新的操作意图",
+                            crate::localization::in_language(
+                                language,
+                                "pulls.startUnconfirmed",
+                                serde_json::json!({}),
+                                "原拉取启动回执未确认；不会生成新的操作意图",
+                            ),
                         );
                         continue;
                     }
@@ -266,7 +350,10 @@ impl Pulls {
                     }
                     if status.finished || expired {
                         p.finished = true;
-                        if let Some(message) = cli::startup_error(&json!(status.startup)) {
+                        if let Some(message) = cli::startup_error(
+                            self.client.locale().language,
+                            &json!(status.startup),
+                        ) {
                             self.finish(view, p, "failed", &message);
                             continue;
                         }
@@ -275,16 +362,24 @@ impl Pulls {
                             && status.remote_exit_confirmed
                             && status.exit_code == Some(0)
                         {
-                            ("succeeded", "镜像拉取成功；资源索引待刷新")
+                            (
+                                "succeeded",
+                                crate::localization::in_language(
+                                    language,
+                                    "pulls.succeeded",
+                                    serde_json::json!({}),
+                                    "镜像拉取成功；资源索引待刷新",
+                                ),
+                            )
                         } else if status.state == "completed" && status.remote_exit_confirmed {
                             (
                                 "failed",
-                                "拉取失败，请查看命令输出；当前仅管理公开源，不保存 Registry 凭据",
+                                crate::localization::in_language(language, "pulls.failed", serde_json::json!({}), "拉取失败，请查看命令输出；当前仅管理公开源，不保存 Registry 凭据"),
                             )
                         } else {
                             (
                                 "unknown",
-                                "取消、超时或连接中断，远端结果未确认；请刷新镜像，不会自动重发",
+                                crate::localization::in_language(language, "pulls.unknown", serde_json::json!({}), "取消、超时或连接中断，远端结果未确认；请刷新镜像，不会自动重发"),
                             )
                         };
                         self.finish(view, p, state, message);
@@ -298,7 +393,12 @@ impl Pulls {
                             v.pull["state"] = json!("running");
                             v.pull["processId"] = json!(id);
                             v.pull["producedBytes"] = json!(status.produced_bytes);
-                            v.pull["message"] = json!("正在拉取 · Docker 尚未确认退出");
+                            v.pull["message"] = json!(crate::localization::in_language(
+                                language,
+                                "pulls.running",
+                                serde_json::json!({}),
+                                "正在拉取 · Docker 尚未确认退出"
+                            ));
                             v.revision += 1;
                         }
                     }
@@ -318,7 +418,16 @@ impl Pulls {
             if expired {
                 if let Some(id) = &p.id {
                     let _ = serde_json::from_value::<api::Process>(json!({"processId":id}))
-                        .map_err(|_| sodeck_plugin_client::RpcError::invalid("核心请求参数无效"))
+                        .map_err(|_| {
+                            sodeck_plugin_client::RpcError::invalid(
+                                crate::localization::in_language(
+                                    language,
+                                    "pulls.coreParams",
+                                    serde_json::json!({}),
+                                    "核心请求参数无效",
+                                ),
+                            )
+                        })
                         .and_then(|params| self.client.request(api::call::ProcessRelease(params)))
                         .map_err(|e| e.message);
                 }
@@ -360,7 +469,8 @@ impl Pulls {
                 .map_err(|e| e.message);
         }
     }
-    fn finish(&self, view: &str, p: &Pull, state: &str, message: &str) {
+    fn finish(&self, view: &str, p: &Pull, state: &str, message: impl AsRef<str>) {
+        let language = self.client.locale().language;
         let mut a = self.app.lock().unwrap();
         if let Some(v) = a.views.get_mut(view).filter(|v| {
             v.epoch == p.epoch
@@ -369,7 +479,7 @@ impl Pulls {
         }) {
             v.pull["state"] = json!(state);
             v.pull["processId"] = json!(p.id);
-            v.pull["message"] = json!(commands::text(message, 2048));
+            v.pull["message"] = json!(commands::text(message.as_ref(), 2048));
             v.pull["reference"] = json!(p.reference);
             let task = v.pull.clone();
             v.tasks.push_front(task);
@@ -382,9 +492,9 @@ impl Pulls {
             }
         }
         drop(a);
-        let _=serde_json::from_value::<api::Log>(json!({"level":if state=="succeeded"{"info"}else{"warn"},"message":"Docker 镜像拉取完成","fields":{"viewId":view,"reference":p.reference,"result":state}})).map_err(|_| sodeck_plugin_client::RpcError::invalid("核心请求参数无效")).and_then(|params| self.client.request(api::call::Log(params))).map_err(|e|e.message);
+        let _=serde_json::from_value::<api::Log>(json!({"level":if state=="succeeded"{"info"}else{"warn"},"message":crate::localization::in_language(language, "pulls.completedTitle", serde_json::json!({}), "Docker 镜像拉取完成"),"fields":{"viewId":view,"reference":p.reference,"result":state}})).map_err(|_| sodeck_plugin_client::RpcError::invalid(crate::localization::in_language(language, "pulls.coreParams", serde_json::json!({}), "核心请求参数无效"))).and_then(|params| self.client.request(api::call::Log(params))).map_err(|e|e.message);
         if state != "succeeded" {
-            let _=serde_json::from_value::<api::Message>(json!({"title":"Docker 镜像拉取未完成","body":format!("{}：请在 Docker 任务中查看结果",p.reference),"level":"warning","notify":false})).map_err(|_| sodeck_plugin_client::RpcError::invalid("核心请求参数无效")).and_then(|params| self.client.request(api::call::Message(params))).map_err(|e|e.message);
+            let _=serde_json::from_value::<api::Message>(json!({"title":crate::localization::in_language(language, "pulls.incompleteTitle", serde_json::json!({}), "Docker 镜像拉取未完成"),"body":crate::localization::in_language(language,"pulls.resultBody",json!({"reference":p.reference}),"{reference}：请在 Docker 任务中查看结果"),"level":"warning","notify":false})).map_err(|_| sodeck_plugin_client::RpcError::invalid(crate::localization::in_language(language, "pulls.coreParams", serde_json::json!({}), "核心请求参数无效"))).and_then(|params| self.client.request(api::call::Message(params))).map_err(|e|e.message);
         }
     }
 }

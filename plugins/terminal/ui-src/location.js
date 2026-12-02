@@ -1,3 +1,4 @@
+const t=(key,args={},fallback='')=>globalThis.pluginT?.(key,args,fallback)??fallback.replace(/\{([A-Za-z][A-Za-z0-9_]*)\}/g,(token,name)=>Object.hasOwn(args,name)?String(args[name]):token);
 export function parseIntegration(text,token){
   if(!token||text.length>17000)return null;
   const parts=text.split(';');if(parts[0]!=='SODECK'||parts[1]!==token)return null;
@@ -33,7 +34,7 @@ export function createLocation(terminal,onLocation=()=>{}){
   return {
     mount(value){mount=value;host=value.settings?.values?.directoryReportHost||'';integration=value.data.integration||{mode:'manual'};observed=false;confirmed=false;invalid=false;clearTimeout(handshake);onLocation({state:'unknown'});},
     restore(value){if(!observed&&value?.terminalId===mount.data.streamId&&integration.mode!=='off'){confirmed=value.state==='known';observed=true;onLocation(value,{restored:true});}},
-    settings(value){const next=value?.values?.directoryReportHost||'';if(integration.mode==='manual'&&next!==host){host=next;report=null;confirmed=false;emit({state:'unknown',path:null,reason:'目录报告配置已更换'});}},
+    settings(value){const next=value?.values?.directoryReportHost||'';if(integration.mode==='manual'&&next!==host){host=next;report=null;confirmed=false;emit({state:'unknown',path:null,reason:t("location.configurationChanged", {}, "目录报告配置已更换")});}},
     frame(type,offset){kind=type;frameOffset=offset;report=null;},
     completed(){if(!invalid&&report&&Number.isSafeInteger(frameOffset)){observed=true;emit(report);}report=null;},
     ready(){if(observed||invalid||disposed)return;emit({state:'unknown',path:null,activity:'starting',reasonCode:integration.mode==='auto'?'starting':integration.mode==='off'?'disabled':integration.mode==='manual'?'manual-setup':integration.reasonCode||'integration-failed'});clearTimeout(handshake);if(integration.mode==='auto')handshake=setTimeout(()=>{if(!observed&&!disposed&&!invalid)emit({state:'unknown',path:null,activity:'unavailable',reasonCode:'handshake-timeout'});},8000);},

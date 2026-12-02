@@ -1,4 +1,4 @@
-use super::Output;
+use super::{localization::Localizer, Output};
 use serde_json::{json, Value};
 use std::{
     io::{self, BufRead, BufReader, BufWriter, Read, Write},
@@ -16,22 +16,27 @@ pub(super) fn response(id: Value, result: Result<Value, RpcError>) -> Value {
     }
 }
 
-pub(super) fn encode(frame: &Value) -> Result<Vec<u8>, String> {
+pub(super) fn encode(frame: &Value, localizer: &Localizer) -> Result<Vec<u8>, String> {
     let mut bytes = serde_json::to_vec(frame).map_err(|e| e.to_string())?;
     if bytes.len() + 1 > FRAME_LIMIT {
-        return Err("RPC 控制帧超过 64 KiB；请使用数据通道传输正文".into());
+        return Err(localizer.text(
+            "rpc.frameLarge",
+            &json!({}),
+            "RPC control frames cannot exceed 64 KiB. Use a data channel for content",
+        ));
     }
     bytes.push(b'\n');
     Ok(bytes)
 }
 
 pub(super) struct Writer {
+    localizer: Localizer,
     priority: SyncSender<Vec<u8>>,
     calls: SyncSender<Vec<u8>>,
     wake: SyncSender<()>,
 }
 
-pub(super) fn spawn_writer(input: ChildStdin) -> Writer {
+pub(super) fn spawn_writer(input: ChildStdin, localizer: Localizer) -> Writer {
     use std::sync::mpsc;
     // A full batch of completed inbound calls must fit even before the writer
     // thread gets CPU time. Ordinary outbound calls cannot occupy these slots.
@@ -59,6 +64,7 @@ pub(super) fn spawn_writer(input: ChildStdin) -> Writer {
         }
     });
     Writer {
+        localizer,
         priority,
         calls,
         wake,
@@ -69,7 +75,7 @@ pub(crate) fn read_frame(reader: &mut impl BufRead, limit: usize) -> io::Result<
     let cap = limit
         .checked_add(1)
         .and_then(|n| u64::try_from(n).ok())
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "读取长度上限过大"))?;
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "Read limit is too large"))?;
     let mut bytes = Vec::new();
     Read::take(&mut *reader, cap).read_until(b'\n', &mut bytes)?;
     if bytes.len() > limit {
@@ -78,14 +84,14 @@ pub(crate) fn read_frame(reader: &mut impl BufRead, limit: usize) -> io::Result<
         }
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            "单行数据超过长度上限",
+            "Line exceeds the size limit",
         ));
     }
     Ok((!bytes.is_empty()).then_some(bytes))
 }
 
 pub(super) fn queue_frame(writer: &Writer, frame: Value) -> Result<(), String> {
-    let bytes = encode(&frame)?;
+    let bytes = encode(&frame, &writer.localizer)?;
     let queue = if frame.get("method").is_none()
         || matches!(frame["method"].as_str(), Some("initialize" | "shutdown"))
     {
@@ -93,9 +99,13 @@ pub(super) fn queue_frame(writer: &Writer, frame: Value) -> Result<(), String> {
     } else {
         &writer.calls
     };
-    queue
-        .try_send(bytes)
-        .map_err(|_| "插件未及时读取核心响应，已停止通信".to_owned())?;
+    queue.try_send(bytes).map_err(|_| {
+        writer.localizer.text(
+            "rpc.unread",
+            &json!({}),
+            "The plugin did not read core responses in time. Communication stopped",
+        )
+    })?;
     let _ = writer.wake.try_send(());
     Ok(())
 }
@@ -104,6 +114,7 @@ pub(super) fn spawn_reader(
     output: impl io::Read + Send + 'static,
     sender: SyncSender<Output>,
     diagnostic: bool,
+    localizer: Localizer,
 ) {
     thread::spawn(move || {
         let mut reader = BufReader::new(output);
@@ -115,23 +126,45 @@ pub(super) fn spawn_reader(
                 Ok(Some(bytes)) => match serde_json::from_slice(&bytes) {
                     Ok(value) => Output::Frame(value),
                     Err(error) => {
-                        let _ = sender.send(Output::Broken(format!(
-                            "插件标准输出不是有效 RPC JSON：{error}"
+                        let _ = sender.send(Output::Broken(localizer.text(
+                            "rpc.invalidJson",
+                            &json!({"error":error.to_string()}),
+                            "Plugin standard output is not valid RPC JSON",
                         )));
                         break;
                     }
                 },
                 Ok(None) => {
                     if !diagnostic {
-                        let _ = sender.send(Output::Broken("插件通信管道已关闭".into()));
+                        let _ = sender.send(Output::Broken(localizer.text(
+                            "rpc.closed",
+                            &json!({}),
+                            "The plugin communication pipe closed",
+                        )));
                     }
                     break;
                 }
                 Err(error) if diagnostic && error.kind() == io::ErrorKind::InvalidData => {
-                    Output::Diagnostic("诊断日志行过长，已省略".into())
+                    Output::Diagnostic(localizer.text(
+                        "rpc.diagnosticOmitted",
+                        &json!({}),
+                        "A diagnostic log line was too long and was omitted",
+                    ))
+                }
+                Err(error) if error.kind() == io::ErrorKind::InvalidData => {
+                    let _ = sender.send(Output::Broken(localizer.text(
+                        "rpc.lineLarge",
+                        &json!({}),
+                        "A plugin RPC output line exceeds the size limit",
+                    )));
+                    break;
                 }
                 Err(error) => {
-                    let _ = sender.send(Output::Broken(format!("读取插件管道失败：{error}")));
+                    let _ = sender.send(Output::Broken(localizer.text(
+                        "rpc.read",
+                        &json!({"error":error.to_string()}),
+                        "Unable to read the plugin pipe",
+                    )));
                     break;
                 }
             };
@@ -146,6 +179,48 @@ pub(super) fn spawn_reader(
 mod tests {
     use super::*;
     use std::{collections::VecDeque, io::Read};
+
+    #[test]
+    fn pipe_failures_use_current_language_and_diagnostics_keep_their_bytes() {
+        let root = tempfile::tempdir().unwrap();
+        let core = crate::AppCore::open(root.path().to_owned(), "test".into()).unwrap();
+        let localizer = Localizer(std::sync::Arc::downgrade(&core));
+        for (language, prefix) in [
+            ("en", "Plugin standard output is not valid RPC JSON: "),
+            ("zh-CN", "插件标准输出不是有效 RPC JSON："),
+        ] {
+            core.set_language(language).unwrap();
+            let (sender, receiver) = std::sync::mpsc::sync_channel(4);
+            spawn_reader(
+                std::io::Cursor::new(b"{invalid}\n"),
+                sender,
+                false,
+                localizer.clone(),
+            );
+            let Output::Broken(error) = receiver
+                .recv_timeout(std::time::Duration::from_secs(1))
+                .unwrap()
+            else {
+                panic!("Expected a broken RPC frame")
+            };
+            assert!(error.starts_with(prefix), "{error}");
+            let original = "原始 English <>& {error}";
+            let (sender, receiver) = std::sync::mpsc::sync_channel(4);
+            spawn_reader(
+                std::io::Cursor::new(format!("{original}\n").into_bytes()),
+                sender,
+                true,
+                localizer.clone(),
+            );
+            let Output::Diagnostic(text) = receiver
+                .recv_timeout(std::time::Duration::from_secs(1))
+                .unwrap()
+            else {
+                panic!("Expected diagnostic text")
+            };
+            assert_eq!(text, original);
+        }
+    }
 
     enum ReadStep {
         Data(&'static [u8]),
@@ -231,7 +306,7 @@ mod tests {
                 let mut reader = BufReader::with_capacity(capacity, bytes);
                 let error = read_frame(&mut reader, 5).unwrap_err();
                 assert_eq!(error.kind(), io::ErrorKind::InvalidData);
-                assert_eq!(error.to_string(), "单行数据超过长度上限");
+                assert_eq!(error.to_string(), "Line exceeds the size limit");
                 assert_eq!(read_frame(&mut reader, 5).unwrap(), Some(b"ok\n".to_vec()));
                 assert_eq!(read_frame(&mut reader, 5).unwrap(), None);
             }
@@ -276,7 +351,7 @@ mod tests {
         }
         let error = read_frame(&mut Unreadable, usize::MAX).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
-        assert_eq!(error.to_string(), "读取长度上限过大");
+        assert_eq!(error.to_string(), "Read limit is too large");
     }
 
     #[test]
@@ -332,16 +407,24 @@ mod tests {
 
     #[test]
     fn outgoing_control_limit_counts_json_escaping_and_the_line_ending() {
+        let localizer = Localizer(std::sync::Weak::new());
         let frame = json!({"text":""});
-        let overhead = encode(&frame).unwrap().len();
+        let overhead = encode(&frame, &localizer).unwrap().len();
         assert_eq!(
-            encode(&json!({"text":"x".repeat(FRAME_LIMIT-overhead)}))
-                .unwrap()
-                .len(),
+            encode(
+                &json!({"text":"x".repeat(FRAME_LIMIT-overhead)}),
+                &localizer
+            )
+            .unwrap()
+            .len(),
             FRAME_LIMIT
         );
-        assert!(encode(&json!({"text":"x".repeat(FRAME_LIMIT-overhead+1)})).is_err());
+        assert!(encode(
+            &json!({"text":"x".repeat(FRAME_LIMIT-overhead+1)}),
+            &localizer
+        )
+        .is_err());
         // Newlines expand to two bytes inside JSON; raw string length is insufficient.
-        assert!(encode(&json!({"text":"\n".repeat(FRAME_LIMIT/2)})).is_err());
+        assert!(encode(&json!({"text":"\n".repeat(FRAME_LIMIT/2)}), &localizer).is_err());
     }
 }

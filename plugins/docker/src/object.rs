@@ -44,7 +44,11 @@ fn text(value: &Value) -> String {
     commands::text(value.as_str().unwrap_or(""), 4096)
 }
 impl ObjectInfo {
-    pub fn read(kind: Kind, value: &Value) -> Self {
+    pub fn read(
+        language: sodeck_plugin_client::protocol::localization::Language,
+        kind: Kind,
+        value: &Value,
+    ) -> Self {
         match kind {
             Kind::Container => {
                 let mounts = value["Mounts"].as_array().map(Vec::as_slice).unwrap_or(&[]);
@@ -52,7 +56,7 @@ impl ObjectInfo {
                 Self::Container {
                     image: text(&value["Config"]["Image"]), image_id: text(&value["Image"]), status: text(&value["State"]["Status"]), health: text(&value["State"]["Health"]["Status"]),
                     started: text(&value["State"]["StartedAt"]), finished: text(&value["State"]["FinishedAt"]), exit_code: value["State"]["ExitCode"].as_i64(), restart: text(&value["HostConfig"]["RestartPolicy"]["Name"]),
-                    ports: ports::catalog(value),
+                    ports: ports::catalog(language, value),
                     mounts: mounts.iter().take(100).map(|m| json!({"type":text(&m["Type"]),"source":text(&m[if m["Type"]=="volume"{"Name"}else{"Source"}]),"destination":text(&m["Destination"]),"readOnly":m["RW"]==false,"resource":if m["Type"]=="volume"{json!({"kind":"volume","id":text(&m["Name"])})}else{Value::Null}})).collect(),
                     networks: networks.into_iter().flatten().take(100).map(|(name,n)|json!({"name":commands::text(name,256),"address":text(&n["IPAddress"]),"ipv6":text(&n["GlobalIPv6Address"]),"resource":{"kind":"network","id":text(&n["NetworkID"])}})).collect(),
                     partial: mounts.len()>100 || networks.is_some_and(|n|n.len()>100),
@@ -132,7 +136,11 @@ impl ObjectInfo {
             } => json!({"kind":"volume","driver":driver,"scope":scope,"mountpoint":mountpoint}),
         }
     }
-    pub fn collection(&self, name: &str) -> Result<Vec<Value>, String> {
+    pub fn collection(
+        &self,
+        language: sodeck_plugin_client::protocol::localization::Language,
+        name: &str,
+    ) -> Result<Vec<Value>, String> {
         Ok(match (self, name) {
             (Self::Container { ports, .. }, "ports") => {
                 ports["rows"].as_array().cloned().unwrap_or_default()
@@ -141,7 +149,14 @@ impl ObjectInfo {
             (Self::Container { networks, .. }, "networks") => networks.clone(),
             (Self::Image { aliases, .. }, "aliases") => aliases.clone(),
             (Self::Network { subnets, .. }, "subnets") => subnets.clone(),
-            _ => return Err("此对象不支持该信息集合".into()),
+            _ => {
+                return Err(crate::localization::in_language(
+                    language,
+                    "object.collectionUnsupported",
+                    serde_json::json!({}),
+                    "此对象不支持该信息集合",
+                ))
+            }
         })
     }
 }
@@ -159,20 +174,45 @@ mod tests {
                 "subnets",
             ),
         ] {
-            let info = ObjectInfo::read(kind, &value);
+            let info = ObjectInfo::read(
+                sodeck_plugin_client::protocol::localization::Language::ZhCn,
+                kind,
+                &value,
+            );
             assert_eq!(info.summary()["partial"], true);
-            assert_eq!(info.collection(collection).unwrap().len(), 100);
+            assert_eq!(
+                info.collection(
+                    sodeck_plugin_client::protocol::localization::Language::ZhCn,
+                    collection
+                )
+                .unwrap()
+                .len(),
+                100
+            );
         }
     }
     #[test]
     fn inline_projection_keeps_actual_ports_and_excludes_configuration_secrets() {
         let value = json!({"Id":"a".repeat(64),"Config":{"Image":"nginx:1","Env":["TOKEN=secret"],"Labels":{"secret":"secret"}},"State":{"Status":"running"},"NetworkSettings":{"Ports":{"80/tcp":[{"HostIp":"0.0.0.0","HostPort":"18080"}]}},"Mounts":[]});
-        let info = ObjectInfo::read(Kind::Container, &value);
+        let info = ObjectInfo::read(
+            sodeck_plugin_client::protocol::localization::Language::ZhCn,
+            Kind::Container,
+            &value,
+        );
         assert_eq!(
-            info.collection("ports").unwrap()[0]["target"]["port"],
+            info.collection(
+                sodeck_plugin_client::protocol::localization::Language::ZhCn,
+                "ports"
+            )
+            .unwrap()[0]["target"]["port"],
             18080
         );
         assert!(!serde_json::to_string(&info).unwrap().contains("secret"));
-        assert!(info.collection("environment").is_err());
+        assert!(info
+            .collection(
+                sodeck_plugin_client::protocol::localization::Language::ZhCn,
+                "environment"
+            )
+            .is_err());
     }
 }

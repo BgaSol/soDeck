@@ -1,5 +1,8 @@
 import morphdom from "morphdom";
 import { captureMotion, settleMotion, exitMotion, revealMotion, observeMotion } from './motion.js';
+let languageUpdate=false;
+/** Repaint owned labels while preserving live controls, composition and layout. */
+export function withLanguageUpdate(run:()=>void){const previous=languageUpdate;languageUpdate=true;try{run();}finally{languageUpdate=previous;}}
 
 // Keys belong to entities or to controls within an entity, never to a label.
 function nodeKey(node: Node): string | undefined {
@@ -19,6 +22,7 @@ function nodeKey(node: Node): string | undefined {
 
 /** Update only DOM owned by the caller. Child controllers are updated separately. */
 export function updateDOM(element: HTMLElement, html: string, motion = true) {
+  if(languageUpdate)motion=false;
   observeMotion(element.ownerDocument);
   const positions = motion ? captureMotion(element) : new Map<Element,DOMRect>();
   const revealed = motion ? captureMotion(element,'[data-motion="reveal"]') : new Map<Element,DOMRect>();
@@ -30,6 +34,12 @@ export function updateDOM(element: HTMLElement, html: string, motion = true) {
     getNodeKey: nodeKey,
     onBeforeNodeDiscarded(node) { if (motion && node instanceof Element && node.getAttribute('data-motion') === 'item') exitMotion(node); return true; },
     onBeforeElUpdated(from, to) {
+      if(languageUpdate){
+        if(from instanceof HTMLInputElement&&to instanceof HTMLInputElement){to.value=from.value;to.checked=from.checked;}
+        if(from instanceof HTMLTextAreaElement&&to instanceof HTMLTextAreaElement)to.value=from.value;
+        if(from instanceof HTMLSelectElement&&to instanceof HTMLSelectElement)to.value=from.value;
+        if(from instanceof HTMLElement&&from.isContentEditable)return false;
+      }
       if (from instanceof HTMLDetailsElement) to.toggleAttribute("open", from.open);
       if (from === document.activeElement && (from instanceof HTMLInputElement || from instanceof HTMLTextAreaElement) && from.selectionStart !== null && from.selectionEnd !== null && from.value !== (to as HTMLInputElement).value) {
         selection = { node: from, start: from.selectionStart, end: from.selectionEnd, direction: from.selectionDirection ?? "none" };

@@ -20,7 +20,11 @@ impl Fixture {
         Self(p)
     }
     fn open(&self) -> std::sync::Arc<AppCore> {
-        AppCore::open(self.0.clone(), "test".into()).unwrap()
+        {
+            let core = AppCore::open(self.0.clone(), "test".into()).unwrap();
+            core.set_language("zh-CN").unwrap();
+            core
+        }
     }
     fn disk(&self) -> Value {
         serde_json::from_slice(&fs::read(self.0.join("servers.json")).unwrap()).unwrap()
@@ -39,6 +43,86 @@ fn change(core: &AppCore, v: Value) -> Result<Value, String> {
 }
 fn server(host: &str) -> Value {
     json!({"op":"saveServer","draft":{"id":null,"name":"","tagIds":[],"host":host,"port":22,"username":"ops","authentication":{"type":"password","secret":{"action":"keep","remember":false}},"route":[]}})
+}
+
+#[test]
+fn catalog_errors_follow_current_language_and_preserve_profiles_credentials_and_disk() {
+    let f = Fixture::new();
+    let core = f.open();
+    let mut input = server("literal.invalid");
+    input["draft"]["name"] = json!("生产 <literal> {name}");
+    input["draft"]["authentication"]["secret"] =
+        json!({"action":"replace","value":"secret-marker","remember":true});
+    let saved = id(change(&core, input).unwrap());
+    let before = core.server_catalog();
+    let disk = f.disk();
+    core.set_language("en").unwrap();
+    assert_eq!(core.server_catalog()["servers"], before["servers"]);
+    assert_eq!(core.server_catalog()["revision"], before["revision"]);
+    assert_eq!(
+        change(&core, server("ssh://bad host")).unwrap_err(),
+        "Enter a host address without a protocol, path, or spaces"
+    );
+    assert_eq!(core.server_catalog()["servers"], before["servers"]);
+    assert_eq!(core.server_catalog()["revision"], before["revision"]);
+    assert_eq!(f.disk(), disk);
+    assert_eq!(before["servers"][0]["name"], "生产 <literal> {name}");
+    assert_eq!(
+        before["servers"][0]["authentication"]["hasSavedSecret"],
+        true
+    );
+    let stale = core
+        .change_catalog(
+            0,
+            serde_json::from_value(json!({"op":"deleteServer","id":saved})).unwrap(),
+        )
+        .unwrap_err();
+    assert_eq!(
+        stale,
+        "The catalog has changed. Read it again before saving; your current input is retained."
+    );
+    core.set_language("zh-CN").unwrap();
+    assert_eq!(
+        change(&core, server("ssh://bad host")).unwrap_err(),
+        "请输入主机地址，不包含协议、路径或空格"
+    );
+    core.set_language("en").unwrap();
+    let Some(block) = write_failure::block(f.0.join("servers.json")) else {
+        return;
+    };
+    let error = change(&core, server("uncommitted.invalid")).unwrap_err();
+    assert!(error.starts_with("Could not save "));
+    assert!(error.contains("servers.json"));
+    drop(block);
+    assert_eq!(f.disk(), disk);
+    assert_eq!(core.server_catalog()["servers"], before["servers"]);
+    assert_eq!(core.server_catalog()["revision"], before["revision"]);
+}
+
+#[test]
+fn corrupt_catalog_explanation_retranslates_without_touching_the_original() {
+    let f = Fixture::new();
+    fs::write(f.0.join("servers.json"), "{broken 中文 <literal>").unwrap();
+    let core = f.open();
+    assert!(core.server_catalog()["error"]
+        .as_str()
+        .unwrap()
+        .starts_with("服务器目录 JSON 格式不正确"));
+    core.set_language("en").unwrap();
+    assert_eq!(core.server_catalog()["error"],"The server catalog JSON is invalid. The original file has been preserved. Restore a backup or repair the file, then reopen the app.");
+    assert_eq!(
+        fs::read_to_string(f.0.join("servers.json")).unwrap(),
+        "{broken 中文 <literal>"
+    );
+    assert!(core
+        .snapshot()
+        .storage_errors
+        .iter()
+        .any(|e| e.starts_with("The server catalog JSON is invalid")));
+    assert_eq!(
+        change(&core, server("blocked.invalid")).unwrap_err(),
+        core.server_catalog()["error"]
+    );
 }
 
 #[test]

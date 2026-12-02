@@ -1,4 +1,5 @@
 //! One remote channel runner shared by commands, command capture and terminals.
+use crate::terminal::localization::Localizer;
 use crate::{execution_output::OutputTarget, resource_owner::Owner, resource_tasks::Task, AppCore};
 use russh::{client::Msg, ChannelReadHalf, ChannelWriteHalf};
 use serde_json::{json, Value};
@@ -76,6 +77,7 @@ impl Completion {
     }
 }
 pub(crate) struct Execution {
+    pub(crate) localizer: Localizer,
     pub owner: Owner,
     state: Mutex<State>,
     input: mpsc::Sender<QueuedInput>,
@@ -90,23 +92,33 @@ pub(crate) struct Execution {
     control: bool,
 }
 impl Execution {
+    #[cfg(test)]
     pub fn create(owner: Owner) -> (Arc<Self>, mpsc::Receiver<QueuedInput>) {
-        Self::new(owner, false, CancellationToken::new())
+        Self::create_localized(owner, Weak::new())
     }
-    pub fn create_control(
+    pub fn create_localized(
+        owner: Owner,
+        core: Weak<AppCore>,
+    ) -> (Arc<Self>, mpsc::Receiver<QueuedInput>) {
+        Self::new(owner, false, CancellationToken::new(), core)
+    }
+    pub fn create_control_localized(
         owner: Owner,
         cancel: CancellationToken,
+        core: Weak<AppCore>,
     ) -> (Arc<Self>, mpsc::Receiver<QueuedInput>) {
-        Self::new(owner, true, cancel)
+        Self::new(owner, true, cancel, core)
     }
     fn new(
         owner: Owner,
         control: bool,
         cancel: CancellationToken,
+        core: Weak<AppCore>,
     ) -> (Arc<Self>, mpsc::Receiver<QueuedInput>) {
         let (input, rx) = mpsc::channel(32);
         (
             Arc::new(Self {
+                localizer: Localizer(core),
                 owner,
                 state: Mutex::new(State::default()),
                 input,
@@ -137,8 +149,11 @@ impl Execution {
         &self,
         operation: InputOperation,
     ) -> Result<oneshot::Receiver<InputOutcome>, String> {
+        let l = &self.localizer;
         if matches!(&operation,InputOperation::Write(data) if data.len()>crate::streams::BLOCK) {
-            return Err("invalidParams:输入超过 16 KiB".into());
+            return Err(l
+                .failure("invalidParams", "inputLimit", "输入超过 16 KiB")
+                .into());
         }
         let state = self.state.lock().unwrap();
         if state.ending
@@ -146,7 +161,9 @@ impl Execution {
             || self.cancel.is_cancelled()
             || self.input_stop.is_cancelled()
         {
-            return Err("inputClosed:执行已停止接受输入".into());
+            return Err(l
+                .failure("inputClosed", "inputClosed", "执行已停止接受输入")
+                .into());
         }
         let (tx, rx) = oneshot::channel();
         self.input
@@ -154,7 +171,10 @@ impl Execution {
                 operation,
                 completion: tx,
             })
-            .map_err(|_| "resourceBusy:输入队列已满".to_string())?;
+            .map_err(|_| {
+                l.failure("resourceBusy", "inputQueue", "输入队列已满")
+                    .to_string()
+            })?;
         Ok(rx)
     }
     pub fn snapshot(&self) -> Value {
@@ -240,6 +260,7 @@ pub(crate) async fn run(
     output: OutputTarget,
     guard: Task,
 ) {
+    let l = Localizer(core.clone());
     let parent = session.cancellation();
     let opening_deadline =
         tokio::time::Instant::from_std(options.started + Duration::from_secs(30));
@@ -258,10 +279,10 @@ pub(crate) async fn run(
     tokio::pin!(open);
     let mut open_pending = true;
     let opening = tokio::select! {biased;
-        _=execution.cancel.cancelled()=>Err("cancelled:执行已取消".to_string()),
-        _=parent.cancelled()=>Err("sessionLost:服务器连接已断开".to_string()),
-        _=&mut deadline=>Err("deadlineExceeded:执行期限已到".to_string()),
-        _=tokio::time::sleep_until(opening_deadline)=>Err("deadlineExceeded:打开通道超时".to_string()),
+        _=execution.cancel.cancelled()=>Err(l.failure("cancelled", "cancelled", "执行已取消").to_string()),
+        _=parent.cancelled()=>Err(l.failure("sessionLost", "sessionLost", "服务器连接已断开").to_string()),
+        _=&mut deadline=>Err(l.failure("deadlineExceeded", "deadline", "执行期限已到").to_string()),
+        _=tokio::time::sleep_until(opening_deadline)=>Err(l.failure("deadlineExceeded", "channelTimeout", "打开通道超时").to_string()),
         r=&mut open=>{open_pending=false;r},
     };
     // Control work retains the original open until a late channel can be closed.
@@ -307,10 +328,10 @@ pub(crate) async fn run(
                 };
                 tokio::select! {biased;
                     _=execution.stop.cancelled()=>{},
-                    _=execution.cancel.cancelled()=>execution.stop(Some("cancelled:执行已取消".into())),
-                    _=parent.cancelled()=>execution.stop(Some("sessionLost:服务器连接已断开".into())),
-                    _=&mut deadline=>execution.stop(Some("deadlineExceeded:执行期限已到".into())),
-                    _=opening_timeout=>execution.stop(Some("deadlineExceeded:启动请求超时".into())),
+                    _=execution.cancel.cancelled()=>execution.stop(Some(l.failure("cancelled", "cancelled", "执行已取消").into())),
+                    _=parent.cancelled()=>execution.stop(Some(l.failure("sessionLost", "sessionLost", "服务器连接已断开").into())),
+                    _=&mut deadline=>execution.stop(Some(l.failure("deadlineExceeded", "deadline", "执行期限已到").into())),
+                    _=opening_timeout=>execution.stop(Some(l.failure("deadlineExceeded", "launchTimeout", "启动请求超时").into())),
                 }
                 // Control wrappers own a remote deadline; keep them alive to reap their child.
             };
@@ -321,16 +342,19 @@ pub(crate) async fn run(
     execution.end_input();
     input.close();
     while let Ok(item) = input.try_recv() {
-        let _ = item
-            .completion
-            .send(InputOutcome::NotSent("inputClosed:执行已结束".into()));
+        let _ = item.completion.send(InputOutcome::NotSent(
+            l.failure("inputClosed", "inputEnded", "执行已结束").into(),
+        ));
     }
     let missing_exit = {
         let state = execution.state.lock().unwrap();
         state.exit_code.is_none() && state.exit_signal.is_none()
     };
     if execution.error().is_none() && missing_exit {
-        execution.stop(Some("missingExitStatus:远端未返回退出状态".into()));
+        execution.stop(Some(
+            l.failure("missingExitStatus", "exitMissing", "远端未返回退出状态")
+                .into(),
+        ));
     }
     if let Some(writer) = close {
         let _ = tokio::time::timeout(Duration::from_secs(1), async {
@@ -345,7 +369,7 @@ pub(crate) async fn run(
         Some(e) => json!({"error":e}),
         None => json!({"exitCode":execution.state.lock().unwrap().exit_code}),
     };
-    if let Err(e) = output.finish(terminal_result) {
+    if let Err(e) = output.finish(terminal_result, l.language()) {
         if execution.error().is_none() {
             execution.stop(Some(e));
         }
@@ -368,6 +392,7 @@ async fn read_loop(
     output: &OutputTarget,
     io: &ExecutionIo,
 ) {
+    let l = Localizer(core.clone());
     let mut startup_deadline = None;
     loop {
         let changed = ex.changed.notified();
@@ -380,18 +405,26 @@ async fn read_loop(
                 None => std::future::pending::<()>().await,
             }
         };
-        let message = tokio::select! {biased;_=ex.stop.cancelled(),if !ex.control=>break,_=startup_timeout=>{ex.stop(Some("deadlineExceeded:程序启动结果超时".into()));break;},_=changed=>continue,m=reader.wait()=>m};
+        let message = tokio::select! {biased;_=ex.stop.cancelled(),if !ex.control=>break,_=startup_timeout=>{ex.stop(Some(l.failure("deadlineExceeded", "startupTimeout", "程序启动结果超时").into()));break;},_=changed=>continue,m=reader.wait()=>m};
         match message {
             Some(russh::ChannelMsg::Success) => {
                 if replies.try_send(Ok(())).is_err() {
-                    ex.stop(Some("execRejected:多余的启动回复".into()));
+                    ex.stop(Some(
+                        l.failure("execRejected", "extraStartup", "多余的启动回复")
+                            .into(),
+                    ));
                     break;
                 }
             }
             Some(russh::ChannelMsg::Failure) => {
                 ex.state.lock().unwrap().rejected = true;
-                let _ = replies.try_send(Err("execRejected:远端拒绝启动请求".into()));
-                ex.stop(Some("execRejected:远端拒绝启动请求".into()));
+                let _ = replies.try_send(Err(l
+                    .failure("execRejected", "execRejected", "远端拒绝启动请求")
+                    .into()));
+                ex.stop(Some(
+                    l.failure("execRejected", "execRejected", "远端拒绝启动请求")
+                        .into(),
+                ));
                 break;
             }
             Some(russh::ChannelMsg::Data { data }) => {
@@ -402,7 +435,7 @@ async fn read_loop(
                 if ex.control && ex.error().is_some() {
                     continue;
                 }
-                if let Err(e) = output.append(false, &data, &ex.stop).await {
+                if let Err(e) = output.append(false, &data, &ex.stop, l.language()).await {
                     ex.stop(Some(e));
                     if ex.control {
                         continue;
@@ -420,7 +453,7 @@ async fn read_loop(
                 if ex.control && ex.error().is_some() {
                     continue;
                 }
-                if let Err(e) = output.append(true, &data, &ex.stop).await {
+                if let Err(e) = output.append(true, &data, &ex.stop, l.language()).await {
                     ex.stop(Some(e));
                     if ex.control {
                         continue;
@@ -454,16 +487,18 @@ async fn write_loop(
     mut replies: mpsc::Receiver<Result<(), String>>,
     options: &Options,
 ) {
+    let l = Localizer(core.clone());
     let startup = async {
         if let ExecutionIo::Pty { cols, rows } = options.io {
             writer
                 .request_pty(true, "xterm-256color", cols, rows, 0, 0, &[])
                 .await
                 .map_err(|e| e.to_string())?;
-            replies
-                .recv()
-                .await
-                .ok_or("execRejected:终端启动回复丢失")??;
+            replies.recv().await.ok_or(l.failure(
+                "execRejected",
+                "ptyReply",
+                "终端启动回复丢失",
+            ))??;
         }
         ex.state.lock().unwrap().requested = true;
         ex.changed.notify_waiters();
@@ -478,10 +513,11 @@ async fn write_loop(
         {
             c.record_business(&ex.owner, command.len() as u64, 0);
         }
-        replies
-            .recv()
-            .await
-            .ok_or("execRejected:程序启动回复丢失")??;
+        replies.recv().await.ok_or(l.failure(
+            "execRejected",
+            "programReply",
+            "程序启动回复丢失",
+        ))??;
         ex.state.lock().unwrap().accepted = true;
         ex.ready.cancel();
         ex.changed.notify_waiters();
@@ -522,7 +558,7 @@ async fn write_loop(
             }
             .map_err(|e| e.to_string())
         };
-        let result = tokio::select! {biased;_=ex.input_stop.cancelled()=>Err("inputClosed:输入传输中执行结束".to_string()),r=send=>r};
+        let result = tokio::select! {biased;_=ex.input_stop.cancelled()=>Err(l.failure("inputClosed", "inputUnconfirmed", "输入传输中执行结束").to_string()),r=send=>r};
         match result {
             Ok(()) => {
                 if let Some(n) = bytes {
@@ -558,6 +594,44 @@ async fn write_loop(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn live_execution_language_changes_preserve_queued_input_and_error_codes() {
+        let root = tempfile::tempdir().unwrap();
+        let core = AppCore::open(root.path().to_owned(), "test".into()).unwrap();
+        core.set_language("en").unwrap();
+        let (ex, mut input) = Execution::create_localized(owner(), Arc::downgrade(&core));
+        let mut receipts = vec![];
+        for byte in 0..32u8 {
+            receipts.push(ex.submit(InputOperation::Write(Arc::from([byte]))).unwrap());
+        }
+        let english = ex.submit(InputOperation::Eof).unwrap_err();
+        assert_eq!(english, "resourceBusy:The input queue is full.");
+        core.set_language("zh-CN").unwrap();
+        assert_eq!(
+            ex.submit(InputOperation::Eof).unwrap_err(),
+            "resourceBusy:输入队列已满"
+        );
+        assert_eq!(english, "resourceBusy:The input queue is full.");
+        for (byte, receipt) in receipts.into_iter().enumerate() {
+            let queued = input.recv().await.unwrap();
+            assert_eq!(
+                queued.operation,
+                InputOperation::Write(Arc::from([byte as u8]))
+            );
+            queued.completion.send(InputOutcome::Sent(Some(1))).unwrap();
+            assert!(matches!(
+                receipt.await.unwrap(),
+                InputOutcome::Sent(Some(1))
+            ));
+        }
+        assert_eq!(ex.sent.load(Ordering::Relaxed), 0);
+        assert!(ex.completion().error.is_none());
+        ex.cancel.cancel();
+        assert_eq!(
+            ex.submit(InputOperation::Eof).unwrap_err(),
+            "inputClosed:执行已停止接受输入"
+        );
+    }
     #[test]
     fn control_cleanup_requires_exit_or_launch_rejection() {
         let mut completion = Completion {

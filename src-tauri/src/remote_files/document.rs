@@ -11,16 +11,28 @@ impl AppCore {
         let mut s = r.state.lock().await;
 
         if r.editor.lock().unwrap().document.is_some() {
-            return Err("此编辑器已经打开文件，刷新不会覆盖草稿".into());
+            return Err(localization::text(
+                self.locale().language,
+                "document.openedDraft",
+                &json!({}),
+                "此编辑器已经打开文件，刷新不会覆盖草稿",
+            )
+            .into());
         }
-        let target = path(&p)?.to_string();
+        let target = path(self.locale().language, &p)?.to_string();
         let f = sftp(self, &mut s, &view.context).await?;
-        let resolved = canonical(&f.raw, &target).await?;
+        let resolved = canonical(self, &f.raw, &target).await?;
         let a = f.raw.lstat(resolved.clone()).await.map_err(err)?.attrs;
         if !a.file_type().is_file() {
-            return Err("只支持编辑普通文件".into());
+            return Err(localization::text(
+                self.locale().language,
+                "document.regularFile",
+                &json!({}),
+                "只支持编辑普通文件",
+            )
+            .into());
         }
-        let bytes = read_small(&f.raw, &resolved, &a, |n| {
+        let bytes = read_small(self, &f.raw, &resolved, &a, |n| {
             self.record_business(&r.owner, 0, n as u64)
         })
         .await?;
@@ -32,11 +44,23 @@ impl AppCore {
         }) || admission.ui.resource_view(&view.id)?.context != view.context
             || admission.ui.lifecycle.view_frozen(&view.id)
         {
-            return Err("文件输入权已改变".into());
+            return Err(localization::text(
+                self.locale().language,
+                "document.inputChanged",
+                &json!({}),
+                "文件输入权已改变",
+            )
+            .into());
         }
         let mut editor = r.editor.lock().unwrap();
         if editor.document.is_some() {
-            return Err("此编辑器已经打开文件".into());
+            return Err(localization::text(
+                self.locale().language,
+                "document.alreadyOpen",
+                &json!({}),
+                "此编辑器已经打开文件",
+            )
+            .into());
         }
         editor.document = Some(Document {
             id: self.next_id(),

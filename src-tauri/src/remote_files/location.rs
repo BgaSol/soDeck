@@ -4,9 +4,10 @@ mod tests {
     use super::*;
     #[test]
     fn location_uses_remote_representation_and_rejects_unknown_views() {
-        assert_eq!(normalize(&json!({"path":"C:\\目录\\文件","pathStyle":"windows","filesystemView":"session-default"})).unwrap(),"/C:/目录/文件");
+        assert_eq!(normalize(crate::localization::Language::ZhCn, &json!({"path":"C:\\目录\\文件","pathStyle":"windows","filesystemView":"session-default"})).unwrap(),"/C:/目录/文件");
         assert_eq!(
             normalize(
+                crate::localization::Language::ZhCn,
                 &json!({"path":"/目录","pathStyle":"posix","filesystemView":"session-default"})
             )
             .unwrap(),
@@ -14,24 +15,40 @@ mod tests {
         );
         for path in ["C:relative", "\\\\server\\share", "/bad\0path"] {
             assert!(normalize(
+                crate::localization::Language::ZhCn,
                 &json!({"path":path,"pathStyle":"windows","filesystemView":"session-default"})
             )
             .is_err());
         }
-        assert!(
-            normalize(&json!({"path":"/","pathStyle":"posix","filesystemView":"container"}))
-                .is_err()
-        );
+        assert!(normalize(
+            crate::localization::Language::ZhCn,
+            &json!({"path":"/","pathStyle":"posix","filesystemView":"container"})
+        )
+        .is_err());
     }
 }
-pub(super) fn normalize(p: &Value) -> Result<String, String> {
+pub(super) fn normalize(
+    language: crate::localization::Language,
+    p: &Value,
+) -> Result<String, String> {
     if p["filesystemView"] != "session-default" && p["filesystemView"] != "shell-reported" {
-        return Err("unsupportedLocation: 文件系统视角无法映射".into());
+        return Err(localization::text(
+            language,
+            "location.viewUnsupported",
+            &json!({}),
+            "unsupportedLocation: 文件系统视角无法映射",
+        )
+        .into());
     }
     let value = p["path"]
         .as_str()
         .filter(|p| p.len() <= 4096 && !p.chars().any(char::is_control))
-        .ok_or("unsupportedLocation: 路径无效")?;
+        .ok_or(localization::text(
+            language,
+            "location.pathInvalid",
+            &json!({}),
+            "unsupportedLocation: 路径无效",
+        ))?;
     match p["pathStyle"].as_str() {
         Some("posix") if value.starts_with('/') => Ok(value.into()),
         Some("windows")
@@ -44,6 +61,12 @@ pub(super) fn normalize(p: &Value) -> Result<String, String> {
         {
             Ok(format!("/{}", value.replace('\\', "/")))
         }
-        _ => Err("unsupportedLocation: 路径表示暂不支持".into()),
+        _ => Err(localization::text(
+            language,
+            "location.styleUnsupported",
+            &json!({}),
+            "unsupportedLocation: 路径表示暂不支持",
+        )
+        .into()),
     }
 }

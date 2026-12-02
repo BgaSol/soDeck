@@ -4,7 +4,7 @@
   "description": "通过当前服务器连接打开真实终端，支持多个终端页和跨窗口接续。",
   "icon": "terminal",
   "order": 10,
-  "apiVersion": "2.2",
+  "apiVersion": "2.3",
   "binary": "sodeck-terminal",
   "tagPrefix": "plugin-terminal-v",
   "ui": {
@@ -242,5 +242,15 @@
   },
   "icons": {
     "terminal": "assets/icons/terminal.svg"
+  },
+  "localizations": {
+    "zh-CN": {
+      "plugin.name": "终端",
+      "plugin.description": "通过当前服务器连接打开真实终端，支持多个终端页和跨窗口接续。"
+    },
+    "en": {
+      "plugin.name": "Terminal",
+      "plugin.description": "Open real terminals through this server connection, with multiple terminal pages and continuity across windows."
+    }
   }
 }

@@ -43,11 +43,15 @@ pub struct Create {
     title: String,
     enabled: bool,
     reason: String,
+    #[serde(default)]
+    busy: bool,
     action: Action,
 }
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Projection {
+    #[serde(default)]
+    language: crate::localization::Language,
     enabled: bool,
     management: bool,
     context_key: String,
@@ -88,18 +92,29 @@ impl Registry {
         revision: u64,
         projection: Projection,
     ) -> Result<(), String> {
+        let text = |key: &str, fallback: &str| {
+            crate::localization::text(projection.language, key, &serde_json::json!({}), fallback)
+        };
         let document = self
             .documents
             .get_mut(window)
             .filter(|d| d.generation == generation)
-            .ok_or("Touch Bar 文档已变化")?;
+            .ok_or_else(|| {
+                text(
+                    "native.touchbar.documentChanged",
+                    "The Touch Bar document changed",
+                )
+            })?;
         if revision <= document.revision {
             return if revision == document.revision
                 && document.projection.as_ref() == Some(&projection)
             {
                 Ok(())
             } else {
-                Err("Touch Bar 投影已变化".into())
+                Err(text(
+                    "native.touchbar.projectionChanged",
+                    "The Touch Bar projection changed",
+                ))
             };
         }
         document.revision = revision;
@@ -157,14 +172,29 @@ impl TouchBar {
         revision: u64,
         action: Action,
     ) -> Result<(), String> {
-        let document = self.document(window).ok_or("Touch Bar 窗口已关闭")?;
+        let shell = handle.state::<crate::desktop_shell::DesktopShell>();
+        let text = |key: &str, fallback: &str| shell.text(key, fallback);
+        let document = self.document(window).ok_or_else(|| {
+            text(
+                "native.touchbar.windowClosed",
+                "The Touch Bar window has closed",
+            )
+        })?;
         let projection = document
             .projection
             .as_ref()
             .filter(|p| p.enabled)
-            .ok_or("Touch Bar 暂不可操作")?;
+            .ok_or_else(|| {
+                text(
+                    "native.touchbar.unavailable",
+                    "Touch Bar is not available right now",
+                )
+            })?;
         if document.generation != generation || document.revision != revision {
-            return Err("Touch Bar 点击已失效".into());
+            return Err(text(
+                "native.touchbar.clickExpired",
+                "The Touch Bar action expired",
+            ));
         }
         let valid = action == Action::Connect
             || projection
@@ -177,7 +207,10 @@ impl TouchBar {
                 .as_ref()
                 .is_some_and(|c| c.enabled && c.action == action);
         if !valid {
-            return Err("Touch Bar 操作已变化".into());
+            return Err(text(
+                "native.touchbar.actionChanged",
+                "The Touch Bar action changed",
+            ));
         }
         handle.emit_to(window,"touchbar-action",serde_json::json!({"documentGeneration":generation,"projectionRevision":revision,"action":action})).map_err(|e|e.to_string())
     }
@@ -207,7 +240,12 @@ pub fn touchbar_publish(
             .len()
             > 16 * 1024 * 1024
     {
-        return Err("Touch Bar 投影超过容量".into());
+        return Err(crate::localization::text(
+            projection.language,
+            "native.touchbar.limit",
+            &serde_json::json!({}),
+            "The Touch Bar projection exceeds its limit",
+        ));
     }
     state.registry.lock().unwrap().publish(
         window.label(),
@@ -282,6 +320,9 @@ impl Presentation {
         }
     }
     fn controls(&mut self, p: &Projection, width: f64) -> Vec<Control> {
+        let t = |key: &str, fallback: &str| {
+            crate::localization::text(p.language, key, &serde_json::json!({}), fallback)
+        };
         let servers = self.servers || p.management;
         let items = if servers { &p.servers } else { &p.pages };
         let context_width = if width < 480.0 { 76.0 } else { 114.0 };
@@ -303,16 +344,24 @@ impl Presentation {
         self.offset = self.offset.min(items.len().saturating_sub(count));
         let label = if servers {
             if p.management {
-                "服务器".into()
+                t("native.touchbar.servers", "Servers")
             } else {
-                "返回页面".into()
+                t("native.touchbar.return", "Back to pages")
             }
         } else {
-            format!("{} · 切换", shorten(&p.workspace_title, 9))
+            crate::localization::text(
+                p.language,
+                "native.touchbar.switch",
+                &serde_json::json!({"name":shorten(&p.workspace_title,9)}),
+                "Switch",
+            )
         };
         let mut controls = vec![Control {
             title: label,
-            detail: "切换服务器标签或返回页面".into(),
+            detail: t(
+                "native.touchbar.switchHint",
+                "Switch server tabs or return to pages",
+            ),
             enabled: p.enabled && !p.management,
             selected: false,
             width: context_width,
@@ -325,7 +374,7 @@ impl Presentation {
             .clamp(44.0, 150.0);
         if items.is_empty() {
             controls.push(Control {
-                title: "暂无标签".into(),
+                title: t("native.touchbar.empty", "No tabs"),
                 detail: String::new(),
                 enabled: false,
                 selected: false,
@@ -361,16 +410,22 @@ impl Presentation {
         }
         if overflow {
             controls.push(Control {
-                title: "前页".into(),
-                detail: "查看前一页标签，不切换内容".into(),
+                title: t("native.touchbar.previous", "Previous"),
+                detail: t(
+                    "native.touchbar.previousHint",
+                    "Show the previous page of tabs without changing the content",
+                ),
                 enabled: p.enabled && self.offset > 0,
                 selected: false,
                 width: 36.0,
                 action: ControlAction::Previous,
             });
             controls.push(Control {
-                title: "后页".into(),
-                detail: "查看后一页标签，不切换内容".into(),
+                title: t("native.touchbar.next", "Next"),
+                detail: t(
+                    "native.touchbar.nextHint",
+                    "Show the next page of tabs without changing the content",
+                ),
                 enabled: p.enabled && self.offset + count < items.len(),
                 selected: false,
                 width: 36.0,
@@ -379,19 +434,19 @@ impl Presentation {
         }
         let (title, detail, enabled, action) = if servers {
             (
-                "+ 连接服务器".into(),
-                "在屏幕选择服务器".into(),
+                t("native.touchbar.connect", "+ Connect"),
+                t("native.touchbar.connectHint", "Choose a server on screen"),
                 p.enabled,
                 Action::Connect,
             )
         } else if let Some(create) = &p.create {
             (
                 if create.enabled {
-                    "+ 新建页面".into()
-                } else if create.reason.contains("创建") {
-                    "正在新建".into()
+                    t("native.touchbar.create", "+ New page")
+                } else if create.busy {
+                    t("native.touchbar.creating", "Creating…")
                 } else {
-                    "+ 新建页面".into()
+                    t("native.touchbar.create", "+ New page")
                 },
                 format!("{} · {}", create.title, create.reason),
                 p.enabled && create.enabled,
@@ -399,8 +454,11 @@ impl Presentation {
             )
         } else {
             (
-                "+ 新建页面".into(),
-                "没有可用的默认新建动作".into(),
+                t("native.touchbar.create", "+ New page"),
+                t(
+                    "native.touchbar.noCreate",
+                    "No default create action is available",
+                ),
                 false,
                 Action::Connect,
             )
@@ -445,6 +503,7 @@ mod tests {
     use super::*;
     fn projection() -> Projection {
         Projection {
+            language: crate::localization::Language::ZhCn,
             enabled: true,
             management: false,
             context_key: "work".into(),
@@ -498,5 +557,28 @@ mod tests {
         p.pages.remove(1);
         display.update(&p);
         assert_eq!(display.numbers["v3"], number);
+    }
+    #[test]
+    fn language_changes_labels_without_changing_targets_or_busy_state() {
+        let mut p = projection();
+        p.create = Some(Create {
+            title: "操作 Save".into(),
+            enabled: false,
+            reason: "原始原因".into(),
+            busy: true,
+            action: Action::Console,
+        });
+        let mut display = Presentation::default();
+        display.update(&p);
+        let chinese = display.controls(&p, 640.0);
+        p.language = crate::localization::Language::En;
+        let english = display.controls(&p, 640.0);
+        assert_eq!(chinese.last().unwrap().title, "正在新建");
+        assert_eq!(english.last().unwrap().title, "Creating…");
+        assert_eq!(english.last().unwrap().detail, "操作 Save · 原始原因");
+        assert!(chinese
+            .iter()
+            .zip(&english)
+            .all(|(a, b)| a.action == b.action && a.enabled == b.enabled));
     }
 }

@@ -29,6 +29,7 @@ fn sample(
         raw,
         "fixture",
         &DecodeContext {
+            language: sodeck_plugin_client::protocol::localization::Language::ZhCn,
             total: None,
             interfaces: state.interfaces.value.as_deref().unwrap_or(&[]),
             paths: &paths,

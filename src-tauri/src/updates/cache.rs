@@ -49,7 +49,11 @@ impl AppCore {
                 error: state.error.clone(),
             }
         };
-        let result = crate::storage::write_json(&root.join("updates-cache.json"), &cache);
+        let result = crate::storage::write_json_localized(
+            self.locale().language,
+            &root.join("updates-cache.json"),
+            &cache,
+        );
         if let Err(error) = &result {
             self.updates.inner.lock().unwrap().cache_error = Some(error.clone());
             self.log(None, "warn", error, None);
@@ -72,7 +76,13 @@ impl AppCore {
             };
             let cache: UpdateCache = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
             if cache.format > 1 {
-                return Err("此更新记录来自较新版本".into());
+                return Err(update_text(
+                    self.locale().language,
+                    "cache.newer",
+                    &serde_json::json!({}),
+                    "此更新记录来自较新版本",
+                )
+                .into());
             }
             Ok(Some(cache))
         })();
@@ -80,8 +90,11 @@ impl AppCore {
             Ok(Some(cache)) => cache,
             Ok(None) => return,
             Err(error) => {
-                self.updates.inner.lock().unwrap().cache_error = Some(format!(
-                    "更新记录恢复失败，原文件已保留：{error}。点击继续下载可重新建立记录。"
+                self.updates.inner.lock().unwrap().cache_error = Some(update_text(
+                    self.locale().language,
+                    "cache.restore",
+                    &serde_json::json!({"error":error}),
+                    "Update failed",
                 ));
                 return;
             }

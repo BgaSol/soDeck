@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import type {LocaleState,LanguagePreference} from './localization.ts';
 export interface Manifest {
   id: string;
   name: string;
@@ -9,9 +10,10 @@ export interface Manifest {
   target: string;
   entry: string;
   settings?: unknown;
+  localizations?: import('../packages/localization/index.js').Catalogs;
   updateSource?: { repository: string; tagPrefix: string };
 }
-export interface OfficialPlugin { id: string; name: string; description: string; tagPrefix: string; icon: string; icons?:Record<string,string>; iconData?:string; order: number }
+export interface OfficialPlugin {localizations?:import('../packages/localization/index.js').Catalogs; id: string; name: string; description: string; tagPrefix: string; icon: string; icons?:Record<string,string>; iconData?:string; order: number }
 export interface OfficialCatalog { plugins: OfficialPlugin[]; fetchedAt: number; error: string | null }
 export interface Plugin {
   directory: string;
@@ -32,6 +34,7 @@ export interface UpdateNetwork { revision: number; fallbackEnabled: boolean; dis
 export interface BuiltinMirror { id: string; prefix: string; supportsApi: boolean }
 export interface MirrorDiagnostic { name: string; ok: boolean; elapsedMs: number; error: string | null }
 export interface Snapshot {
+  locale?: LocaleState;
   network?: NetworkSnapshot;
   connectedServers: number;
   connectingServers: number;
@@ -43,7 +46,7 @@ export interface Snapshot {
   uptimeMs: number;
   dataDirectory: string;
   logDirectory: string;
-  preferences: { theme: string; automaticUpdates: boolean; updateNetwork?: UpdateNetwork; closeBehavior?:'background'|'exit'; backgroundCloseExplained?:boolean };
+  preferences: { theme: string; language?:LanguagePreference; automaticUpdates: boolean; updateNetwork?: UpdateNetwork; closeBehavior?:'background'|'exit'; backgroundCloseExplained?:boolean };
   updateMirrors?: BuiltinMirror[];
   plugins: Plugin[];
   unreadCount: number;
@@ -122,6 +125,7 @@ export const core = {
   checkUpdate: (id: string) => invoke<void>("check_update", { id }),
   forget: (id: string) => invoke<void>("forget_plugin", { id }),
   theme: (theme: string) => invoke<void>("set_theme", { theme }),
+  language: (language:LanguagePreference) => invoke<LocaleState>('set_language',{language}),
   closeBehavior: (behavior:'background'|'exit') => invoke<void>('set_close_behavior',{behavior}),
   logs: (filter: Filter) => invoke<Log[]>("read_logs", { filter }),
   messages: () => invoke<Message[]>("read_messages"),

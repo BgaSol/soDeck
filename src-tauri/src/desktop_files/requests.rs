@@ -1,5 +1,5 @@
 //! Linux OS requests keep their slot after the business receiver has gone away.
-use super::Clipboard;
+use super::{source, Clipboard, SourceText};
 use std::{
     collections::HashMap,
     sync::atomic::{AtomicU64, Ordering},
@@ -13,13 +13,13 @@ pub(super) fn next_id() -> u64 {
 
 pub(super) struct Request {
     pub revision: String,
-    pub sender: Option<oneshot::Sender<Result<Clipboard, String>>>,
+    pub sender: Option<oneshot::Sender<Result<Clipboard, SourceText>>>,
 }
 impl Request {
     pub fn active(&self) -> bool {
         self.sender.as_ref().is_some_and(|s| !s.is_closed())
     }
-    pub fn finish(mut self, result: Result<Clipboard, String>) {
+    pub fn finish(mut self, result: Result<Clipboard, SourceText>) {
         if let Some(sender) = self.sender.take() {
             let _ = sender.send(result);
         }
@@ -46,7 +46,10 @@ impl Pending {
     }
     pub fn shutdown(&mut self) {
         for (_, request) in self.0.drain() {
-            request.finish(Err("文件剪贴板读取已结束".into()));
+            request.finish(Err(source(
+                "desktop.files.clipboardEnded",
+                "文件剪贴板读取已结束",
+            )));
         }
     }
 }
@@ -54,7 +57,7 @@ impl Pending {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn request() -> (Request, oneshot::Receiver<Result<Clipboard, String>>) {
+    fn request() -> (Request, oneshot::Receiver<Result<Clipboard, SourceText>>) {
         let (sender, receiver) = oneshot::channel();
         (
             Request {

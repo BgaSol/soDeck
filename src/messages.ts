@@ -1,3 +1,5 @@
+import {withLanguageUpdate} from './dom-update';
+import {t,ht,subscribeLocale} from './localization.ts';
 import { core, type Message } from './core';
 import { DomRegion } from './dom-update';
 import { activityContextKey, type ActivityContext } from './activity-presentation';
@@ -5,6 +7,7 @@ import { messagesFrame, messageTools, messageStatus, messageRows, messageDetail,
 
 export interface MessagesState { messages: Message[]; unread: boolean; selectedId: string; loaded: boolean; reading: boolean; writing: boolean; pendingIds: Set<string>; error: string; writeError: string; feedback: string }
 export class MessagesPage {
+  private stopLocale=subscribeLocale(()=>withLanguageUpdate(()=>{this.listKey='';this.render();}));
   readonly state: MessagesState={messages:[],unread:false,selectedId:'',loaded:false,reading:false,writing:false,pendingIds:new Set(),error:'',writeError:'',feedback:''};
   private host?: HTMLElement;
   private region?: DomRegion;
@@ -46,8 +49,8 @@ export class MessagesPage {
       const messages=await this.api.messages();
       if(this.disposed||!this.active||revision!==this.revision)return;
       this.state.messages=messages;this.state.error='';this.state.loaded=true;this.render();
-      if(this.openId){const id=this.openId;this.openId=undefined;if(messages.some(message=>message.id===id))this.select(id);else{this.state.selectedId=id;this.state.feedback='此消息已不在保存范围';this.render();}}
-    }catch(error){if(!this.disposed&&this.active&&revision===this.revision){this.state.error=`读取失败：${String(error)}${this.state.loaded?' · 保留上次结果':''}`;this.render();}}
+      if(this.openId){const id=this.openId;this.openId=undefined;if(messages.some(message=>message.id===id))this.select(id);else{this.state.selectedId=id;this.state.feedback=t("messages.this.message.is.no.longer.retained",{},"此消息已不在保存范围");this.render();}}
+    }catch(error){if(!this.disposed&&this.active&&revision===this.revision){this.state.error=t("messages.read.failed",{value0:(String(error)),value1:(this.state.loaded?t("messages.keeping.previous.results",{}," · 保留上次结果"):'')},"读取失败：{value0}{value1}");this.render();}}
     finally{this.inFlight=false;if(revision===this.revision)this.state.reading=false;if(!this.disposed&&this.active&&this.readAgain){this.readAgain=false;void this.refresh();}}
   }
   private queueRead(id:string|null){
@@ -63,7 +66,7 @@ export class MessagesPage {
     while(this.writes.length&&!this.disposed){
       const id=this.writes.shift()!;
       try{await this.api.markRead(id);if(!this.disposed)this.changed();}
-      catch(error){if(!this.disposed){this.state.writeError=`已读保存失败：${String(error)}`;this.failedWrite=id;}}
+      catch(error){if(!this.disposed){this.state.writeError=t("messages.unable.to.save.read.state",{value0:(String(error))},"已读保存失败：{value0}");this.failedWrite=id;}}
       finally{if(id)this.state.pendingIds.delete(id);}
     }
     this.state.writing=false;
@@ -88,7 +91,8 @@ export class MessagesPage {
   private part(name:string,html:string){const target=this.host?.querySelector<HTMLElement>(`[data-message-part="${name}"]`);if(target)this.region?.update(target,html,false);}
   private render(){
     if(!this.host||!this.region)return;
-    const list=this.host.querySelector<HTMLElement>('.message-list')!,detail=this.host.querySelector<HTMLElement>('.message-detail')!;
+    const heading=this.host.querySelector('.activity-heading');if(heading){heading.querySelector('h2')!.textContent=t('messages.views.messages');heading.querySelector('p')!.textContent=t('messages.views.important.results.and.interruptions.that.need.attention');}
+    const list=this.host.querySelector<HTMLElement>('.message-list')!,detail=this.host.querySelector<HTMLElement>('.message-detail')!;list.setAttribute('aria-label',t('messages.views.message.list'));detail.setAttribute('aria-label',t('messages.views.message.details'));
     const focused=document.activeElement instanceof HTMLElement?document.activeElement.closest<HTMLElement>('.message-row'):null;
     const focusedId=focused?.dataset.id,oldIds=[...list.querySelectorAll<HTMLElement>('.message-row')].map(row=>row.dataset.id);
     this.part('tools',messageTools(this.state));this.part('status',messageStatus(this.state,this.context));
@@ -103,5 +107,5 @@ export class MessagesPage {
     }
     this.host.querySelector<HTMLElement>('.activity-split')!.dataset.pane=this.pane;
   }
-  dispose(){this.mount(null);this.disposed=true;++this.revision;this.writes=[];}
+  dispose(){this.stopLocale();this.mount(null);this.disposed=true;++this.revision;this.writes=[];}
 }

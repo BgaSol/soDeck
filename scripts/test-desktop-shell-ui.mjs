@@ -5,7 +5,7 @@ import {chromium} from 'playwright';
 const server=await createServer({server:{host:'127.0.0.1',port:0}});await server.listen();
 const browser=await chromium.launch({headless:true}),page=await browser.newPage();
 const url=server.resolvedUrls.local[0],errors=[];page.on('pageerror',error=>errors.push(String(error)));
-await page.route(url,route=>route.fulfill({contentType:'text/html',body:`<html><body><script type="module">
+await page.route(url,route=>route.fulfill({contentType:'text/html',body:`<html><body><script type="module">import {acceptLocale as fixtureLocale} from '/localization.ts';fixtureLocale({preference:'zh-CN',language:'zh-CN',revision:'1'});
 import {DesktopUi} from '/desktop.ts';
 window.state={generation:1,visible:true,blocked:false,navigation:{id:1,target:'messages'},background:null};
 window.navigations=[];window.visibility=[];window.notices=[];window.calls=[];window.allow=true;

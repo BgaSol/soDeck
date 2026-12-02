@@ -13,7 +13,13 @@ impl AppCore {
             .surfaces
             .get(token)
             .filter(|s| s.window == window && s.ready && s.phase == SurfacePhase::Active)
-            .ok_or("界面输入权已改变")?;
+            .ok_or_else(|| {
+                self.text(
+                    "component.feedback.ui.input.ownership.changed",
+                    &json!({}),
+                    "界面输入权已改变",
+                )
+            })?;
         let v = state.ui.resource_view(&s.view)?;
         state.workspaces.validate_identity(&v.context)?;
         if state.ui.workspaces[&v.context.workspace_id]
@@ -24,7 +30,13 @@ impl AppCore {
             || state.ui.lifecycle.view_frozen(&v.id)
                 && !state.ui.lifecycle.view_input_allowed(&v.id, window)
         {
-            return Err("页面已移动或正在关闭".into());
+            return Err(self
+                .text(
+                    "component.feedback.the.page.moved.or.is.closing",
+                    &json!({}),
+                    "页面已移动或正在关闭",
+                )
+                .into());
         }
         Ok(state)
     }
@@ -36,7 +48,7 @@ impl AppCore {
         let state = self.surface_write_admission(window, token)?;
         let surface = &state.ui.surfaces[token];
         let view = state.ui.resource_view(&surface.view)?.clone();
-        let task = view.calls.enter()?;
+        let task = view.calls.enter_localized(self.locale().language)?;
         Ok((view, task))
     }
     pub fn ui_detach(&self, window: &str, token: &str) {
@@ -63,7 +75,13 @@ impl AppCore {
             .surfaces
             .get(token)
             .filter(|s| s.window == window)
-            .ok_or("界面挂载已失效")?;
+            .ok_or_else(|| {
+                self.text(
+                    "component.feedback.the.ui.mount.expired",
+                    &json!({}),
+                    "界面挂载已失效",
+                )
+            })?;
         Ok(ui.view(&s.view)?.clone())
     }
     pub(crate) fn ui_data_writable(&self, window: &str, token: &str) -> Result<View, String> {
@@ -79,14 +97,32 @@ impl AppCore {
         instance: &str,
         params: &Value,
     ) -> Result<Value, String> {
-        let id = params["viewId"].as_str().ok_or("缺少 viewId")?;
+        let id = params["viewId"].as_str().ok_or_else(|| {
+            self.text(
+                "component.feedback.viewid.is.missing",
+                &json!({}),
+                "缺少 viewId",
+            )
+        })?;
         let mut ui = self.ui_state();
         let v = ui.view(id)?;
         if v.plugin_id != plugin || v.plugin_instance_id != instance {
-            return Err("组件不属于此插件实例".into());
+            return Err(self
+                .text(
+                    "component.feedback.the.component.does.not.belong.to.this.plugin.instance",
+                    &json!({}),
+                    "组件不属于此插件实例",
+                )
+                .into());
         }
         if ui.lifecycle.view_frozen(&v.id) {
-            return Err("工作区正在确认关闭".into());
+            return Err(self
+                .text(
+                    "component.feedback.the.workspace.is.confirming.closure",
+                    &json!({}),
+                    "工作区正在确认关闭",
+                )
+                .into());
         }
         ui.update_metadata(id, &params["metadata"])?;
         drop(ui);
@@ -132,7 +168,11 @@ impl AppCore {
                     && d.definition.background_on_workspace
             })
             .map(|_| ())
-            .ok_or("UI v2 后台视图声明不存在".into())
+            .ok_or(self.text(
+                "component.feedback.the.ui.v2.background.view.declaration.does.not.exist",
+                &json!({}),
+                "UI v2 后台视图声明不存在",
+            ))
     }
     pub(crate) fn background_creation(
         &self,
@@ -156,7 +196,13 @@ impl AppCore {
                         && d.plugin_instance_id == instance
                         && d.definition.background_on_workspace
                 })
-                .ok_or("后台视图声明不存在")?;
+                .ok_or_else(|| {
+                    self.text(
+                        "component.feedback.the.background.view.declaration.does.not.exist",
+                        &json!({}),
+                        "后台视图声明不存在",
+                    )
+                })?;
             state
                 .ui
                 .workspaces
@@ -180,7 +226,15 @@ impl AppCore {
                 Some(Err(error)) => json!({"state":"failed","error":error}),
             },
             Err(std::sync::TryLockError::WouldBlock) => json!({"state":"running"}),
-            Err(std::sync::TryLockError::Poisoned(_)) => return Err("后台创建状态损坏".into()),
+            Err(std::sync::TryLockError::Poisoned(_)) => {
+                return Err(self
+                    .text(
+                        "component.feedback.background.creation.state.is.corrupted",
+                        &json!({}),
+                        "后台创建状态损坏",
+                    )
+                    .into())
+            }
         };
         let state = self.workbench_state();
         let current = state.ui.resource_view(&view.id).ok();
@@ -211,9 +265,21 @@ impl AppCore {
             .unwrap()
             .get(&view.plugin_id)
             .cloned()
-            .ok_or("插件未运行")?;
+            .ok_or_else(|| {
+                self.text(
+                    "component.feedback.the.plugin.is.not.running",
+                    &json!({}),
+                    "插件未运行",
+                )
+            })?;
         if instance.view().instance_id.as_ref() != Some(&view.plugin_instance_id) {
-            return Err("插件实例已更换，请重新打开组件".into());
+            return Err(self
+                .text(
+                    "component.feedback.the.plugin.instance.changed.reopen.the.component",
+                    &json!({}),
+                    "插件实例已更换，请重新打开组件",
+                )
+                .into());
         }
         let task = {
             let ui = self.ui_state();
@@ -221,7 +287,13 @@ impl AppCore {
             if current.context != view.context
                 || current.plugin_instance_id != view.plugin_instance_id
             {
-                return Err("组件上下文已改变".into());
+                return Err(self
+                    .text(
+                        "component.feedback.the.component.context.changed",
+                        &json!({}),
+                        "组件上下文已改变",
+                    )
+                    .into());
             }
             if method == "ui.event"
                 && ui
@@ -230,7 +302,13 @@ impl AppCore {
                     .filter(|s| s.view == view.id)
                     .all(|s| s.phase != SurfacePhase::Active)
             {
-                return Err("界面输入权已改变".into());
+                return Err(self
+                    .text(
+                        "component.feedback.ui.input.ownership.changed",
+                        &json!({}),
+                        "界面输入权已改变",
+                    )
+                    .into());
             }
             if method == "ui.event" && ui.lifecycle.view_frozen(&view.id) {
                 let input = method == "ui.event"
@@ -238,10 +316,16 @@ impl AppCore {
                         s.view == view.id && ui.lifecycle.view_input_allowed(&view.id, &s.window)
                     });
                 if !input {
-                    return Err("组件正在关闭".into());
+                    return Err(self
+                        .text(
+                            "component.feedback.the.component.is.closing",
+                            &json!({}),
+                            "组件正在关闭",
+                        )
+                        .into());
                 }
             }
-            view.calls.enter()?
+            view.calls.enter_localized(self.locale().language)?
         };
         instance.request_observed(method, json!({"viewId":view.id,"viewType":view.definition_key.split(':').nth(1),"context":view.context,"resourceKey":view.resource_key,"params":view.params,"data":data}),Some(task),receipt, timeout)
     }
@@ -276,7 +360,13 @@ impl AppCore {
                                 .is_ok_and(|h| h.contains(id))
                     });
             if !active && !candidate {
-                return Err("组件不属于此窗口".into());
+                return Err(self
+                    .text(
+                        "component.feedback.the.component.does.not.belong.to.this.window",
+                        &json!({}),
+                        "组件不属于此窗口",
+                    )
+                    .into());
             }
             (view, !active)
         };
@@ -296,7 +386,13 @@ impl AppCore {
                 .pending_for_workspace(window, &view.context.workspace_id)
                 .is_none_or(|m| m.workspace_id != view.context.workspace_id)
         {
-            return Err("挂载期间工作区已移动或关闭".into());
+            return Err(self
+                .text(
+                    "component.feedback.the.workspace.moved.or.closed.while.mounting",
+                    &json!({}),
+                    "挂载期间工作区已移动或关闭",
+                )
+                .into());
         }
 
         if self.is_closing()
@@ -306,7 +402,13 @@ impl AppCore {
                 v.context == view.context && v.plugin_instance_id == view.plugin_instance_id
             })
         {
-            return Err("组件已关闭或上下文已改变".into());
+            return Err(self
+                .text(
+                    "component.feedback.the.component.closed.or.its.context.changed",
+                    &json!({}),
+                    "组件已关闭或上下文已改变",
+                )
+                .into());
         }
         if !candidate {
             ui.update_metadata(id, &data["metadata"])?;
@@ -336,7 +438,13 @@ impl AppCore {
             .surfaces
             .get_mut(token)
             .filter(|s| s.window == window)
-            .ok_or("界面挂载已失效")?;
+            .ok_or_else(|| {
+                self.text(
+                    "component.feedback.the.ui.mount.expired",
+                    &json!({}),
+                    "界面挂载已失效",
+                )
+            })?;
         s.ready = true;
         Ok(())
     }
@@ -350,7 +458,13 @@ impl AppCore {
         if !query.is_object()
             || serde_json::to_vec(&query).map_err(|e| e.to_string())?.len() > 24 * 1024
         {
-            return Err("只读页面查询必须为不超过 24 KiB 的对象".into());
+            return Err(self
+                .text(
+                    "component.feedback.read.only.page.queries.must.be.objects.of.at.most.24.kib",
+                    &json!({}),
+                    "只读页面查询必须为不超过 24 KiB 的对象",
+                )
+                .into());
         }
         let (view, _call) = {
             let ui = self.ui_state();
@@ -358,12 +472,18 @@ impl AppCore {
                 .surfaces
                 .get(token)
                 .filter(|s| s.window == window)
-                .ok_or("界面挂载已失效")?;
+                .ok_or_else(|| {
+                    self.text(
+                        "component.feedback.the.ui.mount.expired",
+                        &json!({}),
+                        "界面挂载已失效",
+                    )
+                })?;
             let view = ui.resource_view(&surface.view)?.clone();
             if view.calls.active() >= 16 {
-                return Err("只读页面查询达到在途上限".into());
+                return Err(self.text("component.feedback.the.limit.for.concurrent.read.only.page.queries.has.been.reached",&json!({}),"只读页面查询达到在途上限").into());
             }
-            let call = view.calls.enter()?;
+            let call = view.calls.enter_localized(self.locale().language)?;
             (view, call)
         };
         let response = self.ui_plugin_call(&view, "ui.getView", json!({"read":query}))?;
@@ -379,11 +499,15 @@ impl AppCore {
                     && std::sync::Arc::ptr_eq(&v.creation, &view.creation)
             });
         if current.is_none() {
-            return Err("只读查询返回时原界面或上下文已失效".into());
+            return Err(self.text("component.feedback.the.original.ui.or.context.expired.before.the.read.only.query.returned",&json!({}),"只读查询返回时原界面或上下文已失效").into());
         }
         let data = response["data"].clone();
         if serde_json::to_vec(&data).map_err(|e| e.to_string())?.len() > 24 * 1024 {
-            return Err("只读页面回复超过 24 KiB，请分块读取".into());
+            return Err(self.text(
+                "component.feedback.the.read.only.page.response.exceeds.24.kib.read.it.in.chunks",
+                &json!({}),
+                "只读页面回复超过 24 KiB，请分块读取",
+            ).into());
         }
         Ok(data)
     }
@@ -394,7 +518,7 @@ impl AppCore {
         event: Value,
     ) -> Result<Value, sodeck_plugin_protocol::ApiError> {
         if serde_json::to_vec(&event).map_err(|e| e.to_string())?.len() > 24 * 1024 {
-            return Err("UI 事件超过 24 KiB；该接口不用于文件或终端数据流".into());
+            return Err(self.text("component.feedback.ui.events.exceed.24.kib.this.interface.does.not.carry.file.or.terminal.streams",&json!({}),"UI 事件超过 24 KiB；该接口不用于文件或终端数据流").into());
         }
         let (view, _call) = self.surface_call_admission(window, token)?;
         let response = self.ui_plugin_call(&view, "ui.event", event)?;
@@ -417,14 +541,32 @@ impl AppCore {
             .unwrap()
             .get(plugin)
             .cloned()
-            .ok_or("插件未运行")?;
+            .ok_or_else(|| {
+                self.text(
+                    "component.feedback.the.plugin.is.not.running",
+                    &json!({}),
+                    "插件未运行",
+                )
+            })?;
         let p = instance.view();
         if p.status != PluginStatus::Running || p.manifest.ui.is_none() {
-            return Err("插件界面不可用".into());
+            return Err(self
+                .text(
+                    "component.feedback.the.plugin.ui.is.unavailable",
+                    &json!({}),
+                    "插件界面不可用",
+                )
+                .into());
         }
-        let path = resource(&p.directory, relative)?;
+        let path = resource_localized(self.locale().language, &p.directory, relative)?;
         if fs::metadata(&path).map_err(|e| e.to_string())?.len() > 16 * 1024 * 1024 {
-            return Err("单个界面资源超过 16 MiB".into());
+            return Err(self
+                .text(
+                    "component.feedback.a.single.ui.resource.exceeds.16.mib",
+                    &json!({}),
+                    "单个界面资源超过 16 MiB",
+                )
+                .into());
         }
         let mime = match path.extension().and_then(|s| s.to_str()).unwrap_or("") {
             "html" => "text/html; charset=utf-8",

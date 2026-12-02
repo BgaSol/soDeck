@@ -7,9 +7,19 @@ pub fn label(value: &Value) -> Option<&str> {
         .as_str()
         .filter(|s| !s.is_empty() && s.len() <= 4096 && !s.chars().any(char::is_control))
 }
-pub fn directory(index: &Index, project: &str, environment: &Value) -> Result<Value, String> {
+pub fn directory(
+    language: sodeck_plugin_client::protocol::localization::Language,
+    index: &Index,
+    project: &str,
+    environment: &Value,
+) -> Result<Value, String> {
     if !index.complete || index.partial || index.phase != "ready" {
-        return Err("请先刷新完整项目信息".into());
+        return Err(crate::localization::in_language(
+            language,
+            "compose.refresh",
+            serde_json::json!({}),
+            "请先刷新完整项目信息",
+        ));
     }
     let rows: Vec<_> = index
         .rows
@@ -17,15 +27,30 @@ pub fn directory(index: &Index, project: &str, environment: &Value) -> Result<Va
         .filter(|r| r["project"] == project)
         .collect();
     if rows.is_empty() {
-        return Err("项目已不在当前索引中".into());
+        return Err(crate::localization::in_language(
+            language,
+            "compose.projectGone",
+            serde_json::json!({}),
+            "项目已不在当前索引中",
+        ));
     }
     let mut paths = BTreeMap::new();
     for row in rows {
-        let path = label(&row["composeDirectory"]).ok_or("项目未提供完整工作目录")?;
+        let path = label(&row["composeDirectory"]).ok_or(crate::localization::in_language(
+            language,
+            "compose.directoryMissing",
+            serde_json::json!({}),
+            "项目未提供完整工作目录",
+        ))?;
         paths.insert(path, ());
     }
     if paths.len() != 1 {
-        return Err("项目工作目录不一致".into());
+        return Err(crate::localization::in_language(
+            language,
+            "compose.directoryMismatch",
+            serde_json::json!({}),
+            "项目工作目录不一致",
+        ));
     }
     let path = *paths.keys().next().unwrap();
     let style = match environment["kind"].as_str() {
@@ -38,7 +63,14 @@ pub fn directory(index: &Index, project: &str, environment: &Value) -> Result<Va
         {
             "windows"
         }
-        _ => return Err("项目目录无法对应当前服务器的路径表示".into()),
+        _ => {
+            return Err(crate::localization::in_language(
+                language,
+                "compose.pathStyle",
+                serde_json::json!({}),
+                "项目目录无法对应当前服务器的路径表示",
+            ))
+        }
     };
     Ok(json!({"path":path,"pathStyle":style,"filesystemView":"session-default"}))
 }
@@ -60,28 +92,64 @@ mod tests {
             json!([{"project":"shop","composeDirectory":"/srv/商店"},{"project":"shop","composeDirectory":"/srv/商店"}]),
         );
         assert_eq!(
-            directory(&source, "shop", &json!({"kind":"posix"})).unwrap()["path"],
+            directory(
+                sodeck_plugin_client::protocol::localization::Language::ZhCn,
+                &source,
+                "shop",
+                &json!({"kind":"posix"})
+            )
+            .unwrap()["path"],
             "/srv/商店"
         );
         source.rows[1]["composeDirectory"] = json!("/another");
-        assert!(directory(&source, "shop", &json!({"kind":"posix"}))
-            .unwrap_err()
-            .contains("不一致"));
+        assert!(directory(
+            sodeck_plugin_client::protocol::localization::Language::ZhCn,
+            &source,
+            "shop",
+            &json!({"kind":"posix"})
+        )
+        .unwrap_err()
+        .contains("不一致"));
         source.rows[1]["composeDirectory"] = Value::Null;
-        assert!(directory(&source, "shop", &json!({"kind":"posix"})).is_err());
+        assert!(directory(
+            sodeck_plugin_client::protocol::localization::Language::ZhCn,
+            &source,
+            "shop",
+            &json!({"kind":"posix"})
+        )
+        .is_err());
         source.partial = true;
-        assert!(directory(&source, "shop", &json!({"kind":"posix"})).is_err());
+        assert!(directory(
+            sodeck_plugin_client::protocol::localization::Language::ZhCn,
+            &source,
+            "shop",
+            &json!({"kind":"posix"})
+        )
+        .is_err());
     }
     #[test]
     fn paths_follow_the_connection_environment_not_the_engine_or_client() {
         let source = index(json!([{"project":"shop","composeDirectory":"C:\\项目"}]));
         assert_eq!(
-            directory(&source, "shop", &json!({"kind":"windows"})).unwrap()["pathStyle"],
+            directory(
+                sodeck_plugin_client::protocol::localization::Language::ZhCn,
+                &source,
+                "shop",
+                &json!({"kind":"windows"})
+            )
+            .unwrap()["pathStyle"],
             "windows"
         );
-        assert!(directory(&source, "shop", &json!({"kind":"posix"})).is_err());
+        assert!(directory(
+            sodeck_plugin_client::protocol::localization::Language::ZhCn,
+            &source,
+            "shop",
+            &json!({"kind":"posix"})
+        )
+        .is_err());
         for path in ["relative", "\\\\host\\share", "/bad\npath"] {
             assert!(directory(
+                sodeck_plugin_client::protocol::localization::Language::ZhCn,
                 &index(json!([{"project":"x","composeDirectory":path}])),
                 "x",
                 &json!({"kind":"windows"})

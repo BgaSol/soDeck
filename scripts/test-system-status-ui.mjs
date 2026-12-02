@@ -5,6 +5,7 @@ import os from 'node:os';
 import {packageMenuAssets} from './plugin-menu-assets.mjs';
 import {packageStyles} from '../packages/ui/package.mjs';
 import {packageSdkAssets} from './plugin-sdk-assets.mjs';
+import {packageLocalizationAssets} from './plugin-localization-assets.mjs';
 import { createServer } from 'node:http';
 import { chromium } from 'playwright';
 import { path as chartPath, timeline } from '../plugins/system-status/ui/charts.js';
@@ -13,6 +14,7 @@ import { readTestThemeTokens } from './test-theme-tokens.mjs';
 const root = path.resolve(process.env.SODECK_TEST_SYSTEM_STATUS_PLUGIN || 'plugins/system-status');
 const assets=fs.mkdtempSync(path.join(os.tmpdir(),'sodeck-status-ui-'));
 await packageMenuAssets(assets);packageStyles(assets);packageSdkAssets(assets);
+packageLocalizationAssets('plugins/system-status',assets);
 const observed = Date.now();
 const normalInterfaces = [
   { id: 'eth0', name: 'eth0', addresses: ['192.168.10.12/24', 'fe80::d019:2cff:fec8:137/64'] },
@@ -55,7 +57,7 @@ const server = createServer((req, res) => {
     return;
   }
   const url=req.url.split('?')[0];
-  const base=(url.startsWith('/ui/sdk/')||['/ui/text-menu.js','/ui/shared.css'].includes(url))?assets:root;
+  const base=(url.startsWith('/ui/sdk/')||['/ui/text-menu.js','/ui/shared.css','/ui/locales.js'].includes(url))?assets:root;
   const file = path.join(base, req.url.split('?')[0]);
   if (!file.startsWith(base + path.sep) || !fs.existsSync(file)) { res.statusCode = 404; res.end(); return; }
   res.setHeader('Content-Type', { '.js': 'text/javascript', '.html': 'text/html', '.css': 'text/css' }[path.extname(file)] || 'application/octet-stream');
@@ -122,7 +124,7 @@ await page.addInitScript(() => {
   addEventListener('message', async e => {
     const m = e.data;
     if (m?.channel !== 'sodeck-ui-v2') return;
-    if (m.type === 'ready') e.source.postMessage({ channel: m.channel, type: 'mount', surfaceId: 'test', data: window.statusInitial, tokens: {}, visible: true }, '*');
+    if (m.type === 'ready') e.source.postMessage({ channel: m.channel, type:'mount',locale:{preference:'zh-CN',language:'zh-CN',revision:'1'}, surfaceId: 'test', data: window.statusInitial, tokens: {}, visible: true }, '*');
     if (m.type === 'request') {
       try { const data = await window.statusRequest(m.params); e.source.postMessage({ channel: m.channel, type: 'response', surfaceId: 'test', id: m.id, data }, '*'); }
       catch (error) { e.source.postMessage({ channel: m.channel, type: 'response', surfaceId: 'test', id: m.id, error: {code:-32000,message:error.message,data:{code:'fixtureError'}} }, '*'); }

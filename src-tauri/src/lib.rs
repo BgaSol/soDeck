@@ -13,6 +13,7 @@ pub mod desktop_updates;
 mod execution_output;
 pub mod lifecycle;
 mod local_files;
+pub mod localization;
 pub mod login_startup;
 pub mod model;
 pub mod network;

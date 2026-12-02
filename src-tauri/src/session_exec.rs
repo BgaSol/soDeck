@@ -217,7 +217,15 @@ impl AppCore {
                 .resource_owner(plugin, instance, &request.view_id)
                 .map_err(|e| error("workspaceClosing", e))?;
             if owner.context != request.expected_context {
-                return Err(error("staleContext", "连接代次已改变"));
+                return Err(error(
+                    "staleContext",
+                    crate::terminal::localization::text(
+                        self.locale().language,
+                        "staleContext",
+                        &json!({}),
+                        "连接代次已改变",
+                    ),
+                ));
             }
             let session = self
                 .connection_session(&owner.context)
@@ -233,7 +241,15 @@ impl AppCore {
                     && task.request.operation_id == request.operation_id
                 {
                     if task.request != request {
-                        return Err(error("operationConflict", "同一票据参数不同"));
+                        return Err(error(
+                            "operationConflict",
+                            crate::terminal::localization::text(
+                                self.locale().language,
+                                "operationConflict",
+                                &json!({}),
+                                "同一票据参数不同",
+                            ),
+                        ));
                     }
                     return Ok(json!({"taskId":id,"state":task.facts()["state"]}));
                 }
@@ -243,7 +259,15 @@ impl AppCore {
                 .get(&key)
                 .is_some_and(|(_, n)| sequence <= *n)
             {
-                return Err(error("operationExpired", "旧任务票据已回收"));
+                return Err(error(
+                    "operationExpired",
+                    crate::terminal::localization::text(
+                        self.locale().language,
+                        "operationExpired",
+                        &json!({}),
+                        "旧任务票据已回收",
+                    ),
+                ));
             }
             let own: Vec<_> = registry
                 .tasks
@@ -276,10 +300,26 @@ impl AppCore {
                     + request.max_output_bytes
                     > 8 * 1024 * 1024
             {
-                return Err(error("resourceBusy", "命令任务资源已满"));
+                return Err(error(
+                    "resourceBusy",
+                    crate::terminal::localization::text(
+                        self.locale().language,
+                        "taskLimit",
+                        &json!({}),
+                        "命令任务资源已满",
+                    ),
+                ));
             }
             if registry.watermarks.len() >= 4096 && !registry.watermarks.contains_key(&key) {
-                return Err(error("resourceBusy", "命令视图数量已满"));
+                return Err(error(
+                    "resourceBusy",
+                    crate::terminal::localization::text(
+                        self.locale().language,
+                        "viewLimit",
+                        &json!({}),
+                        "命令视图数量已满",
+                    ),
+                ));
             }
             let output = Arc::new(Mutex::new(MemoryOutput::new(
                 request.max_output_bytes,
@@ -333,13 +373,39 @@ impl AppCore {
                 .tasks
                 .get(text("taskId")?)
                 .cloned()
-                .ok_or_else(|| error("taskExpired", "命令任务已回收"))?
+                .ok_or_else(|| {
+                    error(
+                        "taskExpired",
+                        crate::terminal::localization::text(
+                            self.locale().language,
+                            "taskReclaimed",
+                            &json!({}),
+                            "命令任务已回收",
+                        ),
+                    )
+                })?
         };
         if task.owner.plugin != plugin || task.owner.instance != instance {
-            return Err(error("staleContext", "任务不属于此实例"));
+            return Err(error(
+                "staleContext",
+                crate::terminal::localization::text(
+                    self.locale().language,
+                    "taskOwned",
+                    &json!({}),
+                    "任务不属于此实例",
+                ),
+            ));
         }
         if task.released.load(Ordering::Acquire) {
-            return Err(error("taskExpired", "命令任务已释放"));
+            return Err(error(
+                "taskExpired",
+                crate::terminal::localization::text(
+                    self.locale().language,
+                    "taskReleased",
+                    &json!({}),
+                    "命令任务已释放",
+                ),
+            ));
         }
         match method {
             "session.exec.cancel" => {
@@ -410,6 +476,7 @@ async fn run_commands(
     task: &Task,
     session: Arc<crate::connections::Session>,
 ) {
+    let l = crate::terminal::localization::Localizer(core.clone());
     let commands = task
         .request
         .environment_keys
@@ -423,7 +490,7 @@ async fn run_commands(
         .unwrap_or_else(|| vec![task.request.command.clone()]);
     for command in commands {
         if task.cancel.is_cancelled() {
-            *task.domain_error.lock().unwrap() = json!({"code":"cancelled","message":"命令已取消"});
+            *task.domain_error.lock().unwrap() = json!({"code":"cancelled","message":l.text("commandCancelled", &json!({}), "命令已取消")});
             break;
         }
         let output = Arc::new(Mutex::new(MemoryOutput::new(
@@ -431,12 +498,12 @@ async fn run_commands(
             task.request.program_output.is_some(),
         )));
         *task.output.lock().unwrap() = output.clone();
-        let (execution, rx) = Execution::create(task.owner.clone());
+        let (execution, rx) = Execution::create_localized(task.owner.clone(), core.clone());
         *task.current.lock().unwrap() = Some(execution.clone());
         if task.cancel.is_cancelled() {
             execution.cancel.cancel();
         }
-        let guard = match task.tasks.enter() {
+        let guard = match task.tasks.enter_localized(l.language()) {
             Ok(guard) => guard,
             Err(e) => {
                 *task.domain_error.lock().unwrap() = json!({"code":"cancelled","message":e});
@@ -468,7 +535,12 @@ async fn run_commands(
         let mut output = output.lock().unwrap();
         if output.stderr.is_empty() {
             if let Some(code) = completion.exit_code {
-                match crate::remote_program::parse_environment(&output.stdout, keys, code) {
+                match crate::remote_program::parse_environment_localized(
+                    l.language(),
+                    &output.stdout,
+                    keys,
+                    code,
+                ) {
                     Ok(value) => {
                         output.stdout = serde_json::to_vec(&value).unwrap();
                         output.stderr.clear();
@@ -485,8 +557,7 @@ async fn run_commands(
             }
         }
         if completion.exit_signal.is_some() {
-            *task.domain_error.lock().unwrap() =
-                json!({"code":"unsupportedEnvironment","message":"环境探测异常退出"});
+            *task.domain_error.lock().unwrap() = json!({"code":"unsupportedEnvironment","message":l.text("environmentExited", &json!({}), "环境探测异常退出")});
             return;
         }
     }
@@ -499,8 +570,7 @@ async fn run_commands(
             .as_ref()
             .is_some_and(|ex| ex.snapshot()["error"].is_null())
     {
-        *task.domain_error.lock().unwrap() =
-            json!({"code":"unsupportedEnvironment","message":"远端缺少受支持的程序启动环境"});
+        *task.domain_error.lock().unwrap() = json!({"code":"unsupportedEnvironment","message":l.text("environmentUnsupported", &json!({}), "远端缺少受支持的程序启动环境")});
     }
 }
 #[cfg(test)]

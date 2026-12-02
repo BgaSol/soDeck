@@ -1,3 +1,5 @@
+import {t} from './localization.js';
+import {updateMonacoLanguage} from './monaco-nls.js';
 /* Standard remote file editor. The core owns IO and document facts. */
 import './style.css';
 import {setMotionText} from '../../../src/motion.js';
@@ -7,7 +9,7 @@ import {readDocument} from './read-document.js';
 import {createDraftSync} from './draft-sync.js';
 let mounted=false;
 export function mountRemoteFileEditor({root,mount,configureDownloads}) {
- if(mounted)throw new Error('同一页面只能挂载一个编辑器');
+ if(mounted)throw new Error(t('page.single'));
  mounted=true;
  const listeners=[];
  const addEventListener=(type,fn)=>{window.addEventListener(type,fn);listeners.push([type,fn]);};
@@ -15,7 +17,7 @@ export function mountRemoteFileEditor({root,mount,configureDownloads}) {
  const jobWatches=new Map();
  const request=(method,params)=>sodeck.request(method,params);
  let activated=false,readOnly=false,transferFrozen=false,composing=false,mountData;
- let settingsSnapshot,settingsEpoch=0,disposed=false;
+ let settingsSnapshot,settingsEpoch=0,disposed=false,statusMessage;
  async function applySettings(snapshot,force=false){
   if(!snapshot||disposed)return;
   if(settingsSnapshot&&settingsSnapshot.definitionToken===snapshot.definitionToken&&BigInt(settingsSnapshot.revision)>BigInt(snapshot.revision))return;
@@ -37,11 +39,12 @@ export function mountRemoteFileEditor({root,mount,configureDownloads}) {
   const result=await request('data',{op:'files',id,action,...args});
   return result;
  };
- const event=args=>!activated||readOnly||transferFrozen?(args.action==='navigation'?Promise.resolve({}):Promise.reject(new Error('界面正在交接'))):request('event',args);
- function message(text,error=false){if(status){setMotionText(status,text);status.classList.toggle('error',error);}if(error)void event({action:'error',message:String(text).slice(0,2048)}).catch(()=>{});}
+ const event=args=>!activated||readOnly||transferFrozen?(args.action==='navigation'?Promise.resolve({}):Promise.reject(new Error(t('page.transfer')))):request('event',args);
+ function message(text,error=false){statusMessage=undefined;if(status){setMotionText(status,text);status.classList.toggle('error',error);}if(error)void event({action:'error',message:String(text).slice(0,2048)}).catch(()=>{});}
+ function showState(key,args={}){message(t(key,args));statusMessage={key,args};}
  function perform(fn){return Promise.resolve().then(fn).catch(e=>message(e.message,true));}
  const size=n=>n==null?'':Number(n)<1024?`${n} B`:`${(Number(n)/1024).toFixed(1)} KiB`;
- function button(text,fn,cls=''){const b=document.createElement('button');b.textContent=text;b.className='sd-control '+cls;b.addEventListener('click',()=>void perform(fn));return b;}
+ function button(key,fn,cls=''){const b=document.createElement('button');b.dataset.editorAction=key;b.textContent=t(key);b.className='sd-control '+cls;b.addEventListener('click',()=>void perform(fn));return b;}
  async function project(){if(loaded)await event({action:'editorState',editRevision:draft.state().revision});}
  async function watchJob(kind,operation){
   clearTimeout(jobWatches.get(kind)?.timer);
@@ -53,19 +56,19 @@ export function mountRemoteFileEditor({root,mount,configureDownloads}) {
     if(disposed||jobWatches.get(kind)!==watch)return;
     const busy=['running','committing','waitingInput','writing'].includes(state.state);
     void project().catch(()=>{});
-    if(busy){message(kind==='export'?'等待导出完成…':state.state==='committing'?'正在确认服务器提交结果…':'正在检查并保存…');watch.timer=setTimeout(poll,300);return;}
+    if(busy){showState(kind==='export'?'export.pending':state.state==='committing'?'save.confirming':'save.pending');watch.timer=setTimeout(poll,300);return;}
     jobWatches.delete(kind);if(cancelButton)cancelButton.hidden=jobWatches.size===0;
-    if(['notCommitted','unknown','failed'].includes(state.state)){message(state.error||'操作未完成，草稿保留',true);return;}
-    if(kind==='save')message(state.result?.warning||(state.result?.draftRef?.revision===draft.state().reference.revision&&draft.state().revision===draft.state().committedRevision?'已保存到服务器':'已保存先前版本 · 当前内容仍未保存'));
-    else message(state.state==='cancelled'?'已取消导出':'草稿已导出：'+state.path);
-   }catch(e){if(disposed||jobWatches.get(kind)!==watch)return;message('结果待确认：'+e.message,true);watch.timer=setTimeout(poll,1000);}
+    if(['notCommitted','unknown','failed'].includes(state.state)){message(state.error||t('operation.incomplete'),true);return;}
+    if(kind==='save')message(state.result?.warning||(state.result?.draftRef?.revision===draft.state().reference.revision&&draft.state().revision===draft.state().committedRevision?t('save.done'):t('save.previous')));
+    else message(state.state==='cancelled'?t('export.cancelled'):t('export.done',{path:state.path}));
+   }catch(e){if(disposed||jobWatches.get(kind)!==watch)return;message(t('operation.unknown',{reason:e.message}),true);watch.timer=setTimeout(poll,1000);}
   };await poll();
  }
  async function previous(kind,operation){
   if(!operation)return;
   const state=await data(kind+'.status',{requestId:operation.requestId}).catch(()=>accept(kind,operation));
-  if(['running','committing','waitingInput','writing'].includes(state.state)){await watchJob(kind,operation);throw new Error('原操作尚未完成，请等待结果');}
-  if(state.state==='unknown')throw new Error(state.error||'原保存结果未知，请核对远端；仍可导出草稿');
+  if(['running','committing','waitingInput','writing'].includes(state.state)){await watchJob(kind,operation);throw new Error(t('operation.pending'));}
+  if(state.state==='unknown')throw new Error(state.error||t('save.unknown'));
   await data(kind+'.release',{requestId:operation.requestId});
  }
  async function accept(kind,operation){
@@ -73,7 +76,7 @@ export function mountRemoteFileEditor({root,mount,configureDownloads}) {
   catch(cause){try{return await data(kind+'.status',{requestId:operation.requestId});}catch{throw cause;}}
  }
  async function exportDraft(){
-  if(!loaded||codeEditor?.composing)throw new Error('请先完成当前输入');
+  if(!loaded||codeEditor?.composing)throw new Error(t('input.finish'));
   await previous('export',exportRequest);exportRequest=undefined;
   await draft.action(async ref=>{exportRequest={requestId:crypto.randomUUID(),sequence:String(++exportSequence),expectedDraftRef:ref};try{await accept('export',exportRequest);}finally{void watchJob('export',exportRequest);}});
  }
@@ -83,8 +86,8 @@ export function mountRemoteFileEditor({root,mount,configureDownloads}) {
  function position(){clearTimeout(positionTimer);if(activated&&!transferFrozen)positionTimer=setTimeout(()=>void flushPosition().catch(()=>{}),150);}
  function stage(){draft?.change();}
  async function save(){
-  if(!loaded)throw new Error('文件尚未准备好编辑');
-  if(codeEditor?.composing)throw new Error('请先完成当前输入法组合输入');
+  if(!loaded)throw new Error(t('file.notReady'));
+  if(codeEditor?.composing)throw new Error(t('input.composing'));
   await previous('save',saveRequest);saveRequest=undefined;
   await draft.action(async ref=>{saveRequest={requestId:crypto.randomUUID(),sequence:String(++saveSequence),expectedDraftRef:ref,expectedContext:mountData.context};try{await accept('save',saveRequest);}finally{void watchJob('save',saveRequest);}});
  }
@@ -98,21 +101,21 @@ export function mountRemoteFileEditor({root,mount,configureDownloads}) {
 
   {
    root.className='editor-root';const header=document.createElement('header');header.className='editor-toolbar';root.append(header);
-   const title=document.createElement('span');title.className='path';title.textContent=m.data.path;title.title=m.data.path;header.append(title,button('保存',save,'sd-primary'),button('搜索',()=>codeEditor?.openSearch()));
-   if(configureDownloads)header.append(button('下载远端',()=>download(m.data.path)));
-   header.append(button('导出草稿',exportDraft));
+   const title=document.createElement('span');title.className='path';title.textContent=m.data.path;title.title=m.data.path;header.append(title,button('action.save',save,'sd-primary'),button('action.search',()=>codeEditor?.openSearch()));
+   if(configureDownloads)header.append(button('action.download',()=>download(m.data.path)));
+   header.append(button('action.export',exportDraft));
    transfers=configureDownloads?.({fileId:id,data,event,request,message,host:root,path:m.data.path});
-   cancelButton=button('取消当前操作',async()=>{
+   cancelButton=button('action.cancel',async()=>{
     for(const [kind,operation]of [['save',saveRequest],['export',exportRequest]])if(operation)await data(kind+'.cancel',operation);
    });cancelButton.hidden=true;header.append(cancelButton);
-   const exportHint=document.createElement('p');exportHint.className='editor-export-hint';exportHint.textContent=(configureDownloads?'下载远端：服务器当前版本 · ':'')+'导出草稿：此页当前内容（含未保存更改）';root.append(exportHint);
-   const editorHost=document.createElement('section');editorHost.className='code-editor';editorHost.dataset.ready='false';editorHost.setAttribute('aria-label','远端文件编辑器');root.append(editorHost,footer);message('正在读取文件…');
+   const exportHint=document.createElement('p');exportHint.className='editor-export-hint';exportHint.dataset.editorHint='true';exportHint.textContent=(configureDownloads?t('download.hint'):'')+t('export.hint');root.append(exportHint);
+   const editorHost=document.createElement('section');editorHost.className='code-editor';editorHost.dataset.ready='false';editorHost.setAttribute('aria-label',t('editor.label'));root.append(editorHost,footer);showState('file.reading');
    const {info,bytes}=await readDocument(data,m.data.path);
-   let text;try{text=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes);}catch{throw new Error('此文件不是有效 UTF-8 文本，请下载后查看');}
-   if(text.includes('\0'))throw new Error('检测到二进制内容，请下载后查看');
+   let text;try{text=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes);}catch{throw new Error(t('file.utf8'));}
+   if(text.includes('\0'))throw new Error(t('file.binary'));
    bom=text.startsWith('\uFEFF');if(bom)text=text.slice(1);
    const crlf=(text.match(/\r\n/g)||[]).length,lf=(text.match(/\n/g)||[]).length;
-   if(text.replaceAll('\r\n','').includes('\r')||(crlf>0&&crlf!==lf))throw new Error('文件包含混合换行，为避免改变原文，请下载后编辑');
+   if(text.replaceAll('\r\n','').includes('\r')||(crlf>0&&crlf!==lf))throw new Error(t('file.lineEndings'));
    eol=crlf?'\r\n':'\n';
    const {FileEditor}=await import('./editor.js');if(disposed)return;
    saveSequence=BigInt(info.saveSequence||0);exportSequence=BigInt(info.exportSequence||0);
@@ -125,16 +128,24 @@ export function mountRemoteFileEditor({root,mount,configureDownloads}) {
   sodeck.prepared(true,false);
  }
  void perform(()=>init(mount));
+ addEventListener('sodeck:localeChanged',()=>{
+  updateMonacoLanguage();
+  for(const node of root.querySelectorAll('[data-editor-action]'))node.textContent=t(node.dataset.editorAction);
+  const hint=root.querySelector('[data-editor-hint]');if(hint)hint.textContent=(configureDownloads?t('download.hint'):'')+t('export.hint');
+  const host=root.querySelector('.code-editor');host?.setAttribute('aria-label',t('editor.label'));
+  if(statusMessage)showState(statusMessage.key,statusMessage.args);
+  codeEditor?.languageChanged();
+ });
  addEventListener('sodeck:themeChanged',e=>theme(e.detail.tokens));
  addEventListener('sodeck:settingsChanged',e=>void applySettings(e.detail.settings,true));
  addEventListener('sodeck:textMenuError',e=>message(e.detail,true));
  addEventListener('sodeck:focus',()=>codeEditor?.focus());
  addEventListener('sodeck:visibilityChanged',e=>{transfers?.visibility(e.detail.visible);codeEditor?.visibility(e.detail.visible);});
- addEventListener('sodeck:contextChanged',e=>{mountData.context=e.detail.context;transfers?.invalidate();message('服务器连接已更换；草稿保留，保存前将重新检查远端版本');});
+ addEventListener('sodeck:contextChanged',e=>{mountData.context=e.detail.context;transfers?.invalidate();message(t('connection.changed'));});
  addEventListener('sodeck:flush',async e=>{
   const ticket=++flushTicket;
   try{
-   if(composing||codeEditor?.composing)throw new Error('请先完成当前输入法组合输入');
+   if(composing||codeEditor?.composing)throw new Error(t('input.composing'));
    if(e.detail.freeze===true){root.inert=true;codeEditor?.readOnly(true);}
    await draft?.flush();await project();await flushPosition();
    if(disposed||ticket!==flushTicket)return;

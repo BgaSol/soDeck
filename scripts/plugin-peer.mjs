@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import readline from "node:readline";
+import {currentPluginApi} from './plugin-api-version.mjs';
 
 // Test-only RPC peer. Register process completion before sending shutdown.
 export function pluginPeer(executable, core, { args = [], timeout = 10000 } = {}) {
@@ -36,8 +37,8 @@ export function pluginPeer(executable, core, { args = [], timeout = 10000 } = {}
   }
   return {
     child,
-    initialize({dataDirectory = '.', settings = [], coreVersion = '2.0.0', coreApiVersion = '2.2'} = {}) {
-      return this.request('initialize', {coreApiVersion, coreVersion, dataDirectory, settings});
+    initialize({dataDirectory = '.', settings = [], coreVersion = '2.0.0', coreApiVersion = currentPluginApi(), locale = {preference:'zh-CN',language:'zh-CN',revision:'1'}} = {}) {
+      return this.request('initialize', {coreApiVersion, coreVersion, dataDirectory, settings, ...(coreApiVersion==='2.3'?{locale}:{})});
     },
     request(method, params = {}) {
       if (failure) return Promise.reject(failure);

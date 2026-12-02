@@ -5,12 +5,22 @@ use std::net::IpAddr;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 fn protocol() -> Error {
-    Error::new("socksProtocol", "SOCKS5 代理响应无效")
+    Error::source(
+        "socksProtocol",
+        "socksProtocol",
+        serde_json::json!({}),
+        "SOCKS5 代理响应无效",
+    )
 }
 fn decode<M: Message>(bytes: &[u8], code: &str) -> Result<M, Error> {
     match M::decode(bytes) {
         Ok(DecodeStatus::Complete((message, used))) if used == bytes.len() => Ok(message),
-        _ => Err(Error::new(code, "SOCKS5 代理响应无效")),
+        _ => Err(Error::source(
+            code,
+            "socksProtocol",
+            serde_json::json!({}),
+            "SOCKS5 代理响应无效",
+        )),
     }
 }
 async fn write<M: Message>(stream: &mut Stream, message: M) -> Result<(), Error> {
@@ -28,15 +38,19 @@ pub(super) async fn connect(
         Ok(ip) => Address::from(ip),
         Err(_) if !host.is_empty() && host.len() <= 255 && host.is_ascii() => Address::from(host),
         _ => {
-            return Err(Error::new(
+            return Err(Error::source(
                 "socksAddress",
+                "socksAddress",
+                serde_json::json!({}),
                 "代理域名应为最长 255 字节的 ASCII 域名，可使用 Punycode",
             ))
         }
     };
     if credentials.is_some_and(|(u, p)| u.is_empty() || u.len() > 255 || p.len() > 255) {
-        return Err(Error::new(
+        return Err(Error::source(
             "socksCredentials",
+            "socksCredentials",
+            serde_json::json!({}),
             "SOCKS5 用户名或密码超过协议长度限制",
         ));
     }
@@ -55,8 +69,10 @@ pub(super) async fn connect(
     let mut pair = [0; 2];
     stream.read_exact(&mut pair).await.map_err(Error::io)?;
     if decode::<ServerChoice>(&pair, "socksAuthentication")?.method != method {
-        return Err(Error::new(
+        return Err(Error::source(
             "socksAuthentication",
+            "socksAuthentication",
+            serde_json::json!({}),
             "SOCKS5 代理拒绝所选认证方式",
         ));
     }
@@ -72,8 +88,10 @@ pub(super) async fn connect(
         stream.read_exact(&mut pair).await.map_err(Error::io)?;
         if !decode::<auth::username_password::Response>(&pair, "socksAuthentication")?.is_success()
         {
-            return Err(Error::new(
+            return Err(Error::source(
                 "socksAuthentication",
+                "socksAuthenticationRejected",
+                serde_json::json!({}),
                 "SOCKS5 用户名或密码被拒绝",
             ));
         }
@@ -95,9 +113,11 @@ pub(super) async fn connect(
     // Preserve a refusal even when a proxy omits the remainder of its error reply.
     let reply = Reply::from(bytes[1]);
     if !reply.is_success() {
-        return Err(Error::new(
+        return Err(Error::source(
             "socksConnect",
-            format!("SOCKS5 无法访问下一站（响应码 {}）", u8::from(reply)),
+            "socksConnect",
+            serde_json::json!({"code":u8::from(reply)}),
+            "SOCKS5 无法访问下一站（响应码 {code}）",
         ));
     }
     let total = match AddressType::from(bytes[3]) {

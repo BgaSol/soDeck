@@ -60,7 +60,14 @@ pub async fn connection(
     if let Some(context) = focus {
         let mut state = core.workspace_state();
         state.validate_identity(&context)?;
-        let owner = state.owner(&context.workspace_id).ok_or("工作区已关闭")?;
+        let owner = state.owner(&context.workspace_id).ok_or_else(|| {
+            super::localization::text(
+                core.locale().language,
+                "workspaceClosed",
+                &serde_json::json!({}),
+                "工作区已关闭",
+            )
+        })?;
         state.activate(&owner, Some(&context.workspace_id))?;
         drop(state);
         window

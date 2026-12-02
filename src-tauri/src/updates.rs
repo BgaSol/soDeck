@@ -9,7 +9,11 @@ use std::{
     path::{Component, Path, PathBuf},
     sync::Arc,
 };
+use tauri::Manager;
 
+pub(crate) mod localization;
+use localization::text as update_text;
+use sodeck_plugin_protocol::localization::Language;
 mod access;
 mod cache;
 mod official;
@@ -27,16 +31,35 @@ pub async fn open_release_page(handle: tauri::AppHandle) -> Result<(), String> {
     open_web_page(handle, "https://github.com/BgaSol/soDeck/releases").await
 }
 
+#[cfg(test)]
 fn web_page_url(value: &str) -> Result<reqwest::Url, String> {
-    let url = reqwest::Url::parse(value).map_err(|_| "更新说明链接无效".to_string())?;
+    web_page_url_localized(value, Language::En)
+}
+fn web_page_url_localized(value: &str, language: Language) -> Result<reqwest::Url, String> {
+    let url = reqwest::Url::parse(value).map_err(|_| {
+        update_text(
+            language,
+            "link.invalid",
+            &serde_json::json!({}),
+            "更新说明链接无效",
+        )
+        .to_string()
+    })?;
     if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
-        return Err("更新说明仅支持 HTTP/HTTPS 链接".into());
+        return Err(update_text(
+            language,
+            "link.httpOnly",
+            &serde_json::json!({}),
+            "更新说明仅支持 HTTP/HTTPS 链接",
+        )
+        .into());
     }
     Ok(url)
 }
 
 pub async fn open_web_page(handle: tauri::AppHandle, value: &str) -> Result<(), String> {
-    let url = web_page_url(value)?;
+    let language = handle.state::<Arc<AppCore>>().locale().language;
+    let url = web_page_url_localized(value, language)?;
     crate::desktop_open::web_page(handle, url).await
 }
 
@@ -198,6 +221,7 @@ mod tests {
                 &archive,
                 &root.join(if link { "linked" } else { "normal" }),
                 false,
+                Language::ZhCn,
             );
             if link {
                 assert!(result.unwrap_err().contains("普通文件"));
@@ -254,6 +278,12 @@ struct TagRef {
 }
 
 pub fn validate_source(source: &UpdateSource) -> Result<(), String> {
+    validate_source_localized(source, Language::En)
+}
+pub(crate) fn validate_source_localized(
+    source: &UpdateSource,
+    language: Language,
+) -> Result<(), String> {
     let parts: Vec<_> = source.repository.split('/').collect();
     if parts.len() != 2
         || parts.iter().any(|s| {
@@ -265,7 +295,13 @@ pub fn validate_source(source: &UpdateSource) -> Result<(), String> {
                     .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
         })
     {
-        return Err("发行仓库应为 owner/repository".into());
+        return Err(update_text(
+            language,
+            "source.repository",
+            &serde_json::json!({}),
+            "发行仓库应为 owner/repository",
+        )
+        .into());
     }
     if source.tag_prefix.is_empty()
         || source.tag_prefix.len() > 100
@@ -274,15 +310,38 @@ pub fn validate_source(source: &UpdateSource) -> Result<(), String> {
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
     {
-        return Err("标签前缀只能包含英文字母、数字、点、横线和下划线".into());
+        return Err(update_text(
+            language,
+            "source.tagPrefix",
+            &serde_json::json!({}),
+            "标签前缀只能包含英文字母、数字、点、横线和下划线",
+        )
+        .into());
     }
     Ok(())
 }
 
 fn stable_version(value: &str) -> Result<Version, String> {
-    let version = Version::parse(value).map_err(|_| "版本应为 major.minor.patch".to_string())?;
+    stable_version_localized(value, Language::En)
+}
+fn stable_version_localized(value: &str, language: Language) -> Result<Version, String> {
+    let version = Version::parse(value).map_err(|_| {
+        update_text(
+            language,
+            "version.invalid",
+            &serde_json::json!({}),
+            "版本应为 major.minor.patch",
+        )
+        .to_string()
+    })?;
     if !version.pre.is_empty() || !version.build.is_empty() {
-        return Err("当前只发布正式版本".into());
+        return Err(update_text(
+            language,
+            "version.stable",
+            &serde_json::json!({}),
+            "当前只发布正式版本",
+        )
+        .into());
     }
     Ok(version)
 }
@@ -294,38 +353,93 @@ pub struct ReleaseClient {
     pinned: Option<Vec<UpdateManifest>>,
 }
 
+#[cfg(test)]
 fn decode_repository_blob<T: serde::de::DeserializeOwned>(
     bytes: &[u8],
 ) -> Result<T, crate::update_network::Error> {
+    decode_repository_blob_localized(bytes, Language::En)
+}
+fn decode_repository_blob_localized<T: serde::de::DeserializeOwned>(
+    bytes: &[u8],
+    language: Language,
+) -> Result<T, crate::update_network::Error> {
     use crate::update_network::Error;
     use russh::keys::ssh_encoding::base64::{Base64, Encoding};
-    let value: serde_json::Value = serde_json::from_slice(bytes)
-        .map_err(|e| Error::remote(format!("插件配置格式错误：{e}")))?;
+    let value: serde_json::Value = serde_json::from_slice(bytes).map_err(|e| {
+        Error::remote(update_text(
+            language,
+            "blob.format",
+            &serde_json::json!({"error":e.to_string()}),
+            "Update failed",
+        ))
+    })?;
     // Public proxies may cache either GitHub's raw JSON or its base64 envelope for this URL.
     if value.get("encoding").is_some() || value.get("content").is_some() {
         if value["encoding"] != "base64" {
-            return Err(Error::remote("插件配置编码不受支持"));
+            return Err(Error::remote(update_text(
+                language,
+                "blob.encoding",
+                &serde_json::json!({}),
+                "插件配置编码不受支持",
+            )));
         }
-        let content = value["content"]
-            .as_str()
-            .ok_or_else(|| Error::remote("插件配置内容缺失"))?;
+        let content = value["content"].as_str().ok_or_else(|| {
+            Error::remote(update_text(
+                language,
+                "blob.missing",
+                &serde_json::json!({}),
+                "插件配置内容缺失",
+            ))
+        })?;
         let content: String = content
             .chars()
             .filter(|c| !c.is_ascii_whitespace())
             .collect();
-        let decoded =
-            Base64::decode_vec(&content).map_err(|_| Error::remote("插件配置 Base64 无效"))?;
+        let decoded = Base64::decode_vec(&content).map_err(|_| {
+            Error::remote(update_text(
+                language,
+                "blob.base64",
+                &serde_json::json!({}),
+                "插件配置 Base64 无效",
+            ))
+        })?;
         if value["size"].as_u64() != Some(decoded.len() as u64) {
-            return Err(Error::remote("插件配置长度不一致"));
+            return Err(Error::remote(update_text(
+                language,
+                "blob.length",
+                &serde_json::json!({}),
+                "插件配置长度不一致",
+            )));
         }
-        serde_json::from_slice(&decoded)
-            .map_err(|e| Error::remote(format!("插件配置格式错误：{e}")))
+        serde_json::from_slice(&decoded).map_err(|e| {
+            Error::remote(update_text(
+                language,
+                "blob.format",
+                &serde_json::json!({"error":e.to_string()}),
+                "Update failed",
+            ))
+        })
     } else {
-        serde_json::from_value(value).map_err(|e| Error::remote(format!("插件配置格式错误：{e}")))
+        serde_json::from_value(value).map_err(|e| {
+            Error::remote(update_text(
+                language,
+                "blob.format",
+                &serde_json::json!({"error":e.to_string()}),
+                "Update failed",
+            ))
+        })
     }
 }
 
 impl ReleaseClient {
+    pub(crate) fn language(&self) -> Language {
+        self.network.language()
+    }
+    pub(crate) fn localized(mut self, language: Language) -> Self {
+        self.network = self.network.localized(language);
+        self
+    }
+
     pub fn diagnose(
         &self,
         prefix: Option<&str>,
@@ -340,66 +454,136 @@ impl ReleaseClient {
         let client = Self::with_network(self.api_base.clone(), network);
         let mut results = Vec::new();
         if !file_only {
-            diagnostic(&mut results, "发行版本 API", || {
-                client.component_tags(&UpdateSource {
-                    repository: REPOSITORY.into(),
-                    tag_prefix: "v".into(),
-                })
-            });
-            diagnostic(&mut results, "插件目录与配置", || {
-                let tree: serde_json::Value =
-                    client.official_repository_json("git/trees/main?recursive=1", false)?;
-                if tree["truncated"] != false {
-                    return Err("仓库目录不完整".into());
-                }
-                let blob = tree["tree"]
-                    .as_array()
-                    .and_then(|entries| {
-                        entries.iter().find(|entry| {
-                            entry["type"] == "blob"
-                                && entry["path"].as_str().is_some_and(|p| {
-                                    p.starts_with("plugins/") && p.ends_with("/release.json")
-                                })
-                        })
+            diagnostic(
+                &mut results,
+                &update_text(
+                    self.language(),
+                    "diagnostic.releaseApi",
+                    &serde_json::json!({}),
+                    "发行版本 API",
+                ),
+                || {
+                    client.component_tags(&UpdateSource {
+                        repository: REPOSITORY.into(),
+                        tag_prefix: "v".into(),
                     })
-                    .and_then(|entry| entry["sha"].as_str())
-                    .ok_or("未找到插件配置")?;
-                if blob.len() != 40 || !blob.bytes().all(|c| c.is_ascii_hexdigit()) {
-                    return Err("插件配置标识无效".into());
-                }
-                let _: crate::official_plugins::OfficialPlugin =
-                    client.official_repository_json(&format!("git/blobs/{blob}"), true)?;
-                Ok(())
-            });
-        }
-        let manifest = diagnostic(&mut results, "更新清单", || {
-            let url = format!(
-                "https://github.com/{REPOSITORY}/releases/latest/download/core-update.json"
+                },
             );
-            #[cfg(feature = "test-fixtures")]
-            let url = if client.api_base.starts_with("http://127.0.0.1:") {
-                format!("{}/core-update.json", client.api_base)
-            } else {
-                url
-            };
-            let manifest: UpdateManifest = client.json(&url)?;
-            if manifest.id != CORE_ID {
-                return Err("核心更新清单 ID 无效".into());
-            }
-            stable_version(&manifest.version)?;
-            let asset = manifest.platforms.get(TARGET).ok_or("当前平台没有更新包")?;
-            client.url(&asset.url)?;
-            if asset.signature.is_empty() {
-                return Err("核心更新清单缺少签名".into());
-            }
-            Ok(manifest)
-        });
+            diagnostic(
+                &mut results,
+                &update_text(
+                    self.language(),
+                    "diagnostic.catalog",
+                    &serde_json::json!({}),
+                    "插件目录与配置",
+                ),
+                || {
+                    let tree: serde_json::Value =
+                        client.official_repository_json("git/trees/main?recursive=1", false)?;
+                    if tree["truncated"] != false {
+                        return Err(update_text(
+                            self.language(),
+                            "repository.incomplete",
+                            &serde_json::json!({}),
+                            "仓库目录不完整",
+                        )
+                        .into());
+                    }
+                    let blob = tree["tree"]
+                        .as_array()
+                        .and_then(|entries| {
+                            entries.iter().find(|entry| {
+                                entry["type"] == "blob"
+                                    && entry["path"].as_str().is_some_and(|p| {
+                                        p.starts_with("plugins/") && p.ends_with("/release.json")
+                                    })
+                            })
+                        })
+                        .and_then(|entry| entry["sha"].as_str())
+                        .ok_or(update_text(
+                            self.language(),
+                            "repository.configMissing",
+                            &serde_json::json!({}),
+                            "未找到插件配置",
+                        ))?;
+                    if blob.len() != 40 || !blob.bytes().all(|c| c.is_ascii_hexdigit()) {
+                        return Err(update_text(
+                            self.language(),
+                            "repository.configId",
+                            &serde_json::json!({}),
+                            "插件配置标识无效",
+                        )
+                        .into());
+                    }
+                    let _: crate::official_plugins::OfficialPlugin =
+                        client.official_repository_json(&format!("git/blobs/{blob}"), true)?;
+                    Ok(())
+                },
+            );
+        }
+        let manifest = diagnostic(
+            &mut results,
+            &update_text(
+                self.language(),
+                "diagnostic.manifest",
+                &serde_json::json!({}),
+                "更新清单",
+            ),
+            || {
+                let url = format!(
+                    "https://github.com/{REPOSITORY}/releases/latest/download/core-update.json"
+                );
+                #[cfg(feature = "test-fixtures")]
+                let url = if client.api_base.starts_with("http://127.0.0.1:") {
+                    format!("{}/core-update.json", client.api_base)
+                } else {
+                    url
+                };
+                let manifest: UpdateManifest = client.json(&url)?;
+                if manifest.id != CORE_ID {
+                    return Err(update_text(
+                        self.language(),
+                        "manifest.coreId",
+                        &serde_json::json!({}),
+                        "核心更新清单 ID 无效",
+                    )
+                    .into());
+                }
+                stable_version_localized(&manifest.version, self.language())?;
+                let asset = manifest.platforms.get(TARGET).ok_or(update_text(
+                    self.language(),
+                    "manifest.noPackage",
+                    &serde_json::json!({}),
+                    "当前平台没有更新包",
+                ))?;
+                client.url(&asset.url)?;
+                if asset.signature.is_empty() {
+                    return Err(update_text(
+                        self.language(),
+                        "manifest.noSignature",
+                        &serde_json::json!({}),
+                        "核心更新清单缺少签名",
+                    )
+                    .into());
+                }
+                Ok(manifest)
+            },
+        );
         if let Some(manifest) = manifest {
-            diagnostic(&mut results, "安装包首段（最多 64 KiB）", || {
-                client
-                    .network
-                    .sample_package(&manifest.platforms[TARGET].url)
-            });
+            diagnostic(
+                &mut results,
+                &update_text(
+                    self.language(),
+                    "diagnostic.package",
+                    &serde_json::json!({}),
+                    "安装包首段（最多 64 KiB）",
+                ),
+                || {
+                    client
+                        .network
+                        .sample_package(&manifest.platforms[TARGET].url)
+                },
+            );
         }
         Ok(results)
     }
@@ -469,13 +653,15 @@ impl ReleaseClient {
 
     pub fn for_component(&self, core: &Arc<AppCore>, id: &str) -> Self {
         Self {
-            network: self.network.clone().for_attempt().observed(
-                core.update_network_observer(Some(id)),
-                {
+            network: self
+                .network
+                .clone()
+                .follow_language(core)
+                .for_attempt()
+                .observed(core.update_network_observer(Some(id)), {
                     let weak = Arc::downgrade(core);
                     Arc::new(move || weak.upgrade().is_none_or(|core| core.is_closing()))
-                },
-            ),
+                }),
             api_base: self.api_base.clone(),
             pinned: self.pinned.clone(),
         }
@@ -498,7 +684,7 @@ impl ReleaseClient {
                 &url,
                 crate::update_network::RequestKind::Api,
                 "application/vnd.github+json",
-                decode_repository_blob,
+                |bytes| decode_repository_blob_localized(bytes, self.language()),
             )
         } else {
             self.json_with_accept(&url, "application/vnd.github+json")
@@ -513,28 +699,58 @@ impl ReleaseClient {
             "application/vnd.github+json",
             |bytes| {
                 use crate::update_network::Error;
-                let value: serde_json::Value = serde_json::from_slice(bytes)
-                    .map_err(|_| Error::remote("图标 Blob 格式无效"))?;
+                let value: serde_json::Value = serde_json::from_slice(bytes).map_err(|_| {
+                    Error::remote(update_text(
+                        self.language(),
+                        "blob.iconFormat",
+                        &serde_json::json!({}),
+                        "图标 Blob 格式无效",
+                    ))
+                })?;
                 if value["encoding"] != "base64"
                     || value["size"]
                         .as_u64()
                         .is_none_or(|size| size > crate::plugin_icons::MAX_BYTES)
                 {
-                    return Err(Error::remote("图标 Blob 编码或大小无效"));
+                    return Err(Error::remote(update_text(
+                        self.language(),
+                        "blob.iconSize",
+                        &serde_json::json!({}),
+                        "图标 Blob 编码或大小无效",
+                    )));
                 }
                 let content: String = value["content"]
                     .as_str()
-                    .ok_or_else(|| Error::remote("图标 Blob 内容缺失"))?
+                    .ok_or_else(|| {
+                        Error::remote(update_text(
+                            self.language(),
+                            "blob.iconMissing",
+                            &serde_json::json!({}),
+                            "图标 Blob 内容缺失",
+                        ))
+                    })?
                     .chars()
                     .filter(|c| !c.is_ascii_whitespace())
                     .collect();
                 let decoded = base64::engine::general_purpose::STANDARD
                     .decode(content)
-                    .map_err(|_| Error::remote("图标 Base64 无效"))?;
+                    .map_err(|_| {
+                        Error::remote(update_text(
+                            self.language(),
+                            "blob.iconBase64",
+                            &serde_json::json!({}),
+                            "图标 Base64 无效",
+                        ))
+                    })?;
                 if value["size"].as_u64() != Some(decoded.len() as u64)
                     || decoded.len() as u64 > crate::plugin_icons::MAX_BYTES
                 {
-                    return Err(Error::remote("图标 Blob 长度不一致"));
+                    return Err(Error::remote(update_text(
+                        self.language(),
+                        "blob.iconLength",
+                        &serde_json::json!({}),
+                        "图标 Blob 长度不一致",
+                    )));
                 }
                 Ok(decoded)
             },
@@ -563,24 +779,42 @@ impl ReleaseClient {
         id: &str,
         current: &str,
     ) -> Result<Option<UpdateManifest>, DiscoveryError> {
-        validate_source(source)?;
-        let current = stable_version(current)?;
+        validate_source_localized(source, self.language())?;
+        let current = stable_version_localized(current, self.language())?;
         if let Some(pinned) = &self.pinned {
-            let manifest = pinned
-                .iter()
-                .find(|m| m.id == id)
-                .ok_or("固定输入缺少组件")?;
-            let binding = manifest.source.as_ref().ok_or("固定输入缺少来源")?;
+            let manifest = pinned.iter().find(|m| m.id == id).ok_or(update_text(
+                self.language(),
+                "pin.component",
+                &serde_json::json!({}),
+                "固定输入缺少组件",
+            ))?;
+            let binding = manifest.source.as_ref().ok_or(update_text(
+                self.language(),
+                "pin.source",
+                &serde_json::json!({}),
+                "固定输入缺少来源",
+            ))?;
             if binding.repository != source.repository || binding.tag_prefix != source.tag_prefix {
-                return Err("固定输入来源不匹配".into());
+                return Err(update_text(
+                    self.language(),
+                    "pin.sourceMismatch",
+                    &serde_json::json!({}),
+                    "固定输入来源不匹配",
+                )
+                .into());
             }
-            if stable_version(&manifest.version)? <= current {
+            if stable_version_localized(&manifest.version, self.language())? <= current {
                 return Ok(None);
             }
             if !manifest.platforms.contains_key(TARGET)
                 || (id != CORE_ID && !sodeck_plugin_protocol::supports(&manifest.api_version))
             {
-                return Err(DiscoveryError::incompatible("固定输入平台或 API 不兼容"));
+                return Err(DiscoveryError::incompatible(update_text(
+                    self.language(),
+                    "pin.incompatible",
+                    &serde_json::json!({}),
+                    "固定输入平台或 API 不兼容",
+                )));
             }
             self.url(&manifest.manifest_url)?;
             self.url(&manifest.platforms[TARGET].url)?;
@@ -594,7 +828,13 @@ impl ReleaseClient {
                 continue;
             };
             if release.tag_name != tag {
-                return Err("请求标签与发行标签不一致".into());
+                return Err(update_text(
+                    self.language(),
+                    "release.tagMismatch",
+                    &serde_json::json!({}),
+                    "请求标签与发行标签不一致",
+                )
+                .into());
             }
             if release.draft || release.prerelease {
                 continue;
@@ -608,21 +848,38 @@ impl ReleaseClient {
                 .assets
                 .iter()
                 .find(|a| a.name == name)
-                .ok_or("最新正式发行缺少更新清单")?;
+                .ok_or(update_text(
+                    self.language(),
+                    "release.manifestMissing",
+                    &serde_json::json!({}),
+                    "最新正式发行缺少更新清单",
+                ))?;
             let mut manifest: UpdateManifest = self.json(&asset.browser_download_url)?;
-            if manifest.id != id || stable_version(&manifest.version)? != version {
-                return Err("发行标签与更新清单的组件或版本不一致".into());
+            if manifest.id != id
+                || stable_version_localized(&manifest.version, self.language())? != version
+            {
+                return Err(update_text(
+                    self.language(),
+                    "release.componentMismatch",
+                    &serde_json::json!({}),
+                    "发行标签与更新清单的组件或版本不一致",
+                )
+                .into());
             }
             if id != CORE_ID && !sodeck_plugin_protocol::supports(&manifest.api_version) {
-                return Err(DiscoveryError::incompatible(format!(
-                    "新版 {} 要求核心 API {}，当前为 {API_VERSION}",
-                    manifest.version, manifest.api_version
+                return Err(DiscoveryError::incompatible(update_text(
+                    self.language(),
+                    "release.apiRequired",
+                    &serde_json::json!({"version":manifest.version,"required":manifest.api_version,"current":API_VERSION}),
+                    "Update failed",
                 )));
             }
             if !manifest.platforms.contains_key(TARGET) {
-                return Err(DiscoveryError::incompatible(format!(
-                    "新版 {} 尚未提供本机平台 {TARGET} 的包",
-                    manifest.version
+                return Err(DiscoveryError::incompatible(update_text(
+                    self.language(),
+                    "release.platformMissing",
+                    &serde_json::json!({"version":manifest.version,"target":TARGET}),
+                    "Update failed",
                 )));
             }
             self.url(&manifest.platforms[TARGET].url)?;
@@ -644,10 +901,12 @@ impl ReleaseClient {
         let expected = format!("refs/tags/{}", source.tag_prefix);
         let mut tags = Vec::new();
         for reference in refs {
-            let version = reference
-                .name
-                .strip_prefix(&expected)
-                .ok_or("标签目录包含其他来源的引用")?;
+            let version = reference.name.strip_prefix(&expected).ok_or(update_text(
+                self.language(),
+                "release.foreignTag",
+                &serde_json::json!({}),
+                "标签目录包含其他来源的引用",
+            ))?;
             if let Ok(version) = stable_version(version) {
                 tags.push((version, reference.name["refs/tags/".len()..].to_string()));
             }
@@ -673,7 +932,13 @@ impl ReleaseClient {
             || serde_json::to_value(&fresh.platforms).ok()
                 != serde_json::to_value(&cached.platforms).ok()
         {
-            return Err("发行信息已改变，请重新检查更新".into());
+            return Err(update_text(
+                self.language(),
+                "release.changed",
+                &serde_json::json!({}),
+                "发行信息已改变，请重新检查更新",
+            )
+            .into());
         }
         Ok(())
     }
@@ -686,15 +951,24 @@ impl ReleaseClient {
         verifying: impl Fn(),
     ) -> Result<(), String> {
         if asset.sha256.len() != 64 || !asset.sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Err("更新包缺少有效的 SHA-256".into());
+            return Err(update_text(
+                self.language(),
+                "package.sha256Missing",
+                &serde_json::json!({}),
+                "更新包缺少有效的 SHA-256",
+            )
+            .into());
         }
         self.network
             .download(&asset.url, path, progress, |_, hash| {
                 verifying();
                 if hash != asset.sha256.to_lowercase() {
-                    Err(crate::update_network::Error::integrity(
+                    Err(crate::update_network::Error::integrity(update_text(
+                        self.language(),
+                        "package.checksum",
+                        &serde_json::json!({}),
                         "下载包不完整或 SHA-256 不匹配，旧插件未改变",
-                    ))
+                    )))
                 } else {
                     Ok(())
                 }
@@ -718,52 +992,87 @@ impl ReleaseClient {
             .and_then(|value| value.as_str())
             .unwrap_or(&fallback);
         let fresh: UpdateManifest = self.json(source)?;
-        let asset = fresh
-            .platforms
-            .get(TARGET)
-            .ok_or("核心更新不支持本机平台")?;
+        let asset = fresh.platforms.get(TARGET).ok_or(update_text(
+            self.language(),
+            "package.corePlatform",
+            &serde_json::json!({}),
+            "核心更新不支持本机平台",
+        ))?;
         if fresh.id != CORE_ID
             || fresh.version != update.version
             || asset.url != update.download_url.as_str()
             || asset.signature != update.signature
         {
-            return Err("核心发行信息已改变，请重新检查更新".into());
+            return Err(update_text(
+                self.language(),
+                "release.coreChanged",
+                &serde_json::json!({}),
+                "核心发行信息已改变，请重新检查更新",
+            )
+            .into());
         }
         self.network
             .download(update.download_url.as_str(), path, progress, |path, _| {
                 verifying();
-                let bytes = crate::desktop_updates::read_package(path)
+                let bytes = crate::desktop_updates::read_package(path, self.language())
                     .map_err(crate::update_network::Error::Local)?;
                 update.verify(&bytes).map_err(|e| {
-                    crate::update_network::Error::integrity(format!("核心包签名校验失败：{e}"))
+                    crate::update_network::Error::integrity(update_text(
+                        self.language(),
+                        "package.signature",
+                        &serde_json::json!({"error":e.to_string()}),
+                        "Update failed",
+                    ))
                 })
             })
     }
 }
 
-fn safe_path(path: &Path) -> Result<(), String> {
+fn safe_path(path: &Path, language: Language) -> Result<(), String> {
     if path.as_os_str().is_empty()
         || path.to_string_lossy().contains(['\\', ':'])
         || path
             .components()
             .any(|p| !matches!(p, Component::Normal(_)))
     {
-        return Err("插件包包含不安全的路径".into());
+        return Err(update_text(
+            language,
+            "package.unsafePath",
+            &serde_json::json!({}),
+            "插件包包含不安全的路径",
+        )
+        .into());
     }
     Ok(())
 }
 
-fn unpack(archive: &Path, output: &Path, zip_format: bool) -> Result<PathBuf, String> {
+fn unpack(
+    archive: &Path,
+    output: &Path,
+    zip_format: bool,
+    language: Language,
+) -> Result<PathBuf, String> {
     fs::create_dir_all(output).map_err(|e| e.to_string())?;
     let mut expanded = 0u64;
     let mut entries = 0usize;
     let mut write =
         |path: &Path, directory: bool, size: u64, reader: &mut dyn Read| -> Result<(), String> {
-            safe_path(path)?;
+            safe_path(path, language)?;
             entries += 1;
-            expanded = expanded.checked_add(size).ok_or("解压大小无效")?;
+            expanded = expanded.checked_add(size).ok_or(update_text(
+                language,
+                "package.invalidSize",
+                &serde_json::json!({}),
+                "解压大小无效",
+            ))?;
             if expanded > MAX_EXPANDED || entries > 20_000 {
-                return Err("插件包解压大小或文件数超限".into());
+                return Err(update_text(
+                    language,
+                    "package.expandedLimit",
+                    &serde_json::json!({}),
+                    "插件包解压大小或文件数超限",
+                )
+                .into());
             }
             let target = output.join(path);
             if directory {
@@ -778,7 +1087,13 @@ fn unpack(archive: &Path, output: &Path, zip_format: bool) -> Result<PathBuf, St
             let copied =
                 std::io::copy(&mut reader.take(size + 1), &mut file).map_err(|e| e.to_string())?;
             if copied != size {
-                return Err("插件包文件大小不一致".into());
+                return Err(update_text(
+                    language,
+                    "package.sizeMismatch",
+                    &serde_json::json!({}),
+                    "插件包文件大小不一致",
+                )
+                .into());
             }
             Ok(())
         };
@@ -788,7 +1103,13 @@ fn unpack(archive: &Path, output: &Path, zip_format: bool) -> Result<PathBuf, St
         for index in 0..archive.len() {
             let mut entry = archive.by_index(index).map_err(|e| e.to_string())?;
             if entry.is_symlink() {
-                return Err("插件包不支持符号链接".into());
+                return Err(update_text(
+                    language,
+                    "package.symlink",
+                    &serde_json::json!({}),
+                    "插件包不支持符号链接",
+                )
+                .into());
             }
             let name = entry.name().map_err(|e| e.to_string())?;
             let path = PathBuf::from(name.trim_end_matches('/'));
@@ -801,7 +1122,13 @@ fn unpack(archive: &Path, output: &Path, zip_format: bool) -> Result<PathBuf, St
             let mut entry = entry.map_err(|e| e.to_string())?;
             let kind = entry.header().entry_type();
             if !kind.is_file() && !kind.is_dir() {
-                return Err("插件包只支持普通文件和目录".into());
+                return Err(update_text(
+                    language,
+                    "package.regularFiles",
+                    &serde_json::json!({}),
+                    "插件包只支持普通文件和目录",
+                )
+                .into());
             }
             let path = entry.path().map_err(|e| e.to_string())?.into_owned();
             write(&path, kind.is_dir(), entry.size(), &mut entry)?;
@@ -815,7 +1142,13 @@ fn unpack(archive: &Path, output: &Path, zip_format: bool) -> Result<PathBuf, St
             .collect::<Result<Vec<_>, _>>()
             .map_err(|e| e.to_string())?;
         if children.len() != 1 || !children[0].path().is_dir() {
-            return Err("插件包应包含一个带 plugin.json 的目录".into());
+            return Err(update_text(
+                language,
+                "package.root",
+                &serde_json::json!({}),
+                "插件包应包含一个带 plugin.json 的目录",
+            )
+            .into());
         }
         children[0].path()
     };
@@ -882,7 +1215,13 @@ impl AppCore {
                 && (previous.platforms != candidate.platforms
                     || previous.api_version != candidate.api_version)
         }) {
-            return Err("同一发行版本的包身份已改变，请核对发行来源或等待新版本".into());
+            return Err(update_text(
+                self.locale().language,
+                "release.identityChanged",
+                &serde_json::json!({}),
+                "同一发行版本的包身份已改变，请核对发行来源或等待新版本",
+            )
+            .into());
         }
         Ok(())
     }
@@ -894,41 +1233,53 @@ impl AppCore {
         let client = client.for_component(self, id);
         let _operation = self.update_operation(id)?;
         self.update_phase(id, "checking", None);
-        let result = (|| {
-            let (source, current) = if id == CORE_ID {
-                (
-                    UpdateSource {
-                        repository: REPOSITORY.into(),
-                        tag_prefix: "v".into(),
-                    },
-                    self.snapshot().version,
-                )
-            } else {
-                let store = self.store.lock().unwrap();
-                let record = store
-                    .plugins
-                    .iter()
-                    .find(|p| p.manifest.id == id)
-                    .ok_or("插件记录不存在")?;
-                (
-                    record
-                        .manifest
-                        .update_source
-                        .clone()
-                        .ok_or("本地插件尚未配置更新来源")?,
-                    record
-                        .pending_update
-                        .as_ref()
-                        .map(|p| p.manifest.version.clone())
-                        .unwrap_or_else(|| record.manifest.version.clone()),
-                )
-            };
-            let result = client.discover(&source, id, &current);
-            if self.is_closing() {
-                return Err("应用正在退出或重启".into());
-            }
-            result
-        })();
+        let result =
+            (|| {
+                let (source, current) =
+                    if id == CORE_ID {
+                        (
+                            UpdateSource {
+                                repository: REPOSITORY.into(),
+                                tag_prefix: "v".into(),
+                            },
+                            self.snapshot().version,
+                        )
+                    } else {
+                        let store = self.store.lock().unwrap();
+                        let record = store.plugins.iter().find(|p| p.manifest.id == id).ok_or(
+                            update_text(
+                                self.locale().language,
+                                "plugin.missing",
+                                &serde_json::json!({}),
+                                "插件记录不存在",
+                            ),
+                        )?;
+                        (
+                            record.manifest.update_source.clone().ok_or(update_text(
+                                self.locale().language,
+                                "plugin.noSource",
+                                &serde_json::json!({}),
+                                "本地插件尚未配置更新来源",
+                            ))?,
+                            record
+                                .pending_update
+                                .as_ref()
+                                .map(|p| p.manifest.version.clone())
+                                .unwrap_or_else(|| record.manifest.version.clone()),
+                        )
+                    };
+                let result = client.discover(&source, id, &current);
+                if self.is_closing() {
+                    return Err(update_text(
+                        self.locale().language,
+                        "app.closing",
+                        &serde_json::json!({}),
+                        "应用正在退出或重启",
+                    )
+                    .into());
+                }
+                result
+            })();
         let result = result.and_then(|candidate| {
             if let Some(candidate) = &candidate {
                 self.validate_update_candidate(candidate)?;
@@ -992,7 +1343,13 @@ impl AppCore {
         client: &ReleaseClient,
     ) -> Result<bool, String> {
         if id == CORE_ID {
-            return Err("核心更新请使用应用更新入口".into());
+            return Err(update_text(
+                self.locale().language,
+                "core.useEntry",
+                &serde_json::json!({}),
+                "核心更新请使用应用更新入口",
+            )
+            .into());
         }
         let _operation = self.update_operation(id)?;
         self.download_plugin_reserved(id, client, _operation)
@@ -1013,7 +1370,12 @@ impl AppCore {
             .candidates
             .get(id)
             .cloned()
-            .ok_or("请先检查插件更新")?;
+            .ok_or(update_text(
+                self.locale().language,
+                "plugin.checkFirst",
+                &serde_json::json!({}),
+                "请先检查插件更新",
+            ))?;
         self.update_phase(id, "downloading", None);
         let result = self.prepare_plugin(id, &candidate, &client, false);
         match &result {
@@ -1039,10 +1401,12 @@ impl AppCore {
                 .join(format!("{}-{}", candidate.version, self.next_id()));
         let result = (|| {
             client.validate_candidate(candidate)?;
-            let asset = candidate
-                .platforms
-                .get(TARGET)
-                .ok_or("更新不支持本机平台")?;
+            let asset = candidate.platforms.get(TARGET).ok_or(update_text(
+                self.locale().language,
+                "plugin.unsupported",
+                &serde_json::json!({}),
+                "更新不支持本机平台",
+            ))?;
             let expected_pending = self
                 .store
                 .lock()
@@ -1071,26 +1435,50 @@ impl AppCore {
                 .map_err(|e| e.to_string())?
                 .path()
                 .ends_with(".zip");
-            let directory = unpack(&archive, &output, zip_format)?;
-            let mut package = plugins::read_manifest(&directory)?;
+            let directory = unpack(&archive, &output, zip_format, self.locale().language)?;
+            let mut package = plugins::read_manifest_localized(&directory, self.locale().language)?;
             if package.manifest.id != id
                 || package.manifest.version != candidate.version
                 || package.manifest.api_version != candidate.api_version
             {
-                return Err("下载包的 ID、版本或 API 与更新清单不一致".into());
+                return Err(update_text(
+                    self.locale().language,
+                    "package.manifestMismatch",
+                    &serde_json::json!({}),
+                    "下载包的 ID、版本或 API 与更新清单不一致",
+                )
+                .into());
             }
             let _mutation = self.mutations.lock().unwrap();
             if self.is_closing() {
-                return Err("应用正在退出或重启".into());
+                return Err(update_text(
+                    self.locale().language,
+                    "app.closing",
+                    &serde_json::json!({}),
+                    "应用正在退出或重启",
+                )
+                .into());
             }
             let active = self.plugin_needs_restart(id);
             let mut store = self.store.lock().unwrap();
             if initial_install {
                 if store.plugins.iter().any(|p| p.manifest.id == id) {
-                    return Err("该插件已有记录，请在详情中检查更新".into());
+                    return Err(update_text(
+                        self.locale().language,
+                        "plugin.exists",
+                        &serde_json::json!({}),
+                        "该插件已有记录，请在详情中检查更新",
+                    )
+                    .into());
                 }
                 if self.is_closing() {
-                    return Err("应用正在退出或重启".into());
+                    return Err(update_text(
+                        self.locale().language,
+                        "app.closing",
+                        &serde_json::json!({}),
+                        "应用正在退出或重启",
+                    )
+                    .into());
                 }
                 package.manifest.update_source = candidate.source.clone();
                 package.enabled = true;
@@ -1099,7 +1487,12 @@ impl AppCore {
                 self.log(
                     None,
                     "info",
-                    &format!("官方插件 {id} {} 已安装，重启后启用", candidate.version),
+                    &update_text(
+                        self.locale().language,
+                        "plugin.installed",
+                        &serde_json::json!({"id":id,"version":candidate.version}),
+                        "Update failed",
+                    ),
                     None,
                 );
                 return Ok(true);
@@ -1109,11 +1502,23 @@ impl AppCore {
                 .iter()
                 .find(|p| p.manifest.id == id)
                 .cloned()
-                .ok_or("插件记录已移除")?;
+                .ok_or(update_text(
+                    self.locale().language,
+                    "plugin.removed",
+                    &serde_json::json!({}),
+                    "插件记录已移除",
+                ))?;
             if record.manifest.update_source != candidate.source {
-                return Err("更新来源已改变，请重新检查更新".into());
+                return Err(update_text(
+                    self.locale().language,
+                    "plugin.sourceChanged",
+                    &serde_json::json!({}),
+                    "更新来源已改变，请重新检查更新",
+                )
+                .into());
             }
-            if stable_version(&record.manifest.version)? >= stable_version(&candidate.version)?
+            if stable_version_localized(&record.manifest.version, self.locale().language)?
+                >= stable_version_localized(&candidate.version, self.locale().language)?
                 || record
                     .pending_update
                     .as_ref()
@@ -1123,7 +1528,13 @@ impl AppCore {
                     stable_version(v).ok() >= stable_version(&candidate.version).ok()
                 })
             {
-                return Err("插件版本已改变，请重新检查更新".into());
+                return Err(update_text(
+                    self.locale().language,
+                    "plugin.versionChanged",
+                    &serde_json::json!({}),
+                    "插件版本已改变，请重新检查更新",
+                )
+                .into());
             }
             let mut manifest = package.manifest;
             manifest.update_source = record.manifest.update_source.clone();
@@ -1148,14 +1559,15 @@ impl AppCore {
             self.log(
                 None,
                 "info",
-                &format!(
-                    "插件 {id} {} 已下载{}",
-                    candidate.version,
+                &update_text(
+                    self.locale().language,
                     if restart {
-                        "，重启后生效"
+                        "plugin.downloadedEnabled"
                     } else {
-                        "，保持关闭"
-                    }
+                        "plugin.downloadedDisabled"
+                    },
+                    &serde_json::json!({"id":id,"version":candidate.version}),
+                    "Plugin downloaded",
                 ),
                 None,
             );
@@ -1187,11 +1599,20 @@ impl AppCore {
                 .iter()
                 .any(|p| p.manifest.id == id)
             {
-                return Err("该插件已有记录，请在详情中检查更新".into());
+                return Err(update_text(
+                    self.locale().language,
+                    "plugin.exists",
+                    &serde_json::json!({}),
+                    "该插件已有记录，请在详情中检查更新",
+                )
+                .into());
             }
-            let candidate = client
-                .discover(&source, id, "0.0.0")?
-                .ok_or("该官方插件尚未发布适用的正式版本")?;
+            let candidate = client.discover(&source, id, "0.0.0")?.ok_or(update_text(
+                self.locale().language,
+                "plugin.noRelease",
+                &serde_json::json!({}),
+                "该官方插件尚未发布适用的正式版本",
+            ))?;
             self.updates.inner.lock().unwrap().items.insert(
                 id.into(),
                 UpdateView {

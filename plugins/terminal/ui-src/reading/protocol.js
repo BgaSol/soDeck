@@ -1,3 +1,4 @@
+const t=(key,args={},fallback='')=>globalThis.pluginT?.(key,args,fallback)??fallback.replace(/\{([A-Za-z][A-Za-z0-9_]*)\}/g,(token,name)=>Object.hasOwn(args,name)?String(args[name]):token);
 export const READING_VERSION=1;
 export function parseReading(text,token){
   if(!token||text.length>1024)return;
@@ -12,7 +13,7 @@ export function parseReading(text,token){
 export function checkpointFrames(snapshot){
   // Stored only in plugin-generated display checkpoints, never accepted from live PTY output.
   const bytes=new TextEncoder().encode(JSON.stringify(snapshot));
-  if(bytes.length>16*1024*1024)throw new Error('阅读标记超过恢复容量，当前页面仍可使用');
+  if(bytes.length>16*1024*1024)throw new Error(t("reading.capacity", {}, "阅读标记超过恢复容量，当前页面仍可使用"));
   const frames=['\x1b]633;SODECK-READING;1;begin\x07'];
   for(let pos=0;pos<bytes.length;pos+=4096){let hex='';for(const b of bytes.subarray(pos,pos+4096))hex+=b.toString(16).padStart(2,'0');frames.push('\x1b]633;SODECK-READING;1;part;'+hex+'\x07');}
   frames.push('\x1b]633;SODECK-READING;1;end\x07');return frames;

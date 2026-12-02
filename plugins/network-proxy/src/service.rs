@@ -16,6 +16,7 @@ use std::{
 };
 
 pub struct Service {
+    language: Box<dyn Fn() -> sodeck_plugin_client::protocol::localization::Language + Send + Sync>,
     pub state: Arc<Mutex<App>>,
     changes: Mutex<()>,
     wake: SyncSender<()>,
@@ -29,9 +30,11 @@ pub fn now() -> u64 {
 impl Service {
     pub fn new(directory: PathBuf, client: Client) -> Arc<Self> {
         let (wake, receive) = mpsc::sync_channel(1);
+        let locale_client = client.clone();
         let service = Arc::new(Self {
+            language: Box::new(move || locale_client.locale().language),
             state: Arc::new(Mutex::new(App {
-                rules: Rules::open(directory),
+                rules: Rules::open_localized(directory, client.locale().language),
                 views: HashMap::new(),
                 runs: HashMap::new(),
                 checks: HashMap::new(),
@@ -59,47 +62,112 @@ impl Service {
     }
     pub fn response(&self, id: &str) -> Result<Value, String> {
         let a = self.state.lock().unwrap();
-        let v = a.views.get(id).ok_or("视图已关闭")?;
+        let v = a.views.get(id).ok_or(crate::localization::text(
+            (self.language)(),
+            "view.closed",
+            &json!({}),
+            "视图已关闭",
+        ))?;
         Ok(
             json!({"data":{"kind":v.kind,"draft":v.draft,"draftRevision":v.draft_revision.to_string(),"navigation":v.navigation,"navigationRevision":v.navigation_revision.to_string(),"dirty":v.dirty,"writePending":a.write_view.as_deref()==Some(id),"catalog":a.snapshot(&v.server,v.navigation["offset"].as_u64().unwrap_or(0) as usize)},"metadata":{"dirty":v.dirty,"busy":a.write_view.as_deref()==Some(id)}}),
         )
     }
     pub fn rule_for(&self, view: &str, id: &str) -> Result<Rule, String> {
         let a = self.state.lock().unwrap();
-        let v = a.views.get(view).ok_or("视图已关闭")?;
+        let v = a.views.get(view).ok_or(crate::localization::text(
+            (self.language)(),
+            "view.closed",
+            &json!({}),
+            "视图已关闭",
+        ))?;
         a.rules
             .items
             .iter()
             .find(|r| r.id == id && r.server == v.server)
             .cloned()
-            .ok_or("规则不属于此服务器".into())
+            .ok_or(
+                crate::localization::text(
+                    (self.language)(),
+                    "rule.otherServer",
+                    &json!({}),
+                    "规则不属于此服务器",
+                )
+                .into(),
+            )
     }
     pub fn begin_edit(&self, view: &str, mut rule: Value) -> Result<(), String> {
-        let _gate = self
-            .changes
-            .try_lock()
-            .map_err(|_| "配置正在保存，请稍后重试")?;
+        let _gate = self.changes.try_lock().map_err(|_| {
+            crate::localization::text(
+                (self.language)(),
+                "save.busy",
+                &json!({}),
+                "配置正在保存，请稍后重试",
+            )
+        })?;
         let mut a = self.state.lock().unwrap();
-        let v = a.views.get(view).ok_or("视图已关闭")?;
+        let v = a.views.get(view).ok_or(crate::localization::text(
+            (self.language)(),
+            "view.closed",
+            &json!({}),
+            "视图已关闭",
+        ))?;
         if v.dirty {
-            return Err("请先保存或放弃当前草稿".into());
+            return Err(crate::localization::text(
+                (self.language)(),
+                "draft.finishFirst",
+                &json!({}),
+                "请先保存或放弃当前草稿",
+            )
+            .into());
         }
         if rule["serverId"] != v.server || !rule["id"].is_string() {
-            return Err("规则不属于当前服务器".into());
+            return Err(crate::localization::text(
+                (self.language)(),
+                "rule.otherCurrentServer",
+                &json!({}),
+                "规则不属于当前服务器",
+            )
+            .into());
         }
         if let Some(existing) = a.rules.items.iter().find(|r| rule["id"] == r.id) {
             if existing.server != v.server || rule["revision"].as_u64() != Some(existing.revision) {
-                return Err("规则已变化，请刷新后编辑".into());
+                return Err(crate::localization::text(
+                    (self.language)(),
+                    "rule.changed",
+                    &json!({}),
+                    "规则已变化，请刷新后编辑",
+                )
+                .into());
             }
             rule = existing.value();
         } else if rule["revision"] != 0 {
-            return Err("规则已删除，请刷新".into());
+            return Err(crate::localization::text(
+                (self.language)(),
+                "rule.deleted",
+                &json!({}),
+                "规则已删除，请刷新",
+            )
+            .into());
         }
         if serde_json::to_vec(&rule).map_err(|e| e.to_string())?.len() > 4096 {
-            return Err("草稿过大".into());
+            return Err(crate::localization::text(
+                (self.language)(),
+                "draft.tooLarge",
+                &json!({}),
+                "草稿过大",
+            )
+            .into());
         }
         let v = a.views.get_mut(view).unwrap();
-        v.draft_revision = v.draft_revision.checked_add(1).ok_or("草稿序号已用尽")?;
+        v.draft_revision = v
+            .draft_revision
+            .checked_add(1)
+            .ok_or(crate::localization::text(
+                (self.language)(),
+                "draft.sequence",
+                &json!({}),
+                "草稿序号已用尽",
+            ))?;
         v.draft_base = rule.clone();
         v.draft = rule;
         v.dirty = false;
@@ -107,57 +175,138 @@ impl Service {
     }
     pub fn update_draft(&self, view: &str, rule: Value, expected: &Value) -> Result<(), String> {
         if serde_json::to_vec(&rule).map_err(|e| e.to_string())?.len() > 4096 {
-            return Err("草稿过大".into());
+            return Err(crate::localization::text(
+                (self.language)(),
+                "draft.tooLarge",
+                &json!({}),
+                "草稿过大",
+            )
+            .into());
         }
         let mut a = self.state.lock().unwrap();
-        let v = a.views.get_mut(view).ok_or("视图已关闭")?;
+        let v = a.views.get_mut(view).ok_or(crate::localization::text(
+            (self.language)(),
+            "view.closed",
+            &json!({}),
+            "视图已关闭",
+        ))?;
         if expected.as_str() != Some(&v.draft_revision.to_string()) || v.draft.is_null() {
-            return Err("草稿已变化，请重新读取".into());
+            return Err(crate::localization::text(
+                (self.language)(),
+                "draft.changed",
+                &json!({}),
+                "草稿已变化，请重新读取",
+            )
+            .into());
         }
         for field in ["id", "serverId", "revision"] {
             if rule[field] != v.draft[field] {
-                return Err("草稿身份不能改变".into());
+                return Err(crate::localization::text(
+                    (self.language)(),
+                    "draft.identity",
+                    &json!({}),
+                    "草稿身份不能改变",
+                )
+                .into());
             }
         }
         if v.draft["revision"] != 0 && rule["type"] != v.draft_base["type"] {
-            return Err("已有规则不能改变类型".into());
+            return Err(crate::localization::text(
+                (self.language)(),
+                "rule.kind",
+                &json!({}),
+                "已有规则不能改变类型",
+            )
+            .into());
         }
-        v.draft_revision = v.draft_revision.checked_add(1).ok_or("草稿序号已用尽")?;
+        v.draft_revision = v
+            .draft_revision
+            .checked_add(1)
+            .ok_or(crate::localization::text(
+                (self.language)(),
+                "draft.sequence",
+                &json!({}),
+                "草稿序号已用尽",
+            ))?;
         v.dirty = rule != v.draft_base;
         v.draft = rule;
         Ok(())
     }
     pub fn cancel_edit(&self, view: &str, expected: &Value) -> Result<(), String> {
-        let _gate = self
-            .changes
-            .try_lock()
-            .map_err(|_| "配置正在保存，请稍后重试")?;
+        let _gate = self.changes.try_lock().map_err(|_| {
+            crate::localization::text(
+                (self.language)(),
+                "save.busy",
+                &json!({}),
+                "配置正在保存，请稍后重试",
+            )
+        })?;
         let mut a = self.state.lock().unwrap();
-        let v = a.views.get_mut(view).ok_or("视图已关闭")?;
+        let v = a.views.get_mut(view).ok_or(crate::localization::text(
+            (self.language)(),
+            "view.closed",
+            &json!({}),
+            "视图已关闭",
+        ))?;
         if expected.as_str() != Some(&v.draft_revision.to_string()) {
-            return Err("草稿已变化，请重新读取".into());
+            return Err(crate::localization::text(
+                (self.language)(),
+                "draft.changed",
+                &json!({}),
+                "草稿已变化，请重新读取",
+            )
+            .into());
         }
-        v.draft_revision = v.draft_revision.checked_add(1).ok_or("草稿序号已用尽")?;
+        v.draft_revision = v
+            .draft_revision
+            .checked_add(1)
+            .ok_or(crate::localization::text(
+                (self.language)(),
+                "draft.sequence",
+                &json!({}),
+                "草稿序号已用尽",
+            ))?;
         v.draft = Value::Null;
         v.draft_base = Value::Null;
         v.dirty = false;
         Ok(())
     }
     pub fn save(&self, view: &str) -> Result<Value, String> {
-        let _gate = self
-            .changes
-            .try_lock()
-            .map_err(|_| "changeBusy：已有规则变更正在保存，请稍后重试")?;
+        let _gate = self.changes.try_lock().map_err(|_| {
+            crate::localization::text(
+                (self.language)(),
+                "save.changeBusy",
+                &json!({}),
+                "changeBusy：已有规则变更正在保存，请稍后重试",
+            )
+        })?;
         let (mut candidate, server, draft, revision) = {
             let mut a = self.state.lock().unwrap();
-            let v = a.views.get(view).ok_or("视图已关闭")?;
+            let v = a.views.get(view).ok_or(crate::localization::text(
+                (self.language)(),
+                "view.closed",
+                &json!({}),
+                "视图已关闭",
+            ))?;
             if v.draft.is_null() {
                 return Ok(v.draft.clone());
             }
-            v.draft_revision.checked_add(1).ok_or("草稿序号已用尽")?;
+            v.draft_revision
+                .checked_add(1)
+                .ok_or(crate::localization::text(
+                    (self.language)(),
+                    "draft.sequence",
+                    &json!({}),
+                    "草稿序号已用尽",
+                ))?;
             v.navigation_revision
                 .checked_add(1)
-                .ok_or("导航序号已用尽")?;
+                .ok_or(crate::localization::text(
+                    (self.language)(),
+                    "navigation.sequence",
+                    &json!({}),
+                    "导航序号已用尽",
+                ))?;
             let values = (
                 a.rules.clone(),
                 v.server.clone(),
@@ -167,6 +316,7 @@ impl Service {
             a.write_view = Some(view.into());
             values
         };
+        candidate.language = (self.language)();
         let result = candidate.save(&server, draft);
         let mut a = self.state.lock().unwrap();
         a.write_view = None;
@@ -207,22 +357,38 @@ impl Service {
         result
     }
     pub fn delete(&self, view: &str, id: &str, revision: u64) -> Result<(), String> {
-        let _gate = self
-            .changes
-            .try_lock()
-            .map_err(|_| "changeBusy：已有规则变更正在保存，请稍后重试")?;
+        let _gate = self.changes.try_lock().map_err(|_| {
+            crate::localization::text(
+                (self.language)(),
+                "save.changeBusy",
+                &json!({}),
+                "changeBusy：已有规则变更正在保存，请稍后重试",
+            )
+        })?;
         let (mut candidate, server) = {
             let mut a = self.state.lock().unwrap();
-            let v = a.views.get(view).ok_or("视图已关闭")?;
+            let v = a.views.get(view).ok_or(crate::localization::text(
+                (self.language)(),
+                "view.closed",
+                &json!({}),
+                "视图已关闭",
+            ))?;
             if a.runs.get(id).is_some_and(|r| {
                 r.snapshot["cleanupComplete"] != true || !r.released || r.query_error.is_some()
             }) {
-                return Err("请先停止并确认清理，再删除规则".into());
+                return Err(crate::localization::text(
+                    (self.language)(),
+                    "rule.stopBeforeDelete",
+                    &json!({}),
+                    "请先停止并确认清理，再删除规则",
+                )
+                .into());
             }
             let values = (a.rules.clone(), v.server.clone());
             a.write_view = Some(view.into());
             values
         };
+        candidate.language = (self.language)();
         let result = candidate.delete(&server, id, revision);
         let mut a = self.state.lock().unwrap();
         a.write_view = None;
@@ -236,11 +402,18 @@ impl Service {
         result
     }
     pub fn start(&self, view: &str, id: &str) -> Result<(), String> {
-        let _gate = self
-            .changes
-            .try_lock()
-            .map_err(|_| "changeBusy：已有规则变更正在保存，请稍后重试")?;
-        self.state.lock().unwrap().start(view, id)?;
+        let _gate = self.changes.try_lock().map_err(|_| {
+            crate::localization::text(
+                (self.language)(),
+                "save.changeBusy",
+                &json!({}),
+                "changeBusy：已有规则变更正在保存，请稍后重试",
+            )
+        })?;
+        self.state
+            .lock()
+            .unwrap()
+            .start(view, id, (self.language)())?;
         self.changed();
         Ok(())
     }
@@ -257,21 +430,49 @@ impl Service {
     ) -> Result<(), String> {
         let (listener, snapshot, rule, request) = {
             let mut a = self.state.lock().unwrap();
-            let v = a.views.get(view).ok_or("工作区已关闭")?;
-            let run = a.runs.get(id).ok_or("请先启动隧道")?;
+            let v = a.views.get(view).ok_or(crate::localization::text(
+                (self.language)(),
+                "workspace.closed",
+                &json!({}),
+                "工作区已关闭",
+            ))?;
+            let run = a.runs.get(id).ok_or(crate::localization::text(
+                (self.language)(),
+                "listener.startFirst",
+                &json!({}),
+                "请先启动隧道",
+            ))?;
             if run.view != view
                 || run.request["expectedContext"] != v.context
                 || run.snapshot["state"] != "running"
                 || run.stop_requested
                 || run.query_error.is_some()
             {
-                return Err("隧道尚未就绪".into());
+                return Err(crate::localization::text(
+                    (self.language)(),
+                    "listener.notReady",
+                    &json!({}),
+                    "隧道尚未就绪",
+                )
+                .into());
             }
             if a.checks.get(id).is_some_and(|v| v["checking"] == true) {
-                return Err("这条规则正在检查，请稍后再试".into());
+                return Err(crate::localization::text(
+                    (self.language)(),
+                    "check.busy",
+                    &json!({}),
+                    "这条规则正在检查，请稍后再试",
+                )
+                .into());
             }
             if a.checks.values().filter(|v| v["checking"] == true).count() >= 4 {
-                return Err("检查任务已满".into());
+                return Err(crate::localization::text(
+                    (self.language)(),
+                    "check.limit",
+                    &json!({}),
+                    "检查任务已满",
+                )
+                .into());
             }
             let values = (
                 run.listener.clone(),
@@ -303,7 +504,15 @@ impl Service {
                 let (ok, message, failure) = match result {
                     Ok(value) => (
                         true,
-                        value["message"].as_str().unwrap_or("TCP 可达").to_owned(),
+                        value["message"]
+                            .as_str()
+                            .unwrap_or(&crate::localization::text(
+                                client.locale().language,
+                                "check.reachable",
+                                &json!({}),
+                                "TCP 可达",
+                            ))
+                            .to_owned(),
                         None,
                     ),
                     Err(error) => (false, error.message.clone(), Some(error)),
@@ -366,10 +575,14 @@ impl Service {
         name: &str,
         selected: &Value,
     ) -> Result<Value, String> {
-        let _gate = self
-            .changes
-            .try_lock()
-            .map_err(|_| "changeBusy：已有规则变更正在保存，请稍后重试")?;
+        let _gate = self.changes.try_lock().map_err(|_| {
+            crate::localization::text(
+                (self.language)(),
+                "save.changeBusy",
+                &json!({}),
+                "changeBusy：已有规则变更正在保存，请稍后重试",
+            )
+        })?;
         let (manager, mut candidate, create) = {
             let mut a = self.state.lock().unwrap();
             let manager = a
@@ -377,8 +590,19 @@ impl Service {
                 .iter()
                 .find(|(_, v)| v.kind == "manager" && v.context == *context)
                 .map(|(id, _)| id.clone())
-                .ok_or("managerNotReady：网络隧道后台尚未就绪")?;
-            let decision = crate::commands::decide(&a, context, &target, selected)?;
+                .ok_or(crate::localization::text(
+                    (self.language)(),
+                    "manager.notReady",
+                    &json!({}),
+                    "managerNotReady：网络隧道后台尚未就绪",
+                ))?;
+            let decision = crate::commands::decide_localized(
+                (self.language)(),
+                &a,
+                context,
+                &target,
+                selected,
+            )?;
             match decision {
                 crate::commands::Decision::Select(count) => {
                     return Ok(
@@ -398,7 +622,7 @@ impl Service {
                             "joined"
                         }
                     } else {
-                        a.start(&manager, &id)?;
+                        a.start(&manager, &id, (self.language)())?;
                         a.runs.get_mut(&id).unwrap().auto_check = true;
                         "started"
                     };
@@ -409,23 +633,37 @@ impl Service {
             if let Some(e) = &a.rules.error {
                 return Err(format!("storageUnavailable：{e}"));
             }
-            a.sequence = a
-                .sequence
-                .checked_add(1)
-                .ok_or("resourceLimit：操作序号已用尽")?;
+            a.sequence = a.sequence.checked_add(1).ok_or(crate::localization::text(
+                (self.language)(),
+                "operation.sequence",
+                &json!({}),
+                "resourceLimit：操作序号已用尽",
+            ))?;
             let id = format!("tcp-{}-{}-{}", now(), std::process::id(), a.sequence);
             if a.rules.items.iter().any(|r| r.id == id) {
-                return Err("resourceLimit：规则标识冲突".into());
+                return Err(crate::localization::text(
+                    (self.language)(),
+                    "rule.idConflict",
+                    &json!({}),
+                    "resourceLimit：规则标识冲突",
+                )
+                .into());
             }
             let value = json!({"id":id,"serverId":context["serverId"],"revision":0,"name":name,"type":"tcpForward","bind":{"host":"127.0.0.1","port":0},"target":target.value()});
             let candidate = a.rules.clone();
             a.write_view = Some(manager.clone());
             (manager, candidate, value)
         };
+        candidate.language = (self.language)();
         let saved = candidate.save(
             context["serverId"]
                 .as_str()
-                .ok_or("invalidParams：缺少服务器")?,
+                .ok_or(crate::localization::text(
+                    (self.language)(),
+                    "params.server",
+                    &json!({}),
+                    "invalidParams：缺少服务器",
+                ))?,
             create,
         );
         let mut a = self.state.lock().unwrap();
@@ -435,10 +673,10 @@ impl Service {
         a.rules = candidate;
         if a.views.get(&manager).is_none_or(|v| v.context != *context) {
             return Ok(
-                json!({"version":1,"outcome":"savedNotStarted","ruleId":id,"ruleRevision":saved["revision"],"reasonCode":"workspaceClosing","message":"规则已保存，工作区已结束，尚未启动"}),
+                json!({"version":1,"outcome":"savedNotStarted","ruleId":id,"ruleRevision":saved["revision"],"reasonCode":"workspaceClosing","message":crate::localization::text((self.language)(), "rule.savedClosed", &json!({}), "规则已保存，工作区已结束，尚未启动")}),
             );
         }
-        if let Err(error) = a.start(&manager, id) {
+        if let Err(error) = a.start(&manager, id, (self.language)()) {
             return Ok(
                 json!({"version":1,"outcome":"savedNotStarted","ruleId":id,"ruleRevision":saved["revision"],"reasonCode":"startRejected","message":error}),
             );
@@ -459,6 +697,7 @@ mod editor_tests {
         let context =
             serde_json::json!({"serverId":"server","workspaceId":"workspace","generation":1});
         Service {
+            language: Box::new(|| sodeck_plugin_client::protocol::localization::Language::ZhCn),
             state: Arc::new(Mutex::new(App {
                 rules: Rules::open(directory),
                 runs: HashMap::new(),

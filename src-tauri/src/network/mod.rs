@@ -35,6 +35,7 @@ struct StreamState {
     claimed: bool,
 }
 pub(crate) struct TcpStream {
+    core: Weak<AppCore>,
     id: String,
     client: Option<String>,
     remote: bool,
@@ -112,13 +113,24 @@ impl Registry {
                     .any(|r| r.result["cleanupComplete"] != true)
         });
     }
-    fn observed(&self, scope: &str, sequence: u64, operation: &str) -> Result<Value, String> {
+    fn observed(
+        &self,
+        language: crate::localization::Language,
+        scope: &str,
+        sequence: u64,
+        operation: &str,
+    ) -> Result<Value, String> {
         let Some(scope) = self.scopes.get(scope) else {
             return Ok(json!({"state":"notObserved","cleanupComplete":false}));
         };
         if let Some(receipt) = scope.entries.get(&sequence) {
             if receipt.operation != operation {
-                return Err("操作身份与序号不一致".into());
+                return Err(crate::localization::text(
+                    language,
+                    "network.operationMismatch",
+                    &json!({}),
+                    "操作身份与序号不一致",
+                ));
             }
             let snapshot = receipt
                 .listener
@@ -178,11 +190,22 @@ impl Network {
             .count()
     }
 }
-fn text<'a>(p: &'a Value, key: &str) -> Result<&'a str, String> {
+fn text<'a>(
+    language: crate::localization::Language,
+    p: &'a Value,
+    key: &str,
+) -> Result<&'a str, String> {
     p[key]
         .as_str()
         .filter(|s| !s.is_empty() && s.len() <= 512)
-        .ok_or_else(|| format!("缺少或无效 {key}"))
+        .ok_or_else(|| {
+            crate::localization::text(
+                language,
+                "network.fieldMissing",
+                &json!({"key":key}),
+                "缺少或无效 {key}",
+            )
+        })
 }
 impl AppCore {
     pub(crate) fn network_request(
@@ -194,7 +217,7 @@ impl AppCore {
     ) -> Result<Value, String> {
         let owned = |l: &Listener| -> Result<(), String> {
             if l.owner.plugin != plugin || l.owner.instance != instance {
-                Err("网络资源不属于此插件实例".into())
+                Err(self.text("network.notOwned", &json!({}), "网络资源不属于此插件实例"))
             } else {
                 Ok(())
             }
@@ -208,20 +231,25 @@ impl AppCore {
         .contains(&method);
         let mut identity = None;
         if lifecycle {
-            let view = text(p, "viewId")?;
-            let operation = text(p, "operationId")?;
-            let sequence = text(p, "sequence")?
+            let view = text(self.locale().language, p, "viewId")?;
+            let operation = text(self.locale().language, p, "operationId")?;
+            let sequence = text(self.locale().language, p, "sequence")?
                 .parse::<u64>()
                 .ok()
                 .filter(|v| *v > 0)
-                .ok_or("操作序号无效")?;
+                .ok_or_else(|| self.text("network.invalidSequence", &json!({}), "操作序号无效"))?;
             if p["expectedContext"].is_null() {
-                return Err("缺少 expectedContext".into());
+                return Err(self.text(
+                    "network.contextMissing",
+                    &json!({}),
+                    "缺少 expectedContext",
+                ));
             }
             let scope = json!([plugin, instance, view, p["expectedContext"]]).to_string();
             let mut registry = self.network.registry.lock().unwrap();
             registry.reap();
-            let observed = registry.observed(&scope, sequence, operation)?;
+            let observed =
+                registry.observed(self.locale().language, &scope, sequence, operation)?;
             if observed["state"] == "notObserved" && method != "net.listener.create" {
                 drop(registry);
                 let ui = self.ui_state();
@@ -251,13 +279,18 @@ impl AppCore {
                 drop(ui);
                 registry = next;
             }
-            let observed = registry.observed(&scope, sequence, operation)?;
+            let observed =
+                registry.observed(self.locale().language, &scope, sequence, operation)?;
             if method == "net.listener.lookup" {
                 return Ok(observed);
             }
             if method == "net.listener.release" {
                 if observed["cleanupComplete"] != true {
-                    return Err("监听清理尚未确认".into());
+                    return Err(self.text(
+                        "network.cleanupPending",
+                        &json!({}),
+                        "监听清理尚未确认",
+                    ));
                 }
                 if let Some(scope) = registry.scopes.get_mut(&scope) {
                     scope.entries.remove(&sequence);
@@ -277,7 +310,11 @@ impl AppCore {
                     let ui = self.ui_state();
                     let v = ui.resource_view(view)?;
                     if v.plugin_id != plugin || v.plugin_instance_id != instance {
-                        return Err("视图不属于此插件实例".into());
+                        return Err(self.text(
+                            "network.viewNotOwned",
+                            &json!({}),
+                            "视图不属于此插件实例",
+                        ));
                     }
                     let owner = Owner {
                         plugin: plugin.into(),
@@ -288,7 +325,11 @@ impl AppCore {
                     };
                     let mut registry = self.network.registry.lock().unwrap();
                     if !registry.scopes.contains_key(&scope) && registry.scopes.len() >= 4096 {
-                        return Err("网络操作作用域已满".into());
+                        return Err(self.text(
+                            "network.scopeLimit",
+                            &json!({}),
+                            "网络操作作用域已满",
+                        ));
                     }
                     let state = registry.scopes.entry(scope.clone()).or_insert(Scope {
                         owner,
@@ -306,36 +347,52 @@ impl AppCore {
                             l.close();
                         }
                     }
-                    return registry.observed(&scope, sequence, operation);
+                    return registry.observed(self.locale().language, &scope, sequence, operation);
                 }
-                return registry.observed(&scope, sequence, operation);
+                return registry.observed(self.locale().language, &scope, sequence, operation);
             }
             if observed["state"] == "observed" {
                 if registry.scopes[&scope].entries[&sequence].bind != p["bind"] {
-                    return Err("操作 ID 参数已变化".into());
+                    return Err(self.text(
+                        "network.operationChanged",
+                        &json!({}),
+                        "操作 ID 参数已变化",
+                    ));
                 }
                 return Ok(observed);
             }
             if observed["state"] == "retired" {
-                return Err("操作序号已退役，不能重新启动".into());
+                return Err(self.text(
+                    "network.retired",
+                    &json!({}),
+                    "操作序号已退役，不能重新启动",
+                ));
             }
             identity = Some((scope, sequence, operation.to_owned()));
         }
         if method == "net.listener.create" {
-            let owner = self.resource_owner(plugin, instance, text(p, "viewId")?)?;
+            let owner =
+                self.resource_owner(plugin, instance, text(self.locale().language, p, "viewId")?)?;
             if serde_json::to_value(&owner.context).map_err(|e| e.to_string())?
                 != p["expectedContext"]
             {
-                return Err("连接上下文已变化".into());
+                return Err(self.text("network.contextChanged", &json!({}), "连接上下文已变化"));
             }
             let session = self.connection_session(&owner.context)?;
-            let host = text(&p["bind"], "host")?
+            let host = text(self.locale().language, &p["bind"], "host")?
                 .parse::<std::net::IpAddr>()
-                .map_err(|_| "监听地址必须为本机 IP 地址")?;
+                .map_err(|_| {
+                    self.text(
+                        "network.bindAddress",
+                        &json!({}),
+                        "监听地址必须为本机 IP 地址",
+                    )
+                })?;
             let port = p["bind"]["port"]
                 .as_u64()
                 .filter(|p| *p <= 65535)
-                .ok_or("本地端口无效")? as u16;
+                .ok_or_else(|| self.text("network.localPort", &json!({}), "本地端口无效"))?
+                as u16;
             let path = self
                 .connection_views()
                 .into_iter()
@@ -346,13 +403,21 @@ impl AppCore {
             let mut registry = self.network.registry.lock().unwrap();
             registry.reap();
             if let Some((scope, sequence, operation)) = &identity {
-                let old = registry.observed(scope, *sequence, operation)?;
+                let old = registry.observed(self.locale().language, scope, *sequence, operation)?;
                 if old["state"] == "retired" {
-                    return Err("操作序号已退役，不能重新启动".into());
+                    return Err(self.text(
+                        "network.retired",
+                        &json!({}),
+                        "操作序号已退役，不能重新启动",
+                    ));
                 }
                 if old["state"] == "observed" {
                     if registry.scopes[scope].entries[sequence].bind != p["bind"] {
-                        return Err("操作 ID 参数已变化".into());
+                        return Err(self.text(
+                            "network.operationChanged",
+                            &json!({}),
+                            "操作 ID 参数已变化",
+                        ));
                     }
                     return Ok(old);
                 }
@@ -362,7 +427,7 @@ impl AppCore {
                 .is_some_and(|(scope, _, _)| !registry.scopes.contains_key(scope))
                 && registry.scopes.len() >= 4096
             {
-                return Err("网络操作作用域已满".into());
+                return Err(self.text("network.scopeLimit", &json!({}), "网络操作作用域已满"));
             }
             if registry
                 .scopes
@@ -371,7 +436,11 @@ impl AppCore {
                 .sum::<usize>()
                 >= 4096
             {
-                return Err("网络操作已满，请先确认并释放旧记录".into());
+                return Err(self.text(
+                    "network.operationLimit",
+                    &json!({}),
+                    "网络操作已满，请先确认并释放旧记录",
+                ));
             }
             let all = &registry.listeners;
             if all
@@ -380,7 +449,11 @@ impl AppCore {
                 .count()
                 >= 32
             {
-                return Err("插件监听数量达到上限 32".into());
+                return Err(self.text(
+                    "network.listenerLimit",
+                    &json!({}),
+                    "插件监听数量达到上限 32",
+                ));
             }
             let id = self.next_id();
             let l_path = json!({"nodes":session.path,"summary":path});
@@ -405,7 +478,7 @@ impl AppCore {
                 probe_clients: Mutex::new(HashMap::new()),
                 probe_operations: Mutex::new(HashSet::new()),
             });
-            let task = l.tasks.enter()?;
+            let task = l.tasks.enter_localized(self.locale().language)?;
             registry.listeners.insert(id.clone(), l.clone());
             if let Some((scope, sequence, operation)) = &identity {
                 let state = registry.scopes.entry(scope.clone()).or_insert(Scope {
@@ -437,7 +510,7 @@ impl AppCore {
             );
         }
         if method == "net.poll" {
-            let view = text(p, "viewId")?;
+            let view = text(self.locale().language, p, "viewId")?;
             let registry = self.network.registry.lock().unwrap();
             let all = &registry.listeners;
             let mut items = Vec::new();
@@ -458,7 +531,7 @@ impl AppCore {
             .as_str()
             .or_else(|| p["streamId"].as_str())
             .or_else(|| p["id"].as_str())
-            .ok_or("缺少网络资源 ID")?;
+            .ok_or_else(|| self.text("network.resourceMissing", &json!({}), "缺少网络资源 ID"))?;
         let resource = {
             let registry = self.network.registry.lock().unwrap();
             let all = &registry.listeners;
@@ -480,7 +553,7 @@ impl AppCore {
             return if method == "net.stream.close" {
                 Ok(json!({}))
             } else {
-                Err("网络资源已释放".into())
+                Err(self.text("network.released", &json!({}), "网络资源已释放"))
             };
         };
         owned(&l)?;
@@ -495,7 +568,7 @@ impl AppCore {
                     }
                 }
             } else {
-                return Err("关闭流需要 streamId".into());
+                return Err(self.text("network.closeStreamId", &json!({}), "关闭流需要 streamId"));
             }
             return Ok(json!({}));
         }
@@ -503,16 +576,16 @@ impl AppCore {
             return Ok(l.snapshot());
         }
         if l.cancel.is_cancelled() || l.session.is_closed() {
-            return Err("网络运行已停止".into());
+            return Err(self.text("network.stopped", &json!({}), "网络运行已停止"));
         }
         if method == "net.listener.probe" {
-            let operation = text(p, "operationId")?.to_owned();
+            let operation = text(self.locale().language, p, "operationId")?.to_owned();
             let address = l.status.lock().unwrap().address.clone();
             let host = address["host"]
                 .as_str()
-                .ok_or("监听尚未就绪")?
+                .ok_or_else(|| self.text("network.listenNotReady", &json!({}), "监听尚未就绪"))?
                 .parse::<std::net::IpAddr>()
-                .map_err(|_| "监听地址无效")?;
+                .map_err(|_| self.text("network.invalidAddress", &json!({}), "监听地址无效"))?;
             let host = if host.is_unspecified() {
                 if host.is_ipv4() {
                     "127.0.0.1".parse().unwrap()
@@ -522,15 +595,18 @@ impl AppCore {
             } else {
                 host
             };
-            let port = address["port"].as_u64().ok_or("监听尚未就绪")? as u16;
+            let port = address["port"]
+                .as_u64()
+                .ok_or_else(|| self.text("network.listenNotReady", &json!({}), "监听尚未就绪"))?
+                as u16;
             let mut probes = l.probe_operations.lock().unwrap();
             if probes.contains(&operation) {
                 return Ok(json!({"probeId":operation}));
             }
             if probes.len() >= 4 {
-                return Err("正在检查，请稍后再试".into());
+                return Err(self.text("network.probeBusy", &json!({}), "正在检查，请稍后再试"));
             }
-            let task = l.tasks.enter()?;
+            let task = l.tasks.enter_localized(self.locale().language)?;
             probes.insert(operation.clone());
             drop(probes);
             let listener = l.clone();
@@ -541,34 +617,39 @@ impl AppCore {
             return Ok(json!({"probeId":p["operationId"]}));
         }
         if method == "net.tcp.open" {
-            let host = text(p, "host")?.to_owned();
+            let host = text(self.locale().language, p, "host")?.to_owned();
             let port = p["port"]
                 .as_u64()
                 .filter(|p| *p > 0 && *p <= 65535)
-                .ok_or("目标端口无效")? as u16;
+                .ok_or_else(|| self.text("network.targetPort", &json!({}), "目标端口无效"))?
+                as u16;
             if host.chars().any(|c| c.is_whitespace() || c.is_control()) {
-                return Err("目标主机无效".into());
+                return Err(self.text("network.targetHost", &json!({}), "目标主机无效"));
             }
-            let client = text(p, "clientStreamId")?.to_owned();
-            let operation = text(p, "operationId")?;
+            let client = text(self.locale().language, p, "clientStreamId")?.to_owned();
+            let operation = text(self.locale().language, p, "operationId")?;
             let mut streams = l.streams.lock().unwrap();
             let local = streams
                 .get(&client)
                 .filter(|s| !s.remote)
-                .ok_or("本地连接已释放")?;
+                .ok_or_else(|| self.text("network.localReleased", &json!({}), "本地连接已释放"))?;
             if local.cancel.is_cancelled() {
-                return Err("本地连接已结束".into());
+                return Err(self.text("network.localEnded", &json!({}), "本地连接已结束"));
             }
             let lease = local
                 .lease
                 .lock()
                 .unwrap()
                 .upgrade()
-                .ok_or("本地连接已结束")?;
+                .ok_or_else(|| self.text("network.localEnded", &json!({}), "本地连接已结束"))?;
             let remote_id = format!("{client}:{operation}");
             if let Some(s) = streams.get(&remote_id) {
                 if s.target.lock().unwrap().as_ref() != Some(&(host.clone(), port)) {
-                    return Err("操作 ID 参数已变化".into());
+                    return Err(self.text(
+                        "network.operationChanged",
+                        &json!({}),
+                        "操作 ID 参数已变化",
+                    ));
                 }
                 return Ok(json!({"streamId":s.id}));
             }
@@ -576,10 +657,14 @@ impl AppCore {
                 .values()
                 .any(|s| s.client.as_deref() == Some(&client))
             {
-                return Err("本地连接已经分配目标".into());
+                return Err(self.text(
+                    "network.targetAssigned",
+                    &json!({}),
+                    "本地连接已经分配目标",
+                ));
             }
             let (s, rx) = runtime::new_stream(remote_id.clone(), &l, true, Some(client.clone()));
-            let task = l.tasks.enter()?;
+            let task = l.tasks.enter_localized(self.locale().language)?;
             *s.target.lock().unwrap() = Some((host.clone(), port));
             *s.lease.lock().unwrap() = Arc::downgrade(&lease);
             streams.insert(remote_id.clone(), s.clone());
@@ -593,14 +678,18 @@ impl AppCore {
             return Ok(json!({"streamId":remote_id}));
         }
         if method == "net.stream.splice" {
-            let task = l.tasks.enter()?;
-            let left = text(p, "leftId")?;
-            let right = text(p, "rightId")?;
+            let task = l.tasks.enter_localized(self.locale().language)?;
+            let left = text(self.locale().language, p, "leftId")?;
+            let right = text(self.locale().language, p, "rightId")?;
             let streams = l.streams.lock().unwrap();
-            let a = streams.get(left).cloned().ok_or("本地流已释放")?;
-            let b = streams.get(right).cloned().ok_or("远端流已释放")?;
+            let a = streams.get(left).cloned().ok_or_else(|| {
+                self.text("network.localStreamReleased", &json!({}), "本地流已释放")
+            })?;
+            let b = streams.get(right).cloned().ok_or_else(|| {
+                self.text("network.remoteStreamReleased", &json!({}), "远端流已释放")
+            })?;
             if a.remote || !b.remote || b.client.as_deref() != Some(left) {
-                return Err("流归属不一致".into());
+                return Err(self.text("network.streamOwner", &json!({}), "流归属不一致"));
             }
             let mut x = a.state.lock().unwrap();
             let mut y = b.state.lock().unwrap();
@@ -614,7 +703,7 @@ impl AppCore {
                 || x.read.is_some()
                 || y.read.is_some()
             {
-                return Err("流尚未就绪".into());
+                return Err(self.text("network.streamNotReady", &json!({}), "流尚未就绪"));
             }
             x.claimed = true;
             y.claimed = true;
@@ -629,7 +718,8 @@ impl AppCore {
             });
             return Ok(json!({}));
         }
-        let s = stream.ok_or("需要 streamId")?;
+        let s = stream
+            .ok_or_else(|| self.text("network.streamIdMissing", &json!({}), "需要 streamId"))?;
         let mut st = s.state.lock().unwrap();
         match method {
             "net.stream.status" => Ok(
@@ -637,12 +727,14 @@ impl AppCore {
             ),
             "net.stream.read" => {
                 if st.claimed {
-                    return Err("流已交给原生转发".into());
+                    return Err(self.text("network.nativeRelay", &json!({}), "流已交给原生转发"));
                 }
                 let max = p["maxBytes"]
                     .as_u64()
                     .filter(|v| *v > 0 && *v <= 512)
-                    .ok_or("协商读取上限为 512 字节")? as usize;
+                    .ok_or_else(|| {
+                        self.text("network.readLimit", &json!({}), "协商读取上限为 512 字节")
+                    })? as usize;
                 if let Some(bytes) = st.read.take() {
                     return Ok(json!({"data":bytes,"eof":st.eof}));
                 }
@@ -654,49 +746,73 @@ impl AppCore {
                         .failure
                         .as_ref()
                         .map(|f| f.legacy_message().to_owned())
-                        .unwrap_or("连接已关闭".into()));
+                        .unwrap_or_else(|| {
+                            self.text("network.connectionClosed", &json!({}), "连接已关闭")
+                        }));
                 }
                 if !st.reading {
                     if st.budget + max > 1024 {
-                        return Err("协商数据超过上限".into());
+                        return Err(self.text(
+                            "network.negotiationLimit",
+                            &json!({}),
+                            "协商数据超过上限",
+                        ));
                     }
-                    s.commands
-                        .try_send(Command::Read(max))
-                        .map_err(|_| "网络控制队列已满")?;
+                    s.commands.try_send(Command::Read(max)).map_err(|_| {
+                        self.text("network.queueFull", &json!({}), "网络控制队列已满")
+                    })?;
                     st.reading = true;
                 }
                 Ok(json!({"pending":true}))
             }
             "net.stream.write" => {
-                let bytes: Vec<u8> =
-                    serde_json::from_value(p["bytes"].clone()).map_err(|_| "协商数据无效")?;
+                let bytes: Vec<u8> = serde_json::from_value(p["bytes"].clone()).map_err(|_| {
+                    self.text("network.negotiationInvalid", &json!({}), "协商数据无效")
+                })?;
                 if st.claimed
                     || st.state != "ready"
                     || bytes.len() > 512
                     || st.budget + bytes.len() > 1024
                 {
-                    return Err("流状态或协商写入长度无效".into());
+                    return Err(self.text(
+                        "network.writeInvalid",
+                        &json!({}),
+                        "流状态或协商写入长度无效",
+                    ));
                 }
                 s.commands
                     .try_send(Command::Write(bytes.clone()))
-                    .map_err(|_| "网络控制队列已满")?;
+                    .map_err(|_| self.text("network.queueFull", &json!({}), "网络控制队列已满"))?;
                 st.budget += bytes.len();
                 Ok(json!({"queued":true}))
             }
             "net.stream.finish" => {
                 if st.claimed || st.state != "ready" {
-                    return Err("流已移交或已结束".into());
+                    return Err(self.text(
+                        "network.streamTransferred",
+                        &json!({}),
+                        "流已移交或已结束",
+                    ));
                 }
                 s.commands
                     .try_send(Command::Finish)
-                    .map_err(|_| "网络控制队列已满")?;
+                    .map_err(|_| self.text("network.queueFull", &json!({}), "网络控制队列已满"))?;
                 Ok(json!({}))
             }
-            _ => Err("未知网络接口".into()),
+            _ => Err(self.text("network.unknownMethod", &json!({}), "未知网络接口")),
         }
     }
 }
 impl Listener {
+    fn language(&self) -> crate::localization::Language {
+        self.core
+            .upgrade()
+            .map(|core| core.locale().language)
+            .unwrap_or(crate::localization::Language::En)
+    }
+    fn text(&self, key: &str, args: &Value, fallback: &str) -> String {
+        crate::localization::text(self.language(), key, args, fallback)
+    }
     fn close(&self) {
         self.tasks.close();
         self.cancel.cancel();
@@ -732,10 +848,85 @@ impl Listener {
         json!({"listenerId":self.id,"cleanupComplete":self.tasks.finished(),"state":st.state,"address":st.address,"error":st.failure.as_ref().map(|f|json!({"stage":if st.address.is_null(){"listen"}else{"sessionLost"},"message":f.legacy_message()})),"failure":st.failure,"path":self.path,"sent":sent.to_string(),"received":received.to_string(),"sentPerSecond":up,"receivedPerSecond":down,"connections":streams.values().filter(|s|!s.remote&&matches!(s.state.lock().unwrap().state,"ready"|"relaying")).count(),"clients":children})
     }
 }
+impl TcpStream {
+    fn language(&self) -> crate::localization::Language {
+        self.core
+            .upgrade()
+            .map(|core| core.locale().language)
+            .unwrap_or(crate::localization::Language::En)
+    }
+    fn text(&self, key: &str, args: &Value, fallback: &str) -> String {
+        crate::localization::text(self.language(), key, args, fallback)
+    }
+}
+fn io_failure(
+    language: crate::localization::Language,
+    error: std::io::Error,
+    stage: FailureStage,
+) -> NetworkFailure {
+    let (code, key, fallback) = match error.kind() {
+        std::io::ErrorKind::ConnectionRefused => (
+            FailureCode::ConnectionRefused,
+            "network.ioRefused",
+            "连接被拒绝，请检查地址、端口和服务",
+        ),
+        std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock => {
+            (FailureCode::Timeout, "network.ioTimeout", "网络操作超时")
+        }
+        _ => (FailureCode::IoFailed, "network.ioFailed", "网络读写失败"),
+    };
+    NetworkFailure::new(
+        code,
+        stage,
+        &crate::localization::text(language, key, &json!({}), fallback),
+    )
+    .with_diagnostic(error)
+}
+fn session_lost(language: crate::localization::Language, stage: FailureStage) -> NetworkFailure {
+    NetworkFailure::new(
+        FailureCode::SessionLost,
+        stage,
+        &crate::localization::text(
+            language,
+            "network.sessionLost",
+            &json!({}),
+            "服务器连接已断开",
+        ),
+    )
+}
+fn cancelled(language: crate::localization::Language, stage: FailureStage) -> NetworkFailure {
+    NetworkFailure::new(
+        FailureCode::Cancelled,
+        stage,
+        &crate::localization::text(language, "network.cancelled", &json!({}), "操作已取消"),
+    )
+}
 
 #[cfg(test)]
 mod lifecycle_tests {
     use super::*;
+    #[test]
+    fn localized_network_failures_keep_codes_and_original_io_details() {
+        let failure = io_failure(
+            crate::localization::Language::En,
+            std::io::Error::new(std::io::ErrorKind::ConnectionRefused, "远端原始 detail"),
+            FailureStage::TargetConnect,
+        );
+        assert_eq!(failure.code, FailureCode::ConnectionRefused);
+        assert_eq!(
+            failure.message,
+            "Connection refused. Check the address, port, and service."
+        );
+        assert_eq!(failure.diagnostic.as_deref(), Some("远端原始 detail"));
+        assert_eq!(
+            session_lost(crate::localization::Language::ZhCn, FailureStage::Listen).message,
+            "服务器连接已断开"
+        );
+        assert_eq!(
+            text(crate::localization::Language::En, &json!({}), "field").unwrap_err(),
+            "Missing or invalid field"
+        );
+    }
     fn scope() -> Scope {
         Scope {
             owner: Owner {
@@ -758,16 +949,22 @@ mod lifecycle_tests {
     fn cancelled_sequence_is_retired_but_absence_is_not_cleanup() {
         let mut registry = Registry::default();
         assert_eq!(
-            registry.observed("scope", 1, "open").unwrap()["cleanupComplete"],
+            registry
+                .observed(crate::localization::Language::ZhCn, "scope", 1, "open")
+                .unwrap()["cleanupComplete"],
             false
         );
         registry.scopes.insert("scope".into(), scope());
         assert_eq!(
-            registry.observed("scope", 1, "open").unwrap()["state"],
+            registry
+                .observed(crate::localization::Language::ZhCn, "scope", 1, "open")
+                .unwrap()["state"],
             "retired"
         );
         assert_eq!(
-            registry.observed("scope", 2, "next").unwrap()["state"],
+            registry
+                .observed(crate::localization::Language::ZhCn, "scope", 2, "next")
+                .unwrap()["state"],
             "notObserved"
         );
     }
@@ -788,10 +985,14 @@ mod lifecycle_tests {
         registry.scopes.insert("scope".into(), scope);
         registry.reap();
         assert_eq!(
-            registry.observed("scope", 1, "open").unwrap()["cleanupComplete"],
+            registry
+                .observed(crate::localization::Language::ZhCn, "scope", 1, "open")
+                .unwrap()["cleanupComplete"],
             false
         );
-        assert!(registry.observed("scope", 1, "other").is_err());
+        assert!(registry
+            .observed(crate::localization::Language::ZhCn, "scope", 1, "other")
+            .is_err());
         registry
             .scopes
             .get_mut("scope")

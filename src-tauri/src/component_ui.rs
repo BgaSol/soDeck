@@ -1,4 +1,5 @@
 //! Core-owned view identities and layout. Plugin code and business state stay outside the core.
+use crate::localization::{Language, SourceText};
 use crate::{model::PluginStatus, storage, workspaces::Context, AppCore};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -70,28 +71,61 @@ fn none() -> String {
     "none".into()
 }
 pub fn resource(root: &Path, relative: &str) -> Result<PathBuf, String> {
+    resource_localized(
+        crate::localization::detected("system").language,
+        root,
+        relative,
+    )
+}
+pub fn resource_localized(
+    language: Language,
+    root: &Path,
+    relative: &str,
+) -> Result<PathBuf, String> {
     let p = Path::new(relative);
     if relative.is_empty()
         || relative.contains(['\\', ':', '%'])
         || p.components().any(|v| !matches!(v, Component::Normal(_)))
     {
-        return Err("界面资源必须是插件目录内的相对路径".into());
+        return Err(crate::localization::text(
+            language,
+            "component.feedback.ui.resources.must.use.a.relative.path.within.the.plugin.directory",
+            &json!({}),
+            "界面资源必须是插件目录内的相对路径",
+        ));
     }
-    let path = root
-        .join(p)
-        .canonicalize()
-        .map_err(|e| format!("界面资源不存在：{e}"))?;
+    let path = root.join(p).canonicalize().map_err(|e| {
+        crate::localization::text(
+            language,
+            "component.feedback.the.ui.resource.does.not.exist.value",
+            &json!({"e":e.to_string()}),
+            "界面资源不存在：{e}",
+        )
+    })?;
     if !path.starts_with(root) || !path.is_file() {
-        return Err("界面资源必须位于插件包内".into());
+        return Err(crate::localization::text(
+            language,
+            "component.feedback.ui.resources.must.remain.inside.the.plugin.package",
+            &json!({}),
+            "界面资源必须位于插件包内",
+        ));
     }
     Ok(path)
 }
 impl Declaration {
     pub fn validate(&self, root: &Path) -> Result<(), String> {
+        self.validate_localized(crate::localization::detected("system").language, root)
+    }
+    pub fn validate_localized(&self, language: Language, root: &Path) -> Result<(), String> {
         if self.views.is_empty() || self.views.len() > 64 {
-            return Err("插件 UI API 或视图数量无效".into());
+            return Err(crate::localization::text(
+                language,
+                "component.feedback.invalid.plugin.ui.api.or.view.count",
+                &json!({}),
+                "插件 UI API 或视图数量无效",
+            ));
         }
-        resource(root, &self.entry)?;
+        resource_localized(language, root, &self.entry)?;
         let mut actions = HashSet::new();
         if self.actions.len() > 32
             || self.actions.iter().filter(|a| a.default_create).count() > 1
@@ -108,12 +142,17 @@ impl Declaration {
                     || a.data_version == 0
             })
         {
-            return Err("插件 UI 行为声明无效或重复".into());
+            return Err(crate::localization::text(
+                language,
+                "component.feedback.invalid.or.duplicate.plugin.ui.action.declaration",
+                &json!({}),
+                "插件 UI 行为声明无效或重复",
+            ));
         }
         let mut ids = HashSet::new();
         for d in &self.views {
             if let Some(entry) = &d.entry {
-                resource(root, entry)?;
+                resource_localized(language, root, entry)?;
             }
             if d.id.is_empty()
                 || d.id.len() > 80
@@ -137,7 +176,12 @@ impl Declaration {
                 || (d.background_on_workspace
                     && (d.container != "sidebar" || d.instance_policy != "perWorkspace"))
             {
-                return Err("插件 UI 视图声明无效或重复".into());
+                return Err(crate::localization::text(
+                    language,
+                    "component.feedback.invalid.or.duplicate.plugin.ui.view.declaration",
+                    &json!({}),
+                    "插件 UI 视图声明无效或重复",
+                ));
             }
         }
         Ok(())
@@ -211,6 +255,7 @@ pub struct View {
     pub params: Value,
     pub title: String,
     pub dirty: bool,
+    pub title_message: Option<Value>,
     pub busy: bool,
     pub error: Option<String>,
     pub last_used: u64,
@@ -219,6 +264,8 @@ pub struct View {
 #[derive(Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceUi {
+    #[serde(skip)]
+    pub(crate) language: Language,
     pub views: Vec<View>,
     pub preferences: BTreeMap<String, Preference>,
     pub hosts: BTreeMap<String, crate::workbench_layout::Host>,
@@ -229,6 +276,9 @@ pub struct WorkspaceUi {
     pub group_return_locations: BTreeMap<String, crate::workbench_move::ReturnLocation>,
 }
 impl WorkspaceUi {
+    fn text(&self, key: &str, args: &Value, fallback: &str) -> String {
+        crate::localization::text(self.language, key, args, fallback)
+    }
     pub fn view_window(&self, view: &str) -> Option<String> {
         self.hosts
             .iter()
@@ -236,14 +286,24 @@ impl WorkspaceUi {
             .map(|(window, _)| window.clone())
     }
     pub fn host(&self, window: &str) -> Result<&crate::workbench_layout::Host, String> {
-        self.hosts
-            .get(window)
-            .ok_or_else(|| "工作台已移动或关闭".into())
+        self.hosts.get(window).ok_or_else(|| {
+            self.text(
+                "component.feedback.the.workspace.moved.or.closed",
+                &json!({}),
+                "工作台已移动或关闭",
+            )
+        })
     }
     pub fn host_mut(&mut self, window: &str) -> Result<&mut crate::workbench_layout::Host, String> {
-        self.hosts
-            .get_mut(window)
-            .ok_or_else(|| "工作台已移动或关闭".into())
+        let language = self.language;
+        self.hosts.get_mut(window).ok_or_else(|| {
+            crate::localization::text(
+                language,
+                "component.feedback.the.workspace.moved.or.closed",
+                &json!({}),
+                "工作台已移动或关闭",
+            )
+        })
     }
     pub fn projection(&self, window: &str) -> Value {
         let host = self.hosts.get(window);
@@ -254,7 +314,7 @@ impl WorkspaceUi {
           "left":host.and_then(|h| h.left.active_view_id.clone()),
           "right":host.and_then(|h| h.right.active_view_id.clone()),
           "editor":host.and_then(|h| h.active_view()),
-          "otherViews":self.views.iter().filter_map(|v|self.view_window(&v.id).filter(|w|w!=window).map(|w|json!({"id":v.id,"definitionKey":v.definition_key,"title":v.title,"windowId":w}))).collect::<Vec<_>>(),"focusedViewId":self.focused_view_id,"focusedWindowId":self.focused_window_id})
+          "otherViews":self.views.iter().filter_map(|v|self.view_window(&v.id).filter(|w|w!=window).map(|w|json!({"id":v.id,"definitionKey":v.definition_key,"title":v.title,"pluginId":v.plugin_id,"titleMessage":v.title_message,"windowId":w}))).collect::<Vec<_>>(),"focusedViewId":self.focused_view_id,"focusedWindowId":self.focused_window_id})
     }
 }
 pub(crate) struct Surface {
@@ -270,6 +330,8 @@ pub(crate) enum SurfacePhase {
     Frozen,
 }
 pub struct Runtime {
+    pub(crate) language: Language,
+    error_source: Option<SourceText>,
     root: PathBuf,
     pub(crate) memory: crate::workbench_memory::Memory,
     pub(crate) restoring_layout: bool,
@@ -317,7 +379,15 @@ pub fn dispatch(
     operation: &str,
     args: Value,
 ) -> Result<Value, sodeck_plugin_protocol::ApiError> {
-    let text = |key: &str| args[key].as_str().ok_or_else(|| format!("缺少 {key}"));
+    let text = |key: &str| {
+        args[key].as_str().ok_or_else(|| {
+            core.text(
+                "component.feedback.value.is.missing",
+                &json!({"key":key}),
+                "缺少 {key}",
+            )
+        })
+    };
     match operation {
         "snapshot" => Ok(core.ui_snapshot(window)?),
         "command" => Ok(match core.command_host_request(window, &args) {
@@ -380,6 +450,12 @@ pub fn dispatch(
         "allWorkspaces" if window == "main" => {
             Ok(json!(core.ui_state().workspaces.keys().collect::<Vec<_>>()))
         }
-        _ => Err("未知组件界面操作".into()),
+        _ => Err(core
+            .text(
+                "component.feedback.unknown.component.ui.operation",
+                &json!({}),
+                "未知组件界面操作",
+            )
+            .into()),
     }
 }

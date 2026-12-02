@@ -98,6 +98,7 @@ pub struct DesktopShell {
     state: Mutex<State>,
     tray: Mutex<Option<TrayIcon>>,
     messages: Mutex<Option<(MenuItem<tauri::Wry>, usize)>>,
+    menu_items: Mutex<Vec<(MenuItem<tauri::Wry>, &'static str, &'static str)>>,
     exit_handoff: AtomicBool,
 }
 impl DesktopShell {
@@ -111,11 +112,15 @@ impl DesktopShell {
             }),
             tray: Mutex::new(None),
             messages: Mutex::new(None),
+            menu_items: Mutex::new(Vec::new()),
             exit_handoff: AtomicBool::new(false),
         }
     }
     pub fn handed_off(&self) -> bool {
         self.exit_handoff.load(Ordering::Acquire)
+    }
+    pub(crate) fn text(&self, key: &str, fallback: &str) -> String {
+        self.core.text(key, &json!({}), fallback)
     }
 
     pub fn accepts_activation(&self) -> bool {
@@ -165,7 +170,7 @@ impl DesktopShell {
     pub fn ready(&self, generation: u64) -> Result<(), String> {
         let mut state = self.state.lock().unwrap();
         if state.generation != generation {
-            return Err("桌面文档已变化".into());
+            return Err(self.text("native.documentChanged", "桌面文档已变化"));
         }
         state.ready = true;
         Ok(())
@@ -189,20 +194,38 @@ impl DesktopShell {
         Self::changed(handle);
     }
     pub fn install(&self, handle: &tauri::AppHandle) -> Result<(), String> {
-        let show = MenuItem::with_id(handle, "desktop.show", "显示主窗口", true, None::<&str>)
-            .map_err(|e| e.to_string())?;
-        let messages = MenuItem::with_id(
+        let show = MenuItem::with_id(
             handle,
-            "desktop.messages",
-            message_label(self.core.unread_count()),
+            "desktop.show",
+            self.text("native.tray.show", "Show main window"),
             true,
             None::<&str>,
         )
         .map_err(|e| e.to_string())?;
-        let settings = MenuItem::with_id(handle, "desktop.settings", "设置", true, None::<&str>)
-            .map_err(|e| e.to_string())?;
-        let quit = MenuItem::with_id(handle, "desktop.exit", "退出 SoDeck", true, None::<&str>)
-            .map_err(|e| e.to_string())?;
+        let messages = MenuItem::with_id(
+            handle,
+            "desktop.messages",
+            message_label(self.core.locale().language, self.core.unread_count()),
+            true,
+            None::<&str>,
+        )
+        .map_err(|e| e.to_string())?;
+        let settings = MenuItem::with_id(
+            handle,
+            "desktop.settings",
+            self.text("native.tray.settings", "Settings"),
+            true,
+            None::<&str>,
+        )
+        .map_err(|e| e.to_string())?;
+        let quit = MenuItem::with_id(
+            handle,
+            "desktop.exit",
+            self.text("native.tray.quit", "Quit SoDeck"),
+            true,
+            None::<&str>,
+        )
+        .map_err(|e| e.to_string())?;
         let separator = PredefinedMenuItem::separator(handle).map_err(|e| e.to_string())?;
         let menu = Menu::with_items(handle, &[&show, &messages, &settings, &separator, &quit])
             .map_err(|e| e.to_string())?;
@@ -269,6 +292,11 @@ impl DesktopShell {
             .map_err(|e| e.to_string())?;
         *self.tray.lock().unwrap() = Some(tray);
         *self.messages.lock().unwrap() = Some((messages, usize::MAX));
+        *self.menu_items.lock().unwrap() = vec![
+            (show, "native.tray.show", "Show main window"),
+            (settings, "native.tray.settings", "Settings"),
+            (quit, "native.tray.quit", "Quit SoDeck"),
+        ];
         self.refresh_messages();
         Ok(())
     }
@@ -281,7 +309,7 @@ impl DesktopShell {
         presentation::on_main(handle, |handle| {
             let shell = handle.state::<Self>();
             if shell.handed_off() || shell.core.is_closing() {
-                return Err("应用正在退出".into());
+                return Err(shell.text("native.exiting", "The application is exiting"));
             }
             handle
                 .state::<DesktopWindows>()
@@ -317,15 +345,31 @@ impl DesktopShell {
     fn refresh_messages(&self) {
         let count = self.core.unread_count();
         if let Some((item, last)) = self.messages.lock().unwrap().as_mut() {
-            if *last != count && item.set_text(message_label(count)).is_ok() {
+            if *last != count
+                && item
+                    .set_text(message_label(self.core.locale().language, count))
+                    .is_ok()
+            {
                 *last = count;
             }
         }
     }
+    fn refresh_language(&self) {
+        for (item, key, fallback) in self.menu_items.lock().unwrap().iter() {
+            let _ = item.set_text(self.text(key, fallback));
+        }
+        if let Some((_, last)) = self.messages.lock().unwrap().as_mut() {
+            *last = usize::MAX;
+        }
+        self.refresh_messages();
+    }
     pub fn on_core_event(handle: &tauri::AppHandle, name: &str, value: &Value) {
         if !matches!(
             name,
-            "messages-changed" | "core-close-changed" | "connection-input-required"
+            "messages-changed"
+                | "core-locale-changed"
+                | "core-close-changed"
+                | "connection-input-required"
         ) {
             return;
         }
@@ -337,7 +381,9 @@ impl DesktopShell {
             if shell.handed_off() {
                 return;
             }
-            if name == "messages-changed" {
+            if name == "core-locale-changed" {
+                shell.refresh_language();
+            } else if name == "messages-changed" {
                 shell.refresh_messages();
             } else if name == "core-close-changed" {
                 if value["phase"] == "aborted" && value["target"]["kind"] == "application" {
@@ -404,7 +450,7 @@ impl DesktopShell {
         };
         let owner = if matches!(target, Target::Application { .. }) {
             if !self.core.close_host_registered(origin) {
-                return Err("关闭来源窗口未就绪".into());
+                return Err(self.text("native.closeOrigin", "关闭来源窗口未就绪"));
             }
             self.present(handle, "main", true)?;
             "main"
@@ -496,7 +542,13 @@ impl DesktopShell {
             }
             if !state.ready {
                 drop(state);
-                self.report(handle, "窗口尚未就绪，请稍后收起");
+                self.report(
+                    handle,
+                    self.text(
+                        "native.windowNotReady",
+                        "The window is not ready. Try hiding it shortly",
+                    ),
+                );
                 return;
             }
             let id = state.next();
@@ -519,21 +571,27 @@ impl DesktopShell {
         let guard = self.modal(handle, "main");
         // The first explanation is a user decision, so it has no machine timeout.
         let detail = if cfg!(target_os = "linux") {
-            "关闭主窗口后将最小化并继续运行。可通过任务栏、窗口切换或托盘菜单返回。"
+            self.text(
+                "native.background.linux",
+                "关闭主窗口后将最小化并继续运行。可通过任务栏、窗口切换或托盘菜单返回。",
+            )
         } else if cfg!(target_os = "macos") {
-            "关闭主窗口后，连接和任务继续运行。没有其他工作窗口时，SoDeck 将仅保留在屏幕顶部菜单栏。请从菜单栏重新打开，或选择“退出 SoDeck”结束应用。"
+            self.text("native.background.macos", "关闭主窗口后，连接和任务继续运行。没有其他工作窗口时，SoDeck 将仅保留在屏幕顶部菜单栏。请从菜单栏重新打开，或选择“退出 SoDeck”结束应用。")
         } else {
-            "关闭主窗口后将隐藏到托盘，已有连接和任务继续运行。可从托盘打开主窗口，选择“退出 SoDeck”结束应用。"
+            self.text("native.background.windows", "关闭主窗口后将隐藏到托盘，已有连接和任务继续运行。可从托盘打开主窗口，选择“退出 SoDeck”结束应用。")
         };
         let native = handle.clone();
         handle
             .dialog()
             .message(detail)
-            .title("SoDeck 继续在后台运行")
+            .title(self.text(
+                "native.background.title",
+                "Keep SoDeck running in the background",
+            ))
             .parent(&window)
             .buttons(MessageDialogButtons::OkCancelCustom(
-                "继续在后台运行".into(),
-                "取消".into(),
+                self.text("native.background.continue", "Keep running"),
+                self.text("native.cancel", "Cancel"),
             ))
             .show(move |accept| {
                 drop(guard);
@@ -558,9 +616,13 @@ impl DesktopShell {
         tauri::async_runtime::spawn(async move {
             tokio::time::sleep(std::time::Duration::from_secs(12)).await;
             if handle.state::<Self>().cancel_background(id) {
-                handle
-                    .state::<Self>()
-                    .report(&handle, "收起窗口未得到界面确认，请重试");
+                handle.state::<Self>().report(
+                    &handle,
+                    handle.state::<Self>().text(
+                        "native.hideUnconfirmed",
+                        "The interface did not confirm hiding the window. Try again",
+                    ),
+                );
                 Self::changed(&handle);
             }
         });
@@ -602,7 +664,7 @@ impl DesktopShell {
                     .as_ref()
                     .is_some_and(|b| b.id == id && b.preparing)
             {
-                return Err("收起请求已失效".into());
+                return Err(self.text("native.hideExpired", "收起请求已失效"));
             }
         }
         self.cancel_background(id);
@@ -621,7 +683,10 @@ impl DesktopShell {
             || self.handed_off()
         {
             Self::changed(handle);
-            return Err("窗口当前需要处理交互，已取消收起".into());
+            return Err(self.text(
+                "native.interactionRequired",
+                "窗口当前需要处理交互，已取消收起",
+            ));
         }
         self.background_on_main(handle)?;
         if !self.core.desktop_preferences().1 {
@@ -656,6 +721,39 @@ impl DesktopShell {
         if shell.tray.lock().unwrap().is_none() {
             return Err("原生托盘未建立".into());
         }
+        let preference = shell.core.locale().preference;
+        let language_check = (|| {
+            let unread = shell.core.unread_count();
+            for language in ["en", "zh-CN"] {
+                shell.core.set_language(language)?;
+                shell.refresh_language();
+                for (item, key, fallback) in shell.menu_items.lock().unwrap().iter() {
+                    if item.text().map_err(|error| error.to_string())? != shell.text(key, fallback)
+                    {
+                        return Err("Native tray language did not update".to_owned());
+                    }
+                }
+                let messages = shell.messages.lock().unwrap();
+                let (item, count) = messages.as_ref().ok_or("Native message item is missing")?;
+                if *count != unread
+                    || item.text().map_err(|error| error.to_string())?
+                        != message_label(shell.core.locale().language, unread)
+                {
+                    return Err(
+                        "Native unread label did not update at the same unread count".into(),
+                    );
+                }
+            }
+            Ok(())
+        })();
+        let restored = shell.core.set_language(match preference {
+            crate::localization::Preference::System => "system",
+            crate::localization::Preference::ZhCn => "zh-CN",
+            crate::localization::Preference::En => "en",
+        });
+        shell.refresh_language();
+        language_check?;
+        restored?;
         let first = shell.snapshot(handle, "main");
         shell.ready(first.generation)?;
         shell
@@ -717,10 +815,27 @@ impl DesktopShell {
             Target,
             std::sync::mpsc::Sender<Result<(), String>>,
         )>(4);
+        let source = Arc::downgrade(core);
         core.set_finalizer(Arc::new(move |target| {
             let (reply, result) = std::sync::mpsc::channel();
-            tx.send((target, reply)).map_err(|_| "原生收尾通道已关闭")?;
-            result.recv().map_err(|_| "原生收尾结果未确认")?
+            let text = |key: &str, fallback: &str| {
+                source
+                    .upgrade()
+                    .map(|core| core.text(key, &json!({}), fallback))
+                    .unwrap_or_else(|| fallback.into())
+            };
+            tx.send((target, reply)).map_err(|_| {
+                text(
+                    "native.finalizer.closed",
+                    "The native shutdown channel is closed",
+                )
+            })?;
+            result.recv().map_err(|_| {
+                text(
+                    "native.finalizer.unconfirmed",
+                    "The native shutdown result is unconfirmed",
+                )
+            })?
         }));
         let native = handle.clone();
         std::thread::spawn(move || {
@@ -740,7 +855,9 @@ impl DesktopShell {
                         crate::desktop_files::shutdown(&native)?;
                         shell.updates.stop();
                         if action == Action::InstallAndRestart {
-                            if let Err(error) = shell.updates.updater.install() {
+                            if let Err(error) =
+                                shell.updates.updater.install(shell.core.locale().language)
+                            {
                                 shell.core.failed_core_install(error.clone());
                                 return Err(error);
                             }
@@ -780,12 +897,17 @@ impl Drop for ModalGuard {
         }
     }
 }
-fn message_label(count: usize) -> String {
-    if count == 0 {
-        "消息".into()
-    } else {
-        format!("消息（{count} 条未读）")
-    }
+fn message_label(language: crate::localization::Language, count: usize) -> String {
+    crate::localization::text(
+        language,
+        if count == 0 {
+            "native.tray.messages"
+        } else {
+            "native.tray.unread"
+        },
+        &json!({"count":count}),
+        "Messages",
+    )
 }
 
 #[tauri::command]
@@ -815,7 +937,10 @@ pub fn desktop_navigation_done(
     id: u64,
 ) -> Result<(), String> {
     if window.label() != "main" {
-        return Err("导航只属于主窗口".into());
+        return Err(shell.text(
+            "native.navigationMain",
+            "Navigation belongs to the main window",
+        ));
     }
     let mut state = shell.state.lock().unwrap();
     state.acknowledge_navigation(generation, id);
@@ -830,7 +955,9 @@ pub fn desktop_background_done(
     allow: bool,
 ) -> Result<(), String> {
     if window.label() != "main" {
-        return Err("只能收起主窗口".into());
+        return Err(handle
+            .state::<DesktopShell>()
+            .text("native.hideMain", "Only the main window can be hidden"));
     }
     handle
         .state::<DesktopShell>()
@@ -859,10 +986,16 @@ pub fn desktop_present(
                 .core
                 .connection_question_current(&label, attempt, question)
             {
-                return Err("连接问题已失效".into());
+                return Err(shell.text(
+                    "native.questionExpired",
+                    "The connection question has expired",
+                ));
             }
         } else if attempt_id.is_some() || question_id.is_some() {
-            return Err("连接问题身份不完整".into());
+            return Err(shell.text(
+                "native.questionIdentity",
+                "The connection question identity is incomplete",
+            ));
         }
         shell.present(handle, &label, true)
     })
@@ -874,19 +1007,27 @@ pub async fn choose_local_path(
     kind: String,
 ) -> Result<Option<String>, String> {
     if !matches!(kind.as_str(), "privateKey" | "pluginDirectory") {
-        return Err("未知文件选择用途".into());
+        return Err(handle
+            .state::<DesktopShell>()
+            .text("native.picker.unknown", "Unknown file selection purpose"));
     }
     let shell = handle.state::<DesktopShell>();
     let guard = shell.present_modal(&handle, window.label())?;
     let dialog = handle.dialog().file().set_parent(&window);
+    let title = shell.text(
+        if kind == "pluginDirectory" {
+            "native.picker.plugin"
+        } else {
+            "native.picker.key"
+        },
+        "Select a file or directory",
+    );
     tauri::async_runtime::spawn_blocking(move || {
         let _guard = guard;
         let result = if kind == "pluginDirectory" {
-            dialog
-                .set_title("选择已解压的插件目录")
-                .blocking_pick_folder()
+            dialog.set_title(title).blocking_pick_folder()
         } else {
-            dialog.set_title("选择私钥文件").blocking_pick_file()
+            dialog.set_title(title).blocking_pick_file()
         };
         result
             .map(|p| {
@@ -952,8 +1093,12 @@ mod tests {
     }
     #[test]
     fn message_labels_include_only_unread_counts() {
-        assert_eq!(message_label(0), "消息");
-        assert_eq!(message_label(3), "消息（3 条未读）");
+        use crate::localization::Language::{En, ZhCn};
+        assert_eq!(message_label(ZhCn, 0), "消息");
+        assert_eq!(message_label(ZhCn, 3), "消息（3 条未读）");
+        assert_eq!(message_label(En, 0), "Messages");
+        assert_eq!(message_label(En, 1), "Messages (1 unread)");
+        assert_eq!(message_label(En, 3), "Messages (3 unread)");
     }
     #[test]
     fn old_navigation_acknowledgements_cannot_remove_a_new_choice() {

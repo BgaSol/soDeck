@@ -1,11 +1,13 @@
 //! External plugin processes and their versioned control channel.
 use sodeck_plugin_protocol::ApiError;
 mod dispatch;
+pub(crate) mod localization;
+use localization::Localizer;
 mod manifest;
 mod process;
 mod rpc;
 
-pub use manifest::read_manifest;
+pub(crate) use manifest::read_manifest_localized;
 pub(crate) use process::supervise;
 pub(crate) use rpc::read_frame;
 
@@ -34,6 +36,7 @@ pub(crate) struct Call {
 pub(crate) type Receipt = Arc<Mutex<Option<Result<Value, ApiError>>>>;
 /// A timed-out caller keeps its receipt until the real reply or process cleanup.
 struct Observation {
+    localizer: Localizer,
     completion: Option<Receipt>,
     command: Option<crate::commands::Delivery>,
 }
@@ -58,10 +61,13 @@ impl Observation {
 impl Drop for Observation {
     fn drop(&mut self) {
         if let Some(receipt) = &self.completion {
-            receipt
-                .lock()
-                .unwrap()
-                .get_or_insert_with(|| Err(ApiError::local("请求未发送或插件进程已结束")));
+            receipt.lock().unwrap().get_or_insert_with(|| {
+                Err(ApiError::local(self.localizer.text(
+                    "request.ended",
+                    &json!({}),
+                    "The request was not sent or the plugin process ended",
+                )))
+            });
         }
     }
 }
@@ -77,6 +83,7 @@ enum Output {
 }
 
 pub(crate) struct Instance {
+    localizer: Localizer,
     view: Mutex<PluginView>,
     calls: SyncSender<Call>,
     stops: SyncSender<Sender<Result<(), String>>>,
@@ -105,8 +112,12 @@ impl Instance {
         let rx = self.enqueue_request(method, params, task, receipt, timeout, false)?;
         rx.recv_timeout(timeout + Duration::from_millis(100))
             .map_err(|error| match error {
-                mpsc::RecvTimeoutError::Timeout => ApiError::timeout(),
-                mpsc::RecvTimeoutError::Disconnected => ApiError::local("插件通信已停止"),
+                mpsc::RecvTimeoutError::Timeout => self.localizer.timeout(),
+                mpsc::RecvTimeoutError::Disconnected => ApiError::local(self.localizer.text(
+                    "request.stopped",
+                    &json!({}),
+                    "Plugin communication stopped",
+                )),
             })?
     }
     pub(crate) fn enqueue_state(
@@ -147,6 +158,7 @@ impl Instance {
             params,
             task,
             Observation {
+                localizer: self.localizer.clone(),
                 completion: receipt,
                 command: None,
             },
@@ -166,6 +178,7 @@ impl Instance {
             params,
             Some(task),
             Observation {
+                localizer: self.localizer.clone(),
                 completion: None,
                 command: Some(delivery),
             },
@@ -184,10 +197,15 @@ impl Instance {
         expire_at_deadline: bool,
     ) -> Result<Receiver<Result<Value, ApiError>>, ApiError> {
         if self.view().status != PluginStatus::Running {
-            return Err(ApiError::not_sent("插件当前不可用"));
+            return Err(ApiError::not_sent(self.localizer.text(
+                "request.unavailable",
+                &json!({}),
+                "The plugin is currently unavailable",
+            )));
         }
         rpc::encode(
             &json!({"jsonrpc":"2.0","id":"ui-18446744073709551615","method":method,"params":params}),
+            &self.localizer,
         ).map_err(ApiError::not_sent)?;
         let (tx, rx) = mpsc::channel();
         self.calls
@@ -201,14 +219,19 @@ impl Instance {
                 expire_at_deadline,
             })
             .map_err(|error| match error {
-                mpsc::TrySendError::Full(_) => ApiError::busy(),
-                mpsc::TrySendError::Disconnected(_) => ApiError::not_sent("插件通信已停止"),
+                mpsc::TrySendError::Full(_) => self.localizer.busy(),
+                mpsc::TrySendError::Disconnected(_) => ApiError::not_sent(self.localizer.text(
+                    "request.stopped",
+                    &json!({}),
+                    "Plugin communication stopped",
+                )),
             })?;
         Ok(rx)
     }
     pub fn new(
         record: PluginRecord,
         instance: String,
+        core: std::sync::Weak<AppCore>,
     ) -> (
         Arc<Self>,
         Control,
@@ -220,6 +243,7 @@ impl Instance {
         let (ready, ready_rx) = mpsc::channel();
         (
             Arc::new(Self {
+                localizer: Localizer(core),
                 view: Mutex::new(PluginView {
                     directory: record.directory,
                     manifest: record.manifest,
@@ -255,9 +279,13 @@ impl Instance {
             let _ = sender.send(Ok(()));
             return Ok(receiver);
         }
-        self.stops
-            .try_send(sender)
-            .map_err(|_| "插件停止请求已满或管理进程不可用，请查看日志".to_string())?;
+        self.stops.try_send(sender).map_err(|_| {
+            self.localizer.text(
+                "request.stopQueue",
+                &json!({}),
+                "The plugin stop queue is full or its supervisor is unavailable. Check the logs",
+            )
+        })?;
         view.status = PluginStatus::Stopping;
         Ok(receiver)
     }

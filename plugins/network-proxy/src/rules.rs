@@ -1,4 +1,5 @@
 use serde_json::{json, Value};
+use sodeck_plugin_client::protocol::localization::Language;
 use std::{fs, io::Write, net::IpAddr, path::PathBuf};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -12,7 +13,7 @@ pub struct Target {
     pub port: u16,
 }
 impl Target {
-    pub fn parse(v: &Value) -> Result<Self, String> {
+    pub fn parse_localized(v: &Value, language: Language) -> Result<Self, String> {
         let host = v["host"]
             .as_str()
             .filter(|s| {
@@ -20,11 +21,20 @@ impl Target {
                     && s.len() <= 253
                     && !s.chars().any(|c| c.is_whitespace() || c.is_control())
             })
-            .ok_or("目标主机无效")?;
-        let port = v["port"]
-            .as_u64()
-            .filter(|p| *p > 0 && *p <= 65535)
-            .ok_or("目标端口无效")? as u16;
+            .ok_or(crate::localization::text(
+                language,
+                "validation.targetHost",
+                &json!({}),
+                "目标主机无效",
+            ))?;
+        let port = v["port"].as_u64().filter(|p| *p > 0 && *p <= 65535).ok_or(
+            crate::localization::text(
+                language,
+                "validation.targetPort",
+                &json!({}),
+                "目标端口无效",
+            ),
+        )? as u16;
         Ok(Self {
             host: host
                 .parse::<IpAddr>()
@@ -36,14 +46,28 @@ impl Target {
     pub fn value(&self) -> Value {
         json!({"host":self.host,"port":self.port})
     }
+    #[cfg(test)]
     pub fn literal(v: &Value) -> Result<Self, String> {
-        let target = Self::parse(v)?;
-        let ip = target
-            .host
-            .parse::<IpAddr>()
-            .map_err(|_| "快捷转发需要明确的目标 IP")?;
+        Self::literal_localized(v, Language::ZhCn)
+    }
+    pub fn literal_localized(v: &Value, language: Language) -> Result<Self, String> {
+        let target = Self::parse_localized(v, language)?;
+        let ip = target.host.parse::<IpAddr>().map_err(|_| {
+            crate::localization::text(
+                language,
+                "validation.literalIp",
+                &json!({}),
+                "快捷转发需要明确的目标 IP",
+            )
+        })?;
         if ip.is_unspecified() || ip.is_multicast() {
-            return Err("目标 IP 不能是通配或组播地址".into());
+            return Err(crate::localization::text(
+                language,
+                "validation.targetIp",
+                &json!({}),
+                "目标 IP 不能是通配或组播地址",
+            )
+            .into());
         }
         Ok(target)
     }
@@ -63,36 +87,78 @@ pub struct Rule {
     pub kind: Kind,
 }
 impl Rule {
+    #[cfg(test)]
     pub fn parse(v: &Value) -> Result<Self, String> {
+        Self::parse_localized(v, Language::ZhCn)
+    }
+    pub fn parse_localized(v: &Value, language: Language) -> Result<Self, String> {
         let identifier = |key: &str| {
             v[key]
                 .as_str()
                 .filter(|s| !s.is_empty() && s.len() <= 128)
                 .map(str::to_owned)
-                .ok_or_else(|| format!("无效 {key}"))
+                .ok_or_else(|| {
+                    crate::localization::text(
+                        language,
+                        "validation.field",
+                        &json!({"field":key}),
+                        "无效字段",
+                    )
+                })
         };
         let name = v["name"]
             .as_str()
             .filter(|s| s.chars().count() <= 128)
-            .ok_or("名称无效")?;
+            .ok_or(crate::localization::text(
+                language,
+                "validation.name",
+                &json!({}),
+                "名称无效",
+            ))?;
         let host = v["bind"]["host"]
             .as_str()
-            .ok_or("监听 IP 无效")?
+            .ok_or(crate::localization::text(
+                language,
+                "validation.bindIp",
+                &json!({}),
+                "监听 IP 无效",
+            ))?
             .parse()
-            .map_err(|_| "监听 IP 无效")?;
-        let port = v["bind"]["port"]
-            .as_u64()
-            .filter(|p| *p <= 65535)
-            .ok_or("监听端口无效")? as u16;
+            .map_err(|_| {
+                crate::localization::text(language, "validation.bindIp", &json!({}), "监听 IP 无效")
+            })?;
+        let port =
+            v["bind"]["port"]
+                .as_u64()
+                .filter(|p| *p <= 65535)
+                .ok_or(crate::localization::text(
+                    language,
+                    "validation.bindPort",
+                    &json!({}),
+                    "监听端口无效",
+                ))? as u16;
         let kind = match v["type"].as_str() {
-            Some("tcpForward") => Kind::Tcp(Target::parse(&v["target"])?),
+            Some("tcpForward") => Kind::Tcp(Target::parse_localized(&v["target"], language)?),
             Some("socks5") if v.get("target").is_none() => Kind::Socks5,
-            _ => return Err("未知规则类型或 SOCKS5 包含固定目标".into()),
+            _ => {
+                return Err(crate::localization::text(
+                    language,
+                    "validation.kind",
+                    &json!({}),
+                    "未知规则类型或 SOCKS5 包含固定目标",
+                )
+                .into())
+            }
         };
         Ok(Self {
             id: identifier("id")?,
             server: identifier("serverId")?,
-            revision: v["revision"].as_u64().ok_or("修订无效")?,
+            revision: v["revision"].as_u64().ok_or(crate::localization::text(
+                language,
+                "validation.revision",
+                &json!({}),
+                "修订无效",
+            ))?,
             name: name.into(),
             bind: Bind { host, port },
             kind,
@@ -118,12 +184,17 @@ impl Rule {
 }
 #[derive(Clone)]
 pub struct Rules {
+    pub language: Language,
     path: PathBuf,
     pub items: Vec<Rule>,
     pub error: Option<String>,
 }
 impl Rules {
+    #[cfg(test)]
     pub fn open(directory: PathBuf) -> Self {
+        Self::open_localized(directory, Language::ZhCn)
+    }
+    pub fn open_localized(directory: PathBuf, language: Language) -> Self {
         let path = directory.join("network-rules.json");
         let read = || -> Result<Vec<Rule>, String> {
             let bytes = match fs::read(&path) {
@@ -132,22 +203,39 @@ impl Rules {
                 Err(e) => return Err(e.to_string()),
             };
             if bytes.len() > 512 * 1024 {
-                return Err("规则文件过大".into());
+                return Err(crate::localization::text(
+                    language,
+                    "storage.tooLarge",
+                    &json!({}),
+                    "规则文件过大",
+                )
+                .into());
             }
             let value: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
             if value["schemaVersion"] != 1 {
-                return Err("规则文件版本不支持".into());
+                return Err(crate::localization::text(
+                    language,
+                    "storage.version",
+                    &json!({}),
+                    "规则文件版本不支持",
+                )
+                .into());
             }
-            let rows = value["rules"]
-                .as_array()
-                .filter(|r| r.len() <= 256)
-                .ok_or("规则数量无效")?;
+            let rows = value["rules"].as_array().filter(|r| r.len() <= 256).ok_or(
+                crate::localization::text(language, "storage.count", &json!({}), "规则数量无效"),
+            )?;
             let mut ids = std::collections::HashSet::new();
             rows.iter()
                 .map(|v| {
-                    let rule = Rule::parse(v)?;
+                    let rule = Rule::parse_localized(v, language)?;
                     if !ids.insert(rule.id.clone()) {
-                        return Err("规则 ID 重复".into());
+                        return Err(crate::localization::text(
+                            language,
+                            "storage.duplicate",
+                            &json!({}),
+                            "规则 ID 重复",
+                        )
+                        .into());
                     }
                     Ok(rule)
                 })
@@ -155,14 +243,21 @@ impl Rules {
         };
         match read() {
             Ok(items) => Self {
+                language,
                 path,
                 items,
                 error: None,
             },
             Err(e) => Self {
+                language,
                 path,
                 items: vec![],
-                error: Some(format!("规则无法读取，原文件已保留：{e}")),
+                error: Some(crate::localization::text(
+                    language,
+                    "storage.readFailed",
+                    &json!({"error":e}),
+                    "Unable to read rules",
+                )),
             },
         }
     }
@@ -171,14 +266,26 @@ impl Rules {
             return Err(error.clone());
         }
         if items.len() > 256 {
-            return Err("最多保存 256 条规则".into());
+            return Err(crate::localization::text(
+                self.language,
+                "storage.countLimit",
+                &json!({}),
+                "最多保存 256 条规则",
+            )
+            .into());
         }
         let bytes = serde_json::to_vec_pretty(
             &json!({"schemaVersion":1,"rules":items.iter().map(Rule::value).collect::<Vec<_>>()}),
         )
         .map_err(|e| e.to_string())?;
         if bytes.len() > 512 * 1024 {
-            return Err("规则容量超过上限".into());
+            return Err(crate::localization::text(
+                self.language,
+                "storage.capacity",
+                &json!({}),
+                "规则容量超过上限",
+            )
+            .into());
         }
         let write = || -> std::io::Result<()> {
             fs::create_dir_all(self.path.parent().unwrap())?;
@@ -190,14 +297,27 @@ impl Rules {
                 .map_err(|e| e.error)?;
             Ok(())
         };
-        write().map_err(|e| format!("规则保存失败：{e}"))?;
+        write().map_err(|e| {
+            crate::localization::text(
+                self.language,
+                "storage.saveFailed",
+                &json!({"error":e.to_string()}),
+                "规则保存失败",
+            )
+        })?;
         self.items = items;
         Ok(())
     }
     pub fn save(&mut self, server: &str, value: Value) -> Result<Value, String> {
-        let mut rule = Rule::parse(&value)?;
+        let mut rule = Rule::parse_localized(&value, self.language)?;
         if rule.server != server {
-            return Err("规则不属于当前服务器".into());
+            return Err(crate::localization::text(
+                self.language,
+                "rule.otherCurrentServer",
+                &json!({}),
+                "规则不属于当前服务器",
+            )
+            .into());
         }
         let mut items = self.items.clone();
         if let Some(old) = items.iter_mut().find(|r| r.id == rule.id) {
@@ -205,13 +325,33 @@ impl Rules {
                 || old.revision != rule.revision
                 || std::mem::discriminant(&old.kind) != std::mem::discriminant(&rule.kind)
             {
-                return Err("规则已变化，请重新打开编辑".into());
+                return Err(crate::localization::text(
+                    self.language,
+                    "rule.reopen",
+                    &json!({}),
+                    "规则已变化，请重新打开编辑",
+                )
+                .into());
             }
-            rule.revision = rule.revision.checked_add(1).ok_or("修订已满")?;
+            rule.revision = rule
+                .revision
+                .checked_add(1)
+                .ok_or(crate::localization::text(
+                    self.language,
+                    "rule.revisionLimit",
+                    &json!({}),
+                    "修订已满",
+                ))?;
             *old = rule.clone();
         } else {
             if rule.revision != 0 {
-                return Err("规则已删除，请重新打开".into());
+                return Err(crate::localization::text(
+                    self.language,
+                    "rule.deletedReopen",
+                    &json!({}),
+                    "规则已删除，请重新打开",
+                )
+                .into());
             }
             rule.revision = 1;
             items.push(rule.clone());
@@ -224,9 +364,20 @@ impl Rules {
             .items
             .iter()
             .find(|r| r.id == id && r.server == server)
-            .ok_or("规则已删除")?;
+            .ok_or(crate::localization::text(
+                self.language,
+                "rule.deleted",
+                &json!({}),
+                "规则已删除",
+            ))?;
         if old.revision != revision {
-            return Err("规则已变化，请刷新".into());
+            return Err(crate::localization::text(
+                self.language,
+                "rule.refresh",
+                &json!({}),
+                "规则已变化，请刷新",
+            )
+            .into());
         }
         self.commit(self.items.iter().filter(|r| r.id != id).cloned().collect())
     }

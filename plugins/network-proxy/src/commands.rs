@@ -10,7 +10,8 @@ pub enum Decision {
     Use(String),
     Select(usize),
 }
-pub fn decide(
+pub fn decide_localized(
+    language: sodeck_plugin_client::protocol::localization::Language,
     a: &App,
     context: &Value,
     target: &Target,
@@ -18,7 +19,12 @@ pub fn decide(
 ) -> Result<Decision, String> {
     let server = context["serverId"]
         .as_str()
-        .ok_or("invalidParams：缺少服务器")?;
+        .ok_or(crate::localization::text(
+            language,
+            "command.server",
+            &json!({}),
+            "invalidParams：缺少服务器",
+        ))?;
     let mut running = vec![];
     let mut stopped = vec![];
     let mut starting = vec![];
@@ -34,18 +40,42 @@ pub fn decide(
         }
         if let Some(run) = active {
             if run.request["expectedContext"] != *context {
-                return Err("tunnelBusy：规则正在其他连接上下文运行".into());
+                return Err(crate::localization::text(
+                    language,
+                    "command.foreignContext",
+                    &json!({}),
+                    "tunnelBusy：规则正在其他连接上下文运行",
+                )
+                .into());
             }
             if !rule.same_runtime(&run.rule) {
-                return Err("ruleConflict：配置已修改，请在网络隧道中处理".into());
+                return Err(crate::localization::text(
+                    language,
+                    "command.changed",
+                    &json!({}),
+                    "ruleConflict：配置已修改，请在网络隧道中处理",
+                )
+                .into());
             }
             if run.query_error.is_some() {
-                return Err("tunnelStateUnknown：原隧道状态待确认，请查询或停止原启动".into());
+                return Err(crate::localization::text(
+                    language,
+                    "command.unknownState",
+                    &json!({}),
+                    "tunnelStateUnknown：原隧道状态待确认，请查询或停止原启动",
+                )
+                .into());
             }
             if run.stop_requested
                 || !matches!(run.snapshot["state"].as_str(), Some("running" | "starting"))
             {
-                return Err("tunnelBusy：原监听尚未确认清理".into());
+                return Err(crate::localization::text(
+                    language,
+                    "command.cleanup",
+                    &json!({}),
+                    "tunnelBusy：原监听尚未确认清理",
+                )
+                .into());
             }
             if run.snapshot["state"] == "running" {
                 running.push(rule);
@@ -67,7 +97,12 @@ pub fn decide(
         let rule = candidates
             .iter()
             .find(|r| selected["id"] == r.id && selected["revision"].as_u64() == Some(r.revision))
-            .ok_or("ruleConflict：所选规则已变化，请重新选择")?;
+            .ok_or(crate::localization::text(
+                language,
+                "command.selectionChanged",
+                &json!({}),
+                "ruleConflict：所选规则已变化，请重新选择",
+            ))?;
         return Ok(Decision::Use(rule.id.clone()));
     }
     Ok(match candidates.len() {
@@ -83,7 +118,7 @@ pub fn accepted(a: &App, id: &str, disposition: &str) -> Value {
 }
 pub fn error(message: String) -> RpcError {
     let code = message
-        .split('：')
+        .split(['：', ':'])
         .next()
         .filter(|s| s.chars().all(|c| c.is_ascii_alphanumeric()))
         .unwrap_or("handlerError");
@@ -96,30 +131,64 @@ pub fn error(message: String) -> RpcError {
 pub fn handle(service: &Arc<Service>, client: &Client, p: &Value) -> Result<Value, RpcError> {
     let payload = &p["payload"];
     if payload["version"] != 1 {
-        return Err(error("invalidParams：未知业务版本".into()));
+        return Err(error(
+            crate::localization::text(
+                client.locale().language,
+                "command.version",
+                &json!({}),
+                "invalidParams：未知业务版本",
+            )
+            .into(),
+        ));
     }
     match p["name"].as_str() {
         Some("network.tcpForward.ensure.v1") => {
-            let target = Target::literal(&payload["target"])
+            let target = Target::literal_localized(&payload["target"], client.locale().language)
                 .map_err(|e| error(format!("invalidParams：{e}")))?;
             let name = payload["suggestedName"]
                 .as_str()
                 .filter(|s| s.chars().count() <= 128 && !s.chars().any(char::is_control))
-                .ok_or_else(|| error("invalidParams：建议名称无效".into()))?;
+                .ok_or_else(|| {
+                    error(
+                        crate::localization::text(
+                            client.locale().language,
+                            "command.name",
+                            &json!({}),
+                            "invalidParams：建议名称无效",
+                        )
+                        .into(),
+                    )
+                })?;
             let selected = payload.get("selectedRule").unwrap_or(&Value::Null);
             if !selected.is_null()
                 && (!selected["id"].is_string() || !selected["revision"].is_u64())
             {
-                return Err(error("invalidParams：规则选择无效".into()));
+                return Err(error(
+                    crate::localization::text(
+                        client.locale().language,
+                        "command.selection",
+                        &json!({}),
+                        "invalidParams：规则选择无效",
+                    )
+                    .into(),
+                ));
             }
             service
                 .ensure(&p["context"], target, name, selected)
                 .map_err(error)
         }
         Some("network.rule.reveal.v1") => {
-            let id = payload["ruleId"]
-                .as_str()
-                .ok_or_else(|| error("invalidParams：缺少规则 ID".into()))?;
+            let id = payload["ruleId"].as_str().ok_or_else(|| {
+                error(
+                    crate::localization::text(
+                        client.locale().language,
+                        "command.ruleId",
+                        &json!({}),
+                        "invalidParams：缺少规则 ID",
+                    )
+                    .into(),
+                )
+            })?;
             {
                 let a = service.state.lock().unwrap();
                 if !a
@@ -128,10 +197,18 @@ pub fn handle(service: &Arc<Service>, client: &Client, p: &Value) -> Result<Valu
                     .iter()
                     .any(|r| r.id == id && p["context"]["serverId"] == r.server)
                 {
-                    return Err(error("ruleConflict：规则已删除或不属于当前服务器".into()));
+                    return Err(error(
+                        crate::localization::text(
+                            client.locale().language,
+                            "command.deleted",
+                            &json!({}),
+                            "ruleConflict：规则已删除或不属于当前服务器",
+                        )
+                        .into(),
+                    ));
                 }
             }
-            let result=serde_json::from_value::<api::OpenView>(json!({"expectedContext":p["context"],"commandId":p["commandId"],"requestId":format!("open:{}",p["commandId"].as_str().unwrap_or("")),"viewType":"manager"})).map_err(|_| sodeck_plugin_client::RpcError::invalid("核心请求参数无效")).and_then(|params| client.request(api::call::OpenView(params)))?;
+            let result=serde_json::from_value::<api::OpenView>(json!({"expectedContext":p["context"],"commandId":p["commandId"],"requestId":format!("open:{}",p["commandId"].as_str().unwrap_or("")),"viewType":"manager"})).map_err(|_| sodeck_plugin_client::RpcError::invalid(crate::localization::text(client.locale().language,"command.params",&json!({}),"核心请求参数无效"))).and_then(|params| client.request(api::call::OpenView(params)))?;
             if !result.closed {
                 let mut a = service.state.lock().unwrap();
                 let server = p["context"]["serverId"].as_str().unwrap_or("");
@@ -154,12 +231,34 @@ pub fn handle(service: &Arc<Service>, client: &Client, p: &Value) -> Result<Valu
             }
             Ok(json!({"viewId":result.view_id,"closed":result.closed}))
         }
-        _ => Err(error("invalidParams：未知网络命令".into())),
+        _ => Err(error(
+            crate::localization::text(
+                client.locale().language,
+                "command.unknown",
+                &json!({}),
+                "invalidParams：未知网络命令",
+            )
+            .into(),
+        )),
     }
 }
 
 #[cfg(test)]
 mod tests {
+    fn decide(
+        a: &App,
+        context: &Value,
+        target: &Target,
+        selected: &Value,
+    ) -> Result<Decision, String> {
+        super::decide_localized(
+            sodeck_plugin_client::protocol::localization::Language::ZhCn,
+            a,
+            context,
+            target,
+            selected,
+        )
+    }
     use super::*;
     use crate::{
         rules::{Rule, Rules},
@@ -221,13 +320,23 @@ mod tests {
             matches!(decide(&a,&c,&t,&json!({"id":"two","revision":1})).unwrap(),Decision::Use(id)if id=="two")
         );
         assert!(decide(&a, &c, &t, &json!({"id":"two","revision":0})).is_err());
-        a.start("manager", "one").unwrap();
+        a.start(
+            "manager",
+            "one",
+            sodeck_plugin_client::protocol::localization::Language::ZhCn,
+        )
+        .unwrap();
         assert!(matches!(decide(&a,&c,&t,&Value::Null).unwrap(),Decision::Use(id)if id=="one"));
     }
     #[test]
     fn endpoint_changes_unknown_state_and_foreign_context_are_not_reused() {
         let (mut a, c, t) = setup();
-        a.start("manager", "one").unwrap();
+        a.start(
+            "manager",
+            "one",
+            sodeck_plugin_client::protocol::localization::Language::ZhCn,
+        )
+        .unwrap();
         a.rules.items[0].name = "rename".into();
         assert!(decide(&a, &c, &t, &Value::Null).is_ok());
         a.rules.items[0].bind.port = 123;

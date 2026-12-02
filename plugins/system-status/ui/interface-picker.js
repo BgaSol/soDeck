@@ -1,15 +1,16 @@
+import {t,htmlT} from './localization.js';
 export function createInterfacePicker(onSelect) {
   const $ = id => document.getElementById(id);
   const text = (id, value) => { if ($(id).textContent !== value) $(id).textContent = value; };
   const events = new AbortController(), {signal} = events;
-  let selectedId;
+  let selectedId,lastItems=[],lastSelected;
   function interfaceRecord(node, item) {
-    const name = Object.assign(document.createElement('strong'), { textContent: item?.name || item?.id || '暂不可用' });
-    const addresses = Object.assign(document.createElement('span'), { className: 'interface-addresses', textContent: item?.removed ? '设备已移除' : item?.addresses?.length ? item.addresses.join(' · ') : item?.counterInstance ? '性能计数器实例，未映射物理网卡 · 未提供 IP' : '未提供 IP' });
+    const name = Object.assign(document.createElement('strong'), { textContent: item?.name || item?.id || t("ui.unavailable",{},"暂不可用") });
+    const addresses = Object.assign(document.createElement('span'), { className: 'interface-addresses', textContent: item?.removed ? t("ui.device.removed",{},"设备已移除") : item?.addresses?.length ? item.addresses.join(' · ') : item?.counterInstance ? t("ui.performance.counter.instance.not.mapped.to.a.physical.adapter",{},"性能计数器实例，未映射物理网卡 · 未提供 IP") : t("ui.no.ip.provided",{},"未提供 IP") });
     node.replaceChildren(name, addresses);
   }
   function interfaceOptions(items, selected) {
-    selectedId = selected?.id;
+    lastItems=items;lastSelected=selected;selectedId = selected?.id;
     const menu = $('interface-options'), trigger = $('interface');
     const rows = selected?.removed ? [...items, selected] : items;
     const signature = JSON.stringify(rows);
@@ -32,7 +33,7 @@ export function createInterfacePicker(onSelect) {
     const currentSignature = JSON.stringify(current || null);
     if (trigger.dataset.current !== currentSignature) { interfaceRecord($('interface-current'), current); trigger.dataset.current = currentSignature; }
     trigger.disabled = !items.length;
-    text('interface-count', items.length ? items.length + ' 个接口' : '');
+    text('interface-count', items.length ? t('status.interfaces',{count:items.length},'{count} 个接口') : '');
     if (trigger.disabled) closeInterfaces();
     else if (menu.matches(':popover-open')) positionInterfaces();
   }
@@ -70,5 +71,5 @@ export function createInterfacePicker(onSelect) {
   }, {signal});
   addEventListener('resize', () => { if ($('interface-options').matches(':popover-open')) positionInterfaces(); }, {signal});
 
-  return {update: interfaceOptions, close: closeInterfaces, dispose() { closeInterfaces(); events.abort(); }};
+  return {localize(){delete $('interface-options').dataset.items;delete $('interface').dataset.current;interfaceOptions(lastItems,lastSelected);},update: interfaceOptions, close: closeInterfaces, dispose() { closeInterfaces(); events.abort(); }};
 }

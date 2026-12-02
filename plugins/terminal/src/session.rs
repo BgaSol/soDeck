@@ -18,15 +18,29 @@ struct Size {
     rows: u32,
 }
 impl Size {
-    fn parse(data: &Value) -> Result<Self, RpcError> {
+    fn parse(data: &Value, client: &Client) -> Result<Self, RpcError> {
         let cols = data["cols"]
             .as_u64()
             .filter(|n| (2..=1000).contains(n))
-            .ok_or_else(|| RpcError::invalid("终端列数无效"))?;
+            .ok_or_else(|| {
+                RpcError::invalid(crate::localization::text(
+                    client.locale().language,
+                    "validation.columns",
+                    &serde_json::json!({}),
+                    "终端列数无效",
+                ))
+            })?;
         let rows = data["rows"]
             .as_u64()
             .filter(|n| (1..=500).contains(n))
-            .ok_or_else(|| RpcError::invalid("终端行数无效"))?;
+            .ok_or_else(|| {
+                RpcError::invalid(crate::localization::text(
+                    client.locale().language,
+                    "validation.rows",
+                    &serde_json::json!({}),
+                    "终端行数无效",
+                ))
+            })?;
         Ok(Self {
             cols: cols as u32,
             rows: rows as u32,
@@ -44,6 +58,7 @@ enum Startup {
 }
 struct Session {
     title: String,
+    title_message: Value,
     context: Value,
     config: Value,
     command: Option<String>,
@@ -62,7 +77,12 @@ pub struct Sessions {
 
 impl Sessions {
     pub fn create(&self, client: &Client, p: &Value) -> Result<(), RpcError> {
-        let view = p["viewId"].as_str().ok_or("缺少 viewId")?;
+        let view = p["viewId"].as_str().ok_or(crate::localization::text(
+            client.locale().language,
+            "validation.viewId",
+            &serde_json::json!({}),
+            "缺少 viewId",
+        ))?;
         let (slot, next) = {
             let mut all = self.entries.lock().unwrap();
             let next = all.len() + 1;
@@ -72,7 +92,7 @@ impl Sessions {
             let resolved = crate::resolve(client, &p["params"])?;
             let reading_auto = if resolved.launch == Launch::LoginShell && resolved.directory != DirectoryIntegration::Auto {
                 let settings = client.request(api::call::Settings(api::Page { page_id: "appearance".into() }))?;
-                settings["values"]["readingMode"].as_str().ok_or("终端阅读设置无效")? == "auto"
+                settings["values"]["readingMode"].as_str().ok_or(crate::localization::text(client.locale().language, "validation.reading", &serde_json::json!({}), "终端阅读设置无效"))? == "auto"
             } else { true };
             let (command, integration) = match &resolved.launch {
                 Launch::Command(command) => (Some(command.clone()), json!({"mode":"off"})),
@@ -87,33 +107,61 @@ impl Sessions {
             };
             Ok(Session {
                 title: resolved.title.clone().unwrap_or_else(|| format!("终端 {next}")),
+                title_message: if resolved.title.is_none() {json!({"key":"titles.terminal","args":{"number":next}})} else {Value::Null},
                 context: p["context"].clone(), config: resolved.value(), command, integration,
                 startup: Mutex::new(Startup::Waiting),
             })
         }).as_ref().map_err(Clone::clone)?;
         if slot.closed.load(Ordering::Acquire) {
-            return Err("终端页面已关闭".into());
+            return Err(crate::localization::text(
+                client.locale().language,
+                "session.closed",
+                &serde_json::json!({}),
+                "终端页面已关闭",
+            )
+            .into());
         }
         Ok(())
     }
-    fn slot(&self, view: &str) -> Result<Arc<Slot>, RpcError> {
+    fn slot(&self, view: &str, client: &Client) -> Result<Arc<Slot>, RpcError> {
         self.entries
             .lock()
             .unwrap()
             .get(view)
             .cloned()
-            .ok_or_else(|| "终端尚未创建".into())
+            .ok_or_else(|| {
+                crate::localization::text(
+                    client.locale().language,
+                    "session.notCreated",
+                    &serde_json::json!({}),
+                    "终端尚未创建",
+                )
+                .into()
+            })
     }
-    pub fn read(&self, p: &Value) -> Result<Value, RpcError> {
-        let slot = self.slot(p["viewId"].as_str().ok_or("缺少 viewId")?)?;
-        let session = slot.get(p)?;
+    pub fn read(&self, client: &Client, p: &Value) -> Result<Value, RpcError> {
+        let slot = self.slot(
+            p["viewId"].as_str().ok_or(crate::localization::text(
+                client.locale().language,
+                "validation.viewId",
+                &serde_json::json!({}),
+                "缺少 viewId",
+            ))?,
+            client,
+        )?;
+        let session = slot.get(p, client)?;
         Ok(session.value())
     }
     pub fn start(&self, client: &Client, p: &Value) -> Result<Value, RpcError> {
-        let view = p["viewId"].as_str().ok_or("缺少 viewId")?;
-        let supplied = Size::parse(&p["data"])?;
-        let slot = self.slot(view)?;
-        let session = slot.get(p)?;
+        let view = p["viewId"].as_str().ok_or(crate::localization::text(
+            client.locale().language,
+            "validation.viewId",
+            &serde_json::json!({}),
+            "缺少 viewId",
+        ))?;
+        let supplied = Size::parse(&p["data"], client)?;
+        let slot = self.slot(view, client)?;
+        let session = slot.get(p, client)?;
         let size = {
             let mut state = session.startup.lock().unwrap();
             match &*state {
@@ -154,7 +202,13 @@ impl Sessions {
             if let Ok(resource) = result {
                 close(client, resource.id)?;
             }
-            return Err("终端页面已关闭".into());
+            return Err(crate::localization::text(
+                client.locale().language,
+                "session.closed",
+                &serde_json::json!({}),
+                "终端页面已关闭",
+            )
+            .into());
         }
         *state = match result {
             Ok(resource) => Startup::Opened {
@@ -195,18 +249,35 @@ impl Sessions {
     }
 }
 impl Slot {
-    fn get(&self, p: &Value) -> Result<&Session, RpcError> {
+    fn get(&self, p: &Value, client: &Client) -> Result<&Session, RpcError> {
         if self.closed.load(Ordering::Acquire) {
-            return Err("终端页面已关闭".into());
+            return Err(crate::localization::text(
+                client.locale().language,
+                "session.closed",
+                &serde_json::json!({}),
+                "终端页面已关闭",
+            )
+            .into());
         }
         let session = self
             .session
             .get()
-            .ok_or("终端仍在准备")?
+            .ok_or(crate::localization::text(
+                client.locale().language,
+                "session.preparing",
+                &serde_json::json!({}),
+                "终端仍在准备",
+            ))?
             .as_ref()
             .map_err(Clone::clone)?;
         if session.context != p["context"] {
-            return Err("终端上下文已改变".into());
+            return Err(crate::localization::text(
+                client.locale().language,
+                "session.contextChanged",
+                &serde_json::json!({}),
+                "终端上下文已改变",
+            )
+            .into());
         }
         Ok(session)
     }
@@ -228,7 +299,7 @@ impl Session {
                 Some(*size),
             ),
         };
-        json!({"startup":startup,"streamId":id,"initialSize":size.map(Size::value),"title":self.title,"openedContext":self.context,"integration":self.integration,"createParams":self.config})
+        json!({"startup":startup,"streamId":id,"initialSize":size.map(Size::value),"title":self.title,"titleMessage":self.title_message,"openedContext":self.context,"integration":self.integration,"createParams":self.config})
     }
 }
 fn close(client: &Client, id: String) -> Result<(), RpcError> {

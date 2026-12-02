@@ -47,9 +47,19 @@ impl AppCore {
     ) -> Result<(), String> {
         let window = {
             let ui = self.ui_state();
-            let op = ui.lifecycle.operations.get(token).ok_or("关闭操作已失效")?;
+            let op = ui.lifecycle.operations.get(token).ok_or_else(|| {
+                self.text(
+                    "component.feedback.the.close.operation.expired",
+                    &json!({}),
+                    "关闭操作已失效",
+                )
+            })?;
             if ids != op.views {
-                return Err("关闭页面集合已改变".into());
+                return Err(self.text(
+                    "component.feedback.the.set.of.pages.to.close.has.changed",
+                    &json!({}),
+                    "关闭页面集合已改变",
+                ));
             }
             op.window.clone()
         };
@@ -58,7 +68,11 @@ impl AppCore {
             return Ok(());
         }
         if !matches!(decision, "save" | "discard") {
-            return Err("关闭决定无效".into());
+            return Err(self.text(
+                "component.feedback.invalid.close.decision",
+                &json!({}),
+                "关闭决定无效",
+            ));
         }
         {
             let mut ui = self.ui_state();
@@ -71,7 +85,11 @@ impl AppCore {
         if op.phase == Phase::Completed {
             Ok(())
         } else {
-            let error = op.error.unwrap_or("关闭未完成".into());
+            let error = op.error.unwrap_or(self.text(
+                "component.feedback.closing.has.not.completed",
+                &json!({}),
+                "关闭未完成",
+            ));
             if op.phase == Phase::Deciding {
                 self.close_abort(token);
             }
@@ -83,7 +101,11 @@ impl AppCore {
             if op.window == window {
                 Ok(())
             } else {
-                Err("关闭操作不属于此窗口".into())
+                Err(self.text(
+                    "component.feedback.the.close.operation.does.not.belong.to.this.window",
+                    &json!({}),
+                    "关闭操作不属于此窗口",
+                ))
             }
         })
     }

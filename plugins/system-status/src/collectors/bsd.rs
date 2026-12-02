@@ -6,30 +6,38 @@ pub fn command(family: Family, group: &str) -> String {
  "topology"=>"s load uptime; s interfaces ifconfig -a; s filesystems df -Pkl".into(),
  "capacity"=>"s filesystems df -Pkl".into(),"uptime"=>"s boottime sysctl -n kern.boottime; s now date +%s".into(),_=>unreachable!()}
 }
-pub fn decode(group: &str, s: &Sections) -> Sample {
+pub fn decode(language: Language, group: &str, s: &Sections) -> Sample {
     match group {
-        "identity" => Sample::Identity(identity(s, false).into()),
+        "identity" => Sample::Identity(identity(language, s, false).into()),
         "dynamic" => Sample::Dynamic(Dynamic {
-            cpu: required(s, "cpu")
+            cpu: required(language, s, "cpu")
                 .and_then(|s| {
                     let n = s
                         .split_whitespace()
-                        .map(number)
+                        .map(|value| number(language, value))
                         .collect::<Result<Vec<_>, _>>()?;
                     if n.len() != 5 {
-                        return Err("CPU 计数缺项".into());
+                        return Err(t(
+                            language,
+                            "collector.cpuIncomplete",
+                            json!({}),
+                            "CPU 计数缺项",
+                        ));
                     }
                     Ok(Cpu::Counter(
-                        n.iter()
-                            .try_fold(0u64, |a, b| a.checked_add(*b))
-                            .ok_or("CPU 计数溢出")?,
+                        n.iter().try_fold(0u64, |a, b| a.checked_add(*b)).ok_or(t(
+                            language,
+                            "collector.cpuOverflow",
+                            json!({}),
+                            "CPU 计数溢出",
+                        ))?,
                         n[4],
                     ))
                 })
                 .into(),
             memory: Read::Unsupported,
-            network: required(s, "network")
-                .and_then(links)
+            network: required(language, s, "network")
+                .and_then(|value| links(language, value))
                 .map(|r| {
                     r.into_iter()
                         .map(|l| Counter {
@@ -53,11 +61,11 @@ pub fn decode(group: &str, s: &Sections) -> Sample {
             swap: None,
         }),
         "topology" => Sample::Topology(Topology {
-            interfaces: required(s, "interfaces")
-                .and_then(|s| ifconfig(s, &[], false))
+            interfaces: required(language, s, "interfaces")
+                .and_then(|s| ifconfig(language, s, &[], false))
                 .into(),
-            mounts: required(s, "filesystems")
-                .and_then(capacities)
+            mounts: required(language, s, "filesystems")
+                .and_then(|value| capacities(language, value))
                 .map(|rows| MountScan {
                     rows: rows
                         .into_iter()
@@ -74,23 +82,28 @@ pub fn decode(group: &str, s: &Sections) -> Sample {
                         })
                         .collect(),
                     complete: false,
-                    reason: Some("df 仅提供部分本地挂载拓扑".into()),
+                    reason: Some(t(
+                        language,
+                        "collector.bsdMountsPartial",
+                        json!({}),
+                        "df 仅提供部分本地挂载拓扑",
+                    )),
                 })
                 .into(),
-            load: required(s, "load")
+            load: required(language, s, "load")
                 .map(|v| Load::Text(limited(v.trim(), 512)))
                 .into(),
         }),
         "capacity" => Sample::Capacity(
-            required(s, "filesystems")
-                .and_then(capacities)
+            required(language, s, "filesystems")
+                .and_then(|value| capacities(language, value))
                 .map(|rows| CapacitySample {
                     rows,
                     failures: Vec::new(),
                 })
                 .into(),
         ),
-        "uptime" => Sample::Uptime(uptime(s, true).into()),
+        "uptime" => Sample::Uptime(uptime(language, s, true).into()),
         _ => unreachable!(),
     }
 }

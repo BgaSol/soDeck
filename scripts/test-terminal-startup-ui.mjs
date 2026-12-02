@@ -53,7 +53,7 @@ try{
       window.sourceOpened=()=>{cols=61;opened=true;};
       window.changeSettings=()=>post({type:'settingsChanged',settings:{pageId:'appearance',definitionToken:'test',revision:'1',values:{font:{source:'preset',id:'source-code-pro'},fontSize:18}}});
       addEventListener('message',e=>{const m=e.data,p=m.params;if(e.source!==iframe.contentWindow||m.channel!=='sodeck-ui-v2')return;
-        if(m.type==='ready'){post({type:'mount',visible:scenario!=='hidden',readOnly:scenario.startsWith('candidate'),context:{generation:1},data:state()});return;}
+        if(m.type==='ready'){post({type:'mount',locale:{preference:'zh-CN',language:'zh-CN',revision:'1'},visible:scenario!=='hidden',readOnly:scenario.startsWith('candidate'),context:{generation:1},data:state()});return;}
         if(m.type==='prepared'){window.prepared=true;if(!scenario.startsWith('candidate'))window.own();return;}
         if(m.type!=='request')return;let data={};
         if(m.method==='read'){window.reads++;data=state();}

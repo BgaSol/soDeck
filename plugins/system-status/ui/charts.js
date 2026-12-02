@@ -1,3 +1,4 @@
+import {t,htmlT} from './localization.js';
 export function path(points, maximum = 100, gapMs = 30000, end = points.at(-1)?.at || Date.now()) {
   const start = end - 300000;
   let result = '', open = false, previous;
@@ -34,7 +35,7 @@ export function draw(svg, series, maximum = 100, gapMs = 30000, format = value =
     svg.append(node('path', { d, class: 'series ' + s.className }));
   }
   const title = node('title', {});
-  title.textContent = available ? '最近五分钟，' + points.length + ' 个观察时刻。方向键查看历史。' : '等待有效采样。未知值和采样缺口不补零。';
+  title.textContent = available ? t('status.chartSummary',{count:points.length},'最近五分钟，{count} 个观察时刻。方向键查看历史。') : t("ui.waiting.for.valid.readings.unknown.values.and.sampling.gaps",{},"等待有效采样。未知值和采样缺口不补零。");
   svg.prepend(title);
   const cursor = node('line', { y1: 1, y2: 47, class: 'cursor-line', visibility: 'hidden' });
   svg.append(cursor);
@@ -53,9 +54,9 @@ export function draw(svg, series, maximum = 100, gapMs = 30000, format = value =
     const values = series.map(s => {
       const value = s.points.find(sample => sample.at === p.at)?.value;
       if (Number.isFinite(value)) svg.append(node('circle', { cx: x, cy: 46 - Math.max(0, Math.min(maximum, value)) / maximum * 44, r: 2.5, class: 'sample-point ' + s.className }));
-      return s.label + ' ' + (Number.isFinite(value) ? format(value) : '采样缺口');
+      return s.label + ' ' + (Number.isFinite(value) ? format(value) : t("ui.sampling.gap",{},"采样缺口"));
     });
-    tooltip.textContent = new Date(p.at).toLocaleTimeString() + ' · ' + values.join(' / ');
+    tooltip.textContent = new Date(p.at).toLocaleTimeString(globalThis.sodeck?.locale?.language||'zh-CN',{hour12:false}) + ' · ' + values.join(' / ');
     tooltip.hidden = false;
   }
   svg.onpointermove = e => {

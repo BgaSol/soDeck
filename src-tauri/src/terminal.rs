@@ -1,4 +1,5 @@
 //! Core PTY primitives. Terminal emulation and display checkpoints belong to plugins.
+pub(crate) mod localization;
 use crate::execution_output::OutputTarget;
 #[cfg(test)]
 use crate::remote_execution::QueuedInput;
@@ -10,6 +11,7 @@ use crate::{
     streams::{Replay, Sink, BLOCK},
     AppCore,
 };
+use localization::text;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::time::Instant;
@@ -41,10 +43,17 @@ impl Terminal {
         sequence: u64,
         data: Vec<u8>,
     ) -> Result<oneshot::Receiver<InputOutcome>, String> {
+        let l = &self.execution.localizer;
         let mut next = self.next_input.lock().unwrap();
         let n = next.entry(token.into()).or_insert(0);
         if sequence != *n {
-            return Err("终端输入序号无效，不自动重放输入".into());
+            return Err(l
+                .text(
+                    "terminalSequence",
+                    &json!({}),
+                    "终端输入序号无效，不自动重放输入",
+                )
+                .into());
         }
         let rx = self.enqueue_write(data)?;
         *n += 1;
@@ -65,6 +74,7 @@ impl Terminals {
             .find(|t| t.owner.view == view)
             .cloned();
         if let Some(t) = terminal {
+            let l = &t.execution.localizer;
             if t.execution.worker_done.is_cancelled() || t.tasks.finished() {
                 return Ok(());
             }
@@ -72,8 +82,14 @@ impl Terminals {
             let outcome = tauri::async_runtime::block_on(async {
                 tokio::time::timeout(std::time::Duration::from_secs(5), rx)
                     .await
-                    .map_err(|_| "终端输入排空超时".to_string())?
-                    .map_err(|_| "终端已结束".to_string())
+                    .map_err(|_| {
+                        l.text("drainTimeout", &json!({}), "终端输入排空超时")
+                            .to_string()
+                    })?
+                    .map_err(|_| {
+                        l.text("terminalEnded", &json!({}), "终端已结束")
+                            .to_string()
+                    })
             })?;
             input_result(outcome)?;
         }
@@ -177,19 +193,38 @@ impl AppCore {
             .unwrap()
             .get(id)
             .cloned()
-            .ok_or("终端已关闭")?;
+            .ok_or(text(
+                self.locale().language,
+                "terminalClosed",
+                &json!({}),
+                "终端已关闭",
+            ))?;
         if terminal.owner.view != view.id
             || terminal.owner.plugin != view.plugin_id
             || terminal.owner.instance != view.plugin_instance_id
         {
-            return Err("终端不属于此页面".into());
+            return Err(text(
+                self.locale().language,
+                "terminalOwned",
+                &json!({}),
+                "终端不属于此页面",
+            )
+            .into());
         }
         self.workspace_state()
             .validate_owned(window, &terminal.owner.context)?;
         self.workspace_state()
             .validate_context(&terminal.owner.context)?;
         let rx = terminal.enqueue_write(data)?;
-        input_result(rx.await.map_err(|_| "终端已结束".to_string())?)
+        input_result(rx.await.map_err(|_| {
+            text(
+                self.locale().language,
+                "terminalEnded",
+                &json!({}),
+                "终端已结束",
+            )
+            .to_string()
+        })?)
     }
 
     pub(crate) fn terminal_open(
@@ -206,7 +241,13 @@ impl AppCore {
             .as_ref()
             .is_some_and(|s| s.is_empty() || s.len() > 32 * 1024 || s.contains('\0'))
         {
-            return Err("终端启动命令无效或超过 32 KiB".into());
+            return Err(text(
+                self.locale().language,
+                "terminalCommand",
+                &json!({}),
+                "终端启动命令无效或超过 32 KiB",
+            )
+            .into());
         }
         let owner = self.resource_owner(plugin, instance, view)?;
         self.workspace_state().validate_context(&owner.context)?;
@@ -224,7 +265,7 @@ impl AppCore {
                 crate::core::now(),
                 id
             ));
-        let output = Arc::new(Replay::journaled(recovery)?);
+        let output = Arc::new(Replay::journaled_localized(recovery, Arc::downgrade(self))?);
         let admission = self.resource_admission(&owner)?;
         let mut entries = self.terminals.entries.lock().unwrap();
         entries.retain(|_, terminal| !terminal.cancel.is_cancelled() || !terminal.tasks.finished());
@@ -235,9 +276,15 @@ impl AppCore {
             return Ok(json!({"id":id}));
         }
         if entries.len() >= 128 {
-            return Err("终端数量已达上限，请先关闭不用的终端".into());
+            return Err(text(
+                self.locale().language,
+                "terminalLimit",
+                &json!({}),
+                "终端数量已达上限，请先关闭不用的终端",
+            )
+            .into());
         }
-        let (execution, rx) = Execution::create(owner.clone());
+        let (execution, rx) = Execution::create_localized(owner.clone(), Arc::downgrade(self));
         let terminal = Arc::new(Terminal {
             owner,
             output,
@@ -246,7 +293,7 @@ impl AppCore {
             tasks: Arc::new(crate::resource_tasks::Tasks::default()),
             next_input: Mutex::new(HashMap::new()),
         });
-        let task = terminal.tasks.enter()?;
+        let task = terminal.tasks.enter_localized(self.locale().language)?;
         entries.insert(id.clone(), terminal.clone());
         drop(entries);
         drop(admission);
@@ -283,7 +330,13 @@ impl AppCore {
         let entries = self.terminals.entries.lock().unwrap();
         if let Some(t) = entries.get(id) {
             if t.owner.plugin != plugin || t.owner.instance != instance {
-                return Err("终端不属于此插件实例".into());
+                return Err(text(
+                    self.locale().language,
+                    "terminalInstance",
+                    &json!({}),
+                    "终端不属于此插件实例",
+                )
+                .into());
             }
             t.cancel.cancel();
             t.tasks.close();
@@ -296,8 +349,10 @@ impl AppCore {
         token: &str,
         request: DataRequest,
         sink: Option<Sink>,
-    ) -> Result<(), String> {
-        let view = self.ui_data_view(window, token)?;
+    ) -> Result<(), sodeck_plugin_protocol::ApiError> {
+        let view = self
+            .ui_data_view(window, token)
+            .map_err(|e| sodeck_plugin_protocol::ApiError::session("surfaceClosed", e))?;
         let terminal = self
             .terminals
             .entries
@@ -305,12 +360,23 @@ impl AppCore {
             .unwrap()
             .get(request.id())
             .cloned()
-            .ok_or("终端已关闭")?;
+            .ok_or(text(
+                self.locale().language,
+                "terminalClosed",
+                &json!({}),
+                "终端已关闭",
+            ))?;
         if terminal.owner.view != view.id
             || terminal.owner.plugin != view.plugin_id
             || terminal.owner.instance != view.plugin_instance_id
         {
-            return Err("终端不属于此页面".into());
+            return Err(text(
+                self.locale().language,
+                "terminalOwned",
+                &json!({}),
+                "终端不属于此页面",
+            )
+            .into());
         }
         match request {
             DataRequest::Attach { .. } => {
@@ -326,7 +392,7 @@ impl AppCore {
                 let window = window.to_string();
                 let token = token.to_string();
                 let check = token.clone();
-                let task = terminal.tasks.enter()?;
+                let task = terminal.tasks.enter_localized(self.locale().language)?;
                 let cancel = terminal.cancel.clone();
                 tauri::async_runtime::spawn(async move {
                     let _task = task;
@@ -336,10 +402,22 @@ impl AppCore {
                 });
                 Ok(())
             }
-            DataRequest::Ack { packet, .. } => terminal.output.ack(token, packet),
+            DataRequest::Ack { packet, .. } => {
+                terminal.output.ack(token, packet).map_err(Into::into)
+            }
             DataRequest::Metadata { metadata, .. } => {
-                let _admission = self.surface_write_admission(window, token)?;
-                terminal.output.metadata(token, metadata)
+                let _admission = self
+                    .surface_write_admission(window, token)
+                    .map_err(|e| sodeck_plugin_protocol::ApiError::session("surfaceClosed", e))?;
+                if metadata.to_string().len() > 8192 {
+                    return Err(sodeck_plugin_protocol::ApiError::invalid(
+                        "Terminal reading state exceeds limit",
+                    ));
+                }
+                terminal
+                    .output
+                    .metadata(token, metadata)
+                    .map_err(|e| sodeck_plugin_protocol::ApiError::session("surfaceClosed", e))
             }
             DataRequest::Checkpoint {
                 offset,
@@ -349,17 +427,22 @@ impl AppCore {
                 done,
                 ..
             } => {
-                let _admission = self.surface_write_admission(window, token)?;
+                let _admission = self
+                    .surface_write_admission(window, token)
+                    .map_err(|e| sodeck_plugin_protocol::ApiError::session("surfaceClosed", e))?;
                 terminal
                     .output
                     .checkpoint(token, offset, data, metadata, begin, done)
+                    .map_err(Into::into)
             }
             DataRequest::Detach { .. } => {
                 terminal.output.detach(token);
                 Ok(())
             }
             DataRequest::Resize { cols, rows, .. } => {
-                let admission = self.surface_write_admission(window, token)?;
+                let admission = self
+                    .surface_write_admission(window, token)
+                    .map_err(|e| sodeck_plugin_protocol::ApiError::session("surfaceClosed", e))?;
                 dimensions(cols, rows)?;
                 admission
                     .workspaces
@@ -368,19 +451,47 @@ impl AppCore {
                     .execution
                     .submit(InputOperation::Resize(cols, rows))
                     .map(|_| ())
+                    .map_err(|message| {
+                        let code = message
+                            .split(':')
+                            .next()
+                            .filter(|code| {
+                                ["resourceBusy", "inputClosed", "invalidParams"].contains(code)
+                            })
+                            .unwrap_or("inputFailed")
+                            .to_owned();
+                        sodeck_plugin_protocol::ApiError::session(&code, message)
+                    })
             }
             DataRequest::Write { sequence, data, .. } => {
                 let rx = {
-                    let admission = self.surface_write_admission(window, token)?;
+                    let admission = self.surface_write_admission(window, token).map_err(|e| {
+                        sodeck_plugin_protocol::ApiError::session("surfaceClosed", e)
+                    })?;
                     if data.len() > BLOCK {
-                        return Err("终端输入块超过 16 KiB".into());
+                        return Err(text(
+                            self.locale().language,
+                            "terminalInputLimit",
+                            &json!({}),
+                            "终端输入块超过 16 KiB",
+                        )
+                        .into());
                     }
                     admission
                         .workspaces
                         .validate_context(&terminal.owner.context)?;
                     terminal.enqueue_surface_write(token, sequence, data)?
                 };
-                input_result(rx.await.map_err(|_| "终端已结束".to_string())?)
+                input_result(rx.await.map_err(|_| {
+                    text(
+                        self.locale().language,
+                        "terminalEnded",
+                        &json!({}),
+                        "终端已结束",
+                    )
+                    .to_string()
+                })?)
+                .map_err(Into::into)
             }
         }
     }

@@ -4,7 +4,7 @@
   "description": "通过当前服务器建立本地 TCP 转发和 SOCKS5 代理，按规则查看连接与流量。",
   "icon": "network",
   "order": 30,
-  "apiVersion": "2.2",
+  "apiVersion": "2.3",
   "binary": "sodeck-network-proxy",
   "tagPrefix": "plugin-network-proxy-v",
   "ui": {
@@ -103,5 +103,15 @@
   },
   "icons": {
     "network": "assets/icons/network.svg"
+  },
+  "localizations": {
+    "zh-CN": {
+      "plugin.name": "网络隧道",
+      "plugin.description": "通过当前服务器建立本地 TCP 转发和 SOCKS5 代理，按规则查看连接与流量。"
+    },
+    "en": {
+      "plugin.name": "Network tunnels",
+      "plugin.description": "Create local TCP forwards and SOCKS5 proxies through this server, with per-rule connections and traffic."
+    }
   }
 }

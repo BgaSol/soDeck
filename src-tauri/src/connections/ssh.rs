@@ -21,32 +21,51 @@ pub(crate) struct Client {
     index: usize,
     keys: Arc<HostKeys>,
 }
-pub(super) fn tcp_failure(error: russh::Error) -> sodeck_plugin_protocol::network::NetworkFailure {
+pub(super) fn tcp_failure(
+    error: russh::Error,
+    language: crate::localization::Language,
+) -> sodeck_plugin_protocol::network::NetworkFailure {
     use russh::{ChannelOpenFailure as Reason, Error};
     use sodeck_plugin_protocol::network::{
         FailureCode as Code, FailureStage as Stage, NetworkFailure,
     };
+    let t =
+        |key, fallback| super::localization::text(language, key, &serde_json::json!({}), fallback);
     if let Error::IO(error) = error {
-        return NetworkFailure::io(error, Stage::TargetConnect);
+        let (code, key, fallback) = match error.kind() {
+            std::io::ErrorKind::ConnectionRefused => (
+                Code::ConnectionRefused,
+                "connectionRefused",
+                "连接被拒绝，请检查地址、端口和服务",
+            ),
+            std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock => {
+                (Code::Timeout, "operationTimeout", "网络操作超时")
+            }
+            _ => (Code::IoFailed, "ioFailed", "网络读写失败"),
+        };
+        return NetworkFailure::new(code, Stage::TargetConnect, &t(key, fallback))
+            .with_diagnostic(error);
     }
     let failure = match &error {
-        Error::ChannelOpenFailure(Reason::AdministrativelyProhibited) => NetworkFailure::new(Code::ForwardingDenied, Stage::TargetConnect, "SSH 服务器拒绝端口转发")
-            .with_hint("请检查服务器转发策略，例如 AllowTcpForwarding、DisableForwarding、PermitOpen 或登录密钥限制。"),
-        Error::ChannelOpenFailure(Reason::ConnectFailed) => NetworkFailure::new(Code::TargetConnectFailed, Stage::TargetConnect, "SSH 服务器未能连接目标")
-            .with_hint("请从远端服务器核对目标地址、端口、服务及域名解析。"),
-        Error::ChannelOpenFailure(Reason::UnknownChannelType) => NetworkFailure::new(Code::ForwardingUnsupported, Stage::TargetConnect, "SSH 服务器不支持此转发通道"),
-        Error::ChannelOpenFailure(Reason::ResourceShortage) => NetworkFailure::new(Code::ResourceLimit, Stage::TargetConnect, "SSH 服务器通道资源不足"),
-        Error::Disconnect | Error::HUP => NetworkFailure::session_lost(Stage::TargetConnect),
-        Error::ConnectionTimeout => NetworkFailure::timeout(Stage::TargetConnect, "目标连接超时"),
-        _ => NetworkFailure::new(Code::Unknown, Stage::TargetConnect, "无法建立远端 TCP 通道"),
+        Error::ChannelOpenFailure(Reason::AdministrativelyProhibited) => NetworkFailure::new(Code::ForwardingDenied, Stage::TargetConnect, &t("forwardingDenied","SSH 服务器拒绝端口转发"))
+            .with_hint(&t("forwardingDeniedHint","请检查服务器转发策略，例如 AllowTcpForwarding、DisableForwarding、PermitOpen 或登录密钥限制。")),
+        Error::ChannelOpenFailure(Reason::ConnectFailed) => NetworkFailure::new(Code::TargetConnectFailed, Stage::TargetConnect, &t("targetConnectFailed","SSH 服务器未能连接目标"))
+            .with_hint(&t("targetConnectHint","请从远端服务器核对目标地址、端口、服务及域名解析。")),
+        Error::ChannelOpenFailure(Reason::UnknownChannelType) => NetworkFailure::new(Code::ForwardingUnsupported, Stage::TargetConnect, &t("forwardingUnsupported","SSH 服务器不支持此转发通道")),
+        Error::ChannelOpenFailure(Reason::ResourceShortage) => NetworkFailure::new(Code::ResourceLimit, Stage::TargetConnect, &t("channelResources","SSH 服务器通道资源不足")),
+        Error::Disconnect | Error::HUP => NetworkFailure::new(Code::SessionLost, Stage::TargetConnect,&t("disconnected","服务器连接已断开")),
+        Error::ConnectionTimeout => NetworkFailure::timeout(Stage::TargetConnect, &t("targetTimeout","目标连接超时")),
+        _ => NetworkFailure::new(Code::Unknown, Stage::TargetConnect, &t("tcpChannelFailed","无法建立远端 TCP 通道")),
     };
     failure.with_diagnostic(error)
 }
 
 #[cfg(test)]
 mod tcp_failure_tests {
-    use super::*;
     use sodeck_plugin_protocol::network::FailureCode;
+    fn tcp_failure(error: russh::Error) -> sodeck_plugin_protocol::network::NetworkFailure {
+        super::tcp_failure(error, crate::localization::Language::ZhCn)
+    }
     #[test]
     fn channel_rejections_keep_their_actual_meaning() {
         use russh::ChannelOpenFailure as R;
@@ -79,6 +98,13 @@ mod tcp_failure_tests {
             tcp_failure(russh::Error::HUP).code,
             FailureCode::SessionLost
         );
+        let english = super::tcp_failure(
+            russh::Error::ChannelOpenFailure(R::AdministrativelyProhibited),
+            crate::localization::Language::En,
+        );
+        assert_eq!(english.code, FailureCode::ForwardingDenied);
+        assert_eq!(english.message, "The SSH server rejected port forwarding");
+        assert!(english.hint.unwrap().contains("AllowTcpForwarding"));
     }
 }
 impl client::Handler for Client {
@@ -87,17 +113,24 @@ impl client::Handler for Client {
         let public = match public {
             PublicKeyOrCertificate::PublicKey { key, .. } => key,
             _ => {
-                return Err(Error::new(
+                return Err(Error::source(
                     "hostCertificate",
+                    "hostCertificate",
+                    serde_json::json!({}),
                     "当前版本尚不支持 SSH 主机证书，请使用普通主机密钥",
                 ))
             }
         };
         let key = Key {
             algorithm: public.algorithm().to_string(),
-            public_key: public
-                .to_openssh()
-                .map_err(|_| Error::new("hostKey", "无法编码 SSH 主机密钥"))?,
+            public_key: public.to_openssh().map_err(|_| {
+                Error::source(
+                    "hostKey",
+                    "hostKeyEncoding",
+                    serde_json::json!({}),
+                    "无法编码 SSH 主机密钥",
+                )
+            })?,
             fingerprint: public.fingerprint(HashAlg::Sha256).to_string(),
         };
         let previous = self.keys.get(&self.trust_scope)?;
@@ -109,8 +142,10 @@ impl client::Handler for Client {
         }
         let attempt = self.attempt.upgrade().ok_or_else(Error::cancelled)?;
         if attempt.view().state != "connecting" {
-            return Err(Error::new(
+            return Err(Error::source(
                 "hostChanged",
+                "hostRekeyChanged",
+                serde_json::json!({}),
                 "已连接服务器在密钥重协商时更换身份，连接已停止",
             ));
         }
@@ -126,8 +161,10 @@ impl client::Handler for Client {
             })
             .await?;
         if !matches!(reply, Answer::HostKey { accept: true }) {
-            return Err(Error::new(
+            return Err(Error::source(
                 "hostRejected",
+                "hostRejected",
+                serde_json::json!({}),
                 "未信任此 SSH 主机密钥，连接已停止",
             ));
         }
@@ -204,7 +241,14 @@ pub(super) async fn connect(
                 })
                 .await?
             }
-            _ => return Err(Error::new("credentials", "缺少 SSH 认证资料")),
+            _ => {
+                return Err(Error::source(
+                    "credentials",
+                    "sshCredentialsMissing",
+                    serde_json::json!({}),
+                    "缺少 SSH 认证资料",
+                ))
+            }
         };
         if result.success() {
             return Ok(handle);
@@ -218,7 +262,11 @@ pub(super) async fn connect(
             node,
             index,
             authentication,
-            Some("SSH 认证失败，请检查用户名并重新输入凭据。"),
+            Some(&a.text(
+                "sshAuthenticationFailed",
+                &serde_json::json!({}),
+                "SSH 认证失败，请检查用户名并重新输入凭据。",
+            )),
         )
         .await?;
     }
@@ -227,27 +275,63 @@ async fn load_key(node: &Node) -> Result<russh::keys::PrivateKey, Error> {
     let Auth::Key { path, passphrase } = &node.auth else {
         unreachable!()
     };
-    let path = path
-        .clone()
-        .ok_or_else(|| Error::new("keyPath", "请选择私钥文件"))?;
+    let path = path.clone().ok_or_else(|| {
+        Error::source(
+            "keyPath",
+            "keyPath",
+            serde_json::json!({}),
+            "请选择私钥文件",
+        )
+    })?;
     let passphrase = passphrase.clone();
     tokio::task::spawn_blocking(move || {
-        let bytes = super::private_key::read(std::path::Path::new(&path))
-            .map_err(|_| Error::new("keyRead", "无法读取私钥文件或文件超过 1 MiB"))?;
+        let bytes = super::private_key::read(std::path::Path::new(&path)).map_err(|_| {
+            Error::source(
+                "keyRead",
+                "keyRead",
+                serde_json::json!({}),
+                "无法读取私钥文件或文件超过 1 MiB",
+            )
+        })?;
         let encrypted =
             russh::keys::PrivateKey::from_openssh(&bytes).is_ok_and(|k| k.is_encrypted());
         if passphrase.as_ref().is_none_or(|p| p.is_empty()) && encrypted {
-            return Err(Error::new("keyEncrypted", "私钥已加密，请提供口令"));
+            return Err(Error::source(
+                "keyEncrypted",
+                "keyEncrypted",
+                serde_json::json!({}),
+                "私钥已加密，请提供口令",
+            ));
         }
         russh::keys::decode_secret_key(&bytes, passphrase.as_deref().filter(|p| !p.is_empty()))
             .map_err(|e| match e {
-                russh::keys::Error::KeyIsEncrypted => {
-                    Error::new("keyEncrypted", "私钥已加密，请提供口令")
-                }
-                _ if encrypted => Error::new("keyPassphrase", "私钥口令错误，请重新输入"),
-                _ => Error::new("keyParse", "私钥格式无效、不支持或口令错误"),
+                russh::keys::Error::KeyIsEncrypted => Error::source(
+                    "keyEncrypted",
+                    "keyEncrypted",
+                    serde_json::json!({}),
+                    "私钥已加密，请提供口令",
+                ),
+                _ if encrypted => Error::source(
+                    "keyPassphrase",
+                    "keyPassphrase",
+                    serde_json::json!({}),
+                    "私钥口令错误，请重新输入",
+                ),
+                _ => Error::source(
+                    "keyParse",
+                    "keyParse",
+                    serde_json::json!({}),
+                    "私钥格式无效、不支持或口令错误",
+                ),
             })
     })
     .await
-    .map_err(|_| Error::new("keyRead", "私钥读取任务失败"))?
+    .map_err(|_| {
+        Error::source(
+            "keyRead",
+            "keyTask",
+            serde_json::json!({}),
+            "私钥读取任务失败",
+        )
+    })?
 }

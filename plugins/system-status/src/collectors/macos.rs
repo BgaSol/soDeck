@@ -7,24 +7,46 @@ pub fn command(group: &str) -> String {
  "capacity"=>"s filesystems /bin/df -Pkl".into(),
  "uptime"=>"s boottime /usr/sbin/sysctl -n kern.boottime; s now /bin/date +%s".into(),_=>unreachable!()}
 }
-pub fn memory_vm(text: &str, total: u64) -> Result<Memory, String> {
+pub fn memory_vm(language: Language, text: &str, total: u64) -> Result<Memory, String> {
     let page = text
         .lines()
         .next()
         .and_then(|s| s.split("page size of ").nth(1))
         .and_then(|s| s.split_whitespace().next())
-        .ok_or("缺少页大小")?;
-    let page = number(page)?;
+        .ok_or(t(
+            language,
+            "collector.pageMissing",
+            json!({}),
+            "缺少页大小",
+        ))?;
+    let page = number(language, page)?;
     if !matches!(page, 4096 | 16384) {
-        return Err("不支持的内存页大小".into());
+        return Err(t(
+            language,
+            "collector.pageUnsupported",
+            json!({}),
+            "不支持的内存页大小",
+        ));
     }
     let mut pages = std::collections::BTreeMap::new();
     for line in text.lines().skip(1) {
         if let Some((name, n)) = line.split_once(':') {
-            pages.insert(name.trim(), number(n.trim().trim_end_matches('.'))?);
+            pages.insert(
+                name.trim(),
+                number(language, n.trim().trim_end_matches('.'))?,
+            );
         }
     }
-    let get = |k| pages.get(k).copied().ok_or_else(|| format!("缺少 {k}"));
+    let get = |k| {
+        pages.get(k).copied().ok_or_else(|| {
+            t(
+                language,
+                "collector.missingValue",
+                json!({"k":k}),
+                "缺少 {k}",
+            )
+        })
+    };
     let anonymous = get("Anonymous pages")?;
     let purgeable = get("Pages purgeable")?;
     let wired = get("Pages wired down")?;
@@ -34,48 +56,112 @@ pub fn memory_vm(text: &str, total: u64) -> Result<Memory, String> {
         .and_then(|v| v.checked_add(wired))
         .and_then(|v| v.checked_add(compressor))
         .and_then(|v| v.checked_mul(page))
-        .ok_or("内存计数越界")?;
-    let available = total.checked_sub(used).ok_or("已用内存超过物理容量")?;
-    memory(total,available,true,"macOS 物理占用估算",format!("已用 =（匿名页 - 可清理页 + wired 页 + 压缩器实际占用页）× 页大小。\n页大小 {page} B；匿名 {anonymous}、可清理 {purgeable}、wired {wired}、压缩器 {compressor} 页。\n可用为物理总量减已用的可回收余量估算，包含文件缓存等余量；不等于立即空闲内存。"))
+        .ok_or(t(
+            language,
+            "collector.memoryCounterBounds",
+            json!({}),
+            "内存计数越界",
+        ))?;
+    let available = total.checked_sub(used).ok_or(t(
+        language,
+        "collector.memoryUsedBounds",
+        json!({}),
+        "已用内存超过物理容量",
+    ))?;
+    let args = json!({"page":page,"anonymous":anonymous,"purgeable":purgeable,"wired":wired,"compressor":compressor});
+    let mut result = memory(language, total,available,true,&t(language,"collector.macosMemorySource",json!({}),"macOS 物理占用估算"),t(language,"collector.macosMemoryDetails",args.clone(),"已用 =（匿名页 - 可清理页 + wired 页 + 压缩器实际占用页）× 页大小。\n页大小 {page} B；匿名 {anonymous}、可清理 {purgeable}、wired {wired}、压缩器 {compressor} 页。\n可用为物理总量减已用的可回收余量估算，包含文件缓存等余量；不等于立即空闲内存。"))?;
+    result.details_message = Some(json!({"key":"collector.macosMemoryDetails","args":args}));
+    Ok(result)
 }
-fn cpu(text: &str) -> Result<Cpu, String> {
+fn cpu(language: Language, text: &str) -> Result<Cpu, String> {
     let idle = text
         .lines()
         .filter(|l| l.starts_with("CPU usage:"))
         .last()
         .and_then(|l| l.split(',').find(|s| s.contains(" idle")))
         .and_then(|s| s.split('%').next())
-        .ok_or("CPU idle 字段无效")?;
-    let idle = finite(idle)?;
+        .ok_or(t(
+            language,
+            "collector.cpuIdleInvalid",
+            json!({}),
+            "CPU idle 字段无效",
+        ))?;
+    let idle = finite(language, idle)?;
     if idle > 100.0 {
-        return Err("CPU 百分比越界".into());
+        return Err(t(
+            language,
+            "collector.cpuPercentBounds",
+            json!({}),
+            "CPU 百分比越界",
+        ));
     }
     Ok(Cpu::Direct(100.0 - idle))
 }
-fn disks(text: &str, boot: &str) -> Result<Vec<Counter>, String> {
+fn disks(language: Language, text: &str, boot: &str) -> Result<Vec<Counter>, String> {
     if boot.is_empty() {
-        return Err("缺少启动身份".into());
+        return Err(t(
+            language,
+            "collector.bootIdentityMissing",
+            json!({}),
+            "缺少启动身份",
+        ));
     }
-    let json: Value = serde_json::from_str(text).map_err(|_| "磁盘统计 JSON 无效")?;
-    let rows = json.as_array().ok_or("磁盘统计必须为数组")?;
+    let json: Value = serde_json::from_str(text).map_err(|_| {
+        t(
+            language,
+            "collector.diskJsonInvalid",
+            json!({}),
+            "磁盘统计 JSON 无效",
+        )
+    })?;
+    let rows = json.as_array().ok_or(t(
+        language,
+        "collector.diskArray",
+        json!({}),
+        "磁盘统计必须为数组",
+    ))?;
     if rows.len() > 256 {
-        return Err("磁盘设备超过预算".into());
+        return Err(t(
+            language,
+            "collector.diskBudget",
+            json!({}),
+            "磁盘设备超过预算",
+        ));
     }
     rows.iter()
         .map(|v| {
-            let id = v["IORegistryEntryID"].as_u64().ok_or("缺少磁盘身份")?;
+            let id = v["IORegistryEntryID"].as_u64().ok_or(t(
+                language,
+                "collector.diskIdentityMissing",
+                json!({}),
+                "缺少磁盘身份",
+            ))?;
             let stats = &v["Statistics"];
-            let first = stats["Bytes (Read)"].as_u64().ok_or("缺少累计读取字节")?;
-            let second = stats["Bytes (Write)"].as_u64().ok_or("缺少累计写入字节")?;
+            let first = stats["Bytes (Read)"].as_u64().ok_or(t(
+                language,
+                "collector.diskReadMissing",
+                json!({}),
+                "缺少累计读取字节",
+            ))?;
+            let second = stats["Bytes (Write)"].as_u64().ok_or(t(
+                language,
+                "collector.diskWriteMissing",
+                json!({}),
+                "缺少累计写入字节",
+            ))?;
             let name = v["IORegistryEntryChildren"]
                 .as_array()
                 .and_then(|r| r.first())
                 .and_then(|v| v["IORegistryEntryName"].as_str())
-                .unwrap_or("存储设备");
+                .unwrap_or("");
             Ok(Counter {
                 device: Device {
                     id: format!("io:{boot}:{id}"),
-                    name: limited(name, 128),
+                    name: if name.is_empty() {
+                        t(language, "collector.storageDevice", json!({}), "存储设备")
+                    } else {
+                        limited(name, 128)
+                    },
                     ..Device::default()
                 },
                 first,
@@ -85,7 +171,7 @@ fn disks(text: &str, boot: &str) -> Result<Vec<Counter>, String> {
         })
         .collect()
 }
-pub fn mounts(text: &str) -> MountScan {
+pub fn mounts(language: Language, text: &str) -> MountScan {
     let mut rows = Vec::new();
     let mut complete = !text.trim().is_empty();
     for line in text.lines().filter(|s| !s.is_empty()) {
@@ -137,28 +223,39 @@ pub fn mounts(text: &str) -> MountScan {
     MountScan {
         rows,
         complete,
-        reason: (!complete).then(|| "挂载输出缺项、格式无效或超过预算".into()),
+        reason: (!complete).then(|| {
+            t(
+                language,
+                "collector.mountsPartial",
+                json!({}),
+                "挂载输出缺项、格式无效或超过预算",
+            )
+        }),
     }
 }
-pub fn decode(group: &str, s: &Sections) -> Sample {
+pub fn decode(language: Language, group: &str, s: &Sections) -> Sample {
     match group {
-        "identity" => Sample::Identity(identity(s, true).into()),
+        "identity" => Sample::Identity(identity(language, s, true).into()),
         "dynamic" => {
-            let boot = required(s, "boot")
+            let boot = required(language, s, "boot")
                 .ok()
                 .and_then(|s| s.split("sec =").nth(1))
                 .and_then(|s| s.split(',').next())
-                .and_then(|s| number(s).ok())
+                .and_then(|s| number(language, s).ok())
                 .map(|n| n.to_string())
                 .unwrap_or_default();
             Sample::Dynamic(Dynamic {
-                cpu: required(s, "cpu").and_then(cpu).into(),
-                memory: required(s, "total")
-                    .and_then(number)
-                    .and_then(|total| required(s, "memory").and_then(|v| memory_vm(v, total)))
+                cpu: required(language, s, "cpu")
+                    .and_then(|value| cpu(language, value))
                     .into(),
-                network: required(s, "network")
-                    .and_then(links)
+                memory: required(language, s, "total")
+                    .and_then(|value| number(language, value))
+                    .and_then(|total| {
+                        required(language, s, "memory").and_then(|v| memory_vm(language, v, total))
+                    })
+                    .into(),
+                network: required(language, s, "network")
+                    .and_then(|value| links(language, value))
                     .map(|rows| {
                         rows.into_iter()
                             .map(|l| Counter {
@@ -174,7 +271,9 @@ pub fn decode(group: &str, s: &Sections) -> Sample {
                             .collect()
                     })
                     .into(),
-                disks: required(s, "disk").and_then(|v| disks(v, &boot)).into(),
+                disks: required(language, s, "disk")
+                    .and_then(|v| disks(language, v, &boot))
+                    .into(),
                 boot,
                 remote_seconds: None,
                 uptime: None,
@@ -183,34 +282,41 @@ pub fn decode(group: &str, s: &Sections) -> Sample {
             })
         }
         "topology" => Sample::Topology(Topology {
-            interfaces: required(s, "network")
-                .and_then(links)
-                .and_then(|links| required(s, "interfaces").and_then(|v| ifconfig(v, &links, true)))
+            interfaces: required(language, s, "network")
+                .and_then(|value| links(language, value))
+                .and_then(|links| {
+                    required(language, s, "interfaces")
+                        .and_then(|v| ifconfig(language, v, &links, true))
+                })
                 .into(),
-            mounts: required(s, "mounts").map(mounts).into(),
-            load: required(s, "load")
+            mounts: required(language, s, "mounts")
+                .map(|value| mounts(language, value))
+                .into(),
+            load: required(language, s, "load")
                 .and_then(|s| {
                     let v = s
                         .trim()
                         .trim_matches(['{', '}'])
                         .split_whitespace()
-                        .map(finite)
+                        .map(|value| finite(language, value))
                         .collect::<Result<Vec<_>, _>>()?;
-                    let v: [f64; 3] = v.try_into().map_err(|_| "需要三项负载".to_string())?;
+                    let v: [f64; 3] = v.try_into().map_err(|_| {
+                        t(language, "collector.loadThree", json!({}), "需要三项负载")
+                    })?;
                     Ok(Load::Values(v))
                 })
                 .into(),
         }),
         "capacity" => Sample::Capacity(
-            required(s, "filesystems")
-                .and_then(capacities)
+            required(language, s, "filesystems")
+                .and_then(|value| capacities(language, value))
                 .map(|rows| CapacitySample {
                     rows,
                     failures: Vec::new(),
                 })
                 .into(),
         ),
-        "uptime" => Sample::Uptime(uptime(s, true).into()),
+        "uptime" => Sample::Uptime(uptime(language, s, true).into()),
         _ => unreachable!(),
     }
 }
@@ -220,18 +326,37 @@ mod tests {
     use super::*;
     const VM:&str="Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free: 18775.\nAnonymous pages: 493214.\nPages purgeable: 44184.\nPages wired down: 121986.\nPages occupied by compressor: 44630.\nPages stored in compressor: 132404.\n";
     #[test]
+    fn memory_explanations_change_language_without_changing_the_measurement() {
+        let chinese = memory_vm(Language::ZhCn, VM, 17179869184).unwrap();
+        let english = memory_vm(Language::En, VM, 17179869184).unwrap();
+        assert_eq!(chinese.available, english.available);
+        assert_eq!(chinese.details_message, english.details_message);
+        assert!(english.details.starts_with("Used ="));
+        assert!(english.details.contains("16384 B"));
+    }
+    #[test]
     fn physical_memory_uses_actual_page_size_and_compressor_physical_pages() {
-        let m = memory_vm(VM, 17179869184).unwrap();
+        let m = memory_vm(Language::ZhCn, VM, 17179869184).unwrap();
         assert_eq!(m.available, 7093125120);
-        let m4 = memory_vm(&VM.replace("16384 bytes", "4096 bytes"), 17179869184).unwrap();
+        let m4 = memory_vm(
+            Language::ZhCn,
+            &VM.replace("16384 bytes", "4096 bytes"),
+            17179869184,
+        )
+        .unwrap();
         assert_eq!(17179869184 - m4.available, (17179869184 - m.available) / 4);
-        assert!(memory_vm(VM, 1).is_err());
-        assert!(memory_vm(&VM.replace("493214.", "1."), 17179869184).is_err());
-        assert!(memory_vm(&VM.replace("44184.", "18446744073709551615."), 17179869184).is_err());
+        assert!(memory_vm(Language::ZhCn, VM, 1).is_err());
+        assert!(memory_vm(Language::ZhCn, &VM.replace("493214.", "1."), 17179869184).is_err());
+        assert!(memory_vm(
+            Language::ZhCn,
+            &VM.replace("44184.", "18446744073709551615."),
+            17179869184
+        )
+        .is_err());
     }
     #[test]
     fn link_rows_do_not_shift_bytes_when_address_is_blank() {
-        let v=links("Name Mtu Network Address Ipkts Ierrs Ibytes Opkts Oerrs Obytes Coll\nlo0 16384 <Link#1> 26067 0 7035943 26067 0 7035943 0\nen0 1500 <Link#9> 02:00:00:00:00:01 20 0 12000 10 0 8000 0\nutun223* 1400 <Link#25> 15836 0 4788974 7414 0 2143775 0\n").unwrap();
+        let v=links(Language::ZhCn, "Name Mtu Network Address Ipkts Ierrs Ibytes Opkts Oerrs Obytes Coll\nlo0 16384 <Link#1> 26067 0 7035943 26067 0 7035943 0\nen0 1500 <Link#9> 02:00:00:00:00:01 20 0 12000 10 0 8000 0\nutun223* 1400 <Link#25> 15836 0 4788974 7414 0 2143775 0\n").unwrap();
         assert_eq!((v[0].first, v[0].second), (7035943, 7035943));
         assert_eq!(
             (v[2].name.as_str(), v[2].first, v[2].second),
@@ -240,7 +365,7 @@ mod tests {
     }
     #[test]
     fn apfs_metadata_preserves_data_and_folds_only_known_system_mounts() {
-        let scan=mounts("/dev/disk3s3s1 on / (apfs, sealed, local, read-only, journaled)\n/dev/disk3s1 on /System/Volumes/Data (apfs, local, journaled, nobrowse)\n/dev/disk3s6 on /System/Volumes/VM (apfs, local, journaled, nobrowse)\n/dev/disk4 on /custom (apfs, local, read-only, nobrowse)\n");
+        let scan=mounts(Language::ZhCn, "/dev/disk3s3s1 on / (apfs, sealed, local, read-only, journaled)\n/dev/disk3s1 on /System/Volumes/Data (apfs, local, journaled, nobrowse)\n/dev/disk3s6 on /System/Volumes/VM (apfs, local, journaled, nobrowse)\n/dev/disk4 on /custom (apfs, local, read-only, nobrowse)\n");
         assert!(scan.complete);
         assert_eq!(scan.rows[0].read_only, Some(true));
         assert!(!scan.rows[1].system);

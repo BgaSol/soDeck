@@ -22,8 +22,10 @@ pub(crate) fn bounded(value: Value) -> Result<Value, Error> {
         .len()
         > 48 * 1024
     {
-        Err(Error::new(
+        Err(Error::source(
             "resourceLimit",
+            "resultLimit",
+            serde_json::json!({}),
             "核心连接结果超过控制帧预算，请缩小查询范围",
         ))
     } else {
@@ -39,9 +41,24 @@ impl AppCore {
         method: &str,
         p: &Value,
     ) -> Result<Value, Error> {
-        let caller = self
-            .plugin_instance(plugin, instance)
-            .ok_or_else(|| Error::new("staleInstance", "插件实例不可用"))?;
+        self.connection_request_inner(plugin, instance, method, p)
+            .map_err(|error| error.localized(self.locale().language))
+    }
+    fn connection_request_inner(
+        self: &Arc<Self>,
+        plugin: &str,
+        instance: &str,
+        method: &str,
+        p: &Value,
+    ) -> Result<Value, Error> {
+        let caller = self.plugin_instance(plugin, instance).ok_or_else(|| {
+            Error::source(
+                "staleInstance",
+                "staleInstance",
+                serde_json::json!({}),
+                "插件实例不可用",
+            )
+        })?;
         let params: Params = serde_json::from_value(p.clone())
             .map_err(|e| Error::new("invalidParams", e.to_string()))?;
         if !valid_id(&params.request_id)
@@ -49,7 +66,12 @@ impl AppCore {
             || p.as_object().is_none_or(|o| o.values().any(Value::is_null))
             || params.view_type.as_ref().is_some_and(|s| !valid_id(s))
         {
-            return Err(Error::new("invalidParams", "连接请求参数无效"));
+            return Err(Error::source(
+                "invalidParams",
+                "invalidParams",
+                serde_json::json!({}),
+                "连接请求参数无效",
+            ));
         }
         if let Some(view_type) = &params.view_type {
             self.validate_background_view(plugin, instance, view_type)
@@ -62,14 +84,25 @@ impl AppCore {
         };
         match method {
             "connections.open" => {
-                let server = params
-                    .server_id
-                    .filter(|s| valid_id(s))
-                    .ok_or_else(|| Error::new("invalidParams", "缺少 serverId"))?;
+                let server = params.server_id.filter(|s| valid_id(s)).ok_or_else(|| {
+                    Error::source(
+                        "invalidParams",
+                        "serverIdMissing",
+                        serde_json::json!({}),
+                        "缺少 serverId",
+                    )
+                })?;
                 let profile = params
                     .expected_profile_token
                     .filter(|s| valid_id(s))
-                    .ok_or_else(|| Error::new("invalidParams", "缺少 expectedProfileToken"))?;
+                    .ok_or_else(|| {
+                        Error::source(
+                            "invalidParams",
+                            "profileTokenMissing",
+                            serde_json::json!({}),
+                            "缺少 expectedProfileToken",
+                        )
+                    })?;
                 let input = OpenInput {
                     server: server.clone(),
                     profile,
@@ -78,8 +111,10 @@ impl AppCore {
                     let registry = self.connections.registry.lock().unwrap();
                     if let Some(old) = registry.opens.get(&key) {
                         if old.input.as_ref().is_some_and(|i| i != &input) {
-                            return Err(Error::new(
+                            return Err(Error::source(
                                 "requestConflict",
+                                "requestConflict",
+                                serde_json::json!({}),
                                 "同一 requestId 的连接参数不同",
                             ));
                         }
@@ -108,8 +143,10 @@ impl AppCore {
             }
             "connections.get" => {
                 if params.server_id.is_some() || params.expected_profile_token.is_some() {
-                    return Err(Error::new(
+                    return Err(Error::source(
                         "invalidParams",
+                        "invalidGet",
+                        serde_json::json!({}),
                         "get 只接受原 requestId 和 viewType",
                     ));
                 }
@@ -120,11 +157,21 @@ impl AppCore {
                     || params.expected_profile_token.is_some()
                     || params.view_type.is_some()
                 {
-                    return Err(Error::new("invalidParams", "cancel 只接受原 requestId"));
+                    return Err(Error::source(
+                        "invalidParams",
+                        "invalidCancel",
+                        serde_json::json!({}),
+                        "cancel 只接受原 requestId",
+                    ));
                 }
                 let mut registry = self.connections.registry.lock().unwrap();
                 if caller.view().status != PluginStatus::Running {
-                    return Err(Error::new("staleInstance", "插件正在停止"));
+                    return Err(Error::source(
+                        "staleInstance",
+                        "pluginStopping",
+                        serde_json::json!({}),
+                        "插件正在停止",
+                    ));
                 }
                 let attached = registry.opens.get(&key).and_then(|r| match &r.binding {
                     Binding::Attached { attempt_id } => Some(attempt_id.clone()),
@@ -168,17 +215,26 @@ impl AppCore {
                 drop(registry);
                 self.open_snapshot(&key, None)
             }
-            _ => Err(Error::new("invalidParams", "未知连接方法")),
+            _ => Err(Error::source(
+                "invalidParams",
+                "unknownMethod",
+                serde_json::json!({}),
+                "未知连接方法",
+            )),
         }
     }
 
     fn open_snapshot(&self, key: &RequestKey, view_type: Option<&str>) -> Result<Value, Error> {
         let (binding, view) = {
             let registry = self.connections.registry.lock().unwrap();
-            let request = registry
-                .opens
-                .get(key)
-                .ok_or_else(|| Error::new("connectionRequestNotFound", "原请求未登记"))?;
+            let request = registry.opens.get(key).ok_or_else(|| {
+                Error::source(
+                    "connectionRequestNotFound",
+                    "requestMissing",
+                    serde_json::json!({}),
+                    "原请求未登记",
+                )
+            })?;
             let view = match &request.binding {
                 Binding::Attached { attempt_id } => registry
                     .current

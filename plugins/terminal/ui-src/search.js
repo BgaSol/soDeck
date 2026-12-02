@@ -1,19 +1,21 @@
+const t=(key,args={},fallback='')=>globalThis.pluginT?.(key,args,fallback)??fallback.replace(/\{([A-Za-z][A-Za-z0-9_]*)\}/g,(token,name)=>Object.hasOwn(args,name)?String(args[name]):token);
 import {createHistory,rowText,textColumns} from './history.js';
 import {createMinimap} from './minimap.js';
 import {fold,originalOffset} from './history-worker.js';
 
 export function createSearch(terminal,host,save,state,buffers,reading){
   const panel=document.createElement('div');panel.className='terminal-search';panel.hidden=true;panel.setAttribute('role','search');
-  const input=document.createElement('input');input.type='search';input.placeholder='搜索当前终端历史';input.setAttribute('aria-label','搜索当前终端历史');input.maxLength=1024;input.spellcheck=false;
+  const input=document.createElement('input');input.type='search';input.placeholder=t("search.placeholder", {}, "搜索当前终端历史");input.setAttribute('aria-label',t("search.placeholder", {}, "搜索当前终端历史"));input.maxLength=1024;input.spellcheck=false;
   const button=(label,path)=>{const b=document.createElement('button');b.type='button';b.className='sd-control search-button';b.setAttribute('aria-label',label);b.title=label;b.innerHTML=`<svg viewBox="0 0 20 20" aria-hidden="true"><path d="${path}"/></svg>`;return b;};
-  const sensitive=document.createElement('button');sensitive.type='button';sensitive.className='sd-control search-button search-case';sensitive.textContent='Aa';sensitive.title='区分大小写';sensitive.setAttribute('aria-label','区分大小写');
+  const sensitive=document.createElement('button');sensitive.type='button';sensitive.className='sd-control search-button search-case';sensitive.textContent='Aa';sensitive.title=t("search.caseSensitive", {}, "区分大小写");sensitive.setAttribute('aria-label',t("search.caseSensitive", {}, "区分大小写"));
   const count=document.createElement('span');count.className='search-count';count.setAttribute('role','status');count.setAttribute('aria-live','polite');
-  const previous=button('上一处（Shift+Enter）','m5 12.5 5-5 5 5'),next=button('下一处（Enter）','m5 7.5 5 5 5-5'),close=button('关闭搜索（Esc）','m5 5 10 10M15 5 5 15');
-  const retry=document.createElement('button');retry.type='button';retry.className='sd-control search-retry';retry.textContent='重试';retry.hidden=true;
-  const scope=document.createElement('span');scope.className='search-scope';scope.textContent='当前终端 · 最多 10 万行历史';
+  const previous=button(t("search.previous", {}, "上一处（Shift+Enter）"),'m5 12.5 5-5 5 5'),next=button(t("search.next", {}, "下一处（Enter）"),'m5 7.5 5 5 5-5'),close=button(t("search.close", {}, "关闭搜索（Esc）"),'m5 5 10 10M15 5 5 15');
+  const retry=document.createElement('button');retry.type='button';retry.className='sd-control search-retry';retry.textContent=t("action.retry", {}, "重试");retry.hidden=true;
+  const scope=document.createElement('span');scope.className='search-scope';scope.textContent=t("search.scope", {}, "当前终端 · 最多 10 万行历史");
   panel.append(input,sensitive,count,previous,next,close,retry,scope);host.append(panel);
   const overlay=document.createElement('canvas');overlay.className='terminal-highlights';host.append(overlay);
-  const latest=document.createElement('button');latest.type='button';latest.className='sd-control terminal-latest';latest.textContent='回到最新输出';latest.hidden=true;host.append(latest);
+  const latest=document.createElement('button');latest.type='button';latest.className='sd-control terminal-latest';latest.textContent=t("search.latest", {}, "回到最新输出");latest.hidden=true;host.append(latest);
+  for(const [node,key,property]of [[input,'search.placeholder','placeholder'],[input,'search.placeholder','@aria-label'],[sensitive,'search.caseSensitive','title'],[sensitive,'search.caseSensitive','@aria-label'],[previous,'search.previous','title'],[previous,'search.previous','@aria-label'],[next,'search.next','title'],[next,'search.next','@aria-label'],[close,'search.close','title'],[close,'search.close','@aria-label'],[retry,'action.retry','textContent'],[latest,'search.latest','textContent']])globalThis.pluginBind?.(node,key,property);
   let open=false,caseSensitive=false,query='',current,ordinal,total=0,queryRevision=0,requestId=0,visibleId=0,mapId=0,disposed=false,composing=false,busy=false,failed=false,updating=false;
   let timer,paintFrame,saveTimer,lagTimer,pendingJump,prepared,displayed,mapRequest,result,resolution;
   const staging=document.createElement('canvas');
@@ -87,8 +89,8 @@ export function createSearch(terminal,host,save,state,buffers,reading){
     if(!allowed())return;
     const pressed=String(caseSensitive);if(sensitive.getAttribute('aria-pressed')!==pressed)sensitive.setAttribute('aria-pressed',pressed);
     previous.disabled=next.disabled=!query||!total||failed;retry.hidden=!failed;
-    text(count,failed?'搜索暂不可用':!query?'':busy?'正在查找…':!total?'没有匹配':`${ordinal==null?'—':ordinal+1} / ${total.toLocaleString()}`);
-    text(scope,(terminal.buffer.active.type==='alternate'?'当前应用屏幕':'当前终端 · 最多 10 万行历史')+(updating?' · 结果更新中':''));
+    text(count,failed?t("search.unavailable", {}, "搜索暂不可用"):!query?'':busy?t("search.searching", {}, "正在查找…"):!total?t("search.noMatches", {}, "没有匹配"):`${ordinal==null?'—':ordinal+1} / ${total.toLocaleString(sodeck.locale?.language==='zh-CN'?'zh-CN':'en')}`);
+    text(scope,(terminal.buffer.active.type==='alternate'?t("search.screen", {}, "当前应用屏幕"):t("search.scope", {}, "当前终端 · 最多 10 万行历史"))+(updating?t("search.updating", {}, " · 结果更新中"):''));
   }
   function markUpdating(){
     if(!allowed()||!open||!query||busy||lagTimer||updating)return;
@@ -172,5 +174,5 @@ export function createSearch(terminal,host,save,state,buffers,reading){
   sensitive.onclick=()=>{caseSensitive=!caseSensitive;execute();input.focus();};previous.onclick=()=>navigate(-1);next.onclick=()=>navigate(1);close.onclick=hide;
   retry.onclick=()=>{failed=false;history.retry();execute();};latest.onclick=()=>{terminal.scrollToBottom();terminal.focus();persist();};
   const scroll=terminal.onScroll(()=>{schedulePaint();persist();}),render=terminal.onRender(schedulePaint),selection=terminal.onSelectionChange(persist),parsed=terminal.onWriteParsed(()=>{if(state().ready)history.update();});
-  return {show,focus(){if(open&&allowed()){input.focus();return true;}return false;},update(reset=false){history.update(reset);schedulePaint();},metadata,restore(value){if(!value?.search)return;open=value.search.open===true;query=typeof value.search.query==='string'?value.search.query.slice(0,1024):'';caseSensitive=value.search.caseSensitive===true;input.value=query;panel.hidden=!open;execute(value.search.current);},theme(){minimap.theme();if(allowed()){displayed=undefined;schedulePaint();}},pause,resume,composing(){return composing;},flush(){if(composing)throw new Error('搜索输入仍在组合，请完成输入后再移动');clearTimeout(saveTimer);saveTimer=undefined;return save(metadata());},dispose(){disposed=true;pause();resolution?.removeEventListener('change',resolutionChanged);resize.disconnect();scroll.dispose();render.dispose();selection.dispose();parsed.dispose();history.dispose();minimap.dispose();staging.width=staging.height=1;panel.remove();overlay.remove();latest.remove();}};
+  return {show,focus(){if(open&&allowed()){input.focus();return true;}return false;},update(reset=false){history.update(reset);schedulePaint();},metadata,restore(value){if(!value?.search)return;open=value.search.open===true;query=typeof value.search.query==='string'?value.search.query.slice(0,1024):'';caseSensitive=value.search.caseSensitive===true;input.value=query;panel.hidden=!open;execute(value.search.current);},theme(){minimap.theme();if(allowed()){displayed=undefined;schedulePaint();}},pause,resume,composing(){return composing;},flush(){if(composing)throw new Error(t("search.composing", {}, "搜索输入仍在组合，请完成输入后再移动"));clearTimeout(saveTimer);saveTimer=undefined;return save(metadata());},dispose(){disposed=true;pause();resolution?.removeEventListener('change',resolutionChanged);resize.disconnect();scroll.dispose();render.dispose();selection.dispose();parsed.dispose();history.dispose();minimap.dispose();staging.width=staging.height=1;panel.remove();overlay.remove();latest.remove();}};
 }

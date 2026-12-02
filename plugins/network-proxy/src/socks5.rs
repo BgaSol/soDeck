@@ -1,4 +1,5 @@
 use socker::{socks5::*, DecodeStatus, Message};
+use sodeck_plugin_client::protocol::localization::Language;
 
 #[derive(Default, PartialEq)]
 enum Stage {
@@ -20,19 +21,38 @@ pub enum Action {
     Reject(Vec<u8>),
 }
 
-pub fn encode<M: Message>(message: M) -> Result<Vec<u8>, String> {
+pub fn encode<M: Message>(language: Language, message: M) -> Result<Vec<u8>, String> {
     let mut bytes = Vec::with_capacity(message.encoded_len());
-    message.encode(&mut bytes).map_err(|e| e.to_string())?;
+    message.encode(&mut bytes).map_err(|e| {
+        crate::localization::text(
+            language,
+            "failure.socksCodec",
+            &serde_json::json!({"detail":e.to_string()}),
+            "SOCKS5 消息格式无效：{detail}",
+        )
+    })?;
     Ok(bytes)
 }
-pub fn decode<M: Message>(bytes: &[u8]) -> Result<M, String> {
-    match M::decode(bytes).map_err(|e| e.to_string())? {
+pub fn decode<M: Message>(language: Language, bytes: &[u8]) -> Result<M, String> {
+    match M::decode(bytes).map_err(|e| {
+        crate::localization::text(
+            language,
+            "failure.socksCodec",
+            &serde_json::json!({"detail":e.to_string()}),
+            "SOCKS5 消息格式无效：{detail}",
+        )
+    })? {
         DecodeStatus::Complete((message, used)) if used == bytes.len() => Ok(message),
-        _ => Err("SOCKS5 协商数据长度无效".into()),
+        _ => Err(crate::localization::text(
+            language,
+            "failure.socksLength",
+            &serde_json::json!({}),
+            "SOCKS5 协商数据长度无效",
+        )),
     }
 }
 // Framing only: the library decodes the address and port once the frame is complete.
-pub fn frame_len(bytes: &[u8]) -> Result<usize, String> {
+pub fn frame_len(language: Language, bytes: &[u8]) -> Result<usize, String> {
     if bytes.len() < 4 {
         return Ok(4);
     }
@@ -41,15 +61,23 @@ pub fn frame_len(bytes: &[u8]) -> Result<usize, String> {
         AddressType::IP_V6 => Ok(22),
         AddressType::DOMAIN_NAME if bytes.len() < 5 => Ok(5),
         AddressType::DOMAIN_NAME => Ok(7 + usize::from(bytes[4])),
-        _ => Err("SOCKS5 地址类型无效".into()),
+        _ => Err(crate::localization::text(
+            language,
+            "failure.socksAddressType",
+            &serde_json::json!({}),
+            "SOCKS5 地址类型无效",
+        )),
     }
 }
 pub fn reply(code: Reply) -> Vec<u8> {
-    encode(Response {
-        reply: code,
-        address: Address::Ipv4(std::net::Ipv4Addr::UNSPECIFIED),
-        port: 0,
-    })
+    encode(
+        Language::En,
+        Response {
+            reply: code,
+            address: Address::Ipv4(std::net::Ipv4Addr::UNSPECIFIED),
+            port: 0,
+        },
+    )
     .expect("fixed IPv4 SOCKS5 response")
 }
 impl Socks {
@@ -57,7 +85,7 @@ impl Socks {
         let total = if self.stage == Stage::Greeting {
             self.bytes.get(1).map_or(2, |n| 2 + usize::from(*n))
         } else {
-            frame_len(&self.bytes).unwrap_or(self.bytes.len())
+            frame_len(Language::En, &self.bytes).unwrap_or(self.bytes.len())
         };
         total.saturating_sub(self.bytes.len())
     }
@@ -74,36 +102,57 @@ impl Socks {
         self.stage = Stage::Done;
         Action::Reject(reply(code))
     }
-    pub fn feed(&mut self, bytes: &[u8]) -> Result<Action, String> {
+    pub fn feed(&mut self, language: Language, bytes: &[u8]) -> Result<Action, String> {
         if !matches!(self.stage, Stage::Greeting | Stage::Request) {
-            return Err("SOCKS5 协商已结束".into());
+            return Err(crate::localization::text(
+                language,
+                "failure.socksEnded",
+                &serde_json::json!({}),
+                "SOCKS5 协商已结束",
+            ));
         }
         if bytes.len() > self.next() {
-            return Err("SOCKS5 协商数据长度无效".into());
+            return Err(crate::localization::text(
+                language,
+                "failure.socksLength",
+                &serde_json::json!({}),
+                "SOCKS5 协商数据长度无效",
+            ));
         }
         self.bytes.extend_from_slice(bytes);
         if self.stage == Stage::Greeting {
             if self.bytes.first().is_some_and(|v| *v != VERSION) || self.bytes.get(1) == Some(&0) {
-                return Err("SOCKS5 协商无效".into());
+                return Err(crate::localization::text(
+                    language,
+                    "failure.socksGreeting",
+                    &serde_json::json!({}),
+                    "SOCKS5 协商无效",
+                ));
             }
             if self.next() > 0 {
                 return Ok(Action::Read(self.next()));
             }
-            let greeting = decode::<ClientGreeting>(&self.bytes)?;
+            let greeting = decode::<ClientGreeting>(language, &self.bytes)?;
             self.bytes.clear();
             if !greeting
                 .methods
                 .contains(&AuthenticationMethod::NO_AUTHENTICATION)
             {
                 self.stage = Stage::Done;
-                return Ok(Action::Reject(encode(ServerChoice {
-                    method: AuthenticationMethod::NO_ACCEPTABLE_METHODS,
-                })?));
+                return Ok(Action::Reject(encode(
+                    language,
+                    ServerChoice {
+                        method: AuthenticationMethod::NO_ACCEPTABLE_METHODS,
+                    },
+                )?));
             }
             self.stage = Stage::Request;
-            return Ok(Action::Write(encode(ServerChoice {
-                method: AuthenticationMethod::NO_AUTHENTICATION,
-            })?));
+            return Ok(Action::Write(encode(
+                language,
+                ServerChoice {
+                    method: AuthenticationMethod::NO_AUTHENTICATION,
+                },
+            )?));
         }
         if self.bytes.len() >= 4 {
             if self.bytes[0] != VERSION || self.bytes[2] != 0 {
@@ -112,7 +161,7 @@ impl Socks {
             if CommandType::from(self.bytes[1]) != CommandType::CONNECT {
                 return Ok(self.reject(Reply::COMMAND_NOT_SUPPORTED));
             }
-            if frame_len(&self.bytes).is_err()
+            if frame_len(language, &self.bytes).is_err()
                 || (self.bytes[3] == u8::from(AddressType::DOMAIN_NAME)
                     && self.bytes.get(4) == Some(&0))
             {
@@ -122,13 +171,18 @@ impl Socks {
         if self.next() > 0 {
             return Ok(Action::Read(self.next()));
         }
-        let request = decode::<Request>(&self.bytes)?;
+        let request = decode::<Request>(language, &self.bytes)?;
         let host = match request.address {
             Address::Ipv4(ip) => ip.to_string(),
             Address::Ipv6(ip) => ip.to_string(),
-            Address::Domain(domain) => {
-                String::from_utf8(domain.into_vec()).map_err(|_| "域名无效")?
-            }
+            Address::Domain(domain) => String::from_utf8(domain.into_vec()).map_err(|_| {
+                crate::localization::text(
+                    language,
+                    "failure.socksDomain",
+                    &serde_json::json!({}),
+                    "域名无效",
+                )
+            })?,
         };
         if request.port == 0
             || host.is_empty()
@@ -144,12 +198,36 @@ impl Socks {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn invalid_greeting_and_length_are_distinct_in_each_language() {
+        for (language, greeting, length) in [
+            (
+                Language::En,
+                "The SOCKS5 greeting is invalid",
+                "The SOCKS5 negotiation data length is invalid",
+            ),
+            (Language::ZhCn, "SOCKS5 协商无效", "SOCKS5 协商数据长度无效"),
+        ] {
+            assert_eq!(
+                Socks::default().feed(language, &[4]).err().unwrap(),
+                greeting
+            );
+            assert_eq!(
+                Socks::default().feed(language, &[5, 1, 0]).err().unwrap(),
+                length
+            );
+            assert_eq!(
+                decode::<ServerChoice>(language, &[5]).err().unwrap(),
+                length
+            );
+        }
+    }
     fn feed_frame(s: &mut Socks, bytes: &[u8], chunk: usize) -> Action {
         let mut offset = 0;
         loop {
             let end = (offset + s.next().min(chunk)).min(bytes.len());
             assert!(end > offset);
-            let action = s.feed(&bytes[offset..end]).unwrap();
+            let action = s.feed(Language::ZhCn, &bytes[offset..end]).unwrap();
             offset = end;
             if !matches!(action, Action::Read(_)) {
                 assert_eq!(offset, bytes.len());
@@ -169,13 +247,13 @@ mod tests {
     fn maximum_domain_uses_bounded_reads_and_keeps_the_exact_target() {
         let mut s = ready();
         assert_eq!(s.next(), 4);
-        s.feed(&[5, 1, 0, 3]).unwrap();
+        s.feed(Language::ZhCn, &[5, 1, 0, 3]).unwrap();
         assert_eq!(s.next(), 1);
-        s.feed(&[255]).unwrap();
+        s.feed(Language::ZhCn, &[255]).unwrap();
         assert_eq!(s.next(), 257);
         let body = [vec![b'a'; 255], vec![0, 80]].concat();
         assert!(matches!(feed_frame(&mut s, &body, 257), Action::Connect(h, 80) if h.len() == 255));
-        assert!(s.feed(&[0]).is_err());
+        assert!(s.feed(Language::ZhCn, &[0]).is_err());
     }
     #[test]
     fn unknown_methods_can_be_rejected_or_ignored_when_no_auth_is_offered() {
@@ -213,7 +291,7 @@ mod tests {
     #[test]
     fn failure_reply_follows_the_negotiation_stage_and_is_emitted_once() {
         let mut s = Socks::default();
-        s.feed(&[5]).unwrap();
+        s.feed(Language::ZhCn, &[5]).unwrap();
         assert!(s.failure_reply(Reply::TTL_EXPIRED).is_none());
         let mut s = ready();
         assert_eq!(
@@ -230,36 +308,43 @@ mod tests {
     fn oversized_feed_and_invalid_greeting_cannot_consume_payload_or_open_target() {
         for bytes in [vec![4], vec![5, 0], vec![5, 1, 0, 99]] {
             let mut s = Socks::default();
-            assert!(s.feed(&bytes).is_err());
+            assert!(s.feed(Language::ZhCn, &bytes).is_err());
             assert!(s.failure_reply(Reply::GENERAL_FAILURE).is_none());
         }
         let mut s = ready();
-        let error = s.feed(&[5, 1, 0, 1, 127]).err().unwrap();
+        let error = s.feed(Language::ZhCn, &[5, 1, 0, 1, 127]).err().unwrap();
         assert!(error.contains("长度"));
     }
     #[test]
     fn split_domain_request_keeps_target_unresolved() {
         let mut s = Socks::default();
         for b in [5u8, 1] {
-            s.feed(&[b]).unwrap();
+            s.feed(Language::ZhCn, &[b]).unwrap();
         }
-        assert!(matches!(s.feed(&[0]).unwrap(), Action::Write(_)));
-        s.feed(&[5, 1, 0, 3]).unwrap();
-        s.feed(&[3]).unwrap();
-        s.feed(b"d").unwrap();
-        s.feed(b"b").unwrap();
-        s.feed(b"s").unwrap();
-        assert!(matches!(s.feed(&[1,187]).unwrap(),Action::Connect(h,443) if h=="dbs"));
+        assert!(matches!(
+            s.feed(Language::ZhCn, &[0]).unwrap(),
+            Action::Write(_)
+        ));
+        s.feed(Language::ZhCn, &[5, 1, 0, 3]).unwrap();
+        s.feed(Language::ZhCn, &[3]).unwrap();
+        s.feed(Language::ZhCn, b"d").unwrap();
+        s.feed(Language::ZhCn, b"b").unwrap();
+        s.feed(Language::ZhCn, b"s").unwrap();
+        assert!(
+            matches!(s.feed(Language::ZhCn, &[1,187]).unwrap(),Action::Connect(h,443) if h=="dbs")
+        );
     }
     #[test]
     fn rejects_password_and_udp() {
         let mut s = Socks::default();
-        s.feed(&[5, 1]).unwrap();
-        assert!(matches!(s.feed(&[2]).unwrap(),Action::Reject(v) if v==vec![5,255]));
+        s.feed(Language::ZhCn, &[5, 1]).unwrap();
+        assert!(
+            matches!(s.feed(Language::ZhCn, &[2]).unwrap(),Action::Reject(v) if v==vec![5,255])
+        );
         let mut s = Socks::default();
-        s.feed(&[5, 1]).unwrap();
-        s.feed(&[0]).unwrap();
-        assert!(matches!(s.feed(&[5,3,0,1]).unwrap(),Action::Reject(v) if v[1]==7));
+        s.feed(Language::ZhCn, &[5, 1]).unwrap();
+        s.feed(Language::ZhCn, &[0]).unwrap();
+        assert!(matches!(s.feed(Language::ZhCn, &[5,3,0,1]).unwrap(),Action::Reject(v) if v[1]==7));
     }
     #[test]
     fn ipv4_and_ipv6_preserve_literal_targets_and_port() {
@@ -268,14 +353,14 @@ mod tests {
             (4, std::net::Ipv6Addr::LOCALHOST.octets().to_vec(), "::1"),
         ] {
             let mut s = Socks::default();
-            s.feed(&[5, 1]).unwrap();
-            s.feed(&[0]).unwrap();
-            s.feed(&[5, 1, 0, kind]).unwrap();
+            s.feed(Language::ZhCn, &[5, 1]).unwrap();
+            s.feed(Language::ZhCn, &[0]).unwrap();
+            s.feed(Language::ZhCn, &[5, 1, 0, kind]).unwrap();
             for byte in bytes {
-                s.feed(&[byte]).unwrap();
+                s.feed(Language::ZhCn, &[byte]).unwrap();
             }
             assert!(
-                matches!(s.feed(&[0x20,0xfb]).unwrap(),Action::Connect(host,8443) if host==expected)
+                matches!(s.feed(Language::ZhCn, &[0x20,0xfb]).unwrap(),Action::Connect(host,8443) if host==expected)
             );
         }
     }

@@ -1,5 +1,7 @@
 //! Fixed read-only scripts. Remote text is parsed as data, never sourced or evaluated.
+use crate::localization::in_language as t;
 use serde_json::{json, Value};
+use sodeck_plugin_client::protocol::localization::Language;
 use std::collections::BTreeMap;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Family {
@@ -51,6 +53,7 @@ use crate::model::*;
 use crate::mounts::{Capacity, Mount, MountScan};
 type Sections = BTreeMap<String, Result<String, String>>;
 pub struct DecodeContext<'a> {
+    pub language: Language,
     pub total: Option<u64>,
     pub interfaces: &'a [Device],
     pub paths: &'a [String],
@@ -75,21 +78,30 @@ pub fn decode(
     ctx: &DecodeContext,
 ) -> Result<Sample, String> {
     if family == Family::Windows {
-        return Ok(windows::decode(group, &windows_json(text, nonce)?, ctx));
+        return Ok(windows::decode(
+            group,
+            &windows_json(ctx.language, text, nonce)?,
+            ctx,
+        ));
     }
-    let sections = envelope(text, nonce)?;
+    let sections = envelope(ctx.language, text, nonce)?;
     Ok(match family {
         Family::Linux => linux::decode(group, &sections, ctx),
-        Family::Darwin => macos::decode(group, &sections),
-        _ => bsd::decode(group, &sections),
+        Family::Darwin => macos::decode(ctx.language, group, &sections),
+        _ => bsd::decode(ctx.language, group, &sections),
     })
 }
 pub fn windows_probe() -> &'static str {
     "powershell.exe -NoProfile -NonInteractive -Command \"[Console]::WriteLine('SODECK_WINDOWS_1')\""
 }
-fn envelope(text: &str, nonce: &str) -> Result<Sections, String> {
+fn envelope(language: Language, text: &str, nonce: &str) -> Result<Sections, String> {
     if text.len() > 1024 * 1024 || nonce.len() > 128 {
-        return Err("采集输出过大".into());
+        return Err(t(
+            language,
+            "collector.outputTooLarge",
+            json!({}),
+            "采集输出过大",
+        ));
     }
     let prefix = format!("SD1 {nonce} ");
     let mut out = BTreeMap::new();
@@ -98,12 +110,22 @@ fn envelope(text: &str, nonce: &str) -> Result<Sections, String> {
     let mut seen = std::collections::HashSet::new();
     for line in text.lines() {
         if line.len() > 32768 {
-            return Err("采集输出单行过长".into());
+            return Err(t(
+                language,
+                "collector.lineTooLong",
+                json!({}),
+                "采集输出单行过长",
+            ));
         }
         if let Some(marker) = line.strip_prefix(&prefix) {
             if marker == "DONE" {
                 if active.is_some() {
-                    return Err("采集段未结束".into());
+                    return Err(t(
+                        language,
+                        "collector.sectionUnclosed",
+                        json!({}),
+                        "采集段未结束",
+                    ));
                 }
                 done = true;
                 continue;
@@ -119,11 +141,28 @@ fn envelope(text: &str, nonce: &str) -> Result<Sections, String> {
                     active = Some((name.to_string(), String::new()))
                 }
                 ["END", name, code] => {
-                    let (key, mut data) = active.take().ok_or("采集段缺少起点")?;
+                    let (key, mut data) = active.take().ok_or(t(
+                        language,
+                        "collector.sectionStartMissing",
+                        json!({}),
+                        "采集段缺少起点",
+                    ))?;
                     if key != *name {
-                        return Err("采集段不匹配".into());
+                        return Err(t(
+                            language,
+                            "collector.sectionMismatch",
+                            json!({}),
+                            "采集段不匹配",
+                        ));
                     }
-                    let code = code.parse::<u32>().map_err(|_| "采集退出码无效")?;
+                    let code = code.parse::<u32>().map_err(|_| {
+                        t(
+                            language,
+                            "collector.exitCodeInvalid",
+                            json!({}),
+                            "采集退出码无效",
+                        )
+                    })?;
                     // The script adds one newline before END, independently of the command's output.
                     if data.ends_with('\n') {
                         data.pop();
@@ -133,30 +172,68 @@ fn envelope(text: &str, nonce: &str) -> Result<Sections, String> {
                         if code == 0 {
                             Ok(data)
                         } else {
-                            Err(format!("{key} 来源退出码 {code}"))
+                            Err(t(
+                                language,
+                                "collector.sourceExit",
+                                json!({"key":key,"code":code}),
+                                "{key} 来源退出码 {code}",
+                            ))
                         },
                     );
                 }
-                _ => return Err("采集协议无效".into()),
+                _ => {
+                    return Err(t(
+                        language,
+                        "collector.protocolInvalid",
+                        json!({}),
+                        "采集协议无效",
+                    ))
+                }
             }
         } else if let Some((_, data)) = &mut active {
             data.push_str(line);
             data.push('\n');
         } else if line.starts_with("SD1 ") {
-            return Err("采集票据不匹配".into());
+            return Err(t(
+                language,
+                "collector.ticketMismatch",
+                json!({}),
+                "采集票据不匹配",
+            ));
         }
     }
     if !done || active.is_some() {
-        return Err("采集输出不完整".into());
+        return Err(t(
+            language,
+            "collector.outputIncomplete",
+            json!({}),
+            "采集输出不完整",
+        ));
     }
     Ok(out)
 }
-pub fn windows_json(text: &str, nonce: &str) -> Result<Value, String> {
-    let start = text.find('{').ok_or("Windows 没有返回数据")?;
-    let v: Value =
-        serde_json::from_str(text[start..].trim()).map_err(|_| "Windows 采集数据无效")?;
+pub fn windows_json(language: Language, text: &str, nonce: &str) -> Result<Value, String> {
+    let start = text.find('{').ok_or(t(
+        language,
+        "collector.windowsNoData",
+        json!({}),
+        "Windows 没有返回数据",
+    ))?;
+    let v: Value = serde_json::from_str(text[start..].trim()).map_err(|_| {
+        t(
+            language,
+            "collector.windowsInvalid",
+            json!({}),
+            "Windows 采集数据无效",
+        )
+    })?;
     if v["schemaVersion"] != 1 || v["nonce"] != nonce {
-        return Err("Windows 采集票据不匹配".into());
+        return Err(t(
+            language,
+            "collector.windowsTicketMismatch",
+            json!({}),
+            "Windows 采集票据不匹配",
+        ));
     }
     Ok(v)
 }
@@ -165,14 +242,14 @@ pub fn initial_capabilities(family: Family) -> Value {
 }
 #[cfg(test)]
 pub fn sections(text: &str, nonce: &str) -> Result<BTreeMap<String, String>, String> {
-    Ok(envelope(text, nonce)?
+    Ok(envelope(Language::ZhCn, text, nonce)?
         .into_iter()
         .filter_map(|(k, v)| v.ok().map(|v| (k, v)))
         .collect())
 }
 #[cfg(test)]
 pub fn mount_paths(text: &str) -> Vec<String> {
-    linux::mounts(text)
+    linux::mounts(Language::ZhCn, text)
         .rows
         .into_iter()
         .filter(|m| m.eligible)
@@ -213,7 +290,12 @@ mod command_tests {
                 );
             }
         }
-        let source = envelope("SD1 n BEGIN memory\nSD1 n END memory 7\nSD1 n DONE\n", "n").unwrap();
+        let source = envelope(
+            Language::ZhCn,
+            "SD1 n BEGIN memory\nSD1 n END memory 7\nSD1 n DONE\n",
+            "n",
+        )
+        .unwrap();
         assert!(source["memory"].as_ref().unwrap_err().contains('7'));
     }
     #[test]
@@ -243,6 +325,7 @@ mod command_tests {
                 &String::from_utf8(output.stdout).unwrap(),
                 "native",
                 &DecodeContext {
+                    language: sodeck_plugin_client::protocol::localization::Language::ZhCn,
                     total: state.identity.value.as_ref().and_then(|v| v.total),
                     interfaces: state.interfaces.value.as_deref().unwrap_or(&[]),
                     paths: &paths,
@@ -280,6 +363,31 @@ mod command_tests {
 mod tests {
     use super::*;
     #[test]
+    fn collection_errors_use_the_requested_language_and_preserve_remote_data() {
+        let output = "SD1 n BEGIN memory\n原文 <remote>\nSD1 n END memory 7\nSD1 n DONE\n";
+        let chinese = envelope(Language::ZhCn, output, "n").unwrap();
+        let english = envelope(Language::En, output, "n").unwrap();
+        assert_eq!(
+            chinese["memory"].as_ref().unwrap_err(),
+            "memory 来源退出码 7"
+        );
+        assert_eq!(
+            english["memory"].as_ref().unwrap_err(),
+            "The memory source exited with code 7"
+        );
+        let output = output.replace("END memory 7", "END memory 0");
+        assert_eq!(
+            envelope(Language::En, &output, "n").unwrap()["memory"]
+                .as_ref()
+                .unwrap(),
+            "原文 <remote>"
+        );
+        assert_eq!(
+            windows_json(Language::En, "not json", "n").unwrap_err(),
+            "Windows returned no data"
+        );
+    }
+    #[test]
     fn framing_removes_only_the_script_separator() {
         for payload in [
             "",
@@ -292,7 +400,7 @@ mod tests {
         ] {
             let wire = format!("\nSD1 n BEGIN value\n{payload}\nSD1 n END value 0\nSD1 n BEGIN next\nnext\n\nSD1 n END next 0\nSD1 n DONE\n");
             for text in [wire.clone(), wire.replace('\n', "\r\n")] {
-                let parsed = envelope(&text, "n").unwrap();
+                let parsed = envelope(Language::ZhCn, &text, "n").unwrap();
                 assert_eq!(parsed["value"].as_ref().unwrap(), payload);
                 assert_eq!(parsed["next"].as_ref().unwrap(), "next\n");
             }
@@ -340,11 +448,11 @@ mod tests {
 
 #[cfg(test)]
 pub fn test_mounts(text: &str) -> Value {
-    let scan = linux::mounts(text);
+    let scan = linux::mounts(Language::ZhCn, text);
     json!({"coverage":if scan.complete{"complete"}else{"partial"},"mounts":scan.rows.iter().map(|m|json!({"identity":[m.identity],"path":m.path,"device":m.device,"filesystemType":m.kind,"readOnly":m.read_only})).collect::<Vec<_>>()})
 }
 
 #[cfg(test)]
 pub fn test_meminfo(s: &str) -> std::collections::HashMap<String, u64> {
-    linux::meminfo(s)
+    linux::meminfo(Language::ZhCn, s)
 }

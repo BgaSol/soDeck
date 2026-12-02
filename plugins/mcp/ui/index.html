@@ -4,45 +4,45 @@
 <body><main>
   <header>
     <div class="toolbar">
-      <details id="server-info"><summary aria-label="服务器信息"><strong id="server">等待读取服务器</strong><span id="connection" class="caption">正在读取</span></summary><p id="server-detail" class="path caption"></p></details>
-      <button id="refresh" class="icon-button" type="button" aria-label="刷新"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M19 12a7 7 0 1 1-2-5l3 3"/></svg></button>
-      <button id="config-toggle" class="text-button" type="button" aria-expanded="false" aria-controls="config-popover">配置 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></button>
+      <details id="server-info"><summary aria-label="服务器信息" data-i18n-aria-label="ui.server.information"><strong id="server"><span data-i18n="ui.waiting.for.server.information">等待读取服务器</span></strong><span id="connection" class="caption"><span data-i18n="ui.reading">正在读取</span></span></summary><p id="server-detail" class="path caption"></p></details>
+      <button id="refresh" class="icon-button" type="button" aria-label="刷新" data-i18n-aria-label="ui.refresh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M19 12a7 7 0 1 1-2-5l3 3"/></svg></button>
+      <button id="config-toggle" class="text-button" type="button" aria-expanded="false" aria-controls="config-popover"><span data-i18n="ui.configuration">配置</span> <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></button>
     </div>
     <p id="service" class="caption" role="status" hidden></p><p id="freshness" class="caption" role="status" hidden></p>
-    <section id="config-popover" role="dialog" aria-label="客户端配置" aria-hidden="true" inert hidden>
-      <div class="heading"><h2>客户端配置</h2><button id="copy" class="sd-control sd-primary" type="button">复制</button></div>
-      <pre id="config" aria-label="客户端配置内容"></pre><p id="config-notice" class="caption" role="status"></p>
-      <details id="settings"><summary>接入选项</summary>
-        <p class="caption">当前服务地址</p><code id="endpoint" class="path"></code>
-        <div class="port-field"><label for="port">端口</label><input id="port" class="sd-control" type="number" min="1024" max="65535" required disabled aria-describedby="port-notice"><button id="save-port" class="sd-control" type="button" disabled>保存</button><button id="reload-port" class="text-button" type="button" hidden>载入最新值</button></div>
+    <section id="config-popover" role="dialog" aria-label="客户端配置" aria-hidden="true" inert hidden data-i18n-aria-label="ui.client.configuration">
+      <div class="heading"><h2><span data-i18n="ui.client.configuration">客户端配置</span></h2><button id="copy" class="sd-control sd-primary" type="button"><span data-i18n="ui.copy">复制</span></button></div>
+      <pre id="config" aria-label="客户端配置内容" data-i18n-aria-label="ui.client.configuration.contents"></pre><p id="config-notice" class="caption" role="status"></p>
+      <details id="settings"><summary><span data-i18n="ui.access.options">接入选项</span></summary>
+        <p class="caption"><span data-i18n="ui.current.service.address">当前服务地址</span></p><code id="endpoint" class="path"></code>
+        <div class="port-field"><label for="port"><span data-i18n="ui.port">端口</span></label><input id="port" class="sd-control" type="number" min="1024" max="65535" required disabled aria-describedby="port-notice"><button id="save-port" class="sd-control" type="button" disabled><span data-i18n="ui.save">保存</span></button><button id="reload-port" class="text-button" type="button" hidden><span data-i18n="ui.load.latest.value">载入最新值</span></button></div>
         <p id="port-notice" class="caption" role="status" hidden></p>
-        <div class="access-key"><span class="caption">接入密钥</span><code id="access-token">••••••••••••••••</code><button id="show-token" class="text-button" type="button" aria-expanded="false" aria-controls="access-token">显示</button></div>
+        <div class="access-key"><span class="caption"><span data-i18n="ui.access.token">接入密钥</span></span><code id="access-token">••••••••••••••••</code><button id="show-token" class="text-button" type="button" aria-expanded="false" aria-controls="access-token"><span data-i18n="ui.show">显示</span></button></div>
       </details>
     </section>
   </header>
   <div id="content">
-    <section id="overview" aria-label="任务对话">
-      <ol id="tasks" aria-label="执行记录"></ol>
-      <div id="empty"><h2>等待第一条操作</h2><p class="caption">接入 MCP 客户端后，命令、上传、下载和执行反馈会显示在这里。</p><button id="empty-config" class="text-button" type="button">查看配置</button></div>
+    <section id="overview" aria-label="任务对话" data-i18n-aria-label="ui.task.conversation">
+      <ol id="tasks" aria-label="执行记录" data-i18n-aria-label="ui.execution.records"></ol>
+      <div id="empty"><h2><span data-i18n="ui.waiting.for.the.first.operation">等待第一条操作</span></h2><p class="caption"><span data-i18n="ui.connect.an.mcp.client.to.see.commands.uploads.downloads">接入 MCP 客户端后，命令、上传、下载和执行反馈会显示在这里。</span></p><button id="empty-config" class="text-button" type="button"><span data-i18n="ui.view.configuration">查看配置</span></button></div>
     </section>
-    <section id="detail" aria-label="任务详情" hidden>
-      <div class="detail-nav heading"><button id="detail-close" class="text-button" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 6-6 6 6 6"/></svg>返回对话</button><span id="detail-title" class="caption">命令详情</span></div>
-      <div id="command-info"><span class="caption">实际命令</span><pre id="detail-command"></pre></div>
+    <section id="detail" aria-label="任务详情" hidden data-i18n-aria-label="ui.task.details">
+      <div class="detail-nav heading"><button id="detail-close" class="text-button" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 6-6 6 6 6"/></svg><span data-i18n="ui.back.to.conversation">返回对话</span></button><span id="detail-title" class="caption"><span data-i18n="ui.command.details">命令详情</span></span></div>
+      <div id="command-info"><span class="caption"><span data-i18n="ui.actual.command">实际命令</span></span><pre id="detail-command"></pre></div>
       <div class="heading detail-status"><span id="detail-state" class="state"></span><span id="detail-time" class="caption"></span></div>
-      <div id="file-receipt" hidden><h2 id="file-name"></h2><p id="file-summary" class="caption"></p><dl><dt>远程路径</dt><dd id="file-remote" class="path"></dd><dt id="file-path-label">保存位置</dt><dd id="file-local" class="path"></dd></dl></div>
+      <div id="file-receipt" hidden><h2 id="file-name"></h2><p id="file-summary" class="caption"></p><dl><dt><span data-i18n="ui.remote.path">远程路径</span></dt><dd id="file-remote" class="path"></dd><dt id="file-path-label"><span data-i18n="ui.saved.location">保存位置</span></dt><dd id="file-local" class="path"></dd></dl></div>
       <p id="detail-error" class="error" hidden></p>
-      <section id="detail-output-section" aria-label="命令输出阅读器">
-        <div class="heading reader-header"><h2 id="output-title">输出</h2><span id="output-new" class="caption" role="status" hidden>有新输出</span><button id="latest" class="text-button" type="button">最新输出</button></div>
-        <pre id="detail-output" tabindex="0" aria-label="操作输出">等待读取输出</pre>
-        <div class="heading reader-footer"><span id="page-number" class="caption">第 1 页</span><div class="heading"><button id="previous" class="text-button" type="button" disabled>上一页</button><button id="next" class="text-button" type="button" disabled>下一页</button></div></div>
-        <p id="output-error" class="error" role="status" hidden></p><button id="output-retry" class="text-button" type="button" hidden>重试读取</button>
+      <section id="detail-output-section" aria-label="命令输出阅读器" data-i18n-aria-label="ui.command.output.reader">
+        <div class="heading reader-header"><h2 id="output-title"><span data-i18n="ui.output">输出</span></h2><span id="output-new" class="caption" role="status" hidden><span data-i18n="ui.new.output">有新输出</span></span><button id="latest" class="text-button" type="button"><span data-i18n="ui.latest.output">最新输出</span></button></div>
+        <pre id="detail-output" tabindex="0" aria-label="操作输出" data-i18n-aria-label="ui.operation.output"><span data-i18n="ui.waiting.for.output">等待读取输出</span></pre>
+        <div class="heading reader-footer"><span id="page-number" class="caption"><span data-i18n="ui.page.1">第 1 页</span></span><div class="heading"><button id="previous" class="text-button" type="button" disabled><span data-i18n="ui.previous.page">上一页</span></button><button id="next" class="text-button" type="button" disabled><span data-i18n="ui.next.page">下一页</span></button></div></div>
+        <p id="output-error" class="error" role="status" hidden></p><button id="output-retry" class="text-button" type="button" hidden><span data-i18n="ui.retry.reading">重试读取</span></button>
       </section>
-      <div class="heading detail-foot"><span id="detail-evidence" class="caption"></span><button id="detail-cancel" class="text-button cancel" type="button">请求取消</button></div><p id="detail-cleanup" class="caption" hidden></p>
-      <details id="evidence-details"><summary>证据与任务信息</summary><ol id="detail-chain" class="steps"></ol><p id="detail-server" class="path caption"></p><p id="detail-created" class="caption"></p><dl><dt>请求编号</dt><dd id="detail-request" class="path"></dd><dt>任务编号</dt><dd id="detail-id" class="path"></dd><dt>本地证据</dt><dd id="detail-path" class="path"></dd><dt id="detail-size-field" hidden>精确大小</dt><dd id="detail-size" hidden></dd></dl></details>
+      <div class="heading detail-foot"><span id="detail-evidence" class="caption"></span><button id="detail-cancel" class="text-button cancel" type="button"><span data-i18n="ui.request.cancellation">请求取消</span></button></div><p id="detail-cleanup" class="caption" hidden></p>
+      <details id="evidence-details"><summary><span data-i18n="ui.evidence.and.task.information">证据与任务信息</span></summary><ol id="detail-chain" class="steps"></ol><p id="detail-server" class="path caption"></p><p id="detail-created" class="caption"></p><dl><dt><span data-i18n="ui.request.id">请求编号</span></dt><dd id="detail-request" class="path"></dd><dt><span data-i18n="ui.task.id">任务编号</span></dt><dd id="detail-id" class="path"></dd><dt><span data-i18n="ui.local.evidence">本地证据</span></dt><dd id="detail-path" class="path"></dd><dt id="detail-size-field" hidden><span data-i18n="ui.exact.size">精确大小</span></dt><dd id="detail-size" hidden></dd></dl></details>
     </section>
   </div>
-  <button id="new-tasks" class="new-tasks" type="button" hidden>有新操作<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14m-6-6 6 6 6-6"/></svg></button>
+  <button id="new-tasks" class="new-tasks" type="button" hidden><span data-i18n="ui.new.operations">有新操作</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14m-6-6 6 6 6-6"/></svg></button>
   <p id="notice" class="notice" role="status" hidden></p>
-  <footer class="heading caption"><span id="task-count">等待操作</span><details id="directory-details"><summary>本地证据</summary><div><p id="directory" class="path"></p><p>最近最多 50 条，活动优先；重启后列表不恢复，证据保留。</p><button id="reveal" class="text-button" type="button">打开证据目录</button></div></details></footer>
-</main><script src="sdk/index.js"></script><script src="text-menu.js"></script><script src="sdk/clipboard.js"></script><script type="module" src="view.js"></script></body>
+  <footer class="heading caption"><span id="task-count"><span data-i18n="ui.waiting.for.operations">等待操作</span></span><details id="directory-details"><summary><span data-i18n="ui.local.evidence">本地证据</span></summary><div><p id="directory" class="path"></p><p><span data-i18n="ui.up.to.50.recent.records.with.active.operations.first">最近最多 50 条，活动优先；重启后列表不恢复，证据保留。</span></p><button id="reveal" class="text-button" type="button"><span data-i18n="ui.open.evidence.directory">打开证据目录</span></button></div></details></footer>
+</main><script src="sdk/index.js"></script><script src="locales.js"></script><script src="text-menu.js"></script><script src="sdk/clipboard.js"></script><script type="module" src="view.js"></script></body>
 </html>

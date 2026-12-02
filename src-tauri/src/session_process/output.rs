@@ -142,7 +142,7 @@ impl AppCore {
                 if readers.contains_key(token) {
                     return Ok(json!({}));
                 }
-                let task = s.tasks.enter()?;
+                let task = s.tasks.enter_localized(self.locale().language)?;
                 readers.insert(token.into(), reader.clone());
                 drop(readers);
                 let core = Arc::downgrade(self);

@@ -1,7 +1,11 @@
 /* Shared by the shell and plugin frames; clipboard access stays in the host. */
 import { attachMenuPosition } from './menu-position.js';
 (() => {
+  const copy={'zh-CN':{cut:'剪切',copy:'复制',paste:'粘贴',all:'全选',actions:'文本操作',unsupported:'此输入框不支持该文本，请使用键盘编辑'},en:{cut:'Cut',copy:'Copy',paste:'Paste',all:'Select all',actions:'Text actions',unsupported:'This field does not support that text. Edit it with the keyboard.'}};
   window.installTextMenu = ({ read, write, notify }) => {
+    const label=key=>copy[document.documentElement.lang.startsWith('zh')?'zh-CN':'en'][key];
+    const updateLabels=()=>{if(!menu)return;menu.setAttribute('aria-label',label('actions'));for(const button of menu.querySelectorAll('[data-text-choice]'))button.firstChild.textContent=label(button.dataset.textChoice);};
+    const observer=new MutationObserver(updateLabels);observer.observe(document.documentElement,{attributes:true,attributeFilter:['lang']});
     let menu, position, source, version = 0, disposed = false;
     const mac = /mac/i.test(navigator.userAgentData?.platform || navigator.platform || '');
     function snapshot(element) {
@@ -38,7 +42,7 @@ import { attachMenuPosition } from './menu-position.js';
       if (document.execCommand('insertText', false, text)) return;
       if (s.start !== null) field.setRangeText(text, s.start, s.end, 'end');
       else if (field.type === 'number' && (!text.trim() || Number.isFinite(Number(text)))) field.value = text.trim();
-      else throw new Error('此输入框不支持该文本，请使用键盘编辑');
+      else throw new Error(label('unsupported'));
       field.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertFromPaste', data: text }));
     }
     async function action(choice, s) {
@@ -57,13 +61,13 @@ import { attachMenuPosition } from './menu-position.js';
     function show(s, reference) {
       close(); source = s;
       menu = document.createElement('div'); menu.className = 'sd-menu sd-text-menu';
-      menu.setAttribute('role', 'menu'); menu.setAttribute('aria-label', '文本操作');
+      menu.setAttribute('role', 'menu'); menu.setAttribute('aria-label',label('actions'));
       const list = document.createElement('div'); list.className = 'sd-menu-list'; menu.append(list);
       const modifier = mac ? '⌘' : 'Ctrl+';
-      const rows = s.field ? [['剪切', 'cut', 'X', !s.writable || !s.text], ['复制', 'copy', 'C', !s.text], ['粘贴', 'paste', 'V', !s.writable], ['全选', 'all', 'A', !s.value]] : [['复制', 'copy', 'C', false]];
+      const rows = s.field ? [[label('cut'), 'cut', 'X', !s.writable || !s.text], [label('copy'), 'copy', 'C', !s.text], [label('paste'), 'paste', 'V', !s.writable], [label('all'), 'all', 'A', !s.value]] : [[label('copy'), 'copy', 'C', false]];
       for (const [label, choice, key, disabled] of rows) {
         const button = document.createElement('button'); button.type = 'button'; button.setAttribute('role', 'menuitem'); button.disabled = disabled;
-        button.textContent = label;
+        button.textContent = label;button.dataset.textChoice=choice;
         const hint = document.createElement('span'); hint.className = 'shortcut'; hint.textContent = modifier + key; button.append(hint);
         button.addEventListener('click', () => { void action(choice, s); }); list.append(button);
       }
@@ -99,6 +103,6 @@ import { attachMenuPosition } from './menu-position.js';
     document.addEventListener('pointerdown', outside, true);
     document.addEventListener('keydown', key, true);
     window.addEventListener('blur', blur);
-    return { close, dispose() { disposed = true; close(); document.removeEventListener('contextmenu', context); document.removeEventListener('pointerdown', outside, true); document.removeEventListener('keydown', key, true); window.removeEventListener('blur', blur); } };
+    return { close, dispose() { observer.disconnect();disposed = true; close(); document.removeEventListener('contextmenu', context); document.removeEventListener('pointerdown', outside, true); document.removeEventListener('keydown', key, true); window.removeEventListener('blur', blur); } };
   };
 })();

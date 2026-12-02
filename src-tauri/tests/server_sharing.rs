@@ -6,7 +6,9 @@ use sodeck::AppCore;
 use std::{fs, path::Path, sync::Arc};
 
 fn open(path: &Path) -> Arc<AppCore> {
-    AppCore::open(path.into(), "sharing-test".into()).unwrap()
+    let core = AppCore::open(path.into(), "sharing-test".into()).unwrap();
+    core.set_language("zh-CN").unwrap();
+    core
 }
 fn change(core: &AppCore, value: Value) -> String {
     core.change_catalog(revision(core), serde_json::from_value(value).unwrap())
@@ -69,6 +71,53 @@ fn assert_no_keys(root: &Path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
         Err(error) => panic!("unable to inspect rollback: {error}"),
     }
+}
+
+#[test]
+fn sharing_failures_keep_codes_and_source_data_while_following_language() {
+    let root = tempfile::tempdir().unwrap();
+    let core = open(root.path());
+    let chinese = core
+        .preview_server_share("SODECK9:literal 中文")
+        .unwrap_err();
+    core.set_language("en").unwrap();
+    let english = core
+        .preview_server_share("SODECK9:literal 中文")
+        .unwrap_err();
+    assert_eq!(chinese.code, english.code);
+    assert_eq!(english.code, "unsupportedVersion");
+    assert_eq!(
+        english.message,
+        "The share code version is unsupported; update SoDeck before importing"
+    );
+    assert_eq!(
+        core.export_server_share(revision(&core), None)
+            .unwrap_err()
+            .message,
+        "There are no servers to share"
+    );
+    let saved = server(&core, "生产 <literal> {name}", json!([]));
+    let share = code(&core, Some(&saved));
+    let before = core.server_catalog();
+    let input = bundle(&share);
+    assert_eq!(input["servers"][0]["name"], "生产 <literal> {name}");
+    let key_path = root.path().join("missing 中文 key");
+    key(&core, "私钥 <literal>", &key_path);
+    let error = core.export_server_share(revision(&core), None).unwrap_err();
+    assert_eq!(error.code, "keyReadFailed");
+    assert!(error.message.contains("私钥 <literal>"));
+    assert!(error
+        .message
+        .contains("The private key file cannot be read"));
+    assert!(!error.message.contains("secret-marker"));
+    let after = core.server_catalog();
+    assert_eq!(after["servers"][0], before["servers"][0]);
+    core.set_language("zh-CN").unwrap();
+    assert_eq!(core.server_catalog(), after);
+    assert_eq!(bundle(&share), input);
+    let stale = core.import_server_share(0, &share).unwrap_err();
+    assert_eq!(stale.code, "catalogChanged");
+    assert!(stale.message.starts_with("目录已更新"));
 }
 
 #[test]

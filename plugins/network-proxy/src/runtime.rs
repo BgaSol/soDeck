@@ -62,6 +62,15 @@ pub struct App {
     pub write_view: Option<String>,
 }
 pub fn name(rule: &Rule) -> String {
+    name_localized(
+        rule,
+        sodeck_plugin_client::protocol::localization::Language::ZhCn,
+    )
+}
+fn name_localized(
+    rule: &Rule,
+    language: sodeck_plugin_client::protocol::localization::Language,
+) -> String {
     let r = rule.value();
     r["name"]
         .as_str()
@@ -69,12 +78,14 @@ pub fn name(rule: &Rule) -> String {
         .map(str::to_owned)
         .unwrap_or_else(|| {
             if r["type"] == "socks5" {
-                "SOCKS5 代理".into()
+                crate::localization::text(language, "runtime.socksName", &json!({}), "SOCKS5 代理")
+                    .into()
             } else {
-                format!(
-                    "转发至 {}:{}",
-                    r["target"]["host"].as_str().unwrap_or(""),
-                    r["target"]["port"]
+                crate::localization::text(
+                    language,
+                    "runtime.forwardName",
+                    &json!({"host":r["target"]["host"],"port":r["target"]["port"]}),
+                    "TCP forward",
                 )
             }
         })
@@ -100,32 +111,70 @@ impl App {
             .collect();
         json!({"rules":rows,"storageError":self.rules.error,"checks":checks,"total":total,"offset":offset})
     }
-    pub fn start(&mut self, view: &str, id: &str) -> Result<(), String> {
-        let v = self.views.get(view).ok_or("工作区已关闭")?;
+    pub fn start(
+        &mut self,
+        view: &str,
+        id: &str,
+        language: sodeck_plugin_client::protocol::localization::Language,
+    ) -> Result<(), String> {
+        let v = self.views.get(view).ok_or(crate::localization::text(
+            language,
+            "runtime.workspaceClosed",
+            &json!({}),
+            "工作区已关闭",
+        ))?;
         if v.kind != "manager" {
-            return Err("需要网络侧栏".into());
+            return Err(crate::localization::text(
+                language,
+                "runtime.sidebar",
+                &json!({}),
+                "需要网络侧栏",
+            )
+            .into());
         }
         if self.runs.get(id).is_some_and(|r| {
             r.snapshot["cleanupComplete"] != true || !r.released || r.query_error.is_some()
         }) {
-            return Err("原监听尚未确认清理，请先停止并核对".into());
+            return Err(crate::localization::text(
+                language,
+                "runtime.cleanup",
+                &json!({}),
+                "原监听尚未确认清理，请先停止并核对",
+            )
+            .into());
         }
         if self.runs.values().any(|r| {
             r.view == view && r.listener.is_empty() && r.snapshot["cleanupComplete"] != true
         }) {
-            return Err("此页面有尚未确认的启动，请先查询或停止".into());
+            return Err(crate::localization::text(
+                language,
+                "runtime.pendingStart",
+                &json!({}),
+                "此页面有尚未确认的启动，请先查询或停止",
+            )
+            .into());
         }
         let rule = self
             .rules
             .items
             .iter()
             .find(|r| r.id == id && r.server == v.server)
-            .ok_or("规则不存在")?
+            .ok_or(crate::localization::text(
+                language,
+                "runtime.missingRule",
+                &json!({}),
+                "规则不存在",
+            ))?
             .clone();
         self.sequence = self
             .sequence
             .checked_add(1)
-            .ok_or("操作序号已用尽，请重启插件")?;
+            .ok_or(crate::localization::text(
+                language,
+                "runtime.sequence",
+                &json!({}),
+                "操作序号已用尽，请重启插件",
+            ))?;
         let request = json!({"viewId":view,"expectedContext":v.context,"operationId":format!("{id}/{}",self.sequence),"sequence":self.sequence.to_string(),"bind":rule.value()["bind"]});
         self.runs.insert(
             id.into(),
@@ -197,12 +246,25 @@ pub fn tick(shared: &std::sync::Arc<std::sync::Mutex<App>>, c: &Client) {
                     p.as_object_mut().unwrap().remove("bind");
                     p
                 })
-                .map_err(|_| sodeck_plugin_client::RpcError::invalid("监听请求参数无效"))
+                .map_err(|_| {
+                    sodeck_plugin_client::RpcError::invalid(crate::localization::text(
+                        c.locale().language,
+                        "params.listener",
+                        &serde_json::json!({}),
+                        "监听请求参数无效",
+                    ))
+                })
             };
             match method {
                 "net.listener.create" => c.request(call::ListenerCreate(
-                    serde_json::from_value::<ListenerCreate>(request.clone())
-                        .map_err(|_| sodeck_plugin_client::RpcError::invalid("监听创建参数无效"))?,
+                    serde_json::from_value::<ListenerCreate>(request.clone()).map_err(|_| {
+                        sodeck_plugin_client::RpcError::invalid(crate::localization::text(
+                            c.locale().language,
+                            "params.listenerCreate",
+                            &serde_json::json!({}),
+                            "监听创建参数无效",
+                        ))
+                    })?,
                 )),
                 "net.listener.lookup" => c.request(call::ListenerLookup(intent()?)),
                 "net.listener.cancel" => c.request(call::ListenerCancel(intent()?)),
@@ -231,7 +293,15 @@ pub fn tick(shared: &std::sync::Arc<std::sync::Mutex<App>>, c: &Client) {
                 } else if value["snapshot"].is_object() {
                     r.snapshot = value["snapshot"].clone();
                 } else {
-                    r.query_error = Some("核心尚未观测到创建；可以继续查询或停止原启动".into());
+                    r.query_error = Some(
+                        crate::localization::text(
+                            c.locale().language,
+                            "runtime.notObserved",
+                            &json!({}),
+                            "核心尚未观测到创建；可以继续查询或停止原启动",
+                        )
+                        .into(),
+                    );
                     continue;
                 }
                 r.query_error = None;
@@ -244,11 +314,18 @@ pub fn tick(shared: &std::sync::Arc<std::sync::Mutex<App>>, c: &Client) {
             }
             Err(e) => r.query_error = Some(e.message),
         }
-        let notification=(!was_failed&&r.snapshot["state"]=="failed"&&!r.stop_requested).then(||json!({"title":"网络隧道已中断","body":format!("{}：{}",name(&r.rule),r.snapshot["error"]["message"].as_str().unwrap_or("连接已断开")),"level":"warning","notify":true,"dedupeKey":format!("tunnel-{}",r.rule.server)}));
+        let notification=(!was_failed&&r.snapshot["state"]=="failed"&&!r.stop_requested).then(||json!({"title":crate::localization::text(c.locale().language,"runtime.interrupted",&json!({}),"网络隧道已中断"),"body":format!("{}：{}",name_localized(&r.rule,c.locale().language),r.snapshot["error"]["message"].as_str().unwrap_or(&crate::localization::text(c.locale().language,"runtime.disconnected",&json!({}),"连接已断开"))),"level":"warning","notify":true,"dedupeKey":format!("tunnel-{}",r.rule.server)}));
         drop(state);
         if let Some(message) = notification {
             let _ = serde_json::from_value::<api::Message>(message)
-                .map_err(|_| sodeck_plugin_client::RpcError::invalid("核心请求参数无效"))
+                .map_err(|_| {
+                    sodeck_plugin_client::RpcError::invalid(crate::localization::text(
+                        c.locale().language,
+                        "params.core",
+                        &serde_json::json!({}),
+                        "核心请求参数无效",
+                    ))
+                })
                 .and_then(|params| c.request(api::call::Message(params)))
                 .map_err(|e| e.message);
         }
@@ -338,7 +415,7 @@ pub fn tick(shared: &std::sync::Arc<std::sync::Mutex<App>>, c: &Client) {
         let mut last_error = None;
         clients.retain(|peer_id, peer| {
             let active = { let state = shared.lock().unwrap(); state.runs.get(&id).is_some_and(|r| r.request == request && !r.stop_requested) };
-            let result = if active { advance(c, &listener, &rule, peer_id, peer) } else { Err(NetworkFailure::cancelled(FailureStage::Negotiation)) };
+            let result = if active { advance(c, &listener, &rule, peer_id, peer) } else { Err(failure::cancelled(c.locale().language,FailureStage::Negotiation)) };
             match result {
                 Ok(done) => !done,
                 Err(error) => {
@@ -349,7 +426,7 @@ pub fn tick(shared: &std::sync::Arc<std::sync::Mutex<App>>, c: &Client) {
                             last_error = Some(json!({"message":error.message,"failure":error,"target":peer.target,"observedAt":crate::service::now()}));
                         }
                         let _ = serde_json::from_value::<api::Log>(json!({"level":"warn","message":"隧道目标连接或协商失败","fields":{"ruleId":id,"runId":request["operationId"],"target":peer.target,"failure":error}}))
-                            .map_err(|_| sodeck_plugin_client::RpcError::invalid("核心请求参数无效"))
+                            .map_err(|_| sodeck_plugin_client::RpcError::invalid(crate::localization::text(c.locale().language, "params.core", &serde_json::json!({}), "核心请求参数无效")))
                             .and_then(|params| c.request(api::call::Log(params)));
                     }
                     false
@@ -383,7 +460,14 @@ fn finish_peer(c: &Client, id: &str, peer: &mut Peer, active: bool, failure: &Ne
         if let Some(bytes) = response {
             let _ =
                 serde_json::from_value::<api::StreamWrite>(json!({"streamId":id,"bytes":bytes}))
-                    .map_err(|_| sodeck_plugin_client::RpcError::invalid("核心请求参数无效"))
+                    .map_err(|_| {
+                        sodeck_plugin_client::RpcError::invalid(crate::localization::text(
+                            c.locale().language,
+                            "params.core",
+                            &serde_json::json!({}),
+                            "核心请求参数无效",
+                        ))
+                    })
                     .and_then(|params| c.request(api::call::StreamWrite(params)));
             let _ = c.request(api::call::StreamFinish(api::Stream {
                 stream_id: id.to_owned(),
@@ -404,7 +488,7 @@ fn target(
     host: &str,
     port: u16,
 ) -> Result<String, NetworkFailure> {
-    serde_json::from_value::<api::TcpOpen>(json!({"listenerId":listener,"clientStreamId":id,"operationId":"target","host":host,"port":port})).map_err(|_| sodeck_plugin_client::RpcError::invalid("核心请求参数无效")).and_then(|params| c.request(api::call::TcpOpen(params))).map_err(failure::rpc)?["streamId"].as_str().map(str::to_owned).ok_or_else(||failure::protocol("没有返回远端流"))
+    serde_json::from_value::<api::TcpOpen>(json!({"listenerId":listener,"clientStreamId":id,"operationId":"target","host":host,"port":port})).map_err(|_| sodeck_plugin_client::RpcError::invalid(crate::localization::text(c.locale().language, "params.core", &serde_json::json!({}), "核心请求参数无效"))).and_then(|params| c.request(api::call::TcpOpen(params))).map_err(|error|failure::rpc(c.locale().language,error))?["streamId"].as_str().map(str::to_owned).ok_or_else(||failure::protocol(crate::localization::text(c.locale().language, "runtime.remoteStreamMissing", &serde_json::json!({}), "没有返回远端流")))
 }
 fn advance(
     c: &Client,
@@ -416,7 +500,12 @@ fn advance(
     if p.created.elapsed() > Duration::from_secs(14) {
         return Err(NetworkFailure::timeout(
             FailureStage::Negotiation,
-            "代理协商超时",
+            &crate::localization::text(
+                c.locale().language,
+                "runtime.proxyNegotiationTimeout",
+                &serde_json::json!({}),
+                "代理协商超时",
+            ),
         ));
     }
     if let Some(remote) = &p.remote {
@@ -424,21 +513,28 @@ fn advance(
             .request(api::call::StreamStatus(api::Stream {
                 stream_id: remote.to_string(),
             }))
-            .map_err(failure::rpc)?;
+            .map_err(|error| failure::rpc(c.locale().language, error))?;
         return match status["state"].as_str() {
             Some("ready") => {
                 if let Some(socks) = &mut p.socks {
                     serde_json::from_value::<api::StreamWrite>(
                         json!({"streamId":id,"bytes":socks.succeeded()}),
                     )
-                    .map_err(|_| sodeck_plugin_client::RpcError::invalid("核心请求参数无效"))
+                    .map_err(|_| {
+                        sodeck_plugin_client::RpcError::invalid(crate::localization::text(
+                            c.locale().language,
+                            "params.core",
+                            &serde_json::json!({}),
+                            "核心请求参数无效",
+                        ))
+                    })
                     .and_then(|params| c.request(api::call::StreamWrite(params)))
-                    .map_err(failure::rpc)?;
+                    .map_err(|error| failure::rpc(c.locale().language, error))?;
                 }
-                serde_json::from_value::<api::StreamSplice>(json!({"listenerId":listener,"leftId":id,"rightId":remote,"operationId":"relay"})).map_err(|_| sodeck_plugin_client::RpcError::invalid("核心请求参数无效")).and_then(|params| c.request(api::call::StreamSplice(params))).map_err(failure::rpc)?;
+                serde_json::from_value::<api::StreamSplice>(json!({"listenerId":listener,"leftId":id,"rightId":remote,"operationId":"relay"})).map_err(|_| sodeck_plugin_client::RpcError::invalid(crate::localization::text(c.locale().language, "params.core", &serde_json::json!({}), "核心请求参数无效"))).and_then(|params| c.request(api::call::StreamSplice(params))).map_err(|error|failure::rpc(c.locale().language,error))?;
                 Ok(true)
             }
-            Some("failed" | "closed") => Err(failure::read(&status)),
+            Some("failed" | "closed") => Err(failure::read(c.locale().language, &status)),
             _ => Ok(false),
         };
     }
@@ -452,19 +548,40 @@ fn advance(
             id,
             &rule
                 .target()
-                .ok_or_else(|| failure::protocol("TCP 规则缺少目标"))?
+                .ok_or_else(|| {
+                    failure::protocol(crate::localization::text(
+                        c.locale().language,
+                        "runtime.targetMissing",
+                        &serde_json::json!({}),
+                        "TCP 规则缺少目标",
+                    ))
+                })?
                 .host,
             rule.target()
-                .ok_or_else(|| failure::protocol("TCP 规则缺少目标"))?
+                .ok_or_else(|| {
+                    failure::protocol(crate::localization::text(
+                        c.locale().language,
+                        "runtime.targetMissing",
+                        &serde_json::json!({}),
+                        "TCP 规则缺少目标",
+                    ))
+                })?
                 .port,
         )?);
         return Ok(false);
     };
     let read =
         serde_json::from_value::<api::StreamRead>(json!({"streamId":id,"maxBytes":socks.next()}))
-            .map_err(|_| sodeck_plugin_client::RpcError::invalid("核心请求参数无效"))
+            .map_err(|_| {
+                sodeck_plugin_client::RpcError::invalid(crate::localization::text(
+                    c.locale().language,
+                    "params.core",
+                    &serde_json::json!({}),
+                    "核心请求参数无效",
+                ))
+            })
             .and_then(|params| c.request(api::call::StreamRead(params)))
-            .map_err(failure::rpc)?;
+            .map_err(|error| failure::rpc(c.locale().language, error))?;
     if read["pending"] == true {
         return Ok(false);
     }
@@ -472,27 +589,50 @@ fn advance(
         let _ = c.request(api::call::StreamClose(api::Resource { id: id.to_owned() }));
         return Ok(true);
     }
-    let bytes: Vec<u8> = serde_json::from_value(read["data"].clone())
-        .map_err(|_| failure::protocol("协商响应无效"))?;
-    match socks.feed(&bytes).map_err(failure::protocol)? {
+    let bytes: Vec<u8> = serde_json::from_value(read["data"].clone()).map_err(|_| {
+        failure::protocol(crate::localization::text(
+            c.locale().language,
+            "runtime.negotiationResponse",
+            &serde_json::json!({}),
+            "协商响应无效",
+        ))
+    })?;
+    match socks
+        .feed(c.locale().language, &bytes)
+        .map_err(failure::protocol)?
+    {
         Action::Read(needed) => {
             debug_assert!(needed > 0);
         }
         Action::Write(bytes) => {
             serde_json::from_value::<api::StreamWrite>(json!({"streamId":id,"bytes":bytes}))
-                .map_err(|_| sodeck_plugin_client::RpcError::invalid("核心请求参数无效"))
+                .map_err(|_| {
+                    sodeck_plugin_client::RpcError::invalid(crate::localization::text(
+                        c.locale().language,
+                        "params.core",
+                        &serde_json::json!({}),
+                        "核心请求参数无效",
+                    ))
+                })
                 .and_then(|params| c.request(api::call::StreamWrite(params)))
-                .map_err(failure::rpc)?;
+                .map_err(|error| failure::rpc(c.locale().language, error))?;
         }
         Action::Reject(bytes) => {
             serde_json::from_value::<api::StreamWrite>(json!({"streamId":id,"bytes":bytes}))
-                .map_err(|_| sodeck_plugin_client::RpcError::invalid("核心请求参数无效"))
+                .map_err(|_| {
+                    sodeck_plugin_client::RpcError::invalid(crate::localization::text(
+                        c.locale().language,
+                        "params.core",
+                        &serde_json::json!({}),
+                        "核心请求参数无效",
+                    ))
+                })
                 .and_then(|params| c.request(api::call::StreamWrite(params)))
-                .map_err(failure::rpc)?;
+                .map_err(|error| failure::rpc(c.locale().language, error))?;
             c.request(api::call::StreamFinish(api::Stream {
                 stream_id: id.to_string(),
             }))
-            .map_err(failure::rpc)?;
+            .map_err(|error| failure::rpc(c.locale().language, error))?;
             return Ok(true);
         }
         Action::Connect(host, port) => {

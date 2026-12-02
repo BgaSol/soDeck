@@ -20,6 +20,7 @@ use std::{
 
 pub type Shared = Arc<Mutex<App>>;
 pub struct App {
+    pub language: sodeck_plugin_client::protocol::localization::Language,
     pub views: BTreeMap<String, View>,
     pub configs: BTreeMap<String, Config>,
     bindings: BTreeMap<String, Snapshot>,
@@ -89,7 +90,11 @@ enum JobAction {
     Directory(Value),
 }
 impl JobAction {
-    fn parse(name: &str, view: &View) -> Result<Self, String> {
+    fn parse(
+        language: sodeck_plugin_client::protocol::localization::Language,
+        name: &str,
+        view: &View,
+    ) -> Result<Self, String> {
         Ok(match name {
             "refresh" => Self::Refresh,
             "stats" => Self::Stats,
@@ -117,7 +122,14 @@ impl JobAction {
                 intent: view.tunnel.clone(),
                 submit: name == "tunnel",
             }),
-            _ => return Err("未知 Docker 后台任务".into()),
+            _ => {
+                return Err(crate::localization::in_language(
+                    language,
+                    "runtime.unknownJob",
+                    serde_json::json!({}),
+                    "未知 Docker 后台任务",
+                ))
+            }
         })
     }
     fn as_str(&self) -> &'static str {
@@ -262,10 +274,14 @@ pub(crate) fn now() -> u64 {
         .as_millis() as u64
 }
 impl App {
-    pub fn new(directory: PathBuf) -> Result<Self, String> {
-        let configs = connection::load(&directory)?;
+    pub fn new(
+        language: sodeck_plugin_client::protocol::localization::Language,
+        directory: PathBuf,
+    ) -> Result<Self, String> {
+        let configs = connection::load(language, &directory)?;
         Ok(Self {
             views: BTreeMap::new(),
+            language,
             configs,
             bindings: BTreeMap::new(),
             binding_revision: 0,
@@ -277,20 +293,27 @@ impl App {
         })
     }
     pub fn create(&mut self, p: &Value) -> Result<(), String> {
+        let language = self.language;
+        let tr = |key: &str, fallback: &str| {
+            crate::localization::in_language(language, key, json!({}), fallback)
+        };
+
         self.prune_bindings();
         let id = p["viewId"]
             .as_str()
             .filter(|s| !s.is_empty() && s.len() <= 128)
-            .ok_or("视图 ID 无效")?;
-        let kind = p["viewType"].as_str().ok_or("缺少视图类型")?;
+            .ok_or(tr("runtime.invalid.view.id", "视图 ID 无效"))?;
+        let kind = p["viewType"]
+            .as_str()
+            .ok_or(tr("runtime.missing.view.type", "缺少视图类型"))?;
         if !["browser", "logs"].contains(&kind) {
-            return Err("未知 Docker 视图".into());
+            return Err(tr("runtime.unknown.docker.view", "未知 Docker 视图").into());
         }
         if self.views.contains_key(id) {
             return Ok(());
         }
         if self.views.len() >= 64 {
-            return Err("Docker 页面已达上限".into());
+            return Err(tr("runtime.docker.page.limit.reached", "Docker 页面已达上限").into());
         }
         let context = p["context"].clone();
         if !context["serverId"].is_string()
@@ -298,20 +321,24 @@ impl App {
             || !context["connectionId"].is_string()
             || !context["generation"].is_u64()
         {
-            return Err("连接上下文无效".into());
+            return Err(tr("runtime.invalid.connection.context", "连接上下文无效").into());
         }
         if p["resourceKey"].as_str().is_some_and(|s| s.len() > 2048) {
-            return Err("资源标识超过 2 KiB".into());
+            return Err(tr(
+                "runtime.resource.identifier.exceeds.2.kib",
+                "资源标识超过 2 KiB",
+            )
+            .into());
         }
         let resource: Value = p["resourceKey"]
             .as_str()
             .map(serde_json::from_str)
             .transpose()
-            .map_err(|_| "资源标识无效")?
+            .map_err(|_| tr("runtime.invalid.resource.identifier", "资源标识无效"))?
             .unwrap_or(Value::Null);
         let container = resource["id"].as_str().unwrap_or("").to_string();
         if kind == "logs" {
-            commands::id(&container)?;
+            commands::id(language, &container)?;
         }
         let target = self.bindings.get(&context.to_string()).cloned();
         let endpoint = target
@@ -319,7 +346,7 @@ impl App {
             .map(|t| t.endpoint.uri())
             .unwrap_or_else(|| resource["endpoint"].as_str().unwrap_or("").into());
         if !endpoint.is_empty() {
-            connection::Endpoint::parse(&endpoint)?;
+            connection::Endpoint::parse(language, &endpoint)?;
         }
         if let Some(t) = &target {
             if resource["engineId"]
@@ -329,7 +356,11 @@ impl App {
                     .as_str()
                     .is_some_and(|e| e != t.endpoint.uri())
             {
-                return Err("原资源连接身份已改变，请从列表重新打开".into());
+                return Err(tr(
+                    "runtime.original.resource.connection.changed.reopen.it.from.the.list",
+                    "原资源连接身份已改变，请从列表重新打开",
+                )
+                .into());
             }
         }
         let view = View {
@@ -362,7 +393,7 @@ impl App {
             revision: 1,
             data: json!({"state":"loading","error":null,"engine":null,"rows":[],"stats":null,"operation":null}),
             navigation: if kind == "browser" {
-                browser::navigation(&json!({}), &Value::Null)?
+                browser::navigation(language, &json!({}), &Value::Null)?
             } else {
                 json!({})
             },
@@ -383,16 +414,29 @@ impl App {
             .retain(|_, t| self.views.values().any(|v| v.context == t.context));
     }
     fn version_target(&mut self, target: Snapshot) -> Result<Snapshot, String> {
-        self.binding_revision = self
-            .binding_revision
-            .checked_add(1)
-            .ok_or("Docker 连接版本已耗尽")?;
+        let language = self.language;
+        let tr = |key: &str, fallback: &str| {
+            crate::localization::in_language(language, key, json!({}), fallback)
+        };
+
+        self.binding_revision = self.binding_revision.checked_add(1).ok_or(tr(
+            "runtime.docker.connection.revision.exhausted",
+            "Docker 连接版本已耗尽",
+        ))?;
         let mut target = (*target).clone();
         target.revision = self.binding_revision;
         Ok(Arc::new(target))
     }
     pub fn snapshot(&self, id: &str) -> Result<Value, String> {
-        let v = self.views.get(id).ok_or("视图已关闭")?;
+        let language = self.language;
+        let tr = |key: &str, fallback: &str| {
+            crate::localization::in_language(language, key, json!({}), fallback)
+        };
+
+        let v = self
+            .views
+            .get(id)
+            .ok_or(tr("runtime.view.is.closed", "视图已关闭"))?;
         let mut data = json!({"terminal":v.terminal.receipt,"tunnel":v.tunnel.receipt,"kind":v.kind,"context":v.context,"containerId":v.container,"endpoint":v.endpoint,"revision":v.revision.to_string(),
             "busy":v.busy,"paused":v.paused,"nextIntent":(v.intent+1).to_string(),"navigation":v.navigation,
             "state":v.data["state"],"error":v.data["error"],"engine":v.data["engine"],"name":v.data["name"],"status":v.data["status"],
@@ -418,13 +462,25 @@ impl App {
         Ok(data)
     }
     pub fn response(&self, id: &str, data: Value) -> Result<Value, String> {
+        let language = self.language;
+        let tr = |key: &str, fallback: &str| {
+            crate::localization::in_language(language, key, json!({}), fallback)
+        };
+
         if serde_json::to_vec(&data).unwrap().len() > 24 * 1024 {
-            return Err("展示数据超过单次大小限制".into());
+            return Err(tr(
+                "runtime.display.data.exceeds.the.response.limit",
+                "展示数据超过单次大小限制",
+            )
+            .into());
         }
-        let v = self.views.get(id).ok_or("视图已关闭")?;
-        let name = v.data["name"].as_str().unwrap_or("容器");
+        let v = self
+            .views
+            .get(id)
+            .ok_or(tr("runtime.view.is.closed", "视图已关闭"))?;
+        let name = v.data["name"].as_str().unwrap_or("Docker");
         Ok(
-            json!({"metadata":{"title":match v.kind.as_str() {"browser"=>"Docker".into(),"logs"=>format!("{} · 日志",commands::text(name,100)),_=>commands::text(name,100)},"dirty":false,"busy":v.busy},"data":data}),
+            json!({"metadata":{"title":match v.kind.as_str() {"browser"=>"Docker".into(),"logs"=>format!("{} · 日志",commands::text(name,100)),_=>commands::text(name,100)},"titleMessage":if v.kind=="logs"{json!({"key":"titles.logs","args":{"name":commands::text(name,100)}})}else{Value::Null},"dirty":false,"busy":v.busy},"data":data}),
         )
     }
     pub fn enqueue(&mut self, id: &str, action: &str) -> Result<(), String> {
@@ -436,17 +492,37 @@ impl App {
         action: &str,
         target: Option<&Value>,
     ) -> Result<(), String> {
+        let language = self.language;
+        let tr = |key: &str, fallback: &str| {
+            crate::localization::in_language(language, key, json!({}), fallback)
+        };
+
         if self.jobs.len() >= 16 {
-            return Err("Docker 请求队列已满，请稍后重试".into());
+            return Err(tr(
+                "runtime.docker.request.queue.is.full.retry.later",
+                "Docker 请求队列已满，请稍后重试",
+            )
+            .into());
         }
-        let v = self.views.get_mut(id).ok_or("视图已关闭")?;
+        let v = self
+            .views
+            .get_mut(id)
+            .ok_or(tr("runtime.view.is.closed", "视图已关闭"))?;
         if v.frozen {
-            return Err("页面正在确认关闭".into());
+            return Err(tr(
+                "runtime.page.closure.is.being.confirmed",
+                "页面正在确认关闭",
+            )
+            .into());
         }
         if v.busy {
-            return Err("当前页面仍有请求运行，请等待或取消".into());
+            return Err(tr(
+                "runtime.a.request.is.running.on.this.page.wait.or.cancel.it",
+                "当前页面仍有请求运行，请等待或取消",
+            )
+            .into());
         }
-        let job_action = JobAction::parse(action, v)?;
+        let job_action = JobAction::parse(language, action, v)?;
         v.busy = true;
         v.cancelled = false;
         v.revision += 1;
@@ -483,19 +559,41 @@ impl App {
         Ok(())
     }
     fn target_input(&self, id: &str, d: &Value) -> Result<Value, String> {
-        let v = self.views.get(id).ok_or("视图已关闭")?;
+        let language = self.language;
+        let tr = |key: &str, fallback: &str| {
+            crate::localization::in_language(language, key, json!({}), fallback)
+        };
+
+        let v = self
+            .views
+            .get(id)
+            .ok_or(tr("runtime.view.is.closed", "视图已关闭"))?;
         if v.kind != "browser" {
-            return Err("当前页面不能操作容器".into());
+            return Err(tr(
+                "runtime.this.page.cannot.operate.containers",
+                "当前页面不能操作容器",
+            )
+            .into());
         }
-        let container = d["id"].as_str().ok_or("缺少完整容器 ID")?;
-        commands::id(container)?;
+        let container = d["id"]
+            .as_str()
+            .ok_or(tr("runtime.missing.full.container.id", "缺少完整容器 ID"))?;
+        commands::id(language, container)?;
         Ok(
             json!({"id":container,"engineId":d["engineId"],"endpoint":d["endpoint"],"expectedContext":d["expectedContext"],"scopeEpoch":d["scopeEpoch"]}),
         )
     }
 
     fn target(&self, id: &str, input: &Value) -> Result<Value, String> {
-        let v = self.views.get(id).ok_or("视图已关闭")?;
+        let language = self.language;
+        let tr = |key: &str, fallback: &str| {
+            crate::localization::in_language(language, key, json!({}), fallback)
+        };
+
+        let v = self
+            .views
+            .get(id)
+            .ok_or(tr("runtime.view.is.closed", "视图已关闭"))?;
         if v.data["state"] != "ready"
             || v.expected_engine.is_empty()
             || input["engineId"] != v.expected_engine
@@ -503,17 +601,32 @@ impl App {
             || input["expectedContext"] != v.context
             || input["scopeEpoch"] != v.epoch.to_string()
         {
-            return Err("容器连接身份已改变或数据待刷新，请重新选择".into());
+            return Err(tr(
+                "runtime.container.connection.changed.or.data.is.stale.select.it.again",
+                "容器连接身份已改变或数据待刷新，请重新选择",
+            )
+            .into());
         }
         let row = v
             .container_rows()
             .iter()
             .find(|row| row["id"] == input["id"])
-            .ok_or("容器已不在列表中，请刷新后重新选择")?;
+            .ok_or(tr(
+                "runtime.container.is.no.longer.listed.refresh.and.select.again",
+                "容器已不在列表中，请刷新后重新选择",
+            ))?;
         Ok(json!({"name":row["name"],"status":row["status"]}))
     }
     pub fn check_scope(&self, id: &str, d: &Value) -> Result<(), String> {
-        let v = self.views.get(id).ok_or("视图已关闭")?;
+        let language = self.language;
+        let tr = |key: &str, fallback: &str| {
+            crate::localization::in_language(language, key, json!({}), fallback)
+        };
+
+        let v = self
+            .views
+            .get(id)
+            .ok_or(tr("runtime.view.is.closed", "视图已关闭"))?;
         if v.frozen
             || v.data["state"] != "ready"
             || v.expected_engine.is_empty()
@@ -522,12 +635,24 @@ impl App {
             || d["engineId"] != v.expected_engine
             || d["scopeEpoch"] != v.epoch.to_string()
         {
-            return Err("资源连接身份已改变或待刷新，请重新选择".into());
+            return Err(tr(
+                "runtime.resource.connection.changed.or.is.stale.select.it.again",
+                "资源连接身份已改变或待刷新，请重新选择",
+            )
+            .into());
         }
         Ok(())
     }
     fn check_connection_change(&self, id: &str) -> Result<(), String> {
-        let view = self.views.get(id).ok_or("视图已关闭")?;
+        let language = self.language;
+        let tr = |key: &str, fallback: &str| {
+            crate::localization::in_language(language, key, json!({}), fallback)
+        };
+
+        let view = self
+            .views
+            .get(id)
+            .ok_or(tr("runtime.view.is.closed", "视图已关闭"))?;
         if self.jobs.len() >= 16
             || self.views.iter().any(|(other_id, other)| {
                 other.context["serverId"] == view.context["serverId"]
@@ -544,30 +669,46 @@ impl App {
             })
         {
             return Err(
-                "请先关闭该服务器的资源详情和日志页，并等待请求、终端和镜像拉取结束".into(),
+                tr("runtime.close.this.server.s.resource.details.and.logs.wait.for.requests.terminals.and.image.pulls.to.finish","请先关闭该服务器的资源详情和日志页，并等待请求、终端和镜像拉取结束").into(),
             );
         }
         Ok(())
     }
     pub fn record_intent(&mut self, id: &str, d: &Value, input: Value) -> Result<bool, String> {
+        let language = self.language;
+        let tr = |key: &str, fallback: &str| {
+            crate::localization::in_language(language, key, json!({}), fallback)
+        };
+
         let request = d["requestId"]
             .as_str()
             .filter(|s| !s.is_empty() && s.len() <= 128)
-            .ok_or("请求 ID 无效")?;
+            .ok_or(tr("runtime.invalid.request.id", "请求 ID 无效"))?;
         let seq = d["intentSequence"]
             .as_str()
             .and_then(|s| s.parse::<u64>().ok())
             .filter(|n| *n > 0 && *n < u64::MAX)
-            .ok_or("操作序号无效")?;
-        let v = self.views.get_mut(id).ok_or("视图已关闭")?;
+            .ok_or(tr("runtime.invalid.operation.sequence", "操作序号无效"))?;
+        let v = self
+            .views
+            .get_mut(id)
+            .ok_or(tr("runtime.view.is.closed", "视图已关闭"))?;
         if let Some((_, old_seq, old_input)) = v.receipts.iter().find(|(r, _, _)| r == request) {
             if *old_seq != seq || *old_input != input {
-                return Err("相同请求参数不同".into());
+                return Err(tr(
+                    "runtime.parameters.differ.for.the.same.request",
+                    "相同请求参数不同",
+                )
+                .into());
             }
             return Ok(false);
         }
         if seq <= v.intent {
-            return Err("旧操作回执已过期，不能重发".into());
+            return Err(tr(
+                "runtime.original.operation.receipt.expired.it.cannot.be.resent",
+                "旧操作回执已过期，不能重发",
+            )
+            .into());
         }
         v.intent = seq;
         v.receipts.push_back((request.into(), seq, input));
@@ -577,12 +718,24 @@ impl App {
         Ok(true)
     }
     fn enqueue_browser(&mut self, id: &str, work: Work) -> Result<(), String> {
+        let language = self.language;
+        let tr = |key: &str, fallback: &str| {
+            crate::localization::in_language(language, key, json!({}), fallback)
+        };
+
         if self.jobs.len() >= 16 {
-            return Err("Docker 请求队列已满".into());
+            return Err(tr(
+                "runtime.docker.request.queue.is.full",
+                "Docker 请求队列已满",
+            )
+            .into());
         }
-        let v = self.views.get_mut(id).ok_or("视图已关闭")?;
+        let v = self
+            .views
+            .get_mut(id)
+            .ok_or(tr("runtime.view.is.closed", "视图已关闭"))?;
         if v.frozen {
-            return Err("页面正在关闭".into());
+            return Err(tr("runtime.page.is.closing", "页面正在关闭").into());
         }
         v.cancelled = false;
         v.revision += 1;
@@ -606,6 +759,7 @@ impl App {
         Ok(())
     }
     fn repage(&mut self, id: &str) {
+        let language = self.language;
         let base = self.snapshot(id).unwrap_or(Value::Null);
         let mut base = base;
         base.as_object_mut().map(|m| m.remove("tree"));
@@ -619,7 +773,7 @@ impl App {
                     .target
                     .as_ref()
                     .map_or(Value::Null, |t| json!({"kind":t.environment["kind"]}));
-                b.page(&engine, &v.navigation, budget);
+                b.page(language, &engine, &v.navigation, budget);
             }
         }
     }
@@ -654,15 +808,31 @@ impl App {
         self.repage(id);
     }
     fn browser_event(&mut self, id: &str, d: &Value) -> Result<Value, String> {
+        let language = self.language;
+        let tr = |key: &str, fallback: &str| {
+            crate::localization::in_language(language, key, json!({}), fallback)
+        };
+
         let action = d["action"].as_str().unwrap();
-        let v = self.views.get(id).ok_or("视图已关闭")?;
+        let v = self
+            .views
+            .get(id)
+            .ok_or(tr("runtime.view.is.closed", "视图已关闭"))?;
         if v.browser.is_none() {
-            return Err("不是 Docker 资源树页面".into());
+            return Err(tr(
+                "runtime.this.is.not.a.docker.resource.tree.page",
+                "不是 Docker 资源树页面",
+            )
+            .into());
         }
         if d.get("scopeEpoch")
             .is_some_and(|e| *e != v.epoch.to_string())
         {
-            return Err("树连接代次已改变".into());
+            return Err(tr(
+                "runtime.tree.connection.generation.changed",
+                "树连接代次已改变",
+            )
+            .into());
         }
         if action == "browser.tasks" {
             return Ok(page(
@@ -672,7 +842,7 @@ impl App {
             ));
         }
         if action == "browser.locate" {
-            let resource = ResourceRef::read(&d["resource"])?;
+            let resource = ResourceRef::read(language, &d["resource"])?;
             let mut engine = v.data["engine"].clone();
             engine["locationEnvironment"] = v
                 .target
@@ -682,12 +852,15 @@ impl App {
                 .browser
                 .as_ref()
                 .unwrap()
-                .locate(&v.data["engine"], &resource));
+                .locate(language, &v.data["engine"], &resource));
         }
         if action == "browser.object" {
-            let resource = ResourceRef::read(&d["resource"])?;
+            let resource = ResourceRef::read(language, &d["resource"])?;
             let b = v.browser.as_ref().unwrap();
-            let row = b.row(&resource).ok_or("资源不在当前索引中")?;
+            let row = b.row(&resource).ok_or(tr(
+                "runtime.resource.is.not.in.the.current.index",
+                "资源不在当前索引中",
+            ))?;
             let aliases = row["tags"].as_array().map(Vec::as_slice).unwrap_or(&[]);
             let mut shown = vec![];
             let mut size = 0;
@@ -705,26 +878,32 @@ impl App {
             );
         }
         if action == "browser.collection" {
-            let resource = ResourceRef::read(&d["resource"])?;
+            let resource = ResourceRef::read(language, &d["resource"])?;
             let object = v
                 .browser
                 .as_ref()
                 .unwrap()
                 .objects
                 .get(&resource.key())
-                .ok_or("对象尚未读取")?;
+                .ok_or(tr("runtime.object.has.not.been.read", "对象尚未读取"))?;
             if d["observationRevision"] != object.generation.to_string() {
-                return Err("对象观察已更新，请重新读取".into());
+                return Err(tr(
+                    "runtime.object.observation.changed.read.it.again",
+                    "对象观察已更新，请重新读取",
+                )
+                .into());
             }
-            let name = d["collection"].as_str().ok_or("缺少集合名称")?;
+            let name = d["collection"]
+                .as_str()
+                .ok_or(tr("runtime.missing.collection.name", "缺少集合名称"))?;
             let rows = if name == "references" {
                 object.items.clone()
             } else {
                 object
                     .info
                     .as_ref()
-                    .ok_or("对象尚未读取")?
-                    .collection(name)?
+                    .ok_or(tr("runtime.object.has.not.been.read", "对象尚未读取"))?
+                    .collection(language, name)?
             };
             let mut result = page(&json!(rows), d["offset"].as_u64().unwrap_or(0) as usize, 5);
             result["resource"] = json!(resource);
@@ -734,9 +913,13 @@ impl App {
         }
         if action == "browser.stats" {
             self.check_scope(id, d)?;
-            let resource = ResourceRef::read(&d["resource"])?;
+            let resource = ResourceRef::read(language, &d["resource"])?;
             if resource.kind != Kind::Container {
-                return Err("只有容器支持指标".into());
+                return Err(tr(
+                    "runtime.metrics.are.only.available.for.containers",
+                    "只有容器支持指标",
+                )
+                .into());
             }
             let mut input = d.clone();
             input["id"] = json!(resource.id);
@@ -745,7 +928,7 @@ impl App {
             return self.snapshot(id);
         }
         if action == "browser.page" {
-            let state = browser::navigation(d, &v.navigation)?;
+            let state = browser::navigation(language, d, &v.navigation)?;
             let mut base = self.snapshot(id)?;
             base.as_object_mut().unwrap().remove("tree");
             let budget = (24 * 1024usize)
@@ -757,13 +940,17 @@ impl App {
                 .target
                 .as_ref()
                 .map_or(Value::Null, |t| json!({"kind":t.environment["kind"]}));
-            return Ok(v.browser.as_mut().unwrap().page(&engine, &state, budget));
+            return Ok(v
+                .browser
+                .as_mut()
+                .unwrap()
+                .page(language, &engine, &state, budget));
         }
         if v.frozen {
-            return Err("页面正在关闭".into());
+            return Err(tr("runtime.page.is.closing", "页面正在关闭").into());
         }
         if action == "browser.navigation" || action == "navigation" {
-            let nav = browser::navigation(&d["state"], &v.navigation)?;
+            let nav = browser::navigation(language, &d["state"], &v.navigation)?;
             self.views.get_mut(id).unwrap().navigation = nav;
             self.repage(id);
             return self.snapshot(id);
@@ -775,23 +962,38 @@ impl App {
                 .browser
                 .as_mut()
                 .unwrap()
-                .visible = d["visible"].as_bool().ok_or("缺少可见状态")?;
+                .visible = d["visible"]
+                .as_bool()
+                .ok_or(tr("runtime.missing.visibility.state", "缺少可见状态"))?;
             return self.snapshot(id);
         }
         if action != "browser.load" {
-            return Err("未知资源树动作".into());
+            return Err(tr("runtime.unknown.resource.tree.action", "未知资源树动作").into());
         }
         if self.jobs.len() >= 16 {
-            return Err("Docker 请求队列已满".into());
+            return Err(tr(
+                "runtime.docker.request.queue.is.full",
+                "Docker 请求队列已满",
+            )
+            .into());
         }
         if v.data["state"] != "ready" || v.expected_engine.is_empty() {
-            return Err("请先刷新 Engine 连接".into());
+            return Err(tr(
+                "runtime.refresh.the.engine.connection.first",
+                "请先刷新 Engine 连接",
+            )
+            .into());
         }
         let b = self.views.get_mut(id).unwrap().browser.as_mut().unwrap();
         let work = if d["resource"].is_null() {
-            b.load(Kind::parse(d["branchKind"].as_str().ok_or("缺少分类")?)?)
+            b.load(Kind::parse(
+                language,
+                d["branchKind"]
+                    .as_str()
+                    .ok_or(tr("runtime.missing.category", "缺少分类"))?,
+            )?)
         } else {
-            b.load_object(ResourceRef::read(&d["resource"])?)?
+            b.load_object(language, ResourceRef::read(language, &d["resource"])?)?
         };
         if let Some(work) = work {
             self.enqueue_browser(id, work)?;
@@ -800,38 +1002,71 @@ impl App {
         self.snapshot(id)
     }
     fn resource_operation(&mut self, id: &str, d: &Value) -> Result<Value, String> {
-        let resource = ResourceRef::read(&d["resource"])?;
+        let language = self.language;
+        let tr = |key: &str, fallback: &str| {
+            crate::localization::in_language(language, key, json!({}), fallback)
+        };
+
+        let resource = ResourceRef::read(language, &d["resource"])?;
         if d["operation"] != "remove" || resource.kind == Kind::Container {
-            return Err("未知资源维护动作".into());
+            return Err(tr(
+                "runtime.unknown.resource.maintenance.action",
+                "未知资源维护动作",
+            )
+            .into());
         }
-        let v = self.views.get(id).ok_or("视图已关闭")?;
+        let v = self
+            .views
+            .get(id)
+            .ok_or(tr("runtime.view.is.closed", "视图已关闭"))?;
         if let Some((_, _, input)) = v.receipts.iter().find(|(r, _, _)| d["requestId"] == *r) {
             let old = input.clone();
             if old != *d {
-                return Err("相同请求参数不同".into());
+                return Err(tr(
+                    "runtime.parameters.differ.for.the.same.request",
+                    "相同请求参数不同",
+                )
+                .into());
             }
             return self.snapshot(id);
         }
         self.check_scope(id, d)?;
         let v = self.views.get(id).unwrap();
-        let b = v.browser.as_ref().ok_or("请从资源树执行维护")?;
+        let b = v.browser.as_ref().ok_or(tr(
+            "runtime.run.maintenance.from.the.resource.tree",
+            "请从资源树执行维护",
+        ))?;
         let index = &b.indexes[&resource.kind];
         if !index.complete || d["observationRevision"] != index.revision.to_string() {
-            return Err("资源索引不完整或观察版本已改变，请重新读取和确认".into());
+            return Err(tr("runtime.resource.index.is.incomplete.or.its.observation.changed.read.and.confirm.again","资源索引不完整或观察版本已改变，请重新读取和确认").into());
         }
-        let row = b.row(&resource).ok_or("资源不在当前索引中")?;
+        let row = b.row(&resource).ok_or(tr(
+            "runtime.resource.is.not.in.the.current.index",
+            "资源不在当前索引中",
+        ))?;
         let observation = row["observation"].clone();
         let name = row["name"].clone();
         let proof = b
             .objects
             .get(&resource.key())
             .filter(|r| r.complete && r.phase == "ready")
-            .ok_or("请先展开资源并完整读取引用")?;
+            .ok_or(tr(
+                "runtime.expand.the.resource.and.read.all.references.first",
+                "请先展开资源并完整读取引用",
+            ))?;
         if !proof.items.is_empty() {
-            return Err("仍有容器引用，不能删除".into());
+            return Err(tr(
+                "runtime.container.references.remain.cannot.delete",
+                "仍有容器引用，不能删除",
+            )
+            .into());
         }
         if self.jobs.len() >= 16 || v.busy {
-            return Err("请等待当前维护请求完成".into());
+            return Err(tr(
+                "runtime.wait.for.the.current.maintenance.request.to.finish",
+                "请等待当前维护请求完成",
+            )
+            .into());
         }
         self.record_intent(id, d, d.clone())?;
         self.enqueue(id, "resource.remove")?;
@@ -845,15 +1080,20 @@ impl App {
         }
         let v = self.views.get_mut(id).unwrap();
         v.browser.as_mut().unwrap().invalidate();
-        v.data["operation"] = json!({"action":"resource.remove","resource":resource,"name":name,"state":"checking","message":"重新检查身份和完整引用","submittedAt":now()});
+        v.data["operation"] = json!({"action":"resource.remove","resource":resource,"name":name,"state":"checking","message":tr("runtime.checking.identity.and.all.references.again","重新检查身份和完整引用"),"submittedAt":now()});
         self.snapshot(id)
     }
     fn tunnel_event(&mut self, id: &str, d: &Value) -> Result<Value, String> {
+        let language = self.language;
+        let tr = |key: &str, fallback: &str| {
+            crate::localization::in_language(language, key, json!({}), fallback)
+        };
+
         if d["action"] == "tunnel.status" {
             if self
                 .views
                 .get(id)
-                .ok_or("视图已关闭")?
+                .ok_or(tr("runtime.view.is.closed", "视图已关闭"))?
                 .tunnel
                 .ticket
                 .is_some()
@@ -865,29 +1105,48 @@ impl App {
         let request = d["requestId"]
             .as_str()
             .filter(|s| !s.is_empty() && s.len() <= 128)
-            .ok_or("请求 ID 无效")?;
-        let v = self.views.get(id).ok_or("视图已关闭")?;
+            .ok_or(tr("runtime.invalid.request.id", "请求 ID 无效"))?;
+        let v = self
+            .views
+            .get(id)
+            .ok_or(tr("runtime.view.is.closed", "视图已关闭"))?;
         if v.kind != "browser" || v.frozen {
-            return Err("当前页面不能创建端口隧道".into());
+            return Err(tr(
+                "runtime.this.page.cannot.create.port.tunnels",
+                "当前页面不能创建端口隧道",
+            )
+            .into());
         }
         if v.tunnel.input["requestId"] == request {
             if v.tunnel.input != *d {
-                return Err("相同请求参数不同".into());
+                return Err(tr(
+                    "runtime.parameters.differ.for.the.same.request",
+                    "相同请求参数不同",
+                )
+                .into());
             }
             return self.snapshot(id);
         }
         if v.tunnel.unresolved() {
-            return Err("已有隧道请求待确认，请查询原请求".into());
+            return Err(tr(
+                "runtime.a.tunnel.request.is.unconfirmed.query.the.original.request",
+                "已有隧道请求待确认，请查询原请求",
+            )
+            .into());
         }
         if d["action"] == "tunnel.create" {
             let input = self.target_input(id, d)?;
             let target = self.target(id, &input)?;
             if target["status"] != "running" {
-                return Err("请先刷新并选择运行中的容器".into());
+                return Err(tr(
+                    "runtime.refresh.and.select.a.running.container.first",
+                    "请先刷新并选择运行中的容器",
+                )
+                .into());
             }
-            let binding: ports::Binding =
-                serde_json::from_value(d["binding"].clone()).map_err(|_| "端口绑定身份无效")?;
-            binding.target()?;
+            let binding: ports::Binding = serde_json::from_value(d["binding"].clone())
+                .map_err(|_| tr("runtime.invalid.port.binding.identity", "端口绑定身份无效"))?;
+            binding.target(language)?;
             if !v
                 .browser
                 .as_ref()
@@ -897,18 +1156,22 @@ impl App {
                 })
                 .filter(|o| o.phase == "ready")
                 .and_then(|o| o.info.as_ref())
-                .and_then(|info| info.collection("ports").ok())
+                .and_then(|info| info.collection(language, "ports").ok())
                 .is_some_and(|rows| rows.iter().any(|row| row["binding"] == d["binding"]))
             {
-                return Err("端口绑定已变化，请刷新".into());
+                return Err(tr(
+                    "runtime.port.binding.changed.refresh.to.retry",
+                    "端口绑定已变化，请刷新",
+                )
+                .into());
             }
         } else if d["action"] != "tunnel.reveal" || !d["revealRule"].is_string() {
-            return Err("未知端口隧道操作".into());
+            return Err(tr("runtime.unknown.port.tunnel.action", "未知端口隧道操作").into());
         }
         self.check_scope(id, d)?;
         let v = self.views.get_mut(id).unwrap();
         v.tunnel.input = d.clone();
-        v.tunnel.receipt = json!({"status":"pending","containerId":d["id"],"binding":d["binding"],"message":"核对端口并请求网络隧道"});
+        v.tunnel.receipt = json!({"status":"pending","containerId":d["id"],"binding":d["binding"],"message":tr("runtime.checking.ports.and.requesting.a.network.tunnel","核对端口并请求网络隧道")});
         if let Err(error) = self.enqueue_target(id, "tunnel", Some(d)) {
             self.views.get_mut(id).unwrap().tunnel.clear();
             return Err(error);
@@ -916,29 +1179,60 @@ impl App {
         Ok(self.snapshot(id)?)
     }
     fn follow_directory(&mut self, id: &str, d: &Value) -> Result<Value, String> {
+        let language = self.language;
+        let tr = |key: &str, fallback: &str| {
+            crate::localization::in_language(language, key, json!({}), fallback)
+        };
+
         self.check_scope(id, d)?;
-        let project = crate::compose::label(&d["project"]).ok_or("项目身份无效")?;
+        let project = crate::compose::label(&d["project"])
+            .ok_or(tr("runtime.invalid.project.identity", "项目身份无效"))?;
         let publication = d["publicationId"]
             .as_str()
             .filter(|s| s.len() == 36 && s.chars().all(|c| c.is_ascii_hexdigit() || c == '-'))
-            .ok_or("目录发布编号无效")?;
-        let v = self.views.get(id).ok_or("页面已关闭")?;
+            .ok_or(tr(
+                "runtime.invalid.directory.publication.id",
+                "目录发布编号无效",
+            ))?;
+        let v = self
+            .views
+            .get(id)
+            .ok_or(tr("runtime.page.is.closed", "页面已关闭"))?;
         if v.data["directoryPublication"]["publicationId"] == publication {
             if v.data["directoryPublication"]["project"] != d["project"]
                 || v.data["directoryPublication"]["observationRevision"] != d["observationRevision"]
             {
-                return Err("相同目录发布编号的目标不同".into());
+                return Err(tr(
+                    "runtime.targets.differ.for.the.same.directory.publication.id",
+                    "相同目录发布编号的目标不同",
+                )
+                .into());
             }
             return self.snapshot(id);
         }
-        let index = &v.browser.as_ref().ok_or("请从资源树选择项目")?.indexes[&Kind::Container];
+        let index = &v
+            .browser
+            .as_ref()
+            .ok_or(tr(
+                "runtime.select.a.project.in.the.resource.tree",
+                "请从资源树选择项目",
+            ))?
+            .indexes[&Kind::Container];
         if d["observationRevision"] != index.revision.to_string() {
-            return Err("项目信息已改变，请重新选择".into());
+            return Err(tr(
+                "runtime.project.information.changed.select.it.again",
+                "项目信息已改变，请重新选择",
+            )
+            .into());
         }
         let mut location = crate::compose::directory(
+            language,
             index,
             project,
-            &v.target.as_ref().ok_or("连接待识别")?.environment,
+            &v.target
+                .as_ref()
+                .ok_or(tr("runtime.connection.detection.pending", "连接待识别"))?
+                .environment,
         )?;
         location["version"] = json!(1);
         location["publicationId"] = json!(publication);
@@ -960,16 +1254,27 @@ impl App {
         self.jobs
             .retain(|j| j.view != id || !matches!(j.action, JobAction::Directory(_)));
         if self.jobs.len() >= 16 {
-            return Err("Docker 请求队列已满".into());
+            return Err(tr(
+                "runtime.docker.request.queue.is.full",
+                "Docker 请求队列已满",
+            )
+            .into());
         }
         self.jobs.push_back(job);
         let v = self.views.get_mut(id).unwrap();
-        v.data["directoryPublication"] = json!({"publicationId":publication,"project":project,"observationRevision":d["observationRevision"],"state":"pending","message":"正在发布目录位置"});
+        v.data["directoryPublication"] = json!({"publicationId":publication,"project":project,"observationRevision":d["observationRevision"],"state":"pending","message":tr("runtime.publishing.directory.location","正在发布目录位置")});
         v.revision += 1;
         self.snapshot(id)
     }
     pub fn event(&mut self, id: &str, d: &Value) -> Result<Value, String> {
-        let action = d["action"].as_str().ok_or("缺少操作")?;
+        let language = self.language;
+        let tr = |key: &str, fallback: &str| {
+            crate::localization::in_language(language, key, json!({}), fallback)
+        };
+
+        let action = d["action"]
+            .as_str()
+            .ok_or(tr("runtime.missing.action", "缺少操作"))?;
         if action == "compose.follow" {
             return self.follow_directory(id, d);
         }
@@ -989,7 +1294,7 @@ impl App {
             let request = d["requestId"]
                 .as_str()
                 .filter(|s| !s.is_empty() && s.len() <= 128)
-                .ok_or("请求 ID 无效")?;
+                .ok_or(tr("runtime.invalid.request.id", "请求 ID 无效"))?;
             let shell = d["shell"]
                 .as_str()
                 .or_else(|| {
@@ -998,32 +1303,51 @@ impl App {
                         .and_then(|v| v.target.as_ref())
                         .and_then(|t| t.os.shell())
                 })
-                .ok_or("未知 Engine 系统，请指定容器程序")?;
+                .ok_or(tr(
+                    "runtime.unknown.engine.system.specify.the.container.program",
+                    "未知 Engine 系统，请指定容器程序",
+                ))?;
             let mut input = self.target_input(id, d)?;
             input["requestId"] = json!(request);
             input["shell"] = json!(shell);
             let v = self.views.get(id).unwrap();
             if v.terminal.input["requestId"] == request {
                 if v.terminal.input != input {
-                    return Err("相同终端请求参数不同".into());
+                    return Err(tr(
+                        "runtime.parameters.differ.for.the.same.terminal.request",
+                        "相同终端请求参数不同",
+                    )
+                    .into());
                 }
                 return self.snapshot(id);
             }
             if v.terminal.receipt["status"] == "pending" {
-                return Err("已有终端请求待确认，请等待原请求结果".into());
+                return Err(tr(
+                    "runtime.a.terminal.request.is.unconfirmed.wait.for.its.original.result",
+                    "已有终端请求待确认，请等待原请求结果",
+                )
+                .into());
             }
             let target = self.target(id, &input)?;
             if target["status"] != "running" {
-                return Err("请先刷新并选择运行中的容器".into());
+                return Err(tr(
+                    "runtime.refresh.and.select.a.running.container.first",
+                    "请先刷新并选择运行中的容器",
+                )
+                .into());
             }
             cli::terminal_args(
-                v.target.as_ref().ok_or("Docker 连接尚未识别")?,
+                language,
+                v.target.as_ref().ok_or(tr(
+                    "runtime.docker.connection.has.not.been.detected",
+                    "Docker 连接尚未识别",
+                ))?,
                 input["id"].as_str().unwrap(),
                 shell,
             )?;
             let v = self.views.get_mut(id).unwrap();
             v.terminal.input = input.clone();
-            v.terminal.receipt = json!({"status":"pending","containerId":input["id"],"name":target["name"],"message":"检查容器并请求终端页面"});
+            v.terminal.receipt = json!({"status":"pending","containerId":input["id"],"name":target["name"],"message":tr("runtime.checking.the.container.and.requesting.a.terminal.page","检查容器并请求终端页面")});
             if let Err(error) = self.enqueue_target(id, "terminal", Some(&input)) {
                 self.views.get_mut(id).unwrap().clear_terminal();
                 return Err(error);
@@ -1031,41 +1355,67 @@ impl App {
             self.views.get_mut(id).unwrap().terminal.input = input;
         } else if action == "navigation" {
             if serde_json::to_vec(&d["state"]).unwrap().len() > 4096 {
-                return Err("页面状态过大".into());
+                return Err(tr("runtime.page.state.is.too.large", "页面状态过大").into());
             }
             if self.views.get(id).is_some_and(|v| v.kind == "browser") {
                 let mut input = d.clone();
                 input["action"] = json!("browser.navigation");
                 return self.browser_event(id, &input);
             }
-            self.views.get_mut(id).ok_or("视图已关闭")?.navigation = d["state"].clone();
+            self.views
+                .get_mut(id)
+                .ok_or(tr("runtime.view.is.closed", "视图已关闭"))?
+                .navigation = d["state"].clone();
         } else if action == "refresh" || action == "stats" {
             self.enqueue(id, action)?;
         } else if action == "cancel" {
-            let v = self.views.get_mut(id).ok_or("视图已关闭")?;
+            let v = self
+                .views
+                .get_mut(id)
+                .ok_or(tr("runtime.view.is.closed", "视图已关闭"))?;
             v.cancelled = true;
             if let Some(b) = &mut v.browser {
                 b.invalidate();
             }
             v.revision += 1;
         } else if action == "pauseRefresh" {
-            let v = self.views.get_mut(id).ok_or("视图已关闭")?;
-            v.paused = d["paused"].as_bool().ok_or("缺少暂停状态")?;
+            let v = self
+                .views
+                .get_mut(id)
+                .ok_or(tr("runtime.view.is.closed", "视图已关闭"))?;
+            v.paused = d["paused"]
+                .as_bool()
+                .ok_or(tr("runtime.missing.pause.state", "缺少暂停状态"))?;
             v.revision += 1;
         } else if action == "resumeInput" {
-            self.views.get_mut(id).ok_or("视图已关闭")?.frozen = false;
+            self.views
+                .get_mut(id)
+                .ok_or(tr("runtime.view.is.closed", "视图已关闭"))?
+                .frozen = false;
         } else if matches!(
             action,
             "setEndpoint" | "connection.test" | "connection.save" | "connection.identify"
         ) {
-            let v = self.views.get(id).ok_or("视图已关闭")?;
+            let v = self
+                .views
+                .get(id)
+                .ok_or(tr("runtime.view.is.closed", "视图已关闭"))?;
             if v.kind != "browser" {
-                return Err("请从 Docker 资源树调整连接".into());
+                return Err(tr(
+                    "runtime.change.the.connection.from.the.docker.resource.tree",
+                    "请从 Docker 资源树调整连接",
+                )
+                .into());
             }
             let config = if action == "setEndpoint" {
                 Config {
                     mode: connection::Mode::Manual,
-                    endpoint: Some(d["endpoint"].as_str().ok_or("缺少端点")?.into()),
+                    endpoint: Some(
+                        d["endpoint"]
+                            .as_str()
+                            .ok_or(tr("runtime.missing.endpoint", "缺少端点"))?
+                            .into(),
+                    ),
                     cli_path: None,
                 }
             } else if action == "connection.identify" {
@@ -1074,9 +1424,14 @@ impl App {
                     .cloned()
                     .unwrap_or_default()
             } else {
-                serde_json::from_value(d["config"].clone()).map_err(|_| "连接配置格式无效")?
+                serde_json::from_value(d["config"].clone()).map_err(|_| {
+                    tr(
+                        "runtime.invalid.connection.configuration",
+                        "连接配置格式无效",
+                    )
+                })?
             };
-            config.validate()?;
+            config.validate(language)?;
             if action != "connection.test" {
                 self.check_connection_change(id)?;
             }
@@ -1089,15 +1444,17 @@ impl App {
             let request = d["requestId"]
                 .as_str()
                 .filter(|s| !s.is_empty() && s.len() <= 128)
-                .ok_or("请求 ID 无效")?;
+                .ok_or(tr("runtime.invalid.request.id", "请求 ID 无效"))?;
             let seq = d["intentSequence"]
                 .as_str()
                 .and_then(|s| s.parse::<u64>().ok())
                 .filter(|n| *n > 0 && *n < u64::MAX)
-                .ok_or("操作序号无效")?;
-            let op = d["operation"].as_str().ok_or("缺少容器操作")?;
+                .ok_or(tr("runtime.invalid.operation.sequence", "操作序号无效"))?;
+            let op = d["operation"]
+                .as_str()
+                .ok_or(tr("runtime.missing.container.action", "缺少容器操作"))?;
             if !["start", "stop", "restart", "pause", "unpause", "remove"].contains(&op) {
-                return Err("未知容器操作".into());
+                return Err(tr("runtime.unknown.container.action", "未知容器操作").into());
             }
             let mut input = self.target_input(id, d)?;
             input["operation"] = json!(op);
@@ -1105,12 +1462,20 @@ impl App {
             if let Some((_, old_seq, old_input)) = v.receipts.iter().find(|(r, _, _)| r == request)
             {
                 if *old_seq != seq || old_input != &input {
-                    return Err("相同请求参数不同".into());
+                    return Err(tr(
+                        "runtime.parameters.differ.for.the.same.request",
+                        "相同请求参数不同",
+                    )
+                    .into());
                 }
                 return self.snapshot(id);
             }
             if seq <= v.intent {
-                return Err("旧操作回执已过期，不能重发".into());
+                return Err(tr(
+                    "runtime.original.operation.receipt.expired.it.cannot.be.resent",
+                    "旧操作回执已过期，不能重发",
+                )
+                .into());
             }
             let target = self.target(id, &input)?;
             self.enqueue_target(id, op, Some(&input))?;
@@ -1123,9 +1488,9 @@ impl App {
             if v.receipts.len() > 64 {
                 v.receipts.pop_front();
             }
-            v.data["operation"] = json!({"action":op,"containerId":input["id"],"name":target["name"],"state":"checking","submittedAt":now(),"message":"检查当前对象"});
+            v.data["operation"] = json!({"action":op,"containerId":input["id"],"name":target["name"],"state":"checking","submittedAt":now(),"message":tr("runtime.checking.the.current.object","检查当前对象")});
         } else {
-            return Err("未知 Docker 操作".into());
+            return Err(tr("runtime.unknown.docker.action", "未知 Docker 操作").into());
         }
         self.snapshot(id)
     }
@@ -1164,7 +1529,15 @@ fn execute(
     args: &[&str],
     budget: usize,
 ) -> Result<Exec, String> {
-    let target = job.target.as_ref().ok_or("Docker 连接尚未识别")?;
+    let language = client.locale().language;
+    let tr = |key: &str, fallback: &str| {
+        crate::localization::in_language(language, key, json!({}), fallback)
+    };
+
+    let target = job.target.as_ref().ok_or(tr(
+        "runtime.docker.connection.has.not.been.detected",
+        "Docker 连接尚未识别",
+    ))?;
     let container =
         if !job.container.is_empty() && !matches!(args.first(), Some(&"info") | Some(&"version")) {
             Some(job.container.as_str())
@@ -1182,14 +1555,26 @@ fn execute_prepared(
     prepared: sodeck_plugin_client::program::PreparedProgram,
     budget: usize,
 ) -> Result<Exec, String> {
+    let language = client.locale().language;
+    let tr = |key: &str, fallback: &str| {
+        crate::localization::in_language(language, key, json!({}), fallback)
+    };
+
     let dispatch = app.lock().unwrap().exec_dispatch.clone();
     let dispatch_guard = dispatch.lock().unwrap();
     let mut params = {
         let mut a = app.lock().unwrap();
         if a.views.values().map(View::cache_bytes).sum::<usize>() + budget * 2 > 16 * 1024 * 1024 {
-            return Err("Docker 缓存与临时输出超过 16 MiB，请关闭其它页面".into());
+            return Err(tr(
+                "runtime.docker.cache.and.temporary.output.exceed.16.mib.close.other.pages",
+                "Docker 缓存与临时输出超过 16 MiB，请关闭其它页面",
+            )
+            .into());
         }
-        let v = a.views.get_mut(&job.view).ok_or("页面已关闭")?;
+        let v = a
+            .views
+            .get_mut(&job.view)
+            .ok_or(tr("runtime.page.is.closed", "页面已关闭"))?;
         if v.context != job.context
             || v.epoch != job.epoch
             || v.endpoint != job.endpoint
@@ -1200,17 +1585,26 @@ fn execute_prepared(
             || v.frozen
             || v.cancelled
         {
-            return Err("请求已取消或上下文已改变".into());
+            return Err(tr(
+                "runtime.request.cancelled.or.context.changed",
+                "请求已取消或上下文已改变",
+            )
+            .into());
         }
         v.sequence += 1;
         json!({"viewId":job.view,"expectedContext":job.context,"operationId":format!("docker-{}-{}",job.view,v.sequence),"sequence":v.sequence.to_string(),
-            "timeoutMs":remaining(job)?,"maxOutputBytes":budget})
+            "timeoutMs":remaining(client,job)?,"maxOutputBytes":budget})
     };
     prepared.apply(&mut params)?;
     let mut task = None;
     for _ in 0..3 {
         match serde_json::from_value::<api::ExecStart>(params.clone())
-            .map_err(|_| sodeck_plugin_client::RpcError::invalid("核心请求参数无效"))
+            .map_err(|_| {
+                sodeck_plugin_client::RpcError::invalid(tr(
+                    "runtime.invalid.core.request.parameters",
+                    "核心请求参数无效",
+                ))
+            })
             .and_then(|params| client.request(api::call::ExecStart(params)))
         {
             Ok(result) => {
@@ -1222,7 +1616,7 @@ fn execute_prepared(
         }
     }
     drop(dispatch_guard);
-    let task = task.ok_or("命令启动回执未确认；结果可能未知，请刷新，禁止自动重发")?;
+    let task = task.ok_or(tr("runtime.command.launch.receipt.is.unconfirmed.result.may.be.unknown.refresh.without.automatically.resending","命令启动回执未确认；结果可能未知，请刷新，禁止自动重发"))?;
     wait_exec(app, job, client, &task, budget)
 }
 fn wait_exec(
@@ -1232,6 +1626,11 @@ fn wait_exec(
     task: &str,
     budget: usize,
 ) -> Result<Exec, String> {
+    let language = client.locale().language;
+    let tr = |key: &str, fallback: &str| {
+        crate::localization::in_language(language, key, json!({}), fallback)
+    };
+
     let result = (|| {
         let mut stdout = vec![];
         let mut stderr = vec![];
@@ -1242,7 +1641,7 @@ fn wait_exec(
             .unwrap_or_else(|| Instant::now() + Duration::from_secs(35));
         loop {
             if !alive(app, job, client) || Instant::now() > end {
-                return Err("本地等待已取消或超时；已发送操作的结果未确认".into());
+                return Err(tr("runtime.local.wait.cancelled.or.timed.out.result.of.the.submitted.operation.is.unconfirmed","本地等待已取消或超时；已发送操作的结果未确认").into());
             }
             let r = match client.request(api::call::ExecPoll(api::ExecPoll {
                 task_id: task.to_string(),
@@ -1254,11 +1653,15 @@ fn wait_exec(
                 Err(e) => return Err(e.message),
             };
             let out = sodeck_plugin_client::encoding::unbase64(&r.stdout.data_base64)
-                .map_err(|_| "核心输出编码无效")?;
+                .map_err(|_| tr("runtime.invalid.core.output.encoding", "核心输出编码无效"))?;
             let err = sodeck_plugin_client::encoding::unbase64(&r.stderr.data_base64)
-                .map_err(|_| "核心输出编码无效")?;
+                .map_err(|_| tr("runtime.invalid.core.output.encoding", "核心输出编码无效"))?;
             if stdout.len() + stderr.len() + out.len() + err.len() > budget {
-                return Err("命令输出超过本地预算".into());
+                return Err(tr(
+                    "runtime.command.output.exceeds.the.local.budget",
+                    "命令输出超过本地预算",
+                )
+                .into());
             }
             stdout.extend(out);
             stderr.extend(err);
@@ -1281,30 +1684,49 @@ fn wait_exec(
         .map_err(|e| e.message);
     result
 }
-fn remaining(job: &Job) -> Result<u64, String> {
+fn remaining(client: &Client, job: &Job) -> Result<u64, String> {
+    let language = client.locale().language;
+    let tr = |key: &str, fallback: &str| {
+        crate::localization::in_language(language, key, json!({}), fallback)
+    };
+
     let ms = job.deadline.map_or(30000, |end| {
         end.saturating_duration_since(Instant::now())
             .as_millis()
             .min(30000) as u64
     });
     if ms < 1000 {
-        Err("Docker 连接识别超过 30 秒，请检查远端程序与 Engine".into())
+        Err(tr("runtime.docker.connection.detection.exceeded.30.seconds.check.the.remote.program.and.engine","Docker 连接识别超过 30 秒，请检查远端程序与 Engine").into())
     } else {
         Ok(ms)
     }
 }
 fn discover_target(app: &Shared, job: &Job, client: &Client) -> Result<Snapshot, String> {
+    let language = client.locale().language;
+    let tr = |key: &str, fallback: &str| {
+        crate::localization::in_language(language, key, json!({}), fallback)
+    };
+
     let state = serde_json::from_value::<api::ViewContext>(
         json!({"viewId":job.view,"expectedContext":job.context}),
     )
-    .map_err(|_| sodeck_plugin_client::RpcError::invalid("核心请求参数无效"))
+    .map_err(|_| {
+        sodeck_plugin_client::RpcError::invalid(tr(
+            "runtime.invalid.core.request.parameters",
+            "核心请求参数无效",
+        ))
+    })
     .and_then(|params| client.request(api::call::Target(params)))
     .map_err(|e| e.message)?;
     if state.state != sodeck_plugin_client::protocol::replies::ConnectionState::Connected
         || json!(state.context) != job.context
         || state.closing
     {
-        return Err("服务器已断开或连接代次改变，请重新连接并刷新".into());
+        return Err(tr(
+            "runtime.server.disconnected.or.connection.generation.changed.reconnect.and.refresh",
+            "服务器已断开或连接代次改变，请重新连接并刷新",
+        )
+        .into());
     }
     let mut probe = job.clone();
     probe.deadline = Some(Instant::now() + Duration::from_secs(30));
@@ -1312,9 +1734,12 @@ fn discover_target(app: &Shared, job: &Job, client: &Client) -> Result<Snapshot,
     let guard = dispatch.lock().unwrap();
     let (operation, sequence) = {
         let mut a = app.lock().unwrap();
-        let v = a.views.get_mut(&job.view).ok_or("页面已关闭")?;
+        let v = a
+            .views
+            .get_mut(&job.view)
+            .ok_or(tr("runtime.page.is.closed", "页面已关闭"))?;
         if v.context != job.context || v.epoch != job.epoch || v.cancelled || v.frozen {
-            return Err("连接请求已失效".into());
+            return Err(tr("runtime.connection.request.expired", "连接请求已失效").into());
         }
         v.sequence += 1;
         (
@@ -1328,7 +1753,7 @@ fn discover_target(app: &Shared, job: &Job, client: &Client) -> Result<Snapshot,
         &job.context,
         &operation,
         sequence,
-        remaining(&probe)?,
+        remaining(client, &probe)?,
         &["DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG"],
     )
     .map_err(|e| e.message)?;
@@ -1337,14 +1762,14 @@ fn discover_target(app: &Shared, job: &Job, client: &Client) -> Result<Snapshot,
     if environment_result.response["state"] != "completed"
         || environment_result.response["remoteExitConfirmed"] != true
     {
-        return Err(format!(
-            "环境识别失败：{}",
-            environment_result.response["error"]["message"]
-                .as_str()
-                .unwrap_or("无法确认远端执行环境")
+        return Err(crate::localization::in_language(
+            language,
+            "runtime.environmentFailed",
+            json!({"detail":environment_result.response["error"]["message"].as_str().map(str::to_owned).unwrap_or_else(||tr("runtime.environmentUnconfirmed","无法确认远端执行环境"))}),
+            "环境识别失败：{detail}",
         ));
     }
-    let env = commands::object(&environment_result.bytes)?;
+    let env = commands::object(language, &environment_result.bytes)?;
     let environment = &env["environment"];
     let cli = job.config.cli_path.clone().unwrap_or_else(|| {
         if environment["kind"] == "windows" {
@@ -1356,10 +1781,15 @@ fn discover_target(app: &Shared, job: &Job, client: &Client) -> Result<Snapshot,
     if let Some(path) = &job.config.cli_path {
         let windows = environment["kind"] == "windows";
         if windows == path.starts_with('/') {
-            return Err("Docker CLI 路径与远端执行环境不兼容".into());
+            return Err(tr(
+                "runtime.docker.cli.path.is.incompatible.with.the.remote.execution.environment",
+                "Docker CLI 路径与远端执行环境不兼容",
+            )
+            .into());
         }
     }
     let (endpoint, source, version, info) = connection::discover(
+        client.locale().language,
         &job.config,
         environment,
         &env["values"],
@@ -1376,7 +1806,10 @@ fn discover_target(app: &Shared, job: &Job, client: &Client) -> Result<Snapshot,
                 false,
             )
             .map_err(|e| e.message)?;
-            checked(execute_prepared(app, &probe, client, prepared, 256 * 1024)?)
+            checked(
+                client,
+                execute_prepared(app, &probe, client, prepared, 256 * 1024)?,
+            )
         },
     )?;
     let os = EngineOs::parse(version["Server"]["Os"].as_str().unwrap_or(""));
@@ -1392,6 +1825,11 @@ fn discover_target(app: &Shared, job: &Job, client: &Client) -> Result<Snapshot,
     }))
 }
 fn connection_request(app: &Shared, job: &Job, client: &Client) {
+    let language = client.locale().language;
+    let tr = |key: &str, fallback: &str| {
+        crate::localization::in_language(language, key, json!({}), fallback)
+    };
+
     let result = discover_target(app, job, client);
     let mut a = app.lock().unwrap();
     if !a
@@ -1404,8 +1842,7 @@ fn connection_request(app: &Shared, job: &Job, client: &Client) {
     if a.views[&job.view].cancelled {
         let v = a.views.get_mut(&job.view).unwrap();
         v.busy = false;
-        v.connection_test =
-            json!({"state":"failed","config":job.config,"message":"连接测试已取消，原配置保留"});
+        v.connection_test = json!({"state":"failed","config":job.config,"message":tr("runtime.connection.test.cancelled.original.configuration.kept","连接测试已取消，原配置保留")});
         v.revision += 1;
         return;
     }
@@ -1418,7 +1855,7 @@ fn connection_request(app: &Shared, job: &Job, client: &Client) {
             let mut configs = a.configs.clone();
             configs.insert(server.into(), job.config.clone());
             if job.action.as_str() != "connection.identify" {
-                connection::save(&a.directory, &configs)?;
+                connection::save(client.locale().language, &a.directory, &configs)?;
                 a.configs = configs;
             }
             a.bindings.retain(|_, t| t.context["serverId"] != server);
@@ -1446,7 +1883,7 @@ fn connection_request(app: &Shared, job: &Job, client: &Client) {
                     .unwrap_or_default();
                 v.clear_terminal();
                 v.browser = Some(BrowserState::default());
-                v.navigation = browser::navigation(&json!({}), &Value::Null)?;
+                v.navigation = browser::navigation(language, &json!({}), &Value::Null)?;
                 v.data = json!({"state":"loading","rows":[]});
                 v.busy = false;
                 v.revision += 1;
@@ -1468,8 +1905,8 @@ fn connection_request(app: &Shared, job: &Job, client: &Client) {
     };
     v.revision += 1;
 }
-fn checked(result: Exec) -> Result<Vec<u8>, String> {
-    if let Some(message) = cli::startup_error(&result.response) {
+fn checked(client: &Client, result: Exec) -> Result<Vec<u8>, String> {
+    if let Some(message) = cli::startup_error(client.locale().language, &result.response) {
         return Err(message);
     }
     if result.response["state"] != "completed"
@@ -1477,12 +1914,11 @@ fn checked(result: Exec) -> Result<Vec<u8>, String> {
         || result.response["remoteExitConfirmed"] != true
         || result.response["exitCode"] != 0
     {
-        return Err(format!(
-            "命令未成功：{} {}",
-            result.response["error"]["message"]
-                .as_str()
-                .unwrap_or("请检查 Engine 和当前用户的访问能力"),
-            commands::text(&String::from_utf8_lossy(&result.stderr), 2048)
+        return Err(crate::localization::t(
+            client,
+            "runtime.commandFailed",
+            json!({"detail":result.response["error"]["message"].as_str().map(str::to_owned).unwrap_or_else(||crate::localization::t(client,"runtime.checkEngine",json!({}),"请检查 Engine 和当前用户的访问能力")),"stderr":commands::text(&String::from_utf8_lossy(&result.stderr),2048)}),
+            "命令未成功：{detail} {stderr}",
         ));
     }
     Ok(result.bytes)
@@ -1493,11 +1929,23 @@ pub fn log_target(
     view: &str,
     expected: &Value,
 ) -> Result<Value, String> {
+    let language = client.locale().language;
+    let tr = |key: &str, fallback: &str| {
+        crate::localization::in_language(language, key, json!({}), fallback)
+    };
+
     let job = {
         let a = app.lock().unwrap();
-        let v = a.views.get(view).ok_or("日志页面已关闭")?;
+        let v = a
+            .views
+            .get(view)
+            .ok_or(tr("runtime.log.page.is.closed", "日志页面已关闭"))?;
         if v.context != expected["context"] || v.frozen || v.cancelled {
-            return Err("日志目标上下文已改变，请刷新后重新读取".into());
+            return Err(tr(
+                "runtime.log.target.context.changed.refresh.and.read.again",
+                "日志目标上下文已改变，请刷新后重新读取",
+            )
+            .into());
         }
         Job {
             epoch: v.epoch,
@@ -1517,27 +1965,43 @@ pub fn log_target(
             deadline: None,
         }
     };
-    let info: Value = serde_json::from_slice(&checked(execute(
-        app,
-        &job,
+    let info: Value = serde_json::from_slice(&checked(
         client,
-        &["info", "--format", "{{json .}}"],
-        256 * 1024,
-    )?)?)
-    .map_err(|_| "Engine身份输出无效")?;
+        execute(
+            app,
+            &job,
+            client,
+            &["info", "--format", "{{json .}}"],
+            256 * 1024,
+        )?,
+    )?)
+    .map_err(|_| {
+        tr(
+            "runtime.invalid.engine.identity.output",
+            "Engine身份输出无效",
+        )
+    })?;
     if info["ID"] != job.engine {
-        return Err("Docker Engine已改变，请重新打开容器".into());
+        return Err(tr(
+            "runtime.docker.engine.changed.reopen.the.container",
+            "Docker Engine已改变，请重新打开容器",
+        )
+        .into());
     }
     let container = inspect(app, &job, client)?;
     if container["Id"] != job.container {
-        return Err("Docker容器身份已改变".into());
+        return Err(tr(
+            "runtime.docker.container.identity.changed",
+            "Docker容器身份已改变",
+        )
+        .into());
     }
     let mut target = expected.clone();
     target["engine"]["systemTime"] = info["SystemTime"].clone();
     target["status"] = container["State"]["Status"].clone();
     target["name"] = json!(container["Name"]
         .as_str()
-        .unwrap_or("容器")
+        .unwrap_or("Docker")
         .trim_start_matches('/'));
     target["tty"] = container["Config"]["Tty"].clone();
     target["startedAt"] = container["State"]["StartedAt"].clone();
@@ -1545,9 +2009,20 @@ pub fn log_target(
     Ok(target)
 }
 pub fn bound_target(app: &Shared, view: &str, expected: &Value) -> Result<Snapshot, String> {
+    let language = app.lock().unwrap().language;
+    let tr = |key: &str, fallback: &str| {
+        crate::localization::in_language(language, key, json!({}), fallback)
+    };
+
     let a = app.lock().unwrap();
-    let v = a.views.get(view).ok_or("页面已关闭")?;
-    let target = v.target.as_ref().ok_or("请先识别 Docker 连接")?;
+    let v = a
+        .views
+        .get(view)
+        .ok_or(tr("runtime.page.is.closed", "页面已关闭"))?;
+    let target = v.target.as_ref().ok_or(tr(
+        "runtime.detect.the.docker.connection.first",
+        "请先识别 Docker 连接",
+    ))?;
     if v.context != expected["context"]
         || v.endpoint != expected["endpoint"]
         || json!(target.engine_id) != expected["engine"]["id"]
@@ -1555,7 +2030,11 @@ pub fn bound_target(app: &Shared, view: &str, expected: &Value) -> Result<Snapsh
         || v.frozen
         || v.cancelled
     {
-        return Err("Docker 连接身份已改变或状态待刷新".into());
+        return Err(tr(
+            "runtime.docker.connection.identity.changed.or.state.needs.refresh",
+            "Docker 连接身份已改变或状态待刷新",
+        )
+        .into());
     }
     Ok(target.clone())
 }
@@ -1569,18 +2048,26 @@ pub fn open_stream(
     budget: usize,
     fixed: bool,
 ) -> Result<(Value, Option<Value>), String> {
+    let language = client.locale().language;
+    let tr = |key: &str, fallback: &str| {
+        crate::localization::in_language(language, key, json!({}), fallback)
+    };
+
     let dispatch = app
         .lock()
         .unwrap()
         .views
         .get(view)
-        .ok_or("页面已关闭")?
+        .ok_or(tr("runtime.page.is.closed", "页面已关闭"))?
         .stream_dispatch
         .clone();
     let _guard = dispatch.lock().unwrap();
     let mut params = {
         let mut a = app.lock().unwrap();
-        let v = a.views.get_mut(view).ok_or("页面已关闭")?;
+        let v = a
+            .views
+            .get_mut(view)
+            .ok_or(tr("runtime.page.is.closed", "页面已关闭"))?;
         if !v
             .target
             .as_ref()
@@ -1588,14 +2075,23 @@ pub fn open_stream(
             || v.frozen
             || v.cancelled
         {
-            return Err("流式请求已取消或目标改变".into());
+            return Err(tr(
+                "runtime.stream.request.cancelled.or.target.changed",
+                "流式请求已取消或目标改变",
+            )
+            .into());
         }
         v.sequence_for_stream();
         json!({"viewId":view,"expectedContext":target.context,"sequence":v.command_sequence().to_string(),"operationId":format!("{prefix}-{}-{}",v.epoch,v.command_sequence()),"maxOutputBytes":budget,"retention":if fixed{"fixed"}else{"rolling"}})
     };
     prepared.apply(&mut params)?;
     let request: sodeck_plugin_client::protocol::session::ProcessStart =
-        serde_json::from_value(params.clone()).map_err(|_| "进程启动参数无效")?;
+        serde_json::from_value(params.clone()).map_err(|_| {
+            tr(
+                "runtime.invalid.process.launch.parameters",
+                "进程启动参数无效",
+            )
+        })?;
     match client.request(api::call::ProcessStart(request)) {
         Ok(response) => Ok((params, Some(json!(response)))),
         Err(error) if error.data["dispatch"] == "unknown" => Ok((params, None)),
@@ -1603,32 +2099,48 @@ pub fn open_stream(
     }
 }
 fn inspect(app: &Shared, job: &Job, client: &Client) -> Result<Value, String> {
-    let out = checked(execute(
-        app,
-        job,
+    let language = client.locale().language;
+    let tr = |key: &str, fallback: &str| {
+        crate::localization::in_language(language, key, json!({}), fallback)
+    };
+
+    let out = checked(
         client,
-        &[
-            "container",
-            "inspect",
-            "--format",
-            "{{json .}}",
-            &job.container,
-        ],
-        1024 * 1024,
-    )?)?;
-    let v = commands::object(&out)?;
+        execute(
+            app,
+            job,
+            client,
+            &[
+                "container",
+                "inspect",
+                "--format",
+                "{{json .}}",
+                &job.container,
+            ],
+            1024 * 1024,
+        )?,
+    )?;
+    let v = commands::object(language, &out)?;
     if v["Id"] != job.container {
-        return Err("容器身份已改变".into());
+        return Err(tr("runtime.container.identity.changed", "容器身份已改变").into());
     }
     Ok(v)
 }
 fn collaboration_request(app: &Shared, job: &Job, client: &Client) -> Result<Value, String> {
-    let work = job.action.command().ok_or("协作任务缺少载荷")?;
+    let language = client.locale().language;
+    let tr = |key: &str, fallback: &str| {
+        crate::localization::in_language(language, key, json!({}), fallback)
+    };
+
+    let work = job.action.command().ok_or(tr(
+        "runtime.collaboration.task.has.no.payload",
+        "协作任务缺少载荷",
+    ))?;
     let ticket = if let Some(ticket) = &work.intent.ticket {
         ticket.clone()
     } else {
         if !work.submit {
-            return Err("协作票据已失效".into());
+            return Err(tr("runtime.collaboration.ticket.expired", "协作票据已失效").into());
         }
         let ticket =
             if work.kind == CommandKind::Tunnel && work.intent.input["revealRule"].is_string() {
@@ -1637,36 +2149,56 @@ fn collaboration_request(app: &Shared, job: &Job, client: &Client) -> Result<Val
                     &job.view,
                     work.intent.input["requestId"]
                         .as_str()
-                        .ok_or("缺少请求 ID")?,
+                        .ok_or(tr("runtime.missing.request.id", "缺少请求 ID"))?,
                     "network.rule.reveal.v1",
                     json!({"version":1,"ruleId":work.intent.input["revealRule"]}),
                 )
             } else {
-                let info = commands::object(&checked(execute(
-                    app,
-                    job,
-                    client,
-                    &["info", "--format", "{{json .}}"],
-                    256 * 1024,
-                )?)?)?;
+                let info = commands::object(
+                    language,
+                    &checked(
+                        client,
+                        execute(
+                            app,
+                            job,
+                            client,
+                            &["info", "--format", "{{json .}}"],
+                            256 * 1024,
+                        )?,
+                    )?,
+                )?;
                 if info["ID"] != job.engine {
-                    return Err("Engine 已改变，请从资源树重新选择容器".into());
+                    return Err(tr(
+                        "runtime.engine.changed.select.the.container.again.in.the.resource.tree",
+                        "Engine 已改变，请从资源树重新选择容器",
+                    )
+                    .into());
                 }
                 let container = inspect(app, job, client)?;
                 collaboration::prepare(
                     client,
                     &job.view,
                     &job.context,
-                    job.target.as_ref().ok_or("Docker 连接尚未识别")?,
+                    job.target.as_ref().ok_or(tr(
+                        "runtime.docker.connection.has.not.been.detected",
+                        "Docker 连接尚未识别",
+                    ))?,
                     &container,
                     work.kind,
                     &work.intent.input,
                 )?
             };
         let mut a = app.lock().unwrap();
-        let v = a.views.get_mut(&job.view).ok_or("页面已关闭")?;
+        let v = a
+            .views
+            .get_mut(&job.view)
+            .ok_or(tr("runtime.page.is.closed", "页面已关闭"))?;
         if v.context != job.context || v.epoch != job.epoch || v.cancelled || v.frozen {
-            return Err("协作请求已取消或连接改变".into());
+            return Err(tr(
+                "runtime.collaboration.request.cancelled.or.connection.changed",
+                "协作请求已取消或连接改变",
+            )
+            .into());
         }
         v.command_mut(work.kind).ticket = Some(ticket.clone());
         ticket
@@ -1674,44 +2206,78 @@ fn collaboration_request(app: &Shared, job: &Job, client: &Client) -> Result<Val
     collaboration::dispatch(client, &ticket, work.submit)
 }
 fn collect(app: &Shared, job: &Job, client: &Client) -> Result<Value, String> {
+    let language = client.locale().language;
+    let tr = |key: &str, fallback: &str| {
+        crate::localization::in_language(language, key, json!({}), fallback)
+    };
+
     let session = serde_json::from_value::<api::ViewContext>(
         json!({"viewId":job.view,"expectedContext":job.context}),
     )
-    .map_err(|_| sodeck_plugin_client::RpcError::invalid("核心请求参数无效"))
+    .map_err(|_| {
+        sodeck_plugin_client::RpcError::invalid(tr(
+            "runtime.invalid.core.request.parameters",
+            "核心请求参数无效",
+        ))
+    })
     .and_then(|params| client.request(api::call::Target(params)))
     .map_err(|e| e.message)?;
     if session.state != sodeck_plugin_client::protocol::replies::ConnectionState::Connected
         || json!(session.context) != job.context
     {
-        return Err("服务器连接已断开或代次改变，请重新连接并刷新".into());
+        return Err(tr(
+            "runtime.server.disconnected.or.its.generation.changed.reconnect.and.refresh",
+            "服务器连接已断开或代次改变，请重新连接并刷新",
+        )
+        .into());
     }
-    let version = commands::object(&checked(execute(
-        app,
-        job,
-        client,
-        &["version", "--format", "{{json .}}"],
-        256 * 1024,
-    )?)?)?;
-    let info = commands::object(&checked(execute(
-        app,
-        job,
-        client,
-        &["info", "--format", "{{json .}}"],
-        256 * 1024,
-    )?)?)?;
+    let version = commands::object(
+        language,
+        &checked(
+            client,
+            execute(
+                app,
+                job,
+                client,
+                &["version", "--format", "{{json .}}"],
+                256 * 1024,
+            )?,
+        )?,
+    )?;
+    let info = commands::object(
+        language,
+        &checked(
+            client,
+            execute(
+                app,
+                job,
+                client,
+                &["info", "--format", "{{json .}}"],
+                256 * 1024,
+            )?,
+        )?,
+    )?;
     let engine_id = info["ID"]
         .as_str()
         .filter(|s| !s.is_empty() && s.len() <= 512 && !s.chars().any(char::is_control))
-        .ok_or("Engine ID 不可用")?;
+        .ok_or(tr("runtime.engine.id.unavailable", "Engine ID 不可用"))?;
     if job
         .target
         .as_ref()
         .is_some_and(|t| t.os != EngineOs::parse(version["Server"]["Os"].as_str().unwrap_or("")))
     {
-        return Err("Engine 系统已改变，请重新识别连接".into());
+        return Err(tr(
+            "runtime.engine.system.changed.detect.the.connection.again",
+            "Engine 系统已改变，请重新识别连接",
+        )
+        .into());
     }
     if !job.engine.is_empty() && job.engine != engine_id {
-        return Err("Engine 已改变，原容器页面失效，请从列表重新打开".into());
+        return Err(tr(
+            "runtime.engine.changed.the.original.container.page.expired.reopen.it.from.the.list",
+            "Engine 已改变，原容器页面失效，请从列表重新打开",
+        )
+        .into());
     }
     let engine = json!({"id":engine_id,"name":commands::text(info["Name"].as_str().unwrap_or("Docker"),256),"version":commands::text(version["Server"]["Version"].as_str().unwrap_or(""),64),
         "os":version["Server"]["Os"],"clientOs":version["Client"]["Os"],"clientVersion":version["Client"]["Version"],"defaultShell":job.target.as_ref().and_then(|t|t.os.shell()),"arch":commands::text(version["Server"]["Arch"].as_str().unwrap_or(""),64),"containers":info["Containers"].as_u64(),"images":info["Images"].as_u64(),"systemTime":commands::text(info["SystemTime"].as_str().unwrap_or(""),128),"dockerRootDir":resources::root(&info["DockerRootDir"])});
@@ -1720,7 +2286,7 @@ fn collect(app: &Shared, job: &Job, client: &Client) -> Result<Value, String> {
         .unwrap()
         .views
         .get(&job.view)
-        .ok_or("页面已关闭")?
+        .ok_or(tr("runtime.page.is.closed", "页面已关闭"))?
         .kind
         .clone();
     if kind == "browser" && job.container.is_empty() {
@@ -1732,7 +2298,7 @@ fn collect(app: &Shared, job: &Job, client: &Client) -> Result<Value, String> {
     let name = commands::text(
         container["Name"]
             .as_str()
-            .unwrap_or("容器")
+            .unwrap_or("Docker")
             .trim_start_matches('/'),
         256,
     );
@@ -1744,50 +2310,58 @@ fn collect(app: &Shared, job: &Job, client: &Client) -> Result<Value, String> {
         data["finishedAt"] = container["State"]["FinishedAt"].clone();
     } else if job.action.as_str() == "stats" {
         if container["State"]["Running"] != true {
-            data["stats"] = json!({"unavailable":"容器未运行"});
+            data["stats"] =
+                json!({"unavailable":tr("runtime.container.is.not.running","容器未运行")});
         } else {
-            let result = checked(execute(
-                app,
-                job,
+            let result = checked(
                 client,
-                &[
-                    "container",
-                    "stats",
-                    "--no-stream",
-                    "--no-trunc",
-                    "--format",
-                    "{{json .}}",
-                    &job.container,
-                ],
-                256 * 1024,
-            )?)?;
-            let sample = commands::object(&result)?;
+                execute(
+                    app,
+                    job,
+                    client,
+                    &[
+                        "container",
+                        "stats",
+                        "--no-stream",
+                        "--no-trunc",
+                        "--format",
+                        "{{json .}}",
+                        &job.container,
+                    ],
+                    256 * 1024,
+                )?,
+            )?;
+            let sample = commands::object(language, &result)?;
             let mut stats = json!({"observedAt":now()});
             for field in ["CPUPerc", "MemUsage", "MemPerc", "NetIO", "BlockIO", "PIDs"] {
-                stats[field] = json!(commands::text(
-                    sample[field].as_str().unwrap_or("未知"),
-                    128
-                ));
+                stats[field] = json!(commands::text(sample[field].as_str().unwrap_or("—"), 128));
             }
             data["stats"] = stats;
         }
     } else if job.action.as_str() != "refresh" {
-        data["stats"] = json!({"unavailable":"容器操作后，请重新读取资源快照"});
+        data["stats"] = json!({"unavailable":tr("runtime.read.the.resource.snapshot.again.after.the.container.action","容器操作后，请重新读取资源快照")});
         if job
             .target
             .as_ref()
             .is_some_and(|t| t.os == EngineOs::Windows)
             && matches!(job.action.as_str(), "pause" | "unpause")
         {
-            return Err("Windows Engine 不支持暂停与恢复容器".into());
+            return Err(tr(
+                "runtime.windows.engine.does.not.support.pausing.or.resuming.containers",
+                "Windows Engine 不支持暂停与恢复容器",
+            )
+            .into());
         }
-        let args = commands::action(job.action.as_str(), &container)?;
+        let args = commands::action(client.locale().language, job.action.as_str(), &container)?;
         if let Some(args) = args {
             {
                 let mut a = app.lock().unwrap();
                 if let Some(v) = a.views.get_mut(&job.view) {
                     v.data["operation"]["state"] = json!("running");
-                    v.data["operation"]["message"] = json!("等待 Docker 命令结果");
+                    v.data["operation"]["message"] = json!(tr(
+                        "runtime.waiting.for.the.docker.command.result",
+                        "等待 Docker 命令结果"
+                    ));
                     v.revision += 1;
                 }
             }
@@ -1798,7 +2372,7 @@ fn collect(app: &Shared, job: &Job, client: &Client) -> Result<Value, String> {
                 &args.iter().map(String::as_str).collect::<Vec<_>>(),
                 256 * 1024,
             )?;
-            let (state, message) = cli::outcome(&r.response, &r.stderr);
+            let (state, message) = cli::outcome(client.locale().language, &r.response, &r.stderr);
             let success = state == "succeeded";
             data["operation"] =
                 json!({"action":job.action,"state":state,"message":message,"finishedAt":now()});
@@ -1807,20 +2381,30 @@ fn collect(app: &Shared, job: &Job, client: &Client) -> Result<Value, String> {
                     Ok(after) => {
                         data["status"] = after["State"]["Status"].clone();
                         data["health"] = after["State"]["Health"]["Status"].clone();
-                        data["operation"]["message"] = json!("命令成功；已刷新当前观测状态");
+                        data["operation"]["message"] = json!(tr(
+                            "runtime.command.succeeded.current.observed.state.refreshed",
+                            "命令成功；已刷新当前观测状态"
+                        ));
                     }
                     Err(_) if job.action.as_str() == "remove" => {
                         data["state"] = json!("gone");
-                        data["operation"]["message"] = json!("删除命令成功；原容器页面保留");
+                        data["operation"]["message"] = json!(tr(
+                            "runtime.delete.command.succeeded.original.container.page.kept",
+                            "删除命令成功；原容器页面保留"
+                        ));
                     }
                     Err(error) => {
-                        data["operation"]["message"] =
-                            json!(format!("命令成功；状态验证未完成：{error}"));
+                        data["operation"]["message"] = json!(crate::localization::in_language(
+                            language,
+                            "runtime.verificationIncomplete",
+                            json!({"detail":error}),
+                            "命令成功；状态验证未完成：{detail}"
+                        ));
                     }
                 }
             }
         } else {
-            data["operation"] = json!({"action":job.action,"state":"skipped","message":"已经处于目标状态，无需重复操作"});
+            data["operation"] = json!({"action":job.action,"state":"skipped","message":tr("runtime.already.in.the.target.state.no.repeated.action.needed","已经处于目标状态，无需重复操作")});
         }
     }
     Ok(data)
@@ -1832,18 +2416,30 @@ fn read(
     args: &[&str],
     budget: usize,
 ) -> Result<Vec<u8>, String> {
-    checked(execute(app, job, client, args, budget)?)
+    checked(client, execute(app, job, client, args, budget)?)
 }
 fn engine_check(app: &Shared, job: &Job, client: &Client) -> Result<(), String> {
-    let info = commands::object(&read(
-        app,
-        job,
-        client,
-        &["info", "--format", "{{json .}}"],
-        256 * 1024,
-    )?)?;
+    let language = client.locale().language;
+    let tr = |key: &str, fallback: &str| {
+        crate::localization::in_language(language, key, json!({}), fallback)
+    };
+
+    let info = commands::object(
+        language,
+        &read(
+            app,
+            job,
+            client,
+            &["info", "--format", "{{json .}}"],
+            256 * 1024,
+        )?,
+    )?;
     if info["ID"] != job.engine {
-        return Err("Docker Engine 已改变，请刷新连接".into());
+        return Err(tr(
+            "runtime.docker.engine.changed.refresh.the.connection",
+            "Docker Engine 已改变，请刷新连接",
+        )
+        .into());
     }
     Ok(())
 }
@@ -1853,15 +2449,20 @@ fn enumerated(
     client: &Client,
     kind: Kind,
 ) -> Result<(Vec<String>, bool), String> {
+    let language = client.locale().language;
+    let tr = |key: &str, fallback: &str| {
+        crate::localization::in_language(language, key, json!({}), fallback)
+    };
+
     let out = read(app, job, client, &kind.list(), 256 * 1024)?;
     let ids = std::str::from_utf8(&out)
-        .map_err(|_| "资源 ID 格式无效")?
+        .map_err(|_| tr("runtime.invalid.resource.id.format", "资源 ID 格式无效"))?
         .lines()
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
         .collect::<std::collections::BTreeSet<_>>();
     for id in &ids {
-        kind.validate(id)?;
+        kind.validate(language, id)?;
     }
     let partial = ids.len() > 1000;
     Ok((ids.iter().take(1000).cloned().collect(), partial))
@@ -1875,6 +2476,11 @@ fn batch(
     ids: &[String],
     offset: usize,
 ) -> Result<(Vec<Value>, usize), String> {
+    let language = client.locale().language;
+    let tr = |key: &str, fallback: &str| {
+        crate::localization::in_language(language, key, json!({}), fallback)
+    };
+
     let mut end = (offset + 16).min(ids.len());
     loop {
         let mut args = vec![kind.name(), "inspect", "--format", format];
@@ -1882,15 +2488,21 @@ fn batch(
         let prepared = cli::prepare(
             client,
             &job.view,
-            job.target.as_ref().ok_or("Docker 连接尚未识别")?,
+            job.target.as_ref().ok_or(tr(
+                "runtime.docker.connection.has.not.been.detected",
+                "Docker 连接尚未识别",
+            ))?,
             &args,
             None,
             false,
         );
         match prepared {
             Ok(prepared) => {
-                let out = checked(execute_prepared(app, job, client, prepared, 1024 * 1024)?)?;
-                let rows = commands::lines(&out)?;
+                let out = checked(
+                    client,
+                    execute_prepared(app, job, client, prepared, 1024 * 1024)?,
+                )?;
+                let rows = commands::lines(language, &out)?;
                 let seen = rows
                     .iter()
                     .filter_map(|r| r["id"].as_str())
@@ -1900,7 +2512,7 @@ fn batch(
                         .iter()
                         .any(|id| !seen.contains(id.as_str()))
                 {
-                    return Err("批量摘要缺失或身份不符，读取不完整".into());
+                    return Err(tr("runtime.batch.summary.is.missing.or.identities.differ.reading.is.incomplete","批量摘要缺失或身份不符，读取不完整").into());
                 }
                 return Ok((rows, end));
             }
@@ -1915,7 +2527,15 @@ fn batch(
     }
 }
 fn browser_read(app: &Shared, job: &Job, client: &Client) -> Result<Option<Work>, String> {
-    let work = job.action.browser().ok_or("缺少树读取任务")?;
+    let language = client.locale().language;
+    let tr = |key: &str, fallback: &str| {
+        crate::localization::in_language(language, key, json!({}), fallback)
+    };
+
+    let work = job
+        .action
+        .browser()
+        .ok_or(tr("runtime.missing.tree.read.task", "缺少树读取任务"))?;
     let owned = || {
         app.lock().unwrap().views.get(&job.view).is_some_and(|v| {
             v.epoch == job.epoch
@@ -1938,7 +2558,10 @@ fn browser_read(app: &Shared, job: &Job, client: &Client) -> Result<Option<Work>
                 engine_check(app, job, client)?;
                 let (ids, partial) = enumerated(app, job, client, *kind)?;
                 let mut a = app.lock().unwrap();
-                let v = a.views.get_mut(&job.view).ok_or("页面已关闭")?;
+                let v = a
+                    .views
+                    .get_mut(&job.view)
+                    .ok_or(tr("runtime.page.is.closed", "页面已关闭"))?;
                 if v.epoch != job.epoch || v.context != job.context || v.endpoint != job.endpoint {
                     return Ok(None);
                 }
@@ -1962,7 +2585,7 @@ fn browser_read(app: &Shared, job: &Job, client: &Client) -> Result<Option<Work>
             };
             let rows = rows
                 .into_iter()
-                .map(|r| resources::normalize(*kind, r))
+                .map(|r| resources::normalize(language, *kind, r))
                 .collect::<Result<Vec<_>, _>>()?;
             let complete = end >= ids.len();
             if complete {
@@ -1971,9 +2594,16 @@ fn browser_read(app: &Shared, job: &Job, client: &Client) -> Result<Option<Work>
             let mut a = app.lock().unwrap();
             let used = a.views.values().map(View::cache_bytes).sum::<usize>();
             if used + browser::bytes(&json!(rows)) + 1024 * 1024 > 16 * 1024 * 1024 {
-                return Err("Docker 总缓存达到 16 MiB 上限，请关闭其它页面".into());
+                return Err(tr(
+                    "runtime.docker.total.cache.reached.16.mib.close.other.pages",
+                    "Docker 总缓存达到 16 MiB 上限，请关闭其它页面",
+                )
+                .into());
             }
-            let v = a.views.get_mut(&job.view).ok_or("页面已关闭")?;
+            let v = a
+                .views
+                .get_mut(&job.view)
+                .ok_or(tr("runtime.page.is.closed", "页面已关闭"))?;
             if v.epoch != job.epoch || v.context != job.context || v.endpoint != job.endpoint {
                 return Ok(None);
             }
@@ -2029,26 +2659,33 @@ fn browser_read(app: &Shared, job: &Job, client: &Client) -> Result<Option<Work>
                 } else {
                     "{{json .}}"
                 };
-                let current = commands::object(&read(
-                    app,
-                    job,
-                    client,
-                    &[
-                        resource.kind.name(),
-                        "inspect",
-                        "--format",
-                        format,
-                        &resource.id,
-                    ],
-                    256 * 1024,
-                )?)?;
+                let current = commands::object(
+                    language,
+                    &read(
+                        app,
+                        job,
+                        client,
+                        &[
+                            resource.kind.name(),
+                            "inspect",
+                            "--format",
+                            format,
+                            &resource.id,
+                        ],
+                        256 * 1024,
+                    )?,
+                )?;
                 if current[if resource.kind == Kind::Volume {
                     "Name"
                 } else {
                     "Id"
                 }] != resource.id
                 {
-                    return Err("关系对象身份已改变".into());
+                    return Err(tr(
+                        "runtime.related.object.identity.changed",
+                        "关系对象身份已改变",
+                    )
+                    .into());
                 }
                 let direct = [Kind::Container, Kind::Network].contains(&resource.kind);
                 let (scan, partial) = if direct {
@@ -2059,9 +2696,16 @@ fn browser_read(app: &Shared, job: &Job, client: &Client) -> Result<Option<Work>
                 let mut a = app.lock().unwrap();
                 let used = a.views.values().map(View::cache_bytes).sum::<usize>();
                 if used + browser::bytes(&current) + 1024 * 1024 > 16 * 1024 * 1024 {
-                    return Err("Docker 总缓存已达上限".into());
+                    return Err(tr(
+                        "runtime.docker.total.cache.limit.reached",
+                        "Docker 总缓存已达上限",
+                    )
+                    .into());
                 }
-                let v = a.views.get_mut(&job.view).ok_or("页面已关闭")?;
+                let v = a
+                    .views
+                    .get_mut(&job.view)
+                    .ok_or(tr("runtime.page.is.closed", "页面已关闭"))?;
                 if v.epoch != job.epoch || v.context != job.context || v.endpoint != job.endpoint {
                     return Ok(None);
                 }
@@ -2075,19 +2719,23 @@ fn browser_read(app: &Shared, job: &Job, client: &Client) -> Result<Option<Work>
                 } else {
                     json!({"id":resource.id})
                 };
-                r.info = Some(ObjectInfo::read(resource.kind, &current));
+                r.info = Some(ObjectInfo::read(language, resource.kind, &current));
                 r.complete = !partial;
                 if direct {
-                    r.items = resources::relation(resource.kind, &current)
+                    r.items = resources::relation(language, resource.kind, &current)
                         .as_array()
                         .cloned()
                         .unwrap_or_default();
                     if browser::bytes(&json!([r.items, r.observation, r.info, r.stats]))
                         > browser::RELATION_LIMIT
                     {
-                        return Err("此对象关系超过 256 KiB，引用不完整".into());
+                        return Err(tr(
+                            "runtime.object.relationships.exceed.256.kib.references.are.incomplete",
+                            "此对象关系超过 256 KiB，引用不完整",
+                        )
+                        .into());
                     }
-                    b.trim_objects(&resource.key())?;
+                    b.trim_objects(language, &resource.key())?;
                     let r = b.objects.get_mut(&resource.key()).unwrap();
                     r.phase = "ready".into();
                     v.revision += 1;
@@ -2121,9 +2769,16 @@ fn browser_read(app: &Shared, job: &Job, client: &Client) -> Result<Option<Work>
             let mut a = app.lock().unwrap();
             let used = a.views.values().map(View::cache_bytes).sum::<usize>();
             if used + browser::bytes(&json!(refs)) + 1024 * 1024 > 16 * 1024 * 1024 {
-                return Err("Docker 总缓存已达上限".into());
+                return Err(tr(
+                    "runtime.docker.total.cache.limit.reached",
+                    "Docker 总缓存已达上限",
+                )
+                .into());
             }
-            let v = a.views.get_mut(&job.view).ok_or("页面已关闭")?;
+            let v = a
+                .views
+                .get_mut(&job.view)
+                .ok_or(tr("runtime.page.is.closed", "页面已关闭"))?;
             if v.epoch != job.epoch || v.context != job.context || v.endpoint != job.endpoint {
                 return Ok(None);
             }
@@ -2136,9 +2791,13 @@ fn browser_read(app: &Shared, job: &Job, client: &Client) -> Result<Option<Work>
             if browser::bytes(&json!([r.items, r.observation, r.info, r.stats]))
                 > browser::RELATION_LIMIT
             {
-                return Err("此对象关系超过 256 KiB，引用不完整".into());
+                return Err(tr(
+                    "runtime.object.relationships.exceed.256.kib.references.are.incomplete",
+                    "此对象关系超过 256 KiB，引用不完整",
+                )
+                .into());
             }
-            b.trim_objects(&resource.key())?;
+            b.trim_objects(language, &resource.key())?;
             let r = b.objects.get_mut(&resource.key()).unwrap();
             v.revision += 1;
             if end >= ids.len() {
@@ -2156,32 +2815,43 @@ fn browser_read(app: &Shared, job: &Job, client: &Client) -> Result<Option<Work>
     }
 }
 fn references(resource: &ResourceRef, rows: &[Value]) -> Vec<Value> {
-    rows.iter().filter(|row|if resource.kind==Kind::Image {row["imageId"]==resource.id}else{row["mounts"].as_array().is_some_and(|m|m.iter().any(|m|m["Type"]=="volume" && m["Name"]==resource.id))}).map(|row|json!({"label":commands::text(row["name"].as_str().unwrap_or("容器").trim_start_matches('/'),256),"resource":{"kind":"container","id":row["id"]}})).collect()
+    rows.iter().filter(|row|if resource.kind==Kind::Image {row["imageId"]==resource.id}else{row["mounts"].as_array().is_some_and(|m|m.iter().any(|m|m["Type"]=="volume" && m["Name"]==resource.id))}).map(|row|json!({"label":commands::text(row["name"].as_str().unwrap_or("Docker").trim_start_matches('/'),256),"resource":{"kind":"container","id":row["id"]}})).collect()
 }
 enum DeleteResult {
     More(DeleteScan),
     Done(Value),
 }
 fn resource_remove(app: &Shared, job: &Job, client: &Client) -> Result<DeleteResult, String> {
-    let resource = job.resource.as_ref().ok_or("资源身份缺失")?;
+    let language = client.locale().language;
+    let tr = |key: &str, fallback: &str| {
+        crate::localization::in_language(language, key, json!({}), fallback)
+    };
+
+    let resource = job
+        .resource
+        .as_ref()
+        .ok_or(tr("runtime.missing.resource.identity", "资源身份缺失"))?;
     let inspect_resource = || {
-        commands::object(&read(
-            app,
-            job,
-            client,
-            &[
-                resource.kind.name(),
-                "inspect",
-                "--format",
-                "{{json .}}",
-                &resource.id,
-            ],
-            256 * 1024,
-        )?)
+        commands::object(
+            language,
+            &read(
+                app,
+                job,
+                client,
+                &[
+                    resource.kind.name(),
+                    "inspect",
+                    "--format",
+                    "{{json .}}",
+                    &resource.id,
+                ],
+                256 * 1024,
+            )?,
+        )
     };
     let (observation, previous) = match &job.action {
         JobAction::ResourceRemove { observation, scan } => (observation, scan),
-        _ => return Err("缺少删除任务".into()),
+        _ => return Err(tr("runtime.missing.deletion.task", "缺少删除任务").into()),
     };
     let mut scan = if let Some(scan) = previous {
         scan.clone()
@@ -2194,7 +2864,11 @@ fn resource_remove(app: &Shared, job: &Job, client: &Client) -> Result<DeleteRes
             enumerated(app, job, client, Kind::Container)?
         };
         if partial {
-            return Err("容器集合超过 1000 个，引用检查不完整，不能删除".into());
+            return Err(tr(
+                "runtime.more.than.1000.containers.reference.checks.are.incomplete.cannot.delete",
+                "容器集合超过 1000 个，引用检查不完整，不能删除",
+            )
+            .into());
         }
         DeleteScan {
             current,
@@ -2216,7 +2890,12 @@ fn resource_remove(app: &Shared, job: &Job, client: &Client) -> Result<DeleteRes
         scan.refs.extend(references(resource, &rows));
         scan.offset = end;
         if !scan.refs.is_empty() {
-            return Err(format!("仍被 {} 个容器引用，不能删除", scan.refs.len()));
+            return Err(crate::localization::in_language(
+                language,
+                "resources.referencesRemain",
+                json!({"count":scan.refs.len()}),
+                "仍被 {count} 个容器引用，不能删除",
+            ));
         }
         return Ok(DeleteResult::More(scan));
     }
@@ -2225,22 +2904,32 @@ fn resource_remove(app: &Shared, job: &Job, client: &Client) -> Result<DeleteRes
     if resource.kind == Kind::Volume
         && resources::volume_observation(&current) != resources::volume_observation(&scan.current)
     {
-        return Err("检查期间卷身份改变，请重新确认".into());
+        return Err(tr(
+            "runtime.volume.identity.changed.during.checks.confirm.again",
+            "检查期间卷身份改变，请重新确认",
+        )
+        .into());
     }
     let refs = if resource.kind == Kind::Network {
-        resources::relation(Kind::Network, &current)
+        resources::relation(language, Kind::Network, &current)
             .as_array()
             .cloned()
             .unwrap_or_default()
     } else {
         scan.refs
     };
-    let args = resources::verify_delete(resource, &current, observation, &refs, true)?;
+    let args = resources::verify_delete(language, resource, &current, observation, &refs, true)?;
     {
         let mut a = app.lock().unwrap();
-        let v = a.views.get_mut(&job.view).ok_or("页面已关闭")?;
+        let v = a
+            .views
+            .get_mut(&job.view)
+            .ok_or(tr("runtime.page.is.closed", "页面已关闭"))?;
         v.data["operation"]["state"] = json!("running");
-        v.data["operation"]["message"] = json!("等待 Docker 删除结果");
+        v.data["operation"]["message"] = json!(tr(
+            "runtime.waiting.for.the.docker.deletion.result",
+            "等待 Docker 删除结果"
+        ));
         v.revision += 1;
     }
     let output = execute(
@@ -2250,12 +2939,17 @@ fn resource_remove(app: &Shared, job: &Job, client: &Client) -> Result<DeleteRes
         &args.iter().map(String::as_str).collect::<Vec<_>>(),
         256 * 1024,
     )?;
-    let (state, message) = cli::outcome(&output.response, &output.stderr);
+    let (state, message) = cli::outcome(client.locale().language, &output.response, &output.stderr);
     Ok(DeleteResult::Done(
         json!({"state":"ready","operation":{"action":"resource.remove","resource":resource,"state":state,"message":message,"finishedAt":now()}}),
     ))
 }
 fn publish_directory(app: &Shared, job: &Job, client: &Client, work: &Value) -> Result<(), String> {
+    let language = client.locale().language;
+    let tr = |key: &str, fallback: &str| {
+        crate::localization::in_language(language, key, json!({}), fallback)
+    };
+
     let location = &work["location"];
     let owned = || {
         app.lock().unwrap().views.get(&job.view).is_some_and(|v| {
@@ -2276,7 +2970,7 @@ fn publish_directory(app: &Shared, job: &Job, client: &Client, work: &Value) -> 
     let mut baseline = None;
     for attempt in 0..3 {
         if !owned() {
-            return Err("目录发布已取消".into());
+            return Err(tr("runtime.directory.publication.cancelled", "目录发布已取消").into());
         }
         let result = (|| -> Result<(), String> {
             let r = sodeck_plugin_client::shared_state::request(
@@ -2288,17 +2982,25 @@ fn publish_directory(app: &Shared, job: &Job, client: &Client, work: &Value) -> 
             )
             .map_err(|e| e.message)?;
             if !owned() {
-                return Err("目录发布已取消".into());
+                return Err(tr("runtime.directory.publication.cancelled", "目录发布已取消").into());
             }
             let record = &r["record"];
             if record["value"] == *location {
                 return Ok(());
             }
             if record["value"]["publicationId"] == location["publicationId"] {
-                return Err("相同目录发布编号的内容不同".into());
+                return Err(tr(
+                    "runtime.contents.differ.for.the.same.directory.publication.id",
+                    "相同目录发布编号的内容不同",
+                )
+                .into());
             }
             if baseline.as_ref().is_some_and(|b| *b != record["revision"]) {
-                return Err("目录发布已被较新位置替代".into());
+                return Err(tr(
+                    "runtime.directory.publication.superseded.by.a.newer.location",
+                    "目录发布已被较新位置替代",
+                )
+                .into());
             }
             baseline = Some(record["revision"].clone());
             sodeck_plugin_client::shared_state::request(client,&job.view,&job.context,"put",json!({"topic":"workspace.location.v1","key":"current","expectedRevision":record["revision"],"value":location})).map_err(|e|e.message)?;
@@ -2314,8 +3016,14 @@ pub fn start(app: Shared, client: Client) {
     std::thread::spawn(move || {
         let mut foreground_streak = 0u8;
         while !client.is_closed() {
+            let language = client.locale().language;
+            let tr = |key: &str, fallback: &str| {
+                crate::localization::in_language(language, key, json!({}), fallback)
+            };
+
             let job = {
                 let mut a = app.lock().unwrap();
+                a.language = client.locale().language;
                 let due = a
                     .views
                     .iter()
@@ -2386,7 +3094,11 @@ pub fn start(app: Shared, client: Client) {
                             "failed"
                         });
                         v.data["directoryPublication"]["message"] =
-                            json!(result.err().unwrap_or_else(|| "已发布目录位置".into()));
+                            json!(result.err().unwrap_or_else(|| tr(
+                                "runtime.directory.location.published",
+                                "已发布目录位置"
+                            )
+                            .into()));
                         v.revision += 1;
                     }
                     continue;
@@ -2430,7 +3142,7 @@ pub fn start(app: Shared, client: Client) {
                                 let v = a.views.get_mut(&job.view).unwrap();
                                 v.busy = false;
                                 v.data["state"] = json!("stale");
-                                v.data["error"] = json!("原资源连接身份已改变，请从资源树重新打开");
+                                v.data["error"] = json!(tr("runtime.original.resource.connection.changed.reopen.it.from.the.resource.tree","原资源连接身份已改变，请从资源树重新打开"));
                                 continue;
                             }
                             a.bindings.insert(job.context.to_string(), target.clone());
@@ -2544,15 +3256,16 @@ pub fn start(app: Shared, client: Client) {
                             _ => "checking",
                         };
                         let message = match outcome {
-                            Some("selectionRequired") => "存在多条匹配规则，请在端口中选择已有隧道",
-                            Some("savedNotStarted") => "规则已保存，尚未启动；请在网络隧道中检查",
+                            Some("selectionRequired") => tr("runtime.multiple.rules.match.select.an.existing.tunnel.under.ports","存在多条匹配规则，请在端口中选择已有隧道"),
+                            Some("savedNotStarted") => tr("runtime.rule.saved.but.not.started.check.it.in.network.tunnels","规则已保存，尚未启动；请在网络隧道中检查"),
                             _ => receipt["error"]["message"]
                                 .as_str()
                                 .or(receipt["message"].as_str())
-                                .unwrap_or(if work.kind == CommandKind::Tunnel {
-                                    "办理结果已更新；实际监听及 TCP 状态见端口"
+                                .map(str::to_owned)
+                                .unwrap_or_else(||if work.kind == CommandKind::Tunnel {
+                                    tr("runtime.request.result.updated.see.ports.for.actual.listener.and.tcp.status","办理结果已更新；实际监听及 TCP 状态见端口")
                                 } else {
-                                    "终端页面办理结果已更新"
+                                    tr("runtime.terminal.page.request.result.updated","终端页面办理结果已更新")
                                 }),
                         };
                         let task = json!({"action":if work.kind==CommandKind::Tunnel{"tunnel"}else{"terminal"},"requestId":request,"containerId":receipt["containerId"],"name":receipt["name"],"state":state,"message":message,"result":receipt["result"]});
@@ -2642,9 +3355,9 @@ pub fn start(app: Shared, client: Client) {
                     };
                     let state = operation["state"].as_str().unwrap_or("unknown");
                     let fields = json!({"viewId":job.view,"serverId":job.context["serverId"],"containerId":job.container,"resource":job.resource,"engineId":job.engine,"action":job.action,"result":state});
-                    let _ = serde_json::from_value::<api::Log>(json!({"level":if ["failed","unknown"].contains(&state){"warn"}else{"info"},"message":"Docker 资源操作完成","fields":fields})).map_err(|_| sodeck_plugin_client::RpcError::invalid("核心请求参数无效")).and_then(|params| client.request(api::call::Log(params))).map_err(|e|e.message);
+                    let _ = serde_json::from_value::<api::Log>(json!({"level":if ["failed","unknown"].contains(&state){"warn"}else{"info"},"message":tr("runtime.docker.resource.operation.completed","Docker 资源操作完成"),"fields":fields})).map_err(|_| sodeck_plugin_client::RpcError::invalid(tr("runtime.invalid.core.request.parameters","核心请求参数无效"))).and_then(|params| client.request(api::call::Log(params))).map_err(|e|e.message);
                     if ["failed", "unknown"].contains(&state) {
-                        let _ = serde_json::from_value::<api::Message>(json!({"title":"Docker 资源操作未完成","body":format!("{} · {}：请在 Docker 资源树查看结果并刷新状态",commands::operation_name(job.action.as_str()),job.container.get(..12).unwrap_or(&job.container)),"level":"warning","notify":false})).map_err(|_| sodeck_plugin_client::RpcError::invalid("核心请求参数无效")).and_then(|params| client.request(api::call::Message(params))).map_err(|e|e.message);
+                        let _ = serde_json::from_value::<api::Message>(json!({"title":tr("runtime.docker.resource.operation.incomplete","Docker 资源操作未完成"),"body":crate::localization::in_language(language,"runtime.operationResultBody",json!({"action":commands::operation_name(language, job.action.as_str()),"container":job.container.get(..12).unwrap_or(&job.container)}),"{action} · {container}：请在 Docker 资源树查看结果并刷新状态"),"level":"warning","notify":false})).map_err(|_| sodeck_plugin_client::RpcError::invalid(tr("runtime.invalid.core.request.parameters","核心请求参数无效"))).and_then(|params| client.request(api::call::Message(params))).map_err(|e|e.message);
                     }
                 }
                 let removed = ["remove", "resource.remove"].contains(&job.action.as_str())
@@ -2720,8 +3433,10 @@ pub fn start(app: Shared, client: Client) {
                                 v.data = data;
                             }
                             Ok(_) => {
-                                v.data["error"] =
-                                    json!("Docker 缓存达到 16 MiB 上限，请关闭其它页面");
+                                v.data["error"] = json!(tr(
+                                    "runtime.docker.cache.reached.16.mib.close.other.pages",
+                                    "Docker 缓存达到 16 MiB 上限，请关闭其它页面"
+                                ));
                                 v.data["state"] = json!("stale");
                             }
                             Err(error) => {
@@ -2744,9 +3459,9 @@ pub fn start(app: Shared, client: Client) {
                                 v.tasks.pop_back();
                             }
                         }
-                        let name = v.data["name"].as_str().unwrap_or("容器");
+                        let name = v.data["name"].as_str().unwrap_or("Docker");
                         Some(
-                            json!({"viewId":job.view,"metadata":{"title":if v.kind=="browser"{"Docker".into()}else if v.kind=="logs"{format!("{name} · 日志")}else{name.to_string()},"dirty":false,"busy":false}}),
+                            json!({"viewId":job.view,"metadata":{"title":if v.kind=="browser"{"Docker".into()}else if v.kind=="logs"{format!("{name} · 日志")}else{name.to_string()},"titleMessage":if v.kind=="logs"{json!({"key":"titles.logs","args":{"name":name}})}else{Value::Null},"dirty":false,"busy":false}}),
                         )
                     } else {
                         None
@@ -2786,7 +3501,9 @@ pub fn start(app: Shared, client: Client) {
                                 && v.data["state"] == "ready"
                                 && v.browser.as_ref().is_some_and(|b| b.visible)
                         })
-                        .and_then(|v| ResourceRef::read(&v.navigation["inline"]["resource"]).ok());
+                        .and_then(|v| {
+                            ResourceRef::read(language, &v.navigation["inline"]["resource"]).ok()
+                        });
                     if let Some(resource) = resource {
                         if let Ok(Some(work)) = a
                             .views
@@ -2795,7 +3512,7 @@ pub fn start(app: Shared, client: Client) {
                             .browser
                             .as_mut()
                             .unwrap()
-                            .load_object(resource)
+                            .load_object(language, resource)
                         {
                             let _ = a.enqueue_browser(&job.view, work);
                         }
@@ -2804,7 +3521,12 @@ pub fn start(app: Shared, client: Client) {
                 }
                 if let Some(metadata) = metadata {
                     let _ = serde_json::from_value::<api::UpdateView>(metadata)
-                        .map_err(|_| sodeck_plugin_client::RpcError::invalid("核心请求参数无效"))
+                        .map_err(|_| {
+                            sodeck_plugin_client::RpcError::invalid(tr(
+                                "runtime.invalid.core.request.parameters",
+                                "核心请求参数无效",
+                            ))
+                        })
                         .and_then(|params| client.request(api::call::UpdateView(params)))
                         .map_err(|e| e.message);
                 }

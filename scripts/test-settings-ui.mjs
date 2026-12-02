@@ -25,7 +25,7 @@ await page.route(url+'fonts/**',async route=>{
   try{const resource=await call('settings_resource',{pluginId:plugin,definitionToken:token,relative});await route.fulfill({body:Buffer.from(resource.bytes),contentType:resource.mime});}
   catch(e){await route.fulfill({status:404,body:String(e)});}
 });
-const harness=`<!doctype html><html lang="zh-CN" data-theme="dopamine"><head><meta charset="utf-8"></head><body><div id="app"></div><script type="module">
+const harness=`<!doctype html><html lang="zh-CN" data-theme="dopamine"><head><meta charset="utf-8"></head><body><div id="app"></div><script type="module">import {acceptLocale as fixtureLocale} from '/localization.ts';fixtureLocale({preference:'zh-CN',language:'zh-CN',revision:'1'});
 import '/style.css';import {Shell} from '/shell.ts';import {settings,settingsNavigation} from '/settings-views.ts';import {ComponentSettings} from '/settings.ts';
 window.__TAURI_INTERNALS__={invoke:window.settingsInvoke,convertFileSrc:p=>new URL('/fonts/'+p,location.href).href};
 const shell=window.settingsShell=new Shell(document.querySelector('#app'),true),snapshot=await settingsInvoke('snapshot'),body=document.querySelector('#layer-content');const app=window.settingsApp=new ComponentSettings(render);

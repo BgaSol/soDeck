@@ -28,7 +28,7 @@ export function createGeometry(terminal,fit,host,{allowed,send,enqueue,error}){
       if(ticket===epoch){last=target;retries=0;}
     }).catch(e=>{
       if(ticket!==epoch)return;
-      if(String(e).includes('忙碌')&&retries++<3)timer=setTimeout(()=>{timer=undefined;queue();},40*2**retries);
+      if(e.data?.code==='resourceBusy'&&retries++<3)timer=setTimeout(()=>{timer=undefined;queue();},40*2**retries);
       else{failed=true;error(e);}
     }).finally(()=>{if(ticket===epoch)queue();});
   }

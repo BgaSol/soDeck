@@ -45,7 +45,7 @@ pub(crate) struct Registry {
 }
 
 impl Registry {
-    pub(super) fn freeze(&mut self, view: &View) {
+    pub(super) fn freeze(&mut self, view: &View, language: crate::localization::Language) {
         for request in self.opens.values_mut() {
             if !matches!(&request.binding, Binding::Attached { attempt_id } if attempt_id == &view.attempt_id)
             {
@@ -57,10 +57,15 @@ impl Registry {
                 },
                 ("cancelled", _) => Binding::Cancelled,
                 ("failed" | "disconnected", _) => Binding::Failed {
-                    error: view
-                        .error
-                        .clone()
-                        .unwrap_or_else(|| Error::new("connectionLost", "连接已经结束")),
+                    error: view.error.clone().unwrap_or_else(|| {
+                        Error::source(
+                            "connectionLost",
+                            "connectionEnded",
+                            serde_json::json!({}),
+                            "连接已经结束",
+                        )
+                        .localized(language)
+                    }),
                 },
                 _ => continue,
             };
@@ -79,7 +84,12 @@ impl Registry {
             .count()
             >= 4096
         {
-            Err(Error::new("resourceBusy", "连接请求记录已满"))
+            Err(Error::source(
+                "resourceBusy",
+                "requestLimit",
+                serde_json::json!({}),
+                "连接请求记录已满",
+            ))
         } else {
             Ok(())
         }

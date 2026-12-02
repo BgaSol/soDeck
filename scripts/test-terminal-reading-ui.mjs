@@ -19,7 +19,7 @@ window.remount=()=>{window.ready=false;iframe.src='/__terminal__/index.html?rest
 window.lifecycle=(type,detail={})=>post({type,...detail});
 window.theme=theme=>{document.documentElement.dataset.theme=theme;post({type:'themeChanged',tokens:themeTokens()});};
 addEventListener('message',event=>{if(event.source!==iframe.contentWindow||event.data?.channel!=='sodeck-ui-v2')return;const m=event.data,p=m.params;
-if(m.type==='ready'){post({type:'mount',viewId:'terminal',context:{generation:1},data:{streamId:'stream',initialSize:{cols:80,rows:24},integration:{mode:'auto',token:'reading-test',shell:'bash'},openedContext:{generation:1}},visible:true,tokens:themeTokens()});return;}
+if(m.type==='ready'){post({type:'mount',locale:{preference:'zh-CN',language:'zh-CN',revision:'1'},viewId:'terminal',context:{generation:1},data:{streamId:'stream',initialSize:{cols:80,rows:24},integration:{mode:'auto',token:'reading-test',shell:'bash'},openedContext:{generation:1}},visible:true,tokens:themeTokens()});return;}
 if(m.type==='prepared'){post({type:'surfaceReady',readOnly:false});window.ready=true;return;}if(m.type==='flushed'){flushes.get(m.id)?.(m.error);return;}if(m.type!=='request')return;
 if(m.method==='data'){
 if(p.op==='write'&&window.failWrite){post({type:'response',id:m.id,error:{code:-32000,message:'fixture input rejected',data:{}}});return;}

@@ -1,3 +1,4 @@
+import {t,ht} from './localization.ts';
 import { invoke } from "@tauri-apps/api/core";
 
 export type RouteStep = { id: string; kind: "ssh"; serverId: string } | { id: string; kind: "socks5"; proxyId: string };
@@ -49,7 +50,7 @@ export function newDraft(record?: Server | Proxy): Draft {
 export function newCopyDraft(source: Server): Draft {
   const draft = newDraft(source);
   draft.id = null;
-  draft.name += " 副本";
+  draft.name += t("server.api.copy",{}," 副本");
   draft.copySource = structuredClone({ id: source.id, name: source.name, authentication: source.authentication });
   draft.route.forEach(step => step.id = crypto.randomUUID());
   draft.remember = source.authentication.hasSavedSecret || !source.authentication.hasSessionSecret;

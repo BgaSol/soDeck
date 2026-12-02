@@ -1,8 +1,9 @@
+import {t,htmlT} from './localization.js';
 import {format, isValid, parse} from 'date-fns';
 
 const maximum = 253402300799;
 const second = value => Number.isSafeInteger(value) && value >= 0 && value <= maximum;
-const invalid = () => new Error('请选择有效的日志时间范围');
+const invalid = () => new Error(t("ui.choose.a.valid.log.time.range",{},"请选择有效的日志时间范围"));
 
 function range(value) {
   if (value?.kind === 'latest' || value?.kind === 'startup') return {kind:value.kind};

@@ -335,10 +335,11 @@ impl AppCore {
                     crate::core::now(),
                     id
                 ));
-            let capture = Capture::new(
+            let capture = Capture::new_localized(
                 path,
                 request.max_output_bytes,
                 request.retention == "rolling",
+                Arc::downgrade(self),
             )
             .map_err(|e| format!("outputFailed:{e}"))?;
             let output = Arc::new(CapturedOutput::new(
@@ -355,9 +356,10 @@ impl AppCore {
                     .timeout_ms
                     .map(|ms| started + Duration::from_millis(ms)),
             };
-            let (execution, receiver) = Execution::create(owner.clone());
+            let (execution, receiver) =
+                Execution::create_localized(owner.clone(), Arc::downgrade(self));
             let tasks = Arc::new(Tasks::default());
-            let guard = tasks.enter()?;
+            let guard = tasks.enter_localized(self.locale().language)?;
             let resource = Arc::new(ProcessResource {
                 owner: owner.clone(),
                 request: request.clone(),

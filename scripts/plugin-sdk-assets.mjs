@@ -6,6 +6,8 @@ export function packageSdkAssets(directory) {
   fs.mkdirSync(target, {recursive: true});
   fs.copyFileSync(new URL('../packages/plugin-sdk/index.d.ts',import.meta.url),path.join(target,'index.d.ts'));
   for (const file of ['index.js', 'state.js', 'clipboard.js']) {
-    fs.copyFileSync(new URL('../packages/plugin-sdk/src/' + file, import.meta.url), path.join(target, file));
+    const source=fs.readFileSync(new URL('../packages/plugin-sdk/src/'+file,import.meta.url),'utf8');
+    const runtime=file==='index.js'?fs.readFileSync(new URL('../packages/localization/runtime.js',import.meta.url),'utf8')+'\n':'';
+    fs.writeFileSync(path.join(target,file),runtime+source);
   }
 }

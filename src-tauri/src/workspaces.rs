@@ -116,6 +116,7 @@ pub struct Move {
 
 #[derive(Clone)]
 pub struct Runtime {
+    language: crate::localization::Language,
     revision: u64,
     pub(crate) windows: HashMap<String, WorkspaceWindow>,
     workspaces: HashMap<String, Workspace>,
@@ -133,6 +134,7 @@ impl Default for Runtime {
             created_order: 0,
         };
         Self {
+            language: crate::localization::Language::ZhCn,
             revision: 0,
             windows: HashMap::from([("main".into(), main)]),
             workspaces: HashMap::new(),
@@ -143,6 +145,9 @@ impl Default for Runtime {
 }
 
 impl Runtime {
+    pub(crate) fn set_ui_language(&mut self, language: crate::localization::Language) {
+        self.language = language;
+    }
     #[cfg(target_os = "macos")]
     pub(crate) fn has_pending_moves(&self) -> bool {
         !self.pending.is_empty()
@@ -198,7 +203,18 @@ impl Runtime {
         self.revision += 1;
     }
     pub fn projection(&self, window: &str) -> Result<Projection, String> {
-        let win = self.windows.get(window).ok_or("窗口已关闭")?.clone();
+        let win = self
+            .windows
+            .get(window)
+            .ok_or_else(|| {
+                crate::localization::text(
+                    self.language,
+                    "workspace.windowClosed",
+                    &serde_json::json!({}),
+                    "窗口已关闭",
+                )
+            })?
+            .clone();
         let mut moves: Vec<_> = self
             .pending
             .values()
@@ -233,7 +249,12 @@ impl Runtime {
     }
     pub fn register(&mut self, id: &str) -> Result<(), String> {
         if self.windows.contains_key(id) {
-            return Err("窗口已存在".into());
+            return Err(crate::localization::text(
+                self.language,
+                "workspace.windowExists",
+                &serde_json::json!({}),
+                "窗口已存在",
+            ));
         }
         self.windows.insert(
             id.into(),
@@ -250,7 +271,17 @@ impl Runtime {
         Ok(())
     }
     pub fn ready(&mut self, window: &str) -> Result<(), String> {
-        self.windows.get_mut(window).ok_or("窗口已关闭")?.ready = true;
+        self.windows
+            .get_mut(window)
+            .ok_or_else(|| {
+                crate::localization::text(
+                    self.language,
+                    "workspace.windowClosed",
+                    &serde_json::json!({}),
+                    "窗口已关闭",
+                )
+            })?
+            .ready = true;
         Ok(())
     }
     pub fn is_ready(&self, window: &str) -> bool {
@@ -260,12 +291,24 @@ impl Runtime {
         self.workspaces
             .get(id)
             .filter(|_| self.contains(window, id))
-            .ok_or_else(|| "工作区已移动或关闭，请重新读取".into())
+            .ok_or_else(|| {
+                crate::localization::text(
+                    self.language,
+                    "workspace.workspaceMoved",
+                    &serde_json::json!({}),
+                    "工作区已移动或关闭，请重新读取",
+                )
+            })
     }
     fn movable(&self, window: &str, id: &str) -> Result<(), String> {
         self.owned(window, id)?;
         if self.pending.values().any(|m| m.workspace_id == id) {
-            return Err("工作区正在移动".into());
+            return Err(crate::localization::text(
+                self.language,
+                "workspace.workspaceMoving",
+                &serde_json::json!({}),
+                "工作区正在移动",
+            ));
         }
         Ok(())
     }
@@ -273,11 +316,23 @@ impl Runtime {
         if let Some(id) = id {
             self.owned(window, id)?;
         } else if window != "main" {
-            return Err("此窗口没有服务器管理页".into());
+            return Err(crate::localization::text(
+                self.language,
+                "workspace.noCatalog",
+                &serde_json::json!({}),
+                "此窗口没有服务器管理页",
+            ));
         }
         self.windows
             .get_mut(window)
-            .ok_or("窗口已关闭")?
+            .ok_or_else(|| {
+                crate::localization::text(
+                    self.language,
+                    "workspace.windowClosed",
+                    &serde_json::json!({}),
+                    "窗口已关闭",
+                )
+            })?
             .active_workspace = id.map(str::to_owned);
         self.revision += 1;
         Ok(())
@@ -285,7 +340,12 @@ impl Runtime {
     pub fn layout(&mut self, window: &str, id: &str, layout: Layout) -> Result<(), String> {
         self.movable(window, id)?;
         if !(160..=480).contains(&layout.left_width) || !(160..=480).contains(&layout.right_width) {
-            return Err("面板宽度超出范围".into());
+            return Err(crate::localization::text(
+                self.language,
+                "workspace.panelWidth",
+                &serde_json::json!({}),
+                "面板宽度超出范围",
+            ));
         }
         self.workspaces.get_mut(id).unwrap().layout = layout;
         self.revision += 1;
@@ -301,10 +361,20 @@ impl Runtime {
     ) -> Result<Move, String> {
         self.movable(source, id)?;
         if !self.windows.contains_key(target) {
-            return Err("目标窗口已关闭".into());
+            return Err(crate::localization::text(
+                self.language,
+                "workspace.targetClosed",
+                &serde_json::json!({}),
+                "目标窗口已关闭",
+            ));
         }
         if self.pending.values().any(|m| m.target == target) {
-            return Err("目标窗口正在接收其他工作区".into());
+            return Err(crate::localization::text(
+                self.language,
+                "workspace.targetBusy",
+                &serde_json::json!({}),
+                "目标窗口正在接收其他工作区",
+            ));
         }
         let m = Move {
             token,
@@ -320,10 +390,20 @@ impl Runtime {
     pub(crate) fn reserve_transfer(&mut self, movement: Move) -> Result<(), String> {
         self.owned(&movement.source, &movement.workspace_id)?;
         if !self.windows.contains_key(&movement.target) {
-            return Err("目标窗口已关闭".into());
+            return Err(crate::localization::text(
+                self.language,
+                "workspace.targetClosed",
+                &serde_json::json!({}),
+                "目标窗口已关闭",
+            ));
         }
         if self.pending.contains_key(&movement.token) {
-            return Err("移动请求已存在".into());
+            return Err(crate::localization::text(
+                self.language,
+                "workspace.moveExists",
+                &serde_json::json!({}),
+                "移动请求已存在",
+            ));
         }
         self.pending.insert(movement.token.clone(), movement);
         self.revision += 1;
@@ -385,9 +465,21 @@ impl Runtime {
     }
     pub fn add_host(&mut self, window: &str, workspace: &str, index: usize) -> Result<(), String> {
         if !self.workspaces.contains_key(workspace) {
-            return Err("工作区已关闭".into());
+            return Err(crate::localization::text(
+                self.language,
+                "workspace.workspaceClosed",
+                &serde_json::json!({}),
+                "工作区已关闭",
+            ));
         }
-        let w = self.windows.get_mut(window).ok_or("窗口已关闭")?;
+        let w = self.windows.get_mut(window).ok_or_else(|| {
+            crate::localization::text(
+                self.language,
+                "workspace.windowClosed",
+                &serde_json::json!({}),
+                "窗口已关闭",
+            )
+        })?;
         if !w.workspace_ids.iter().any(|id| id == workspace) {
             w.workspace_ids
                 .insert(index.min(w.workspace_ids.len()), workspace.into());
@@ -419,11 +511,21 @@ impl Runtime {
             .get(&m.token)
             .is_some_and(|p| p.token == m.token)
         {
-            return Err("移动已取消".into());
+            return Err(crate::localization::text(
+                self.language,
+                "workspace.moveCancelled",
+                &serde_json::json!({}),
+                "移动已取消",
+            ));
         }
         self.owned(&m.source, &m.workspace_id)?;
         if !self.is_ready(&m.target) {
-            return Err("目标窗口尚未就绪".into());
+            return Err(crate::localization::text(
+                self.language,
+                "workspace.targetNotReady",
+                &serde_json::json!({}),
+                "目标窗口尚未就绪",
+            ));
         }
         self.remove_from_window(&m.source, &m.workspace_id);
         self.add_host(&m.target, &m.workspace_id, m.index)?;
@@ -458,11 +560,21 @@ impl Runtime {
     }
     pub fn close_window(&mut self, window: &str) -> Result<(), String> {
         if window == "main" {
-            return Err("主窗口应通过应用退出流程关闭".into());
+            return Err(crate::localization::text(
+                self.language,
+                "workspace.mainClose",
+                &serde_json::json!({}),
+                "主窗口应通过应用退出流程关闭",
+            ));
         }
         // Reject an outgoing move; a destroyed target cancels incoming moves.
         if self.pending.values().any(|m| m.source == window) {
-            return Err("窗口中有工作区正在移动".into());
+            return Err(crate::localization::text(
+                self.language,
+                "workspace.workspaceMovingInWindow",
+                &serde_json::json!({}),
+                "窗口中有工作区正在移动",
+            ));
         }
         self.pending.retain(|_, m| m.target != window);
         if let Some(w) = self.windows.remove(window) {
@@ -514,17 +626,31 @@ impl Runtime {
     pub fn validate_context(&self, context: &Context) -> Result<(), String> {
         self.validate_identity(context)?;
         if !self.workspaces[&context.workspace_id].connected {
-            return Err("连接已失效，请使用当前会话".into());
+            return Err(crate::localization::text(
+                self.language,
+                "workspace.staleConnection",
+                &serde_json::json!({}),
+                "连接已失效，请使用当前会话",
+            ));
         }
         Ok(())
     }
     pub fn validate_identity(&self, context: &Context) -> Result<(), String> {
-        let w = self
-            .workspaces
-            .get(&context.workspace_id)
-            .ok_or("工作区已关闭")?;
+        let w = self.workspaces.get(&context.workspace_id).ok_or_else(|| {
+            crate::localization::text(
+                self.language,
+                "workspace.workspaceClosed",
+                &serde_json::json!({}),
+                "工作区已关闭",
+            )
+        })?;
         if &w.context != context {
-            return Err("连接已失效，请使用当前会话".into());
+            return Err(crate::localization::text(
+                self.language,
+                "workspace.staleConnection",
+                &serde_json::json!({}),
+                "连接已失效，请使用当前会话",
+            ));
         }
         Ok(())
     }
@@ -546,18 +672,30 @@ impl Runtime {
         context: &Context,
         connection_id: String,
     ) -> Result<Context, String> {
-        let w = self
-            .workspaces
-            .get(&context.workspace_id)
-            .ok_or("工作区已关闭")?;
+        let w = self.workspaces.get(&context.workspace_id).ok_or_else(|| {
+            crate::localization::text(
+                self.language,
+                "workspace.workspaceClosed",
+                &serde_json::json!({}),
+                "工作区已关闭",
+            )
+        })?;
         if &w.context != context || w.connected || connection_id.is_empty() {
-            return Err("重连上下文已失效".into());
+            return Err(crate::localization::text(
+                self.language,
+                "workspace.staleReconnect",
+                &serde_json::json!({}),
+                "重连上下文已失效",
+            ));
         }
-        let generation = w
-            .context
-            .generation
-            .checked_add(1)
-            .ok_or("连接代次已超出范围")?;
+        let generation = w.context.generation.checked_add(1).ok_or_else(|| {
+            crate::localization::text(
+                self.language,
+                "workspace.generationLimit",
+                &serde_json::json!({}),
+                "连接代次已超出范围",
+            )
+        })?;
         Ok(Context {
             connection_id,
             generation,
@@ -589,7 +727,9 @@ impl Runtime {
         let _ = self.close_window(window);
     }
     pub fn clear(&mut self) {
+        let language = self.language;
         *self = Self::default();
+        self.language = language;
     }
 }
 
@@ -615,7 +755,12 @@ impl AppCore {
             || ui.lifecycle.window_closing(source)
             || ui.lifecycle.window_closing(target)
         {
-            return Err("目标正在关闭，不能移动工作区".into());
+            return Err(crate::localization::text(
+                self.locale().language,
+                "workspace.targetClosing",
+                &serde_json::json!({}),
+                "目标正在关闭，不能移动工作区",
+            ));
         }
         if register {
             state.register(target)?;
@@ -643,7 +788,12 @@ impl AppCore {
             || ui.lifecycle.window_closing(&m.source)
             || ui.lifecycle.window_closing(&m.target)
         {
-            return Err("关闭操作已保留目标，移动不能提交".into());
+            return Err(crate::localization::text(
+                self.locale().language,
+                "workspace.reserved",
+                &serde_json::json!({}),
+                "关闭操作已保留目标，移动不能提交",
+            ));
         }
         state.commit(m)?;
         if m.source == m.target {
@@ -706,7 +856,12 @@ impl AppCore {
         width: u16,
     ) -> Result<LayoutCommit, String> {
         if !(160..=480).contains(&width) || !["left", "right"].contains(&side) {
-            return Err("面板宽度或方向无效".into());
+            return Err(crate::localization::text(
+                self.locale().language,
+                "workspace.invalidPanel",
+                &serde_json::json!({}),
+                "面板宽度或方向无效",
+            ));
         }
         let mut _workbench = self.workbench_state();
         let crate::workbench::State {
@@ -717,7 +872,12 @@ impl AppCore {
 
         state.movable(window, id)?;
         if self.is_closing() || ui.frozen(id) || ui.lifecycle.window_closing(window) {
-            return Err("工作区正在关闭".into());
+            return Err(crate::localization::text(
+                self.locale().language,
+                "workspace.workspaceClosing",
+                &serde_json::json!({}),
+                "工作区正在关闭",
+            ));
         }
         let mut layout = ui
             .workspaces
@@ -827,12 +987,14 @@ impl AppCore {
         };
         let previous = memory.error.clone();
         let result = memory.capture(&contexts, &workspaces, &definitions, &owners);
+        let mut ui = self.ui_state();
+        memory.set_ui_language(ui.language);
+        let result = result.map_err(|error| memory.error_message(ui.language).unwrap_or(error));
         let memory_error = result
             .as_ref()
             .err()
             .filter(|e| Some(*e) != previous.as_ref())
             .cloned();
-        let mut ui = self.ui_state();
         ui.memory = memory;
         for receipt in ui
             .tool_receipts
@@ -866,14 +1028,26 @@ impl AppCore {
     /// Only the core connection service calls this after successful authentication.
     pub fn accept_connected(&self, session: ConnectedSession) -> Result<Workspace, String> {
         if self.is_closing() || session.connection_id.is_empty() {
-            return Err("连接不可用".into());
+            return Err(crate::localization::text(
+                self.locale().language,
+                "workspace.connectionUnavailable",
+                &serde_json::json!({}),
+                "连接不可用",
+            ));
         }
         // Same lock order as catalog edits, including deletion checks.
         let servers = self.servers.lock().unwrap();
         let names = servers.workspace_names();
         let name = names
             .get(&session.server_id)
-            .ok_or("服务器档案已不存在")?
+            .ok_or_else(|| {
+                crate::localization::text(
+                    self.locale().language,
+                    "workspace.serverMissing",
+                    &serde_json::json!({}),
+                    "服务器档案已不存在",
+                )
+            })?
             .clone();
         let mut _workbench = self.workbench_state();
         let crate::workbench::State {
@@ -883,7 +1057,12 @@ impl AppCore {
         } = &mut *_workbench;
 
         if self.is_closing() || ui.lifecycle.window_closing("main") {
-            return Err("应用正在关闭".into());
+            return Err(crate::localization::text(
+                self.locale().language,
+                "workspace.appClosing",
+                &serde_json::json!({}),
+                "应用正在关闭",
+            ));
         }
         if let Some(w) = state
             .workspaces
@@ -892,7 +1071,12 @@ impl AppCore {
             .cloned()
         {
             if ui.frozen(&w.context.workspace_id) {
-                return Err("工作区正在关闭".into());
+                return Err(crate::localization::text(
+                    self.locale().language,
+                    "workspace.workspaceClosing",
+                    &serde_json::json!({}),
+                    "工作区正在关闭",
+                ));
             }
             state.activate(&w.window_id, Some(&w.context.workspace_id))?;
             drop(_workbench);

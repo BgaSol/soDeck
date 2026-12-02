@@ -19,15 +19,17 @@ fn ordinary(path: &Path, dir: bool) -> bool {
 }
 
 pub(super) struct Prepared {
+    language: Language,
     temporary: Option<tempfile::TempDir>,
     destination: Option<PathBuf>,
     published: bool,
     accepted: bool,
 }
 impl Prepared {
-    pub fn new(root: &Path, contents: &[&str]) -> Result<Self, String> {
+    pub fn new(language: Language, root: &Path, contents: &[&str]) -> Result<Self, String> {
         if contents.is_empty() {
             return Ok(Self {
+                language,
                 temporary: None,
                 destination: None,
                 published: false,
@@ -64,6 +66,7 @@ impl Prepared {
                 .map_err(|e| e.to_string())?;
         }
         Ok(Self {
+            language,
             temporary: Some(temporary),
             destination: Some(destination),
             published: false,
@@ -81,7 +84,12 @@ impl Prepared {
     pub fn publish(&mut self) -> Result<(), String> {
         if let (Some(temp), Some(dest)) = (&self.temporary, &self.destination) {
             if dest.try_exists().map_err(|e| e.to_string())? {
-                return Err("私钥目录已存在".into());
+                return Err(text(
+                    self.language,
+                    "keys.exists",
+                    json!({}),
+                    "私钥目录已存在",
+                ));
             }
             fs::rename(temp.path(), dest).map_err(|e| e.to_string())?;
             self.published = true;
@@ -96,8 +104,16 @@ impl Drop for Prepared {
     fn drop(&mut self) {
         if self.published && !self.accepted {
             if let Some(dest) = &self.destination {
-                if remove_owned(dest).is_err() {
-                    eprintln!("本次导入私钥清理未完成，下次启动将重试");
+                if remove_owned(self.language, dest).is_err() {
+                    eprintln!(
+                        "{}",
+                        text(
+                            self.language,
+                            "keys.cleanupPending",
+                            json!({}),
+                            "本次导入私钥清理未完成，下次启动将重试"
+                        )
+                    );
                 }
             }
         }
@@ -110,9 +126,14 @@ fn batch_name(name: &str) -> bool {
             .is_some_and(|s| s.len() >= 6 && s.bytes().all(|b| b.is_ascii_alphanumeric()))
     })
 }
-fn remove_owned(path: &Path) -> std::io::Result<()> {
+fn remove_owned(language: Language, path: &Path) -> std::io::Result<()> {
     if !ordinary(path, true) {
-        return Err(std::io::Error::other("受管密钥目录类型异常"));
+        return Err(std::io::Error::other(text(
+            language,
+            "keys.directoryType",
+            json!({}),
+            "受管密钥目录类型异常",
+        )));
     }
     let entries = fs::read_dir(path)?.collect::<Result<Vec<_>, _>>()?;
     if entries.iter().any(|e| {
@@ -123,7 +144,12 @@ fn remove_owned(path: &Path) -> std::io::Result<()> {
                 .strip_prefix("key-")
                 .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
     }) {
-        return Err(std::io::Error::other("受管目录含未知文件"));
+        return Err(std::io::Error::other(text(
+            language,
+            "keys.unknownFiles",
+            json!({}),
+            "受管目录含未知文件",
+        )));
     }
     for entry in entries {
         fs::remove_file(entry.path())?;
@@ -185,7 +211,7 @@ pub(super) fn cleanup(root: &Path, current: &Catalog) {
     };
     for entry in entries.flatten() {
         if batch_name(&entry.file_name().to_string_lossy()) && !used.contains(&entry.path()) {
-            let _ = remove_owned(&entry.path());
+            let _ = remove_owned(Language::En, &entry.path());
         }
     }
 }

@@ -1,3 +1,4 @@
+import {packageLocalizationAssets} from '../../scripts/plugin-localization-assets.mjs';
 import fs from 'node:fs';
 import {packageSdkAssets} from '../../scripts/plugin-sdk-assets.mjs';
 import {packageSettingsAssets} from '../../scripts/plugin-settings-assets.mjs';
@@ -10,6 +11,7 @@ fs.mkdirSync('ui/vendor',{recursive:true});
 fs.cpSync('ui-src','ui',{recursive:true});
 packageStyles('.');
 packageSdkAssets('.');
+packageLocalizationAssets('.', '.', JSON.parse(fs.readFileSync('release.json','utf8')));
 
 
 fs.copyFileSync('../../packages/ui/scroll-rail.js','ui/scroll-rail.js');

@@ -1,7 +1,9 @@
 //! GitHub update transport. Release identity and package verification remain with callers.
+use crate::updates::localization::text as update_text;
 use reqwest::{Client, Url};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use sodeck_plugin_protocol::localization::Language;
 use std::{
     collections::{HashMap, HashSet},
     fs::OpenOptions,
@@ -103,11 +105,28 @@ impl Default for Preferences {
 }
 
 pub fn normalize_prefix(value: &str) -> Result<String, String> {
+    normalize_prefix_localized(value, Language::En)
+}
+pub fn normalize_prefix_localized(value: &str, language: Language) -> Result<String, String> {
     let value = value.trim();
     if value.len() > 2048 {
-        return Err("加速地址不能超过 2048 字符".into());
+        return Err(update_text(
+            language,
+            "network.prefixLength",
+            &serde_json::json!({}),
+            "加速地址不能超过 2048 字符",
+        )
+        .into());
     }
-    let mut url = Url::parse(value).map_err(|_| "请输入完整的 HTTPS 加速地址".to_string())?;
+    let mut url = Url::parse(value).map_err(|_| {
+        update_text(
+            language,
+            "network.prefixUrl",
+            &serde_json::json!({}),
+            "请输入完整的 HTTPS 加速地址",
+        )
+        .to_string()
+    })?;
     if url.scheme() != "https"
         || url.host_str().is_none()
         || !url.username().is_empty()
@@ -115,7 +134,13 @@ pub fn normalize_prefix(value: &str) -> Result<String, String> {
         || url.query().is_some()
         || url.fragment().is_some()
     {
-        return Err("加速地址必须为 HTTPS，不能包含凭据、查询参数或片段".into());
+        return Err(update_text(
+            language,
+            "network.prefixHttps",
+            &serde_json::json!({}),
+            "加速地址必须为 HTTPS，不能包含凭据、查询参数或片段",
+        )
+        .into());
     }
     let path = format!("{}/", url.path().trim_end_matches('/'));
     url.set_path(&path);
@@ -123,26 +148,53 @@ pub fn normalize_prefix(value: &str) -> Result<String, String> {
 }
 
 impl Preferences {
-    pub fn validated(mut self) -> Result<Self, String> {
+    pub fn validated(self) -> Result<Self, String> {
+        self.validated_localized(Language::En)
+    }
+    pub fn validated_localized(mut self, language: Language) -> Result<Self, String> {
         if self.custom_mirrors.len() > 10 {
-            return Err("最多添加 10 个自定义加速地址".into());
+            return Err(update_text(
+                language,
+                "network.mirrorLimit",
+                &serde_json::json!({}),
+                "最多添加 10 个自定义加速地址",
+            )
+            .into());
         }
         let mut prefixes: HashSet<String> =
             BUILTIN_MIRRORS.iter().map(|m| m.prefix.into()).collect();
         for mirror in &mut self.custom_mirrors {
             mirror.name = mirror.name.trim().into();
             if mirror.name.chars().count() > 64 {
-                return Err("地址名称不能超过 64 字符".into());
+                return Err(update_text(
+                    language,
+                    "network.nameLength",
+                    &serde_json::json!({}),
+                    "地址名称不能超过 64 字符",
+                )
+                .into());
             }
-            mirror.prefix = normalize_prefix(&mirror.prefix)?;
+            mirror.prefix = normalize_prefix_localized(&mirror.prefix, language)?;
             if !prefixes.insert(mirror.prefix.clone()) {
-                return Err("加速地址已存在，请勿重复添加".into());
+                return Err(update_text(
+                    language,
+                    "network.duplicate",
+                    &serde_json::json!({}),
+                    "加速地址已存在，请勿重复添加",
+                )
+                .into());
             }
         }
         if self.disabled_builtins.len() > 32
             || self.disabled_builtins.iter().any(|id| id.len() > 64)
         {
-            return Err("停用地址配置无效".into());
+            return Err(update_text(
+                language,
+                "network.disabledInvalid",
+                &serde_json::json!({}),
+                "停用地址配置无效",
+            )
+            .into());
         }
         let mut seen = HashSet::new();
         self.disabled_builtins.retain(|id| seen.insert(id.clone()));
@@ -234,6 +286,9 @@ impl Error {
             || matches!(self, Self::Http { status, .. } if *status == 429 || *status >= 500)
     }
     pub fn message(&self) -> String {
+        self.message_localized(Language::En)
+    }
+    pub fn message_localized(&self, language: Language) -> String {
         match self {
             Self::Integrity(message)
             | Self::Exhausted(message, _)
@@ -241,7 +296,13 @@ impl Error {
             | Self::Http { message, .. }
             | Self::Local(message)
             | Self::Rejected(message) => message.clone(),
-            Self::Cancelled => "更新任务已停止".into(),
+            Self::Cancelled => update_text(
+                language,
+                "network.cancelled",
+                &serde_json::json!({}),
+                "更新任务已停止",
+            )
+            .into(),
         }
     }
     fn cooldown(&self) -> Option<Duration> {
@@ -258,6 +319,8 @@ type Cancelled = Arc<dyn Fn() -> bool + Send + Sync>;
 
 #[derive(Clone)]
 pub struct Transport {
+    language: Language,
+    locale: Option<std::sync::Weak<crate::AppCore>>,
     client: Client,
     preferences: Preferences,
     state: Arc<State>,
@@ -280,8 +343,15 @@ struct Route {
     key: String,
 }
 impl Route {
-    fn endpoint(&self) -> String {
-        self.prefix.clone().unwrap_or_else(|| "原始地址".into())
+    fn endpoint(&self, language: Language) -> String {
+        self.prefix.clone().unwrap_or_else(|| {
+            update_text(
+                language,
+                "network.origin",
+                &serde_json::json!({}),
+                "原始地址",
+            )
+        })
     }
     fn url(&self, original: &Url) -> Result<Url, Error> {
         match &self.prefix {
@@ -308,6 +378,81 @@ fn github_url(url: &Url) -> bool {
 #[cfg(all(test, feature = "test-fixtures"))]
 mod tests {
     use super::*;
+    #[test]
+    fn an_existing_transport_uses_the_language_when_feedback_is_produced() {
+        let directory = tempfile::tempdir().unwrap();
+        let core = crate::AppCore::open(directory.path().to_owned(), "1.0.0".into()).unwrap();
+        core.set_language("en").unwrap();
+        let transport = core.release_client().unwrap().network;
+        let component = crate::updates::ReleaseClient::github()
+            .unwrap()
+            .for_component(&core, "test.plugin");
+        let previous = transport
+            .validate_url("http://example.com/package")
+            .unwrap_err();
+        assert_eq!(
+            previous,
+            "Update downloads require an HTTPS address without credentials."
+        );
+        core.set_language("zh-CN").unwrap();
+        assert_eq!(transport.language(), Language::ZhCn);
+        assert_eq!(component.language(), Language::ZhCn);
+        assert_eq!(
+            transport
+                .validate_url("http://example.com/package")
+                .unwrap_err(),
+            "更新下载必须使用不含凭据的 HTTPS 地址"
+        );
+        assert_eq!(
+            transport.failure_message(Error::Cancelled),
+            "更新任务已停止"
+        );
+        assert_eq!(
+            previous,
+            "Update downloads require an HTTPS address without credentials."
+        );
+    }
+    #[test]
+    fn localized_failures_preserve_validation_and_retry_facts() {
+        let invalid = Preferences {
+            custom_mirrors: vec![UpdateMirror {
+                name: "用户地址".into(),
+                prefix: "http://mirror.example/".into(),
+                enabled: true,
+            }],
+            ..Default::default()
+        };
+        assert_eq!(
+            invalid.clone().validated_localized(Language::En).unwrap_err(),
+            "The mirror address must use HTTPS and contain no credentials, query parameters or fragment."
+        );
+        assert_eq!(
+            invalid.validated_localized(Language::ZhCn).unwrap_err(),
+            "加速地址必须为 HTTPS，不能包含凭据、查询参数或片段"
+        );
+        let transport = Transport::new(Preferences::default(), Arc::new(State::default()))
+            .unwrap()
+            .localized(Language::En);
+        assert_eq!(
+            transport
+                .validate_url("http://example.com/package")
+                .unwrap_err(),
+            "Update downloads require an HTTPS address without credentials."
+        );
+        assert_eq!(
+            transport.failure_message(Error::Cancelled),
+            "The update task stopped."
+        );
+        assert!(transport.stopped_attempt());
+        assert!(!transport.retryable_failure());
+        assert_eq!(Error::Cancelled.cooldown(), None);
+        let original = "server 原文 {count}";
+        let error = Error::remote(original);
+        assert_eq!(error.cooldown(), Some(Duration::from_secs(300)));
+        assert_eq!(error.message_localized(Language::ZhCn), original);
+        assert_eq!(transport.failure_message(error), original);
+        assert!(transport.retryable_failure());
+    }
     #[test]
     fn authorization_is_limited_to_direct_github_api_even_after_redirects() {
         let t = Transport::new(Preferences::default(), Arc::new(State::default()))
@@ -383,6 +528,23 @@ mod tests {
 }
 
 impl Transport {
+    pub(crate) fn language(&self) -> Language {
+        self.locale
+            .as_ref()
+            .and_then(std::sync::Weak::upgrade)
+            .map(|core| core.locale().language)
+            .unwrap_or(self.language)
+    }
+    pub fn localized(mut self, language: Language) -> Self {
+        self.language = language;
+        self
+    }
+    pub(crate) fn follow_language(mut self, core: &Arc<crate::AppCore>) -> Self {
+        self.language = core.locale().language;
+        self.locale = Some(Arc::downgrade(core));
+        self
+    }
+
     pub fn new(preferences: Preferences, state: Arc<State>) -> Result<Self, String> {
         let _ = rustls::crypto::ring::default_provider().install_default();
         let client = Client::builder()
@@ -394,8 +556,10 @@ impl Transport {
             .build()
             .map_err(|e| e.to_string())?;
         Ok(Self {
+            language: Language::En,
+            locale: None,
             client,
-            preferences: preferences.validated()?,
+            preferences: preferences.validated_localized(Language::En)?,
             epoch: state.epoch.load(Ordering::Acquire),
             state,
             selected: None,
@@ -437,7 +601,7 @@ impl Transport {
             self.stopped.store(true, Ordering::Release);
         }
         *self.retryable.lock().unwrap() = error.retryable();
-        error.message()
+        error.message_localized(self.language())
     }
     async fn stopped(&self) {
         while !(self.cancelled)() {
@@ -448,7 +612,7 @@ impl Transport {
         tokio::select! {
             biased;
             _ = self.stopped() => Err(Error::Cancelled),
-            result = response.chunk() => result.map(|chunk| chunk.map(|bytes| bytes.to_vec())).map_err(|e| Error::remote(format!("读取中断：{e}"))),
+            result = response.chunk() => result.map(|chunk| chunk.map(|bytes| bytes.to_vec())).map_err(|e| Error::remote(update_text(self.language(),"network.readInterrupted",&serde_json::json!({"error":e.to_string()}),"Update failed"))),
         }
     }
 
@@ -462,7 +626,7 @@ impl Transport {
                         return Ok(format!("{}/", value.trim_end_matches('/')));
                     }
                 }
-                normalize_prefix(value)
+                normalize_prefix_localized(value, self.language())
             })
             .transpose()?;
         self.selected = Some(Route {
@@ -490,6 +654,7 @@ impl Transport {
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .unwrap();
+        transport.language = Language::ZhCn;
         transport.test_http = true;
         transport.test_routes = Some(mirrors);
         transport
@@ -502,13 +667,27 @@ impl Transport {
     }
 
     pub fn validate_url(&self, value: &str) -> Result<Url, String> {
-        let url = Url::parse(value).map_err(|_| "更新下载地址无效".to_string())?;
+        let url = Url::parse(value).map_err(|_| {
+            update_text(
+                self.language(),
+                "network.downloadUrl",
+                &serde_json::json!({}),
+                "更新下载地址无效",
+            )
+            .to_string()
+        })?;
         if (url.scheme() != "https"
             && !(self.test_http && url.scheme() == "http" && url.host_str() == Some("127.0.0.1")))
             || !url.username().is_empty()
             || url.password().is_some()
         {
-            return Err("更新下载必须使用不含凭据的 HTTPS 地址".into());
+            return Err(update_text(
+                self.language(),
+                "network.downloadHttps",
+                &serde_json::json!({}),
+                "更新下载必须使用不含凭据的 HTTPS 地址",
+            )
+            .into());
         }
         Ok(url)
     }
@@ -628,9 +807,9 @@ impl Transport {
             }
         }
         (self.observer)(Attempt {
-            endpoint: route.endpoint(),
+            endpoint: route.endpoint(self.language()),
             attempt,
-            error: Some(error.message()),
+            error: Some(error.message_localized(self.language())),
         });
     }
     fn check_cancelled(&self) -> Result<(), Error> {
@@ -668,7 +847,12 @@ impl Transport {
             self.validate_url(url.as_str()).map_err(Error::Rejected)?;
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
-                return Err(Error::remote("请求达到时限"));
+                return Err(Error::remote(update_text(
+                    self.language(),
+                    "network.deadline",
+                    &serde_json::json!({}),
+                    "请求达到时限",
+                )));
             }
             let request = self
                 .client
@@ -686,20 +870,38 @@ impl Transport {
                 biased;
                 _ = self.stopped() => return Err(Error::Cancelled),
                 result = tokio::time::timeout(remaining.min(HEADER_TIMEOUT), request.send()) => result
-                    .map_err(|_| Error::remote("连接或响应首包超时"))?
-                    .map_err(|e| Error::remote(format!("无法连接：{e}")))?,
+                    .map_err(|_| Error::remote(update_text(self.language(), "network.headerTimeout", &serde_json::json!({}), "连接或响应首包超时")))?
+                    .map_err(|e| Error::remote(update_text(self.language(),"network.connectFailed",&serde_json::json!({"error":e.to_string()}),"Update failed")))?,
             };
             if response.status().is_redirection() {
                 let location = response
                     .headers()
                     .get(reqwest::header::LOCATION)
                     .and_then(|v| v.to_str().ok())
-                    .ok_or_else(|| Error::remote("重定向缺少有效地址"))?;
-                let target = url
-                    .join(location)
-                    .map_err(|_| Error::remote("重定向地址无效"))?;
-                self.validate_url(target.as_str())
-                    .map_err(|message| Error::remote(format!("重定向被拒绝：{message}")))?;
+                    .ok_or_else(|| {
+                        Error::remote(update_text(
+                            self.language(),
+                            "network.redirectMissing",
+                            &serde_json::json!({}),
+                            "重定向缺少有效地址",
+                        ))
+                    })?;
+                let target = url.join(location).map_err(|_| {
+                    Error::remote(update_text(
+                        self.language(),
+                        "network.redirectInvalid",
+                        &serde_json::json!({}),
+                        "重定向地址无效",
+                    ))
+                })?;
+                self.validate_url(target.as_str()).map_err(|message| {
+                    Error::remote(update_text(
+                        self.language(),
+                        "network.redirectRejected",
+                        &serde_json::json!({"error":message.to_string()}),
+                        "Update failed",
+                    ))
+                })?;
                 url = if route.prefix.is_some()
                     && (github_url(&target)
                         || (self.test_http
@@ -742,16 +944,23 @@ impl Transport {
                 return Err(Error::Http {
                     status,
                     origin: route.prefix.is_none() && url.origin() == original.origin(),
-                    message: format!(
-                        "服务器返回 HTTP {status}{}",
-                        message.map(|text| format!("：{text}")).unwrap_or_default()
+                    message: update_text(
+                        self.language(),
+                        "network.http",
+                        &serde_json::json!({"status":status,"detail":message.map(|text|format!(" · {text}")).unwrap_or_default()}),
+                        "Update failed",
                     ),
                     cooldown: Duration::from_secs(retry),
                 });
             }
             return Ok(response);
         }
-        Err(Error::remote("地址重定向次数过多"))
+        Err(Error::remote(update_text(
+            self.language(),
+            "network.redirectLimit",
+            &serde_json::json!({}),
+            "地址重定向次数过多",
+        )))
     }
 
     pub fn json<T: serde::de::DeserializeOwned>(
@@ -761,8 +970,14 @@ impl Transport {
         accept: &str,
     ) -> Result<T, String> {
         self.read(original, kind, accept, |bytes| {
-            serde_json::from_slice(bytes)
-                .map_err(|e| Error::integrity(format!("发行信息格式错误：{e}")))
+            serde_json::from_slice(bytes).map_err(|e| {
+                Error::integrity(update_text(
+                    self.language(),
+                    "network.releaseFormat",
+                    &serde_json::json!({"error":e.to_string()}),
+                    "Update failed",
+                ))
+            })
         })
     }
 
@@ -774,7 +989,17 @@ impl Transport {
         decode: impl Fn(&[u8]) -> Result<T, Error>,
     ) -> Result<T, String> {
         self.read_inner(original, kind, accept, false, decode)
-            .and_then(|value| value.ok_or_else(|| "更新资源不存在".into()))
+            .and_then(|value| {
+                value.ok_or_else(|| {
+                    update_text(
+                        self.language(),
+                        "network.resourceMissing",
+                        &serde_json::json!({}),
+                        "更新资源不存在",
+                    )
+                    .into()
+                })
+            })
     }
 
     pub fn json_optional<T: serde::de::DeserializeOwned>(
@@ -784,8 +1009,14 @@ impl Transport {
         accept: &str,
     ) -> Result<Option<T>, String> {
         self.read_inner(original, kind, accept, true, |bytes| {
-            serde_json::from_slice(bytes)
-                .map_err(|e| Error::integrity(format!("发行信息格式错误：{e}")))
+            serde_json::from_slice(bytes).map_err(|e| {
+                Error::integrity(update_text(
+                    self.language(),
+                    "network.releaseFormat",
+                    &serde_json::json!({"error":e.to_string()}),
+                    "Update failed",
+                ))
+            })
         })
     }
 
@@ -801,15 +1032,25 @@ impl Transport {
             let original = self.validate_url(original).map_err(Error::Rejected)?;
             let deadline = Instant::now() + METADATA_BUDGET;
             let mut failures = Vec::new();
+            let mut attempts = 0;
             let mut retryable = true;
             for (index, route) in self.routes(&original, kind).into_iter().enumerate() {
                 self.check_cancelled()?;
                 if Instant::now() >= deadline {
-                    failures.push("达到请求时限".into());
+                    failures.push(
+                        update_text(
+                            self.language(),
+                            "network.deadlineSummary",
+                            &serde_json::json!({}),
+                            "达到请求时限",
+                        )
+                        .into(),
+                    );
                     break;
                 }
+                attempts += 1;
                 (self.observer)(Attempt {
-                    endpoint: route.endpoint(),
+                    endpoint: route.endpoint(self.language()),
                     attempt: index + 1,
                     error: None,
                 });
@@ -827,7 +1068,15 @@ impl Transport {
                     while let Some(chunk) = self.chunk(&mut response).await? {
                         self.check_cancelled()?;
                         if bytes.len() + chunk.len() > MAX_METADATA {
-                            return Err(Error::Rejected("发行信息过大".into()));
+                            return Err(Error::Rejected(
+                                update_text(
+                                    self.language(),
+                                    "network.metadataLarge",
+                                    &serde_json::json!({}),
+                                    "发行信息过大",
+                                )
+                                .into(),
+                            ));
                         }
                         bytes.extend_from_slice(&chunk);
                     }
@@ -853,19 +1102,21 @@ impl Transport {
                     Err(error) if error.cooldown().is_some() => {
                         retryable &= error.retryable();
                         self.failure(&route, kind, index + 1, &error);
-                        failures.push(format!("{}：{}", route.endpoint(), error.message()));
+                        failures.push(format!(
+                            "{}：{}",
+                            route.endpoint(self.language()),
+                            error.message_localized(self.language())
+                        ));
                     }
                     Err(error) => return Err(error),
                 }
             }
             Err(Error::Exhausted(
-                format!(
-                    "无法读取更新资源，已尝试 {} 个地址：{}",
-                    failures
-                        .iter()
-                        .filter(|m| m.as_str() != "达到请求时限")
-                        .count(),
-                    failures.join("；")
+                update_text(
+                    self.language(),
+                    "network.readFailed",
+                    &serde_json::json!({"count":attempts,"details":failures.join(" · ")}),
+                    "Update failed",
                 ),
                 retryable,
             ))
@@ -891,7 +1142,7 @@ impl Transport {
             {
                 self.check_cancelled()?;
                 (self.observer)(Attempt {
-                    endpoint: route.endpoint(),
+                    endpoint: route.endpoint(self.language()),
                     attempt: index + 1,
                     error: None,
                 });
@@ -909,13 +1160,28 @@ impl Transport {
                         .await?;
                     let total = response.content_length();
                     if total.is_some_and(|size| size > MAX_PACKAGE) {
-                        return Err(Error::Rejected("更新包超过 512 MiB".into()));
+                        return Err(Error::Rejected(
+                            update_text(
+                                self.language(),
+                                "network.packageLarge",
+                                &serde_json::json!({}),
+                                "更新包超过 512 MiB",
+                            )
+                            .into(),
+                        ));
                     }
                     let mut file = OpenOptions::new()
                         .write(true)
                         .create_new(true)
                         .open(path)
-                        .map_err(|e| Error::Local(format!("无法创建下载文件：{e}")))?;
+                        .map_err(|e| {
+                            Error::Local(update_text(
+                                self.language(),
+                                "network.createFile",
+                                &serde_json::json!({"error":e.to_string()}),
+                                "Update failed",
+                            ))
+                        })?;
                     owns_file = true;
                     let mut count = 0;
                     let mut hash = Sha256::new();
@@ -924,21 +1190,46 @@ impl Transport {
                         self.check_cancelled()?;
                         count += chunk.len() as u64;
                         if count > MAX_PACKAGE {
-                            return Err(Error::Rejected("更新包超过 512 MiB".into()));
+                            return Err(Error::Rejected(
+                                update_text(
+                                    self.language(),
+                                    "network.packageLarge",
+                                    &serde_json::json!({}),
+                                    "更新包超过 512 MiB",
+                                )
+                                .into(),
+                            ));
                         }
-                        file.write_all(&chunk)
-                            .map_err(|e| Error::Local(format!("无法写入下载文件：{e}")))?;
+                        file.write_all(&chunk).map_err(|e| {
+                            Error::Local(update_text(
+                                self.language(),
+                                "network.writeFile",
+                                &serde_json::json!({"error":e.to_string()}),
+                                "Update failed",
+                            ))
+                        })?;
                         hash.update(&chunk);
                         if last.elapsed() >= Duration::from_millis(200) {
                             progress(count, total);
                             last = Instant::now();
                         }
                     }
-                    file.sync_all()
-                        .map_err(|e| Error::Local(format!("无法保存下载文件：{e}")))?;
+                    file.sync_all().map_err(|e| {
+                        Error::Local(update_text(
+                            self.language(),
+                            "network.saveFile",
+                            &serde_json::json!({"error":e.to_string()}),
+                            "Update failed",
+                        ))
+                    })?;
                     drop(file);
                     if total.is_some_and(|size| size != count) {
-                        return Err(Error::remote("下载包不完整"));
+                        return Err(Error::remote(update_text(
+                            self.language(),
+                            "network.incomplete",
+                            &serde_json::json!({}),
+                            "下载包不完整",
+                        )));
                     }
                     self.check_cancelled()?;
                     let digest: String = hash
@@ -959,13 +1250,23 @@ impl Transport {
                     }
                     Err(error) => {
                         if owns_file {
-                            std::fs::remove_file(path)
-                                .map_err(|e| Error::Local(format!("无法清理未完成下载：{e}")))?;
+                            std::fs::remove_file(path).map_err(|e| {
+                                Error::Local(update_text(
+                                    self.language(),
+                                    "network.cleanFile",
+                                    &serde_json::json!({"error":e.to_string()}),
+                                    "Update failed",
+                                ))
+                            })?;
                         }
                         if error.cooldown().is_some() {
                             retryable &= error.retryable();
                             self.failure(&route, RequestKind::File, index + 1, &error);
-                            failures.push(format!("{}：{}", route.endpoint(), error.message()));
+                            failures.push(format!(
+                                "{}：{}",
+                                route.endpoint(self.language()),
+                                error.message_localized(self.language())
+                            ));
                         } else {
                             return Err(error);
                         }
@@ -973,10 +1274,11 @@ impl Transport {
                 }
             }
             Err(Error::Exhausted(
-                format!(
-                    "下载失败，已尝试 {} 个地址：{}",
-                    failures.len(),
-                    failures.join("；")
+                update_text(
+                    self.language(),
+                    "network.downloadFailed",
+                    &serde_json::json!({"count":failures.len(),"details":failures.join(" · ")}),
+                    "Update failed",
                 ),
                 retryable,
             ))
@@ -987,10 +1289,17 @@ impl Transport {
     pub fn sample_package(&self, original: &str) -> Result<(), String> {
         tauri::async_runtime::block_on(async {
             let original = self.validate_url(original).map_err(Error::Rejected)?;
-            let route = self
-                .selected
-                .as_ref()
-                .ok_or_else(|| Error::Rejected("诊断必须指定单一地址".into()))?;
+            let route = self.selected.as_ref().ok_or_else(|| {
+                Error::Rejected(
+                    update_text(
+                        self.language(),
+                        "network.singleEndpoint",
+                        &serde_json::json!({}),
+                        "诊断必须指定单一地址",
+                    )
+                    .into(),
+                )
+            })?;
             let mut response = self
                 .response(
                     route,
@@ -1010,7 +1319,12 @@ impl Transport {
             }
             self.check_cancelled()?;
             if !bytes.starts_with(b"PK\x03\x04") && !bytes.starts_with(&[0x1f, 0x8b]) {
-                return Err(Error::remote("返回内容不是 ZIP 或 GZIP 更新包"));
+                return Err(Error::remote(update_text(
+                    self.language(),
+                    "network.packageFormat",
+                    &serde_json::json!({}),
+                    "返回内容不是 ZIP 或 GZIP 更新包",
+                )));
             }
             Ok(())
         })

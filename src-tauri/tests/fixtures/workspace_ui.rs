@@ -36,6 +36,7 @@ fn dispatch(
         let title = match kind {
             "files" => "文件".into(),
             "forwarding" => "网络转发".into(),
+            "dialog" => "弹窗夹具".into(),
             "terminal" | "alternative" => {
                 *serial += 1;
                 format!("终端 {}", serial)
@@ -100,9 +101,12 @@ fn dispatch(
         "ui.getView" | "ui.createView" | "ui.beforeClose" => (),
         _ => return Err("未知插件 UI 方法".into()),
     }
-    Ok(
-        json!({"data":{"kind":v.kind,"text":v.text,"cursor":v.cursor,"scroll":v.scroll,"title":v.title},"metadata":{"title":v.title,"dirty":v.kind=="editor"&&v.text!=v.saved,"busy":false}}),
-    )
+    let mut result = json!({"data":{"kind":v.kind,"text":v.text,"cursor":v.cursor,"scroll":v.scroll,"title":v.title},"metadata":{"title":v.title,"dirty":v.kind=="editor"&&v.text!=v.saved,"busy":false}});
+    if v.kind == "dialog" {
+        result["metadata"] =
+            json!({"titleMessage":{"key":"titles.dialog","args":{}},"dirty":false,"busy":false});
+    }
+    Ok(result)
 }
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut views = HashMap::new();
@@ -114,7 +118,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let result = match frame["method"].as_str() {
             Some("initialize") => {
                 let manifest: Value = serde_json::from_slice(&std::fs::read("plugin.json")?)?;
-                Ok(json!({"apiVersion":"2.2","commandHandlers":manifest["commands"]["handlers"]}))
+                Ok(
+                    json!({"apiVersion":sodeck::API_VERSION,"commandHandlers":manifest["commands"]["handlers"]}),
+                )
             }
             Some("commands.handle") => {
                 if frame["params"]["payload"]["none"] == true {

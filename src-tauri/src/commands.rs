@@ -46,13 +46,29 @@ impl Declaration {
         Ok(())
     }
 }
-pub(crate) fn confirm(manifest: &Manifest, result: &Value) -> Result<(), String> {
+pub(crate) fn confirm(
+    manifest: &Manifest,
+    result: &Value,
+    language: sodeck_plugin_protocol::localization::Language,
+) -> Result<(), String> {
     if let Some(d) = &manifest.commands {
         let actual: Vec<String> = serde_json::from_value(result["commandHandlers"].clone())
-            .map_err(|_| "插件未确认命令处理者")?;
+            .map_err(|_| {
+                crate::plugins::localization::text(
+                    language,
+                    "initialize.commandsMissing",
+                    &json!({}),
+                    "The plugin did not confirm its command handlers",
+                )
+            })?;
         let declared: HashSet<_> = d.handlers.iter().collect();
         if actual.len() != declared.len() || actual.iter().collect::<HashSet<_>>() != declared {
-            return Err("插件清单与初始化命令声明不一致".into());
+            return Err(crate::plugins::localization::text(
+                language,
+                "initialize.commandsMismatch",
+                &json!({}),
+                "The plugin manifest and initialization command declarations do not match",
+            ));
         }
     }
     Ok(())
@@ -702,7 +718,9 @@ impl AppCore {
             .unwrap_or(0);
         let id = self.next_id();
         let tasks = Arc::new(Tasks::default());
-        let task: Task = tasks.enter().map_err(Error::invalid)?;
+        let task: Task = tasks
+            .enter_localized(self.locale().language)
+            .map_err(Error::invalid)?;
         let delivery = Arc::new(Mutex::new(DeliveryState::default()));
         let key = json!([context, origin, request]).to_string();
         state.commands.records.insert(

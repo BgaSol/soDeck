@@ -1,8 +1,11 @@
 //! Current-user login startup registration. The operating system is the source of truth.
 
+use crate::localization::Language;
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
+mod localization;
+use localization::text as message;
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -30,7 +33,7 @@ pub struct Service {
 
 impl crate::AppCore {
     pub fn record_login_startup(&self, enabled: bool, result: &Result<Status, String>) {
-        self.log(None,if result.is_ok(){"info"}else{"error"},"修改登录启动设置",Some(serde_json::json!({"enabled":enabled,"result":result.as_ref().map(|s|s.state.clone()).map_err(|e|e.clone())})));
+        self.log(None,if result.is_ok(){"info"}else{"error"},&message(self.locale().language,"login.changeRecorded",serde_json::json!({}),"修改登录启动设置"),Some(serde_json::json!({"enabled":enabled,"result":result.as_ref().map(|s|s.state.clone()).map_err(|e|e.clone())})));
     }
 }
 
@@ -43,42 +46,55 @@ impl Service {
         }
     }
 
-    pub fn refresh(&self) -> Status {
+    pub fn refresh(&self, language: Language) -> Status {
         let _mutation = self.mutation.lock().unwrap();
-        self.read()
+        self.read(language)
     }
 
-    fn read(&self) -> Status {
+    fn read(&self, language: Language) -> Status {
         if !self.available {
             return Status {
                 enabled: false,
                 state: "unavailable".into(),
                 reason: Some(
-                    "开发和隔离验收模式不修改系统登录项；请在正式安装的应用中设置。".into(),
+                    message(language,"login.development.and.isolated.verification.do.not.change.login.items.configure.this.in.the.ins",serde_json::json!({}),"开发和隔离验收模式不修改系统登录项；请在正式安装的应用中设置。").into(),
                 ),
             };
         }
-        platform::read().unwrap_or_else(|error| Status {
+        platform::read(language).unwrap_or_else(|error| Status {
             enabled: false,
             state: "unknown".into(),
             reason: Some(error),
         })
     }
 
-    pub fn set(&self, enabled: bool) -> Result<Status, String> {
+    pub fn set(&self, language: Language, enabled: bool) -> Result<Status, String> {
         if !self.available {
-            return Err("开发和隔离验收模式不能修改系统登录项".into());
+            return Err(message(
+                language,
+                "login.development.and.isolated.verification.cannot.change.login.items",
+                serde_json::json!({}),
+                "开发和隔离验收模式不能修改系统登录项",
+            )
+            .into());
         }
         let _mutation = self.mutation.lock().unwrap();
         if self.stopped.load(Ordering::Acquire) {
-            return Err("应用正在退出或重启".into());
+            return Err(message(
+                language,
+                "login.the.application.is.exiting.or.restarting",
+                serde_json::json!({}),
+                "应用正在退出或重启",
+            )
+            .into());
         }
         let result = if enabled {
-            platform::installed(&command_path()?).and_then(|_| platform::set(true))
+            platform::installed(language, &command_path(language)?)
+                .and_then(|_| platform::set(language, true))
         } else {
-            platform::set(false)
+            platform::set(language, false)
         };
-        let state = self.read();
+        let state = self.read(language);
         result.map(|_| state)
     }
 
@@ -88,12 +104,19 @@ impl Service {
     }
 }
 
-fn command_path() -> Result<std::path::PathBuf, String> {
+fn command_path(language: Language) -> Result<std::path::PathBuf, String> {
     #[cfg(target_os = "linux")]
     if let Some(path) = std::env::var_os("APPIMAGE") {
         return Ok(path.into());
     }
-    std::env::current_exe().map_err(|error| format!("无法确定 SoDeck 启动位置：{error}"))
+    std::env::current_exe().map_err(|error| {
+        message(
+            language,
+            "login.unable.to.determine.the.sodeck.executable.location",
+            serde_json::json!({"error":error.to_string()}),
+            "无法确定 SoDeck 启动位置：{error}",
+        )
+    })
 }
 
 #[cfg(target_os = "windows")]
@@ -127,16 +150,36 @@ pub fn native_login_launch() -> bool {
 
 #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
 mod platform {
-    use super::Status;
-    pub fn read() -> Result<Status, String> {
+    use super::{message, Language, Status};
+    pub fn read(language: Language) -> Result<Status, String> {
         Ok(Status {
             enabled: false,
             state: "unsupported".into(),
-            reason: Some("当前平台不支持登录后自动启动".into()),
+            reason: Some(
+                message(
+                    language,
+                    "login.this.platform.does.not.support.startup.at.login",
+                    serde_json::json!({}),
+                    "当前平台不支持登录后自动启动",
+                )
+                .into(),
+            ),
         })
     }
-    pub fn set(_: bool) -> Result<(), String> {
-        Err("当前平台不支持登录后自动启动".into())
+    pub fn installed(_: Language, _: &std::path::Path) -> Result<(), String> {
+        Ok(())
+    }
+    pub fn verify(_: &std::path::Path) -> Result<(), String> {
+        Ok(())
+    }
+    pub fn set(language: Language, _: bool) -> Result<(), String> {
+        Err(message(
+            language,
+            "login.this.platform.does.not.support.startup.at.login",
+            serde_json::json!({}),
+            "当前平台不支持登录后自动启动",
+        )
+        .into())
     }
 }
 
@@ -146,8 +189,40 @@ mod tests {
     #[test]
     fn isolated_app_never_registers_the_real_user_login_item() {
         let service = Service::new(true);
-        assert_eq!(service.refresh().state, "unavailable");
-        assert!(service.set(true).is_err());
-        assert!(service.set(false).is_err());
+        assert_eq!(
+            service.refresh(crate::localization::Language::En).state,
+            "unavailable"
+        );
+        assert!(service
+            .set(crate::localization::Language::En, true)
+            .is_err());
+        assert!(service
+            .set(crate::localization::Language::En, false)
+            .is_err());
+    }
+
+    #[test]
+    fn status_and_failures_use_the_requested_language_without_changing_state() {
+        use crate::localization::Language::{En, ZhCn};
+        let service = Service::new(true);
+        let english = service.refresh(En);
+        let chinese = service.refresh(ZhCn);
+        assert_eq!(
+            (english.enabled, english.state),
+            (chinese.enabled, chinese.state)
+        );
+        assert!(english
+            .reason
+            .unwrap()
+            .starts_with("Development and isolated"));
+        assert!(chinese.reason.unwrap().starts_with("开发和隔离"));
+        assert!(service
+            .set(En, true)
+            .unwrap_err()
+            .starts_with("Development and isolated"));
+        assert!(service
+            .set(ZhCn, true)
+            .unwrap_err()
+            .starts_with("开发和隔离"));
     }
 }

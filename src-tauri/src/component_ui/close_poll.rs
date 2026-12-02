@@ -4,7 +4,13 @@ impl AppCore {
         self.component_close_owner(window, token)?;
         let views = {
             let ui = self.ui_state();
-            let plan = ui.lifecycle.operations.get(token).ok_or("关闭确认已失效")?;
+            let plan = ui.lifecycle.operations.get(token).ok_or_else(|| {
+                self.text(
+                    "component.feedback.close.confirmation.expired",
+                    &json!({}),
+                    "关闭确认已失效",
+                )
+            })?;
             plan.views
                 .iter()
                 .map(|id| ui.view(id).cloned())

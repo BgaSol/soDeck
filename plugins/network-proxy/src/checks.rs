@@ -4,6 +4,7 @@ use socker::socks5::{
     Address, AuthenticationMethod, ClientGreeting, CommandType, Request, Response, ServerChoice,
     VERSION,
 };
+use sodeck_plugin_client::protocol::localization::Language;
 use sodeck_plugin_client::protocol::network::{FailureStage, NetworkFailure};
 use sodeck_plugin_client::protocol::requests as api;
 use sodeck_plugin_client::Client;
@@ -19,6 +20,7 @@ pub fn check(
     rule: &Value,
     target: &Value,
 ) -> Result<Value, NetworkFailure> {
+    let language = || c.locale().language;
     let began = Instant::now();
     if rule["type"] == "tcpForward" {
         let probe = format!(
@@ -31,17 +33,24 @@ pub fn check(
         serde_json::from_value::<api::ListenerProbe>(
             json!({"listenerId":listener,"operationId":probe}),
         )
-        .map_err(|_| sodeck_plugin_client::RpcError::invalid("核心请求参数无效"))
+        .map_err(|_| {
+            sodeck_plugin_client::RpcError::invalid(crate::localization::text(
+                language(),
+                "params.core",
+                &serde_json::json!({}),
+                "核心请求参数无效",
+            ))
+        })
         .and_then(|params| c.request(api::call::ListenerProbe(params)))
-        .map_err(failure::rpc)?;
+        .map_err(|error| failure::rpc(language(), error))?;
         while began.elapsed() < Duration::from_secs(11) {
             let s = c
                 .request(api::call::ListenerSnapshot(api::Listener {
                     listener_id: listener.to_string(),
                 }))
-                .map_err(failure::rpc)?;
+                .map_err(|error| failure::rpc(language(), error))?;
             if s["state"] != "running" {
-                return Err(NetworkFailure::cancelled(FailureStage::Check));
+                return Err(failure::cancelled(language(), FailureStage::Check));
             }
             if let Some(client) = s["clients"]
                 .as_array()
@@ -55,12 +64,17 @@ pub fn check(
                     Some("relaying" | "closed") => {
                         let _ = serde_json::from_value::<api::Resource>(json!({"id":client["id"]}))
                             .map_err(|_| {
-                                sodeck_plugin_client::RpcError::invalid("核心请求参数无效")
+                                sodeck_plugin_client::RpcError::invalid(crate::localization::text(
+                                    language(),
+                                    "params.core",
+                                    &serde_json::json!({}),
+                                    "核心请求参数无效",
+                                ))
                             })
                             .and_then(|params| c.request(api::call::StreamClose(params)))
                             .map_err(|e| e.message);
                         return Ok(
-                            json!({"ok":true,"message":"目标 TCP 可达","listenerId":listener}),
+                            json!({"ok":true,"message":crate::localization::text(language(), "check.targetReachable", &serde_json::json!({}), "目标 TCP 可达"),"listenerId":listener}),
                         );
                     }
                     Some("failed") => {
@@ -71,11 +85,16 @@ pub fn check(
                                     client["id"].as_str().unwrap_or_default()
                                 ),
                             }))
-                            .map_err(failure::rpc)?;
-                        let error = failure::read(&status);
+                            .map_err(|error| failure::rpc(language(), error))?;
+                        let error = failure::read(language(), &status);
                         let _ = serde_json::from_value::<api::Resource>(json!({"id":client["id"]}))
                             .map_err(|_| {
-                                sodeck_plugin_client::RpcError::invalid("核心请求参数无效")
+                                sodeck_plugin_client::RpcError::invalid(crate::localization::text(
+                                    language(),
+                                    "params.core",
+                                    &serde_json::json!({}),
+                                    "核心请求参数无效",
+                                ))
                             })
                             .and_then(|params| c.request(api::call::StreamClose(params)))
                             .map_err(|e| e.message);
@@ -88,14 +107,33 @@ pub fn check(
         }
         return Err(NetworkFailure::timeout(
             FailureStage::Check,
-            "实际入口检查超时",
+            &crate::localization::text(
+                language(),
+                "check.entryTimeout",
+                &serde_json::json!({}),
+                "实际入口检查超时",
+            ),
         ));
     }
     let mut ip = snapshot["address"]["host"]
         .as_str()
-        .ok_or_else(|| failure::protocol("入口未就绪"))?
+        .ok_or_else(|| {
+            failure::protocol(crate::localization::text(
+                language(),
+                "check.entryNotReady",
+                &serde_json::json!({}),
+                "入口未就绪",
+            ))
+        })?
         .parse::<std::net::IpAddr>()
-        .map_err(|_| failure::protocol("入口无效"))?;
+        .map_err(|_| {
+            failure::protocol(crate::localization::text(
+                language(),
+                "check.entryInvalid",
+                &serde_json::json!({}),
+                "入口无效",
+            ))
+        })?;
     if ip.is_unspecified() {
         ip = if ip.is_ipv4() {
             "127.0.0.1".parse().unwrap()
@@ -103,26 +141,54 @@ pub fn check(
             "::1".parse().unwrap()
         }
     }
-    let port = snapshot["address"]["port"]
-        .as_u64()
-        .ok_or_else(|| failure::protocol("入口未就绪"))? as u16;
+    let port = snapshot["address"]["port"].as_u64().ok_or_else(|| {
+        failure::protocol(crate::localization::text(
+            language(),
+            "check.entryNotReady",
+            &serde_json::json!({}),
+            "入口未就绪",
+        ))
+    })? as u16;
     let host = target["host"]
         .as_str()
         .filter(|s| !s.is_empty() && s.len() <= 253)
-        .ok_or_else(|| failure::protocol("请输入检查目标主机"))?;
+        .ok_or_else(|| {
+            failure::protocol(crate::localization::text(
+                language(),
+                "check.hostRequired",
+                &serde_json::json!({}),
+                "请输入检查目标主机",
+            ))
+        })?;
     let target_port = target["port"]
         .as_u64()
         .filter(|p| *p > 0 && *p <= 65535)
-        .ok_or_else(|| failure::protocol("请输入检查目标端口"))? as u16;
+        .ok_or_else(|| {
+            failure::protocol(crate::localization::text(
+                language(),
+                "check.portRequired",
+                &serde_json::json!({}),
+                "请输入检查目标端口",
+            ))
+        })? as u16;
     let mut socket = TcpStream::connect_timeout(&SocketAddr::new(ip, port), Duration::from_secs(2))
-        .map_err(|e| NetworkFailure::io(e, FailureStage::Check))?;
+        .map_err(|e| failure::io(language(), e, FailureStage::Check))?;
     socket
         .set_write_timeout(Some(Duration::from_secs(2)))
-        .map_err(|e| NetworkFailure::io(e, FailureStage::Check))?;
-    negotiate(&mut socket, host, target_port, Duration::from_secs(12))?;
-    Ok(json!({"ok":true,"message":"SOCKS5 入口与目标 TCP 可达","listenerId":listener}))
+        .map_err(|e| failure::io(language(), e, FailureStage::Check))?;
+    negotiate(
+        &language,
+        &mut socket,
+        host,
+        target_port,
+        Duration::from_secs(12),
+    )?;
+    Ok(
+        json!({"ok":true,"message":crate::localization::text(language(), "check.socksReachable", &serde_json::json!({}), "SOCKS5 入口与目标 TCP 可达"),"listenerId":listener}),
+    )
 }
 fn read_frame(
+    language: &dyn Fn() -> Language,
     socket: &mut TcpStream,
     bytes: &mut Vec<u8>,
     total: usize,
@@ -134,12 +200,29 @@ fn read_frame(
         let remaining = deadline
             .checked_duration_since(Instant::now())
             .filter(|d| !d.is_zero())
-            .ok_or_else(|| NetworkFailure::timeout(FailureStage::Check, "SOCKS5 检查超时"))?;
+            .ok_or_else(|| {
+                NetworkFailure::timeout(
+                    FailureStage::Check,
+                    &crate::localization::text(
+                        language(),
+                        "check.socksTimeout",
+                        &serde_json::json!({}),
+                        "SOCKS5 检查超时",
+                    ),
+                )
+            })?;
         socket
             .set_read_timeout(Some(remaining))
-            .map_err(|e| NetworkFailure::io(e, FailureStage::Check))?;
+            .map_err(|e| failure::io(language(), e, FailureStage::Check))?;
         match socket.read(&mut bytes[offset..]) {
-            Ok(0) => return Err(failure::protocol("SOCKS5 响应提前结束")),
+            Ok(0) => {
+                return Err(failure::protocol(crate::localization::text(
+                    language(),
+                    "check.socksResponseEnded",
+                    &serde_json::json!({}),
+                    "SOCKS5 响应提前结束",
+                )))
+            }
             Ok(n) => offset += n,
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
             Err(e)
@@ -150,10 +233,15 @@ fn read_frame(
             {
                 return Err(NetworkFailure::timeout(
                     FailureStage::Check,
-                    "SOCKS5 检查超时",
+                    &crate::localization::text(
+                        language(),
+                        "check.socksTimeout",
+                        &serde_json::json!({}),
+                        "SOCKS5 检查超时",
+                    ),
                 ))
             }
-            Err(e) => return Err(NetworkFailure::io(e, FailureStage::Check)),
+            Err(e) => return Err(failure::io(language(), e, FailureStage::Check)),
         }
     }
     Ok(())
@@ -193,7 +281,14 @@ mod tests {
             vec![5, 0, 0, 3, 3, b'b', b'n', b'd', 0, 0],
         ] {
             let (mut socket, task) = serve([frame, b"tail".to_vec()].concat(), Duration::ZERO);
-            negotiate(&mut socket, "probe", 80, Duration::from_secs(1)).unwrap();
+            negotiate(
+                &|| Language::ZhCn,
+                &mut socket,
+                "probe",
+                80,
+                Duration::from_secs(1),
+            )
+            .unwrap();
             let mut tail = [0; 4];
             socket.read_exact(&mut tail).unwrap();
             assert_eq!(&tail, b"tail");
@@ -210,7 +305,14 @@ mod tests {
             vec![5, 5, 0, 1],
         ] {
             let (mut socket, task) = serve(frame.clone(), Duration::ZERO);
-            let error = negotiate(&mut socket, "probe", 80, Duration::from_secs(1)).unwrap_err();
+            let error = negotiate(
+                &|| Language::ZhCn,
+                &mut socket,
+                "probe",
+                80,
+                Duration::from_secs(1),
+            )
+            .unwrap_err();
             if frame[1] == 5 {
                 assert_eq!(
                     error.code,
@@ -221,13 +323,97 @@ mod tests {
         }
     }
     #[test]
+    fn check_failures_keep_the_source_cause_in_both_languages() {
+        for (frame, en, zh) in [
+            (
+                vec![4, 0, 0, 1],
+                "The SOCKS5 proxy response is invalid",
+                "SOCKS5 代理响应无效",
+            ),
+            (
+                vec![5, 0, 0, 9],
+                "The SOCKS5 address type is invalid",
+                "SOCKS5 地址类型无效",
+            ),
+            (
+                vec![5, 0, 0, 4, 0],
+                "The SOCKS5 response ended early",
+                "SOCKS5 响应提前结束",
+            ),
+            (
+                vec![5, 3, 0, 1],
+                "The SOCKS5 proxy cannot reach the target network",
+                "SOCKS5 代理无法到达目标网络",
+            ),
+        ] {
+            for (language, expected) in [(Language::En, en), (Language::ZhCn, zh)] {
+                let (mut socket, task) = serve(frame.clone(), Duration::ZERO);
+                let error = negotiate(
+                    &|| language,
+                    &mut socket,
+                    "probe",
+                    80,
+                    Duration::from_secs(1),
+                )
+                .unwrap_err();
+                assert_eq!(error.message, expected);
+                assert_eq!(
+                    error.diagnostic,
+                    (frame[1] == 3).then(|| "SOCKS5 REP 3".to_owned())
+                );
+                task.join().unwrap();
+            }
+        }
+    }
+    #[test]
+    fn error_uses_the_current_language_after_waiting_for_the_peer() {
+        use std::sync::{
+            atomic::{AtomicBool, Ordering},
+            Arc,
+        };
+        let english = Arc::new(AtomicBool::new(false));
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut socket = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let switched = english.clone();
+        let task = std::thread::spawn(move || {
+            let (mut peer, _) = listener.accept().unwrap();
+            peer.read_exact(&mut [0; 3]).unwrap();
+            switched.store(true, Ordering::SeqCst);
+            peer.write_all(&[5, 255]).unwrap();
+        });
+        let language = || {
+            if english.load(Ordering::SeqCst) {
+                Language::En
+            } else {
+                Language::ZhCn
+            }
+        };
+        let error =
+            negotiate(&language, &mut socket, "probe", 80, Duration::from_secs(1)).unwrap_err();
+        assert_eq!(error.message, "SOCKS5 authentication negotiation failed");
+        assert_eq!(
+            error.code,
+            sodeck_plugin_client::protocol::network::FailureCode::ProtocolError
+        );
+        assert_eq!(error.stage, FailureStage::Negotiation);
+        assert_eq!(error.diagnostic, None);
+        task.join().unwrap();
+    }
+    #[test]
     fn drip_feed_does_not_reset_the_logical_response_deadline() {
         let (mut socket, task) = serve(
             [vec![5, 0, 0, 4], vec![0; 18]].concat(),
             Duration::from_millis(30),
         );
         let start = Instant::now();
-        let error = negotiate(&mut socket, "probe", 80, Duration::from_millis(180)).unwrap_err();
+        let error = negotiate(
+            &|| Language::ZhCn,
+            &mut socket,
+            "probe",
+            80,
+            Duration::from_millis(180),
+        )
+        .unwrap_err();
         assert_eq!(
             error.code,
             sodeck_plugin_client::protocol::network::FailureCode::Timeout
@@ -241,6 +427,7 @@ mod tests {
     }
 }
 fn negotiate(
+    language: &dyn Fn() -> Language,
     socket: &mut TcpStream,
     host: &str,
     port: u16,
@@ -249,20 +436,28 @@ fn negotiate(
     let method = AuthenticationMethod::NO_AUTHENTICATION;
     socket
         .write_all(
-            &socks5::encode(ClientGreeting {
-                methods: vec![method].into_boxed_slice(),
-            })
+            &socks5::encode(
+                language(),
+                ClientGreeting {
+                    methods: vec![method].into_boxed_slice(),
+                },
+            )
             .map_err(failure::protocol)?,
         )
-        .map_err(|e| NetworkFailure::io(e, FailureStage::Check))?;
+        .map_err(|e| failure::io(language(), e, FailureStage::Check))?;
     let mut bytes = Vec::new();
-    read_frame(socket, &mut bytes, 2, Instant::now() + timeout)?;
-    if socks5::decode::<ServerChoice>(&bytes)
+    read_frame(language, socket, &mut bytes, 2, Instant::now() + timeout)?;
+    if socks5::decode::<ServerChoice>(language(), &bytes)
         .map_err(failure::protocol)?
         .method
         != method
     {
-        return Err(failure::protocol("SOCKS5 协商失败"));
+        return Err(failure::protocol(crate::localization::text(
+            language(),
+            "check.socksNegotiation",
+            &serde_json::json!({}),
+            "SOCKS5 协商失败",
+        )));
     }
     let address = host
         .parse::<std::net::IpAddr>()
@@ -270,27 +465,35 @@ fn negotiate(
         .unwrap_or_else(|_| Address::from(host));
     socket
         .write_all(
-            &socks5::encode(Request {
-                command: CommandType::CONNECT,
-                address,
-                port,
-            })
+            &socks5::encode(
+                language(),
+                Request {
+                    command: CommandType::CONNECT,
+                    address,
+                    port,
+                },
+            )
             .map_err(failure::protocol)?,
         )
-        .map_err(|e| NetworkFailure::io(e, FailureStage::Check))?;
+        .map_err(|e| failure::io(language(), e, FailureStage::Check))?;
     bytes.clear();
     let deadline = Instant::now() + timeout;
-    read_frame(socket, &mut bytes, 4, deadline)?;
+    read_frame(language, socket, &mut bytes, 4, deadline)?;
     if bytes[0] != VERSION || bytes[2] != 0 {
-        return Err(failure::protocol("SOCKS5 代理响应无效"));
+        return Err(failure::protocol(crate::localization::text(
+            language(),
+            "check.socksResponseInvalid",
+            &serde_json::json!({}),
+            "SOCKS5 代理响应无效",
+        )));
     }
     if bytes[1] != 0 {
-        return Err(failure::socks_failure(bytes[1]));
+        return Err(failure::socks_failure(language(), bytes[1]));
     }
-    let first = socks5::frame_len(&bytes).map_err(failure::protocol)?;
-    read_frame(socket, &mut bytes, first, deadline)?;
-    let total = socks5::frame_len(&bytes).map_err(failure::protocol)?;
-    read_frame(socket, &mut bytes, total, deadline)?;
-    socks5::decode::<Response>(&bytes).map_err(failure::protocol)?;
+    let first = socks5::frame_len(language(), &bytes).map_err(failure::protocol)?;
+    read_frame(language, socket, &mut bytes, first, deadline)?;
+    let total = socks5::frame_len(language(), &bytes).map_err(failure::protocol)?;
+    read_frame(language, socket, &mut bytes, total, deadline)?;
+    socks5::decode::<Response>(language(), &bytes).map_err(failure::protocol)?;
     Ok(())
 }

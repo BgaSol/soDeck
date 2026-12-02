@@ -9,6 +9,7 @@ use std::{
     },
     time::Duration,
 };
+mod localization;
 const MAX: usize = sodeck_plugin_protocol::FRAME_LIMIT;
 #[derive(Clone)]
 pub struct Client {
@@ -16,6 +17,7 @@ pub struct Client {
 }
 struct Inner {
     state: shared_state::Inbox,
+    locale: Mutex<sodeck_plugin_protocol::localization::LocaleState>,
     closed: AtomicBool,
     initialized: AtomicU8,
     writer: Mutex<io::Stdout>,
@@ -23,6 +25,39 @@ struct Inner {
     sequence: AtomicU64,
 }
 impl Client {
+    fn message(&self, key: &str, fallback: &str) -> String {
+        localization::text(self.locale().language, key, fallback)
+    }
+    fn timeout(&self) -> RpcError {
+        let mut error = RpcError::timeout();
+        error.message = self.message(
+            "timeout",
+            "The component request timed out; the result is unconfirmed",
+        );
+        error
+    }
+    fn busy(&self) -> RpcError {
+        let mut error = RpcError::busy();
+        error.message = self.message("busy", "The component request queue is full");
+        error
+    }
+
+    pub fn locale(&self) -> sodeck_plugin_protocol::localization::LocaleState {
+        self.inner.locale.lock().unwrap().clone()
+    }
+    fn apply_locale(
+        &self,
+        next: sodeck_plugin_protocol::localization::LocaleState,
+    ) -> Result<(), RpcError> {
+        let revision = next
+            .revision_number()
+            .ok_or_else(|| RpcError::invalid("Invalid locale revision"))?;
+        let mut current = self.inner.locale.lock().unwrap();
+        if revision > current.revision_number().unwrap_or(0) {
+            *current = next;
+        }
+        Ok(())
+    }
     pub fn request<R: sodeck_plugin_protocol::requests::Call>(
         &self,
         request: R,
@@ -38,13 +73,17 @@ impl Client {
     }
     fn send(&self, frame: Value) -> Result<(), RpcError> {
         if self.inner.closed.load(Ordering::Acquire) {
-            return Err(RpcError::not_sent("核心通信已结束"));
+            return Err(RpcError::not_sent(
+                self.message("closed", "Core communication has ended"),
+            ));
         }
         let mut bytes =
             serde_json::to_vec(&frame).map_err(|e| RpcError::not_sent(e.to_string()))?;
         bytes.push(b'\n');
         if bytes.len() > MAX {
-            return Err(RpcError::not_sent("控制帧超过 64 KiB"));
+            return Err(RpcError::not_sent(
+                self.message("frameLimit", "The control frame exceeds 64 KiB"),
+            ));
         }
         let mut out = self.inner.writer.lock().unwrap();
         out.write_all(&bytes)
@@ -60,7 +99,7 @@ impl Client {
         {
             let mut pending = self.inner.pending.lock().unwrap();
             if pending.len() >= 32 {
-                return Err(RpcError::busy());
+                return Err(self.busy());
             }
             pending.insert(id.clone(), tx);
         }
@@ -69,8 +108,10 @@ impl Client {
             .and_then(|_| {
                 rx.recv_timeout(sodeck_plugin_protocol::REQUEST_TIMEOUT)
                     .map_err(|error| match error {
-                        mpsc::RecvTimeoutError::Timeout => RpcError::timeout(),
-                        mpsc::RecvTimeoutError::Disconnected => RpcError::local("核心通信已结束"),
+                        mpsc::RecvTimeoutError::Timeout => self.timeout(),
+                        mpsc::RecvTimeoutError::Disconnected => {
+                            RpcError::local(self.message("closed", "Core communication has ended"))
+                        }
                     })?
             });
         self.inner.pending.lock().unwrap().remove(&id);
@@ -106,6 +147,7 @@ pub fn run_with_commands(
             pending: Mutex::new(HashMap::new()),
             sequence: AtomicU64::new(0),
             state: shared_state::Inbox::default(),
+            locale: Mutex::new(sodeck_plugin_protocol::localization::LocaleState::initial()),
         }),
     });
     let handler = Arc::new(handler);
@@ -129,13 +171,23 @@ pub fn run_with_commands(
                         serde_json::from_value(frame["params"].clone())
                             .map_err(|e| RpcError::invalid(e.to_string()))?;
                     if !sodeck_plugin_protocol::compatible(&init.core_api_version, API_VERSION) {
-                        return Err(RpcError::invalid("核心 API 不匹配，需要 API 2.2"));
+                        return Err(RpcError::invalid(
+                            client.message("apiMismatch", "Core API mismatch; API 2.3 is required"),
+                        ));
                     }
                     client
                         .inner
                         .initialized
                         .compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire)
-                        .map_err(|_| RpcError::invalid("初始化已经开始或完成"))?;
+                        .map_err(|_| {
+                            RpcError::invalid(client.message(
+                                "initializing",
+                                "Initialization has already started or completed",
+                            ))
+                        })?;
+                    if let Some(locale) = init.locale {
+                        client.apply_locale(locale)?;
+                    }
                     if let Err(error) = handler(&client, callback) {
                         client.inner.initialized.store(0, Ordering::Release);
                         return Err(error);
@@ -144,12 +196,17 @@ pub fn run_with_commands(
                     return Ok(json!({"apiVersion":API_VERSION,"commandHandlers":names}));
                 }
                 if client.inner.initialized.load(Ordering::Acquire) != 2 {
-                    return Err(RpcError::invalid("插件尚未初始化"));
+                    return Err(RpcError::invalid(
+                        client.message("notInitialized", "The plugin has not initialized"),
+                    ));
                 }
                 if method == "commands.handle"
                     && !names.iter().any(|name| frame["params"]["name"] == *name)
                 {
-                    return Err(RpcError::invalid("未登记的命令处理者"));
+                    return Err(RpcError::invalid(client.message(
+                        "handlerMissing",
+                        "The command handler is not registered",
+                    )));
                 }
                 handler(&client, callback)
             })();
@@ -169,17 +226,31 @@ pub fn run_with_commands(
             break;
         }
         if line.len() > MAX {
-            return Err("控制帧超过上限".into());
+            return Err(client
+                .message("frameLimit", "The control frame exceeds 64 KiB")
+                .into());
         }
         let frame: Value = serde_json::from_slice(&line)?;
         if frame["jsonrpc"] != "2.0" {
-            return Err("需要 JSON-RPC 2.0".into());
+            return Err(client
+                .message("protocol", "JSON-RPC 2.0 is required")
+                .into());
         }
         if frame["method"] == "shutdown" {
             client.send(json!({"jsonrpc":"2.0","id":frame["id"],"result":{}}))?;
             break;
         }
         if frame.get("method").is_some() {
+            if frame["method"] == "locale.changed" {
+                let result = serde_json::from_value(frame["params"].clone())
+                    .map_err(|e| RpcError::invalid(format!("Invalid locale: {e}")))
+                    .and_then(|locale| client.apply_locale(locale));
+                client.send(match result {
+                    Ok(()) => json!({"jsonrpc":"2.0","id":frame["id"],"result":{}}),
+                    Err(error) => error.response(frame["id"].clone()),
+                })?;
+                continue;
+            }
             if frame["method"] == "state.changed" {
                 let result = client.inner.state.receive(&frame["params"]);
                 client.send(match result {
@@ -189,7 +260,7 @@ pub fn run_with_commands(
                 continue;
             }
             if let Err(mpsc::TrySendError::Full(frame)) = tx.try_send(frame) {
-                client.send(json!({"jsonrpc":"2.0","id":frame["id"],"error":{"code":-32001,"message":"插件队列已满"}}))?;
+                client.send(json!({"jsonrpc":"2.0","id":frame["id"],"error":{"code":-32001,"message":client.message("queueFull","The plugin queue is full")}}))?;
             }
         } else if let Some(id) = frame["id"].as_str() {
             if let Some(reply) = client.inner.pending.lock().unwrap().remove(id) {
@@ -204,7 +275,9 @@ pub fn run_with_commands(
     }
     client.inner.closed.store(true, Ordering::Release);
     for (_, reply) in client.inner.pending.lock().unwrap().drain() {
-        let _ = reply.send(Err(RpcError::local("核心通信已结束")));
+        let _ = reply.send(Err(RpcError::local(
+            client.message("closed", "Core communication has ended"),
+        )));
     }
     Ok(())
 }
@@ -227,6 +300,7 @@ mod tests {
         let client = Client {
             inner: Arc::new(Inner {
                 state: shared_state::Inbox::default(),
+                locale: Mutex::new(sodeck_plugin_protocol::localization::LocaleState::initial()),
                 closed: AtomicBool::new(false),
                 initialized: AtomicU8::new(2),
                 writer: Mutex::new(io::stdout()),
@@ -237,6 +311,25 @@ mod tests {
         let large = json!({"bytes":"x".repeat(MAX)});
         assert_eq!(client.send(large).unwrap_err().data["dispatch"], "notSent");
         client.inner.closed.store(true, Ordering::Release);
+        let english = client.send(json!({})).unwrap_err();
+        assert_eq!(english.message, "Core communication has ended");
+        client
+            .apply_locale(sodeck_plugin_protocol::localization::LocaleState {
+                preference: sodeck_plugin_protocol::localization::Preference::ZhCn,
+                language: sodeck_plugin_protocol::localization::Language::ZhCn,
+                revision: "1".into(),
+                system_fallback: None,
+            })
+            .unwrap();
+        let chinese = client.send(json!({})).unwrap_err();
+        assert_eq!(chinese.message, "核心通信已结束");
+        assert_eq!(english.code, chinese.code);
+        assert_eq!(english.data, chinese.data);
+        assert_eq!(client.timeout().code, RpcError::timeout().code);
+        assert_eq!(client.timeout().data, RpcError::timeout().data);
+        assert_eq!(client.busy().code, RpcError::busy().code);
+        assert_eq!(client.busy().data, RpcError::busy().data);
+        assert_eq!(english.message, "Core communication has ended");
         assert_eq!(
             client.send(json!({})).unwrap_err().data["dispatch"],
             "notSent"
@@ -407,6 +500,34 @@ mod tests {
         );
         assert_eq!(e.data["code"], "staleContext");
         assert_eq!(e.message, "过期");
+    }
+    #[test]
+    fn locale_inbox_never_accepts_late_or_invalid_revisions() {
+        let client = Client {
+            inner: Arc::new(Inner {
+                state: shared_state::Inbox::default(),
+                locale: Mutex::new(sodeck_plugin_protocol::localization::LocaleState::initial()),
+                closed: AtomicBool::new(false),
+                initialized: AtomicU8::new(2),
+                writer: Mutex::new(io::stdout()),
+                pending: Mutex::new(HashMap::new()),
+                sequence: AtomicU64::new(0),
+            }),
+        };
+        let next = sodeck_plugin_protocol::localization::LocaleState {
+            language: sodeck_plugin_protocol::localization::Language::ZhCn,
+            revision: "3".into(),
+            ..sodeck_plugin_protocol::localization::LocaleState::initial()
+        };
+        client.apply_locale(next.clone()).unwrap();
+        let mut stale = next.clone();
+        stale.revision = "2".into();
+        stale.language = sodeck_plugin_protocol::localization::Language::En;
+        client.apply_locale(stale).unwrap();
+        assert_eq!(client.locale(), next);
+        let mut invalid = next;
+        invalid.revision = "03".into();
+        assert!(client.apply_locale(invalid).is_err());
     }
 }
 

@@ -2,10 +2,17 @@ mod server_sharing;
 // Checks run only by the packaged-application smoke-test entry point.
 mod desktop_files;
 mod desktop_open;
+mod localization;
 mod logs_messages;
 mod plugin_icons;
 mod updates;
 mod workbench_selection;
+pub fn localization_roundtrip(
+    handle: &tauri::AppHandle,
+    core: &Arc<AppCore>,
+) -> Result<(), String> {
+    localization::verify(handle, core)
+}
 pub fn updates_roundtrip(handle: &tauri::AppHandle, core: &Arc<AppCore>) -> Result<(), String> {
     updates::verify(handle, core)
 }

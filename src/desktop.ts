@@ -1,3 +1,4 @@
+import {t,ht} from './localization.ts';
 import {invoke} from '@tauri-apps/api/core';
 import {listen, type UnlistenFn} from '@tauri-apps/api/event';
 import type {Window} from '@tauri-apps/api/window';
@@ -31,7 +32,7 @@ export class DesktopUi {
   async ready() {
     const state=await invoke<DesktopState>('desktop_state');
     this.apply(await invoke<DesktopState>('desktop_ready',{generation:state.generation}));
-    if(state.trayAvailable===false)this.notify(this.shell.snapshot?.os==='linux'?'系统托盘不可用，可通过任务栏或窗口切换返回。':'系统托盘不可用，关闭主窗口将退出应用。');
+    if(state.trayAvailable===false)this.notify(this.shell.snapshot?.os==='linux'?t("desktop.system.tray.unavailable.return.using.the.taskbar.or",{},"系统托盘不可用，可通过任务栏或窗口切换返回。"):t("desktop.system.tray.unavailable.closing.the.main.window.will",{},"系统托盘不可用，关闭主窗口将退出应用。"));
     await this.refresh();
   }
   async initialize(){this.apply(await invoke<DesktopState>('desktop_state'));}
@@ -49,7 +50,7 @@ export class DesktopUi {
       if(pending&&pending.id!==this.background){
         this.background=pending.id;
         let allow=false;
-        try {allow=await this.prepare();if(allow)this.shell.setWindowVisible(false);else this.notify('请先处理当前对话框或页面交接，再收起窗口。');
+        try {allow=await this.prepare();if(allow)this.shell.setWindowVisible(false);else this.notify(t("desktop.finish.the.current.dialog.or.page.transfer.before",{},"请先处理当前对话框或页面交接，再收起窗口。"));
           await invoke('desktop_background_done',{generation:pending.generation,id:pending.id,allow});
         }catch(error){this.notify(String(error));}finally{this.apply(await invoke<DesktopState>('desktop_state'));this.again=true;}
       }

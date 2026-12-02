@@ -264,7 +264,11 @@ impl AppCore {
             .values()
             .any(|o| !o.phase.terminal() && o.unhosted && o.inputs.contains_key(window))
         {
-            return Err("应用已在界面启动前进入关闭流程".into());
+            return Err(self.text(
+                "close.startedBeforeUi",
+                &json!({}),
+                "应用已在界面启动前进入关闭流程",
+            ));
         }
         ui.lifecycle.hosts.insert(window.into());
         ui.lifecycle.lost_hosts.remove(window);
@@ -291,18 +295,25 @@ impl AppCore {
     ) -> Result<Operation, String> {
         {
             let mut ui = self.ui_state();
-            let op = ui
-                .lifecycle
-                .operations
-                .get_mut(id)
-                .ok_or("关闭操作已失效")?;
+            let op = ui.lifecycle.operations.get_mut(id).ok_or_else(|| {
+                sodeck_plugin_protocol::ApiError::session(
+                    "closeOperationExpired",
+                    self.text("close.operationExpired", &json!({}), "关闭操作已失效"),
+                )
+            })?;
             if op.window != window
                 || op.phase != Phase::Failed
                 || op.failed_stage != Some(Phase::Finalizing)
                 || op.working
                 || !matches!(op.target, Target::Application { .. })
             {
-                return Err("只有已结束的应用收尾失败可以改为退出".into());
+                return Err(self
+                    .text(
+                        "backend.lifecycle.only.a.completed.application.cleanup.failure.can.switch",
+                        &serde_json::json!({}),
+                        "只有已结束的应用收尾失败可以改为退出",
+                    )
+                    .into());
             }
             op.target = Target::Application {
                 action: Action::Exit,
@@ -345,7 +356,13 @@ impl AppCore {
         core_version: Option<&str>,
     ) -> Result<Operation, String> {
         if request.is_empty() || request.len() > 128 {
-            return Err("关闭请求 ID 无效".into());
+            return Err(self
+                .text(
+                    "backend.lifecycle.invalid.close.request.id",
+                    &serde_json::json!({}),
+                    "关闭请求 ID 无效",
+                )
+                .into());
         }
         if matches!(&target,Target::Window{id} if id=="main") {
             target = Target::Application {
@@ -353,7 +370,13 @@ impl AppCore {
             };
         }
         if matches!(target, Target::Application { .. }) && window != "main" {
-            return Err("应用操作须由主窗口发起".into());
+            return Err(self
+                .text(
+                    "backend.lifecycle.application.actions.must.start.from.the.main.window",
+                    &serde_json::json!({}),
+                    "应用操作须由主窗口发起",
+                )
+                .into());
         }
         let mutation = self.mutations.lock().unwrap();
         let mut update_snapshot =
@@ -371,7 +394,13 @@ impl AppCore {
         ) && !interrupted
             && self.official_installing()
         {
-            return Err("请等待官方插件安装完成后关闭或重启".into());
+            return Err(self
+                .text(
+                    "backend.lifecycle.wait.for.official.plugins.to.finish.installing.before",
+                    &serde_json::json!({}),
+                    "请等待官方插件安装完成后关闭或重启",
+                )
+                .into());
         }
         let mut _workbench = self.workbench_state();
         let crate::workbench::State {
@@ -404,7 +433,13 @@ impl AppCore {
             .cloned()
         {
             if op.target != target {
-                return Err("相同关闭请求不能更改目标".into());
+                return Err(self
+                    .text(
+                        "backend.lifecycle.the.target.of.the.same.close.request.cannot",
+                        &serde_json::json!({}),
+                        "相同关闭请求不能更改目标",
+                    )
+                    .into());
             }
             return Ok(op);
         }
@@ -426,7 +461,13 @@ impl AppCore {
             >= 31
             && !matches!(target, Target::Application { .. })
         {
-            return Err("关闭操作已满，请先处理已有操作".into());
+            return Err(self
+                .text(
+                    "backend.lifecycle.too.many.close.operations.resolve.an.existing.one",
+                    &serde_json::json!({}),
+                    "关闭操作已满，请先处理已有操作",
+                )
+                .into());
         }
         let scope: Vec<String> = match &target {
             Target::Application { .. } => {
@@ -434,7 +475,13 @@ impl AppCore {
             }
             Target::Window { id } => {
                 if id != window {
-                    return Err("窗口不属于此关闭请求".into());
+                    return Err(self
+                        .text(
+                            "backend.lifecycle.window.does.not.belong.to.this.close.request",
+                            &serde_json::json!({}),
+                            "窗口不属于此关闭请求",
+                        )
+                        .into());
                 }
                 workspaces.projection(id)?.window.workspace_ids
             }
@@ -443,7 +490,13 @@ impl AppCore {
                     .iter()
                     .any(|w| &w.context.workspace_id == id && workspaces.contains(window, id))
                 {
-                    return Err("工作区已移动或关闭".into());
+                    return Err(self
+                        .text(
+                            "backend.lifecycle.workspace.was.moved.or.closed",
+                            &serde_json::json!({}),
+                            "工作区已移动或关闭",
+                        )
+                        .into());
                 }
                 vec![id.clone()]
             }
@@ -453,19 +506,37 @@ impl AppCore {
                         w.host(window).is_err() || !w.host(window).unwrap().groups.contains_key(id)
                     })
                 {
-                    return Err("标签组已移动或关闭".into());
+                    return Err(self
+                        .text(
+                            "backend.lifecycle.tab.group.was.moved.or.closed",
+                            &serde_json::json!({}),
+                            "标签组已移动或关闭",
+                        )
+                        .into());
                 }
                 vec![workspace_id.clone()]
             }
             Target::Views { ids } => {
                 if ids.is_empty() || ids.len() > 64 {
-                    return Err("关闭页面集合无效".into());
+                    return Err(self
+                        .text(
+                            "backend.lifecycle.invalid.set.of.pages.to.close",
+                            &serde_json::json!({}),
+                            "关闭页面集合无效",
+                        )
+                        .into());
                 }
                 let mut scope = Vec::new();
                 let mut seen = std::collections::HashSet::new();
                 for id in ids {
                     if !seen.insert(id) {
-                        return Err("关闭页面集合重复".into());
+                        return Err(self
+                            .text(
+                                "backend.lifecycle.duplicate.pages.in.the.close.request",
+                                &serde_json::json!({}),
+                                "关闭页面集合重复",
+                            )
+                            .into());
                     }
                     let v = ui.resource_view(id)?;
                     if !all.iter().any(|w| {
@@ -475,14 +546,20 @@ impl AppCore {
                                 .as_deref()
                                 == Some(window)
                     }) {
-                        return Err("页面不属于此窗口".into());
+                        return Err(self
+                            .text(
+                                "backend.lifecycle.page.does.not.belong.to.this.window",
+                                &serde_json::json!({}),
+                                "页面不属于此窗口",
+                            )
+                            .into());
                     }
                     if ui
                         .definitions
                         .get(&v.definition_key)
                         .is_some_and(|d| d.definition.background_on_workspace)
                     {
-                        return Err("后台组件请关闭工作区；收起面板不会停止后台任务".into());
+                        return Err(self.text("backend.lifecycle.close.the.workspace.to.stop.background.components.hiding",&serde_json::json!({}),"后台组件请关闭工作区；收起面板不会停止后台任务").into());
                     }
                     if !scope.contains(&v.context.workspace_id) {
                         scope.push(v.context.workspace_id.clone());
@@ -574,7 +651,13 @@ impl AppCore {
                 {
                     adopted.push(op.id.clone());
                 } else {
-                    return Err("已有关闭操作，请先处理当前操作".into());
+                    return Err(self
+                        .text(
+                            "backend.lifecycle.a.close.operation.is.already.active.resolve.it",
+                            &serde_json::json!({}),
+                            "已有关闭操作，请先处理当前操作",
+                        )
+                        .into());
                 }
             }
         }
@@ -730,17 +813,35 @@ impl AppCore {
         self.sync_shared_ui_locked(&ui);
         drop(_workbench);
         drop(mutation);
-        self.log(None,"info","关闭操作已保留目标",Some(json!({"operationId":id,"target":target,"workspaces":op.workspaces,"views":op.views})));
+        self.log(None,"info",&self.text("close.targetsReserved", &json!({}), "关闭操作已保留目标"),Some(json!({"operationId":id,"target":target,"workspaces":op.workspaces,"views":op.views})));
         self.close_changed(&id);
         self.event("core-close-inputs", json!(op));
         self.close_input_timeout(&id, 1);
         Ok(op)
     }
     pub fn close_status(&self, window: &str, id: &str) -> Result<Operation, String> {
+        self.close_status_result(window, id).map_err(Into::into)
+    }
+    pub fn close_status_result(
+        &self,
+        window: &str,
+        id: &str,
+    ) -> Result<Operation, sodeck_plugin_protocol::ApiError> {
         let ui = self.ui_state();
-        let op = ui.lifecycle.operations.get(id).ok_or("关闭操作已失效")?;
+        let op = ui.lifecycle.operations.get(id).ok_or_else(|| {
+            sodeck_plugin_protocol::ApiError::session(
+                "closeOperationExpired",
+                self.text("close.operationExpired", &json!({}), "关闭操作已失效"),
+            )
+        })?;
         if op.window != window && !op.inputs.contains_key(window) {
-            return Err("关闭操作不属于此窗口".into());
+            return Err(self
+                .text(
+                    "backend.lifecycle.close.operation.does.not.belong.to.this.window",
+                    &serde_json::json!({}),
+                    "关闭操作不属于此窗口",
+                )
+                .into());
         }
         Ok(op.clone())
     }
@@ -752,31 +853,54 @@ impl AppCore {
         mut report: Value,
     ) -> Result<Operation, String> {
         if !report.is_object() {
-            return Err("关闭输入状态必须是对象".into());
+            return Err(self
+                .text(
+                    "backend.lifecycle.close.input.state.must.be.an.object",
+                    &serde_json::json!({}),
+                    "关闭输入状态必须是对象",
+                )
+                .into());
         }
         if serde_json::to_vec(&report)
             .map_err(|e| e.to_string())?
             .len()
             > 24 * 1024
         {
-            return Err("关闭输入状态超过上限".into());
+            return Err(self
+                .text(
+                    "backend.lifecycle.close.input.state.exceeds.the.limit",
+                    &serde_json::json!({}),
+                    "关闭输入状态超过上限",
+                )
+                .into());
         }
         let start = {
             let mut ui = self.ui_state();
-            let op = ui
-                .lifecycle
-                .operations
-                .get_mut(id)
-                .ok_or("关闭操作已失效")?;
+            let op =
+                ui.lifecycle.operations.get_mut(id).ok_or_else(|| {
+                    self.text("close.operationExpired", &json!({}), "关闭操作已失效")
+                })?;
             if op.input_round != round {
-                return Err("输入同步轮次已失效".into());
+                return Err(self
+                    .text(
+                        "backend.lifecycle.input.synchronization.round.expired",
+                        &serde_json::json!({}),
+                        "输入同步轮次已失效",
+                    )
+                    .into());
             }
             if op.phase != Phase::Preparing
                 && !(op.phase == Phase::Deciding && op.decision.is_some())
             {
                 return Ok(op.clone());
             }
-            let slot = op.inputs.get_mut(window).ok_or("此窗口不是输入参与者")?;
+            let slot = op.inputs.get_mut(window).ok_or_else(|| {
+                self.text(
+                    "backend.lifecycle.this.window.is.not.participating.in.input.synchronization",
+                    &serde_json::json!({}),
+                    "此窗口不是输入参与者",
+                )
+            })?;
             if round == 1
                 && op.surfaces.get(window).is_some_and(|expected| {
                     expected.iter().any(|id| {
@@ -786,7 +910,11 @@ impl AppCore {
                     })
                 })
             {
-                report["error"] = json!("部分原有界面输入无法确认，请返回处理或明确放弃");
+                report["error"] = json!(self.text(
+                    "close.inputsUnconfirmed",
+                    &json!({}),
+                    "部分原有界面输入无法确认，请返回处理或明确放弃"
+                ));
             }
             if slot.is_none() {
                 *slot = Some(report);
@@ -824,13 +952,18 @@ impl AppCore {
         let start = {
             let mut ui = self.ui_state();
             let lost_hosts = ui.lifecycle.lost_hosts.clone();
-            let op = ui
-                .lifecycle
-                .operations
-                .get_mut(id)
-                .ok_or("关闭操作已失效")?;
+            let op =
+                ui.lifecycle.operations.get_mut(id).ok_or_else(|| {
+                    self.text("close.operationExpired", &json!({}), "关闭操作已失效")
+                })?;
             if op.window != window || op.adopted_by.is_some() {
-                return Err("关闭操作已被接管或不属于此窗口".into());
+                return Err(self
+                    .text(
+                        "backend.lifecycle.close.operation.was.taken.over.or.does.not",
+                        &serde_json::json!({}),
+                        "关闭操作已被接管或不属于此窗口",
+                    )
+                    .into());
             }
             if op.phase.terminal() {
                 return Ok(op.clone());
@@ -845,10 +978,22 @@ impl AppCore {
                 start
             } else {
                 if op.phase != Phase::Deciding || op.decision_revision != revision {
-                    return Err("关闭内容已改变，请检查当前状态".into());
+                    return Err(self
+                        .text(
+                            "backend.lifecycle.the.content.being.closed.changed.review.the.current",
+                            &serde_json::json!({}),
+                            "关闭内容已改变，请检查当前状态",
+                        )
+                        .into());
                 }
                 if !matches!(decision, "save" | "discard") {
-                    return Err("关闭决定无效".into());
+                    return Err(self
+                        .text(
+                            "backend.lifecycle.invalid.close.decision",
+                            &serde_json::json!({}),
+                            "关闭决定无效",
+                        )
+                        .into());
                 }
                 if op.working {
                     return Ok(op.clone());
@@ -857,14 +1002,20 @@ impl AppCore {
                     return Ok(op.clone());
                 }
                 if decision == "save" && op.error.is_some() {
-                    return Err("存在无法确认的状态，请返回处理或明确放弃".into());
+                    return Err(self
+                        .text(
+                            "backend.lifecycle.some.state.cannot.be.confirmed.return.to.resolve",
+                            &serde_json::json!({}),
+                            "存在无法确认的状态，请返回处理或明确放弃",
+                        )
+                        .into());
                 }
                 op.decision = Some(decision.into());
                 op.input_round += 1;
                 for (w, v) in &mut op.inputs {
                     *v = lost_hosts
                         .contains(w)
-                        .then(|| json!({"error":"窗口已消失，输入无法确认","unconfirmed":true}));
+                        .then(|| json!({"error":self.text("close.windowMissing", &json!({}), "窗口已消失，输入无法确认"),"unconfirmed":true}));
                 }
                 op.revision += 1;
                 let start = op.inputs.values().all(Option::is_some);
@@ -887,19 +1038,30 @@ impl AppCore {
     pub fn close_retry(self: &Arc<Self>, window: &str, id: &str) -> Result<Operation, String> {
         {
             let mut ui = self.ui_state();
-            let op = ui
-                .lifecycle
-                .operations
-                .get_mut(id)
-                .ok_or("关闭操作已失效")?;
+            let op =
+                ui.lifecycle.operations.get_mut(id).ok_or_else(|| {
+                    self.text("close.operationExpired", &json!({}), "关闭操作已失效")
+                })?;
             if op.window != window
                 || op.phase != Phase::Failed
                 || op.working
                 || op.adopted_by.is_some()
             {
-                return Err("当前关闭步骤不能重试".into());
+                return Err(self
+                    .text(
+                        "backend.lifecycle.the.current.close.step.cannot.be.retried",
+                        &serde_json::json!({}),
+                        "当前关闭步骤不能重试",
+                    )
+                    .into());
             }
-            op.phase = op.failed_stage.ok_or("关闭步骤缺失")?;
+            op.phase = op.failed_stage.ok_or_else(|| {
+                self.text(
+                    "backend.lifecycle.close.step.is.missing",
+                    &serde_json::json!({}),
+                    "关闭步骤缺失",
+                )
+            })?;
             // Retry only confirmed failures. A missing reply is still the
             // original request, and must never produce another dispose.
             op.dispose_requests
@@ -963,7 +1125,7 @@ impl AppCore {
                     &window,
                     &id,
                     round,
-                    json!({"error":"窗口输入同步未完成，请返回处理或明确放弃","unconfirmed":true}),
+                    json!({"error":self.text("close.inputsIncomplete", &json!({}), "窗口输入同步未完成，请返回处理或明确放弃"),"unconfirmed":true}),
                 );
             }
         }

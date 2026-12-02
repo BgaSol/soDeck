@@ -34,8 +34,13 @@ impl AppCore {
         instance: &str,
         p: &Value,
     ) -> Result<Value, Error> {
-        self.plugin_instance(plugin, instance)
-            .ok_or_else(|| Error::new("staleInstance", "插件实例不可用"))?;
+        let language = self.locale().language;
+        self.plugin_instance(plugin, instance).ok_or_else(|| {
+            Error::new(
+                "staleInstance",
+                text(language, "read.instance", json!({}), "插件实例不可用"),
+            )
+        })?;
         let params: Params = serde_json::from_value(p.clone())
             .map_err(|e| Error::new("invalidParams", e.to_string()))?;
         if !(1..=50).contains(&params.limit)
@@ -43,7 +48,10 @@ impl AppCore {
             || params.view_type.as_ref().is_some_and(|s| !valid_id(s))
             || p.as_object().is_none_or(|o| o.values().any(Value::is_null))
         {
-            return Err(Error::new("invalidParams", "服务器查询参数无效"));
+            return Err(Error::new(
+                "invalidParams",
+                text(language, "read.params", json!({}), "服务器查询参数无效"),
+            ));
         }
         if let Some(view_type) = &params.view_type {
             self.validate_background_view(plugin, instance, view_type)
@@ -54,7 +62,12 @@ impl AppCore {
             if store.error.is_some() {
                 return Err(Error::new(
                     "catalogUnavailable",
-                    "服务器目录不可用，请先恢复目录",
+                    text(
+                        language,
+                        "read.unavailable",
+                        json!({}),
+                        "服务器目录不可用，请先恢复目录",
+                    ),
                 ));
             }
             let revision = store.catalog.revision;
@@ -62,21 +75,36 @@ impl AppCore {
                 None => 0,
                 Some(c) => {
                     if c.len() > 2048 {
-                        return Err(Error::new("invalidParams", "游标超限"));
+                        return Err(Error::new(
+                            "invalidParams",
+                            text(language, "read.cursorLimit", json!({}), "游标超限"),
+                        ));
                     }
-                    let c: Cursor = serde_json::from_str(c)
-                        .map_err(|_| Error::new("invalidCursor", "资料游标无效"))?;
+                    let c: Cursor = serde_json::from_str(c).map_err(|_| {
+                        Error::new(
+                            "invalidCursor",
+                            text(language, "read.cursorInvalid", json!({}), "资料游标无效"),
+                        )
+                    })?;
                     if c.revision != revision {
                         return Err(Error::new(
                             "catalogChanged",
-                            "资料目录已经变化，请从第一页查询",
+                            text(
+                                language,
+                                "read.changed",
+                                json!({}),
+                                "资料目录已经变化，请从第一页查询",
+                            ),
                         ));
                     }
                     if c.server != params.server_id
                         || c.limit != params.limit
                         || c.offset > store.catalog.servers.len()
                     {
-                        return Err(Error::new("invalidCursor", "游标范围不同"));
+                        return Err(Error::new(
+                            "invalidCursor",
+                            text(language, "read.cursorScope", json!({}), "游标范围不同"),
+                        ));
                     }
                     c.offset
                 }
@@ -91,7 +119,7 @@ impl AppCore {
                     continue;
                 }
                 let profile = store
-                    .connection_snapshot(&server.id)
+                    .connection_snapshot_localized(language, &server.id)
                     .map_err(|e| Error::new("catalogUnavailable", e))?;
                 let workspace = state.workspaces.by_server(&server.id);
                 let attempt = registry.current.get(&server.id);
@@ -110,7 +138,15 @@ impl AppCore {
                     .map_err(|e| Error::new("invalidResult", e.to_string()))?
                     .len();
                 if size + 512 > 40 * 1024 {
-                    return Err(Error::new("resourceLimit", "一项服务器资料超过控制帧预算"));
+                    return Err(Error::new(
+                        "resourceLimit",
+                        text(
+                            language,
+                            "read.profileBudget",
+                            json!({}),
+                            "一项服务器资料超过控制帧预算",
+                        ),
+                    ));
                 }
                 if rows.len() == params.limit || bytes + size > 40 * 1024 {
                     next = Some(position);
@@ -141,7 +177,15 @@ impl AppCore {
                 .map_err(|e| Error::new("invalidResult", e.to_string()))?
                 .len();
             if size + 512 > 47 * 1024 {
-                return Err(Error::new("resourceLimit", "一项服务器观察超过控制帧预算"));
+                return Err(Error::new(
+                    "resourceLimit",
+                    text(
+                        language,
+                        "read.observationBudget",
+                        json!({}),
+                        "一项服务器观察超过控制帧预算",
+                    ),
+                ));
             }
             if bytes + size > 47 * 1024 {
                 next = Some(position);

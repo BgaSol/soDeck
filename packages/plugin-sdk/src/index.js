@@ -1,6 +1,9 @@
 // One client per Surface; resource ownership is always checked again by the core.
 (() => {
   const channel = 'sodeck-ui-v2';
+  const messages={'zh-CN':{closed:'页面挂载已结束',unmounted:'页面尚未挂载或已经结束',busy:'页面请求队列已满',timeout:'组件交互超时，结果待确认',send:'无法发送页面请求'},en:{closed:'Page mount ended',unmounted:'Page has not mounted or has already ended',busy:'Page request queue is full',timeout:'Component request timed out; result is unconfirmed',send:'Unable to send page request'}};
+  const text=key=>messages[localeStore?.get().language??'en'][key];
+  const localeStore=globalThis.SoDeckLocalization?.createLocaleStore();
   let sequence = 0, surface, parentOrigin, released = false;
   const pending = new Map();
   class ApiError extends Error {
@@ -19,15 +22,17 @@
   };
   window.sodeck = {
     channel,
+    get locale(){return localeStore?.get()??{preference:'system',language:'en',revision:'0'};},
+    createTranslator(catalogs){return globalThis.SoDeckLocalization.createTranslator(catalogs,()=>this.locale.language);},
     request(method, params) {
-      if (!surface || released) return Promise.reject(failure('surfaceClosed', '页面尚未挂载或已经结束'));
-      if (pending.size >= 64) return Promise.reject(failure('resourceBusy', '页面请求队列已满'));
+      if (!surface || released) return Promise.reject(failure('surfaceClosed', text('unmounted')));
+      if (pending.size >= 64) return Promise.reject(failure('resourceBusy', text('busy')));
       const id = String(++sequence);
       return new Promise((resolve, reject) => {
-        const timeout = setTimeout(() => { pending.delete(id); reject(failure('requestTimeout', '组件交互超时，结果待确认', 'unknown')); }, method === 'data' ? 45000 : 8000);
+        const timeout = setTimeout(() => { pending.delete(id); reject(failure('requestTimeout', text('timeout'), 'unknown')); }, method === 'data' ? 45000 : 8000);
         pending.set(id, {resolve, reject, timeout});
         try { post({type: 'request', id, method, params}); }
-        catch { clearTimeout(timeout); pending.delete(id); reject(failure('transportUnavailable', '无法发送页面请求', 'unknown')); }
+        catch { clearTimeout(timeout); pending.delete(id); reject(failure('transportUnavailable', text('send'), 'unknown')); }
       });
     },
     prepared(flush = false, localFiles = false) { post({type: 'prepared', flush, localFiles}); },
@@ -44,6 +49,12 @@
       released = false;
     }
     if (message.surfaceId !== surface || (parentOrigin !== '*' && event.origin !== parentOrigin)) return;
+    if(message.type==='mount'||message.type==='localeChanged'){
+      if(message.locale&&localeStore){
+        const changed=localeStore.accept(message.locale,next=>{document.documentElement.lang=next.language;});
+        if(message.type==='localeChanged'&&!changed)return;
+      }
+    }
     if (message.type === 'response') {
       const request = pending.get(message.id);
       if (!request) return;

@@ -7,6 +7,7 @@ use std::{
 };
 
 pub(crate) struct Capture {
+    localizer: crate::terminal::localization::Localizer,
     journal: Journal,
     blocks: VecDeque<(u64, u64)>,
     pins: BTreeMap<String, (u64, u64)>,
@@ -16,9 +17,21 @@ pub(crate) struct Capture {
     rolling: bool,
 }
 impl Capture {
+    #[cfg(test)]
     pub fn new(path: PathBuf, capacity: usize, rolling: bool) -> Result<Self, String> {
+        Self::new_localized(path, capacity, rolling, std::sync::Weak::new())
+    }
+    pub fn new_localized(
+        path: PathBuf,
+        capacity: usize,
+        rolling: bool,
+        core: std::sync::Weak<crate::AppCore>,
+    ) -> Result<Self, String> {
+        let localizer = crate::terminal::localization::Localizer(core);
         Ok(Self {
-            journal: Journal::new(path)?,
+            journal: Journal::new_source(path)
+                .map_err(|source| source.render(localizer.language()))?,
+            localizer,
             blocks: VecDeque::new(),
             pins: BTreeMap::new(),
             produced: 0,
@@ -29,10 +42,20 @@ impl Capture {
     }
     pub fn append(&mut self, bytes: &[u8]) -> Result<u64, String> {
         if bytes.len() as u64 > self.capacity {
-            return Err("outputLimit: 单个输出块超过容量".into());
+            return Err(format!(
+                "outputLimit: {}",
+                self.localizer
+                    .text("captureBlock", &json!({}), "单个输出块超过容量")
+            )
+            .into());
         }
         if !self.rolling && self.produced + bytes.len() as u64 > self.capacity {
-            return Err("outputLimit: 固定输出达到容量".into());
+            return Err(format!(
+                "outputLimit: {}",
+                self.localizer
+                    .text("captureFixed", &json!({}), "固定输出达到容量")
+            )
+            .into());
         }
         let mut new_start = self.earliest;
         if self.rolling {
@@ -44,7 +67,9 @@ impl Capture {
                 .map(|(a, _)| *a)
                 .unwrap_or(self.produced);
         }
-        self.journal.append(self.produced, bytes)?;
+        self.journal
+            .append_source(self.produced, bytes)
+            .map_err(|source| source.render(self.localizer.language()))?;
         let start = self.produced;
         self.produced += bytes.len() as u64;
         self.blocks.push_back((start, self.produced));
@@ -61,7 +86,10 @@ impl Capture {
     }
     pub fn pin(&mut self, id: String, start: u64, end: u64) -> Result<Value, String> {
         if start >= end || end > self.produced || !self.available(start, end) {
-            return Err("读取窗口已退出缓冲".into());
+            return Err(self
+                .localizer
+                .text("captureRange", &json!({}), "读取窗口已退出缓冲")
+                .into());
         }
         if !self.rolling {
             return Ok(json!({"pinId":id,"start":start.to_string(),"end":end.to_string()}));
@@ -76,7 +104,10 @@ impl Capture {
             last = last.max(b);
         }
         if total > 64 * 1024 * 1024 || self.pins.len() >= 8 {
-            return Err("固定阅读窗口达到容量".into());
+            return Err(self
+                .localizer
+                .text("capturePins", &json!({}), "固定阅读窗口达到容量")
+                .into());
         }
         self.pins.insert(id.clone(), (start, end));
         Ok(json!({"pinId":id,"start":start.to_string(),"end":end.to_string()}))
@@ -103,7 +134,10 @@ impl Capture {
     }
     pub fn read(&self, start: u64, length: usize, watermark: u64) -> Result<Vec<u8>, String> {
         if watermark > self.produced || start > watermark {
-            return Err("输出水位无效".into());
+            return Err(self
+                .localizer
+                .text("captureWatermark", &json!({}), "输出水位无效")
+                .into());
         }
         let mut end = start;
         for (a, b) in &self.blocks {
@@ -120,10 +154,20 @@ impl Capture {
             .min(watermark.saturating_sub(start) as usize)
             .min(end.saturating_sub(start) as usize);
         if start < watermark && amount == 0 {
-            return Err("bufferGap: 输出已退出保留窗口".into());
+            return Err(format!(
+                "bufferGap: {}",
+                self.localizer
+                    .text("captureGap", &json!({}), "输出已退出保留窗口")
+            )
+            .into());
         }
         if !self.available(start, start + amount as u64) {
-            return Err("bufferGap: 输出已退出保留窗口".into());
+            return Err(format!(
+                "bufferGap: {}",
+                self.localizer
+                    .text("captureGap", &json!({}), "输出已退出保留窗口")
+            )
+            .into());
         }
         self.journal.read(start, amount)
     }
@@ -138,10 +182,20 @@ impl Capture {
         watermark: u64,
     ) -> Result<(Vec<Value>, u64), String> {
         if watermark > self.produced || start > watermark || !self.boundary(start) {
-            return Err("invalidOffset: 偏移不在完整输出块边界".into());
+            return Err(format!(
+                "invalidOffset: {}",
+                self.localizer
+                    .text("captureOffset", &json!({}), "偏移不在完整输出块边界")
+            )
+            .into());
         }
         if start < watermark && !self.available(start, start + 1) {
-            return Err("bufferGap: 输出已退出保留窗口".into());
+            return Err(format!(
+                "bufferGap: {}",
+                self.localizer
+                    .text("captureGap", &json!({}), "输出已退出保留窗口")
+            )
+            .into());
         }
         let mut cursor = start;
         let mut used = 0;
@@ -156,7 +210,15 @@ impl Capture {
             let size = (b - a) as usize;
             if used + size > budget {
                 if chunks.is_empty() {
-                    return Err("outputLimit: 单个输出块超过读取额度".into());
+                    return Err(format!(
+                        "outputLimit: {}",
+                        self.localizer.text(
+                            "captureReadLimit",
+                            &json!({}),
+                            "单个输出块超过读取额度"
+                        )
+                    )
+                    .into());
                 }
                 break;
             }

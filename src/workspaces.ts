@@ -1,3 +1,5 @@
+import {withLanguageUpdate} from './dom-update';
+import {t,ht,subscribeLocale} from './localization.ts';
 import { invoke } from "@tauri-apps/api/core";
 import { escape as e, icon } from "./ui";
 import { DomRegion } from "./dom-update";
@@ -22,6 +24,7 @@ interface WidthState { values: Partial<Record<PanelSide, WidthChange>>; flight?:
 
 /** Each view is rendered from its own immutable context; no global active server API. */
 export class Workspaces {
+  private stopLocale=subscribeLocale(()=>withLanguageUpdate(()=>{this.render();for(const [choice,key] of [['return','workspaces.return.to.main.window'],['detach','workspaces.move.to.new.window'],['close','workspaces.close.tab']]){const button=this.menu?.querySelector<HTMLElement>(`[data-choice="${choice}"]`);if(button)button.textContent=t(key);}void this.menuPosition?.update();}));
   private components: Components;
   private tabRegion: DomRegion;
   private closer: CloseCoordinator;
@@ -75,7 +78,7 @@ export class Workspaces {
         if (anchor.getAttribute('aria-expanded') === 'true') { this.picker?.dispose(true); return; }
         this.closeMenu(); this.components.closeTabPicker();
         const windowId = this.state?.window.id;
-        this.picker = new TabPicker(anchor, '服务器标签', () => (this.state?.workspaces ?? []).map(w => ({id:w.context.workspaceId,title:w.name,detail:w.endpoint,icon:'server',current:w.context.workspaceId===this.state?.window.activeWorkspace,status:w.connected?'已连接':'已断开',disabled:this.moving.has(w.context.workspaceId),closeLabel:'关闭'})),
+        this.picker = new TabPicker(anchor, ()=>(t("workspaces.server.tabs",{},"服务器标签")), () => (this.state?.workspaces ?? []).map(w => ({id:w.context.workspaceId,title:w.name,detail:w.endpoint,icon:'server',current:w.context.workspaceId===this.state?.window.activeWorkspace,status:w.connected?t("workspaces.connected",{},"已连接"):t("workspaces.disconnected",{},"已断开"),disabled:this.moving.has(w.context.workspaceId),closeLabel:t("workspaces.close.2",{},"关闭")})),
           id => this.run(async () => { await this.action('select',id); await this.refresh(); this.strip?.reveal(id); this.tabs.querySelector<HTMLElement>(`[data-id="${CSS.escape(id)}"] [role="tab"]`)?.focus({preventScroll:true}); }),
           id => this.run(() => this.action('close',id)), () => this.state?.window.id === windowId && !document.querySelector('dialog[open], .workspace[inert]'), notify);
       }, {signal:this.events.signal});
@@ -154,7 +157,8 @@ export class Workspaces {
   private current() { return this.state?.workspaces.find(w => w.context.workspaceId === this.state?.window.activeWorkspace); }
   private async run(fn: () => Promise<unknown>) { try { await fn(); } catch (error) { this.notify(String(error)); } finally { if (!this.disposed) await this.refresh().catch(error => this.notify(String(error))); } }
   private render() {
-    const state = this.state!;
+    const state = this.state;
+    if(!state||this.disposed)return;
     const main = state.window.role === "main";
     document.body.classList.toggle("secondary-window", !main);
     const fixed = document.querySelector<HTMLElement>("#catalog-tab");
@@ -165,7 +169,7 @@ export class Workspaces {
     const scroll = this.tabs.scrollLeft;
     this.tabRegion.update(this.tabs, state.workspaces.map(w => {
       const id = e(w.context.workspaceId), active = this.hostVisible && state.window.activeWorkspace === w.context.workspaceId;
-      return `<div data-motion="item" class="server-tab sd-tab ${active ? "selected" : ""} ${this.moving.has(w.context.workspaceId) ? "moving" : ""}" data-id="${id}" data-tab-id="${id}" data-tauri-drag-region="false"><button class="server-tab-select" role="tab" aria-selected="${active}" tabindex="${active ? 0 : -1}" data-workspace-action="select" data-id="${id}" title="${e(w.name)} · ${e(w.endpoint)}"><span class="health-dot ${w.connected ? "good" : "warning"}"></span><span class="tab-name">${e(w.name)}</span></button><button class="tab-close-button sd-icon" data-workspace-action="close" data-id="${id}" aria-label="关闭 ${e(w.name)}" title="关闭此窗口的服务器标签">${icon("close")}</button></div>`;
+      return `<div data-motion="item" class="server-tab sd-tab ${active ? "selected" : ""} ${this.moving.has(w.context.workspaceId) ? "moving" : ""}" data-id="${id}" data-tab-id="${id}" data-tauri-drag-region="false"><button class="server-tab-select" role="tab" aria-selected="${active}" tabindex="${active ? 0 : -1}" data-workspace-action="select" data-id="${id}" title="${e(w.name)} · ${e(w.endpoint)}"><span class="health-dot ${w.connected ? "good" : "warning"}"></span><span class="tab-name">${e(w.name)}</span></button><button class="tab-close-button sd-icon" data-workspace-action="close" data-id="${id}" aria-label="${ht("workspaces.close",{value12:(e(w.name))},"关闭 {value12}")}" title="${ht("workspaces.close.this.window.s.server.tab",{},"关闭此窗口的服务器标签")}">${icon("close")}</button></div>`;
     }).join(""));
     this.tabs.scrollLeft = scroll;
     this.strip?.update(state.window.activeWorkspace); this.picker?.update();
@@ -196,7 +200,7 @@ export class Workspaces {
     if (!anchor || !this.state?.workspaces.some(w => w.context.workspaceId === id)) return;
     const node = document.createElement("div"); node.className = "workspace-menu sd-menu"; node.setAttribute("role", "menu");
     const secondary=this.state.window.id!=="main",moving=this.moving.has(id);
-    node.innerHTML = `<div class="sd-menu-list">${secondary?`<button role="menuitem" data-choice="return" ${moving?'disabled':''}>返回主窗口</button>`:""}${!secondary||this.state.workspaces.length>1?`<button role="menuitem" data-choice="detach" ${moving?'disabled':''}>移到新窗口</button>`:""}<hr><button role="menuitem" data-choice="close" ${moving?'disabled':''}>关闭标签</button></div>`;
+    node.innerHTML = `<div class="sd-menu-list">${secondary?`<button role="menuitem" data-choice="return" ${moving?'disabled':''}>${ht("workspaces.return.to.main.window",{},"返回主窗口")}</button>`:""}${!secondary||this.state.workspaces.length>1?`<button role="menuitem" data-choice="detach" ${moving?'disabled':''}>${ht("workspaces.move.to.new.window",{},"移到新窗口")}</button>`:""}<hr><button role="menuitem" data-choice="close" ${moving?'disabled':''}>${ht("workspaces.close.tab",{},"关闭标签")}</button></div>`;
     node.addEventListener("click", event => { const action = (event.target as Element).closest<HTMLElement>("[data-choice]")?.dataset.choice; if (action) void this.run(() => this.action(action, id)); });
     node.addEventListener("keydown", event => {
       if(event.key==="Tab"){event.preventDefault();this.closeMenu();anchor.focus({preventScroll:true});return;}
@@ -346,7 +350,7 @@ export class Workspaces {
         if (this.disposed || this.widths.get(id) !== pending) return;
         try { await this.refresh(); } catch { pending.failed = true; }
         const confirmed = this.state?.workspaces.find(w => w.context.workspaceId === id)?.layout[`${side}Width`];
-        if (pending.failed || confirmed !== change.width) this.notify(`${pending.failed ? "面板宽度保存状态未确认" : "面板宽度未保存"}：${String(error)}`);
+        if (pending.failed || confirmed !== change.width) this.notify(`${pending.failed ? t("workspaces.panel.width.save.is.unconfirmed",{},"面板宽度保存状态未确认") : t("workspaces.panel.width.was.not.saved",{},"面板宽度未保存")}：${String(error)}`);
       }
       if (this.disposed || this.widths.get(id) !== pending) return;
       if (!pending.failed && pending.values[side]?.sequence === change.sequence) delete pending.values[side];
@@ -356,9 +360,9 @@ export class Workspaces {
   }
   private async flushLayouts() {
     while ([...this.widths.values()].some(state => state.flight)) await Promise.all([...this.widths.values()].map(state => state.flight));
-    if ([...this.widths.values()].some(state => state.failed)) throw new Error("面板宽度保存状态未确认，请重试");
+    if ([...this.widths.values()].some(state => state.failed)) throw new Error(t("workspaces.panel.width.save.is.unconfirmed.try.again",{},"面板宽度保存状态未确认，请重试"));
   }
-  dispose() {
+  dispose() {this.stopLocale();
     if(this.disposed)return;
     this.drag.dispose();this.finishResize(true);this.disposed=true;this.widths.clear();this.events.abort();clearTimeout(this.reportTimer);
     this.observer.disconnect();this.resizeObserver.disconnect();this.closeMenu();this.strip?.dispose();

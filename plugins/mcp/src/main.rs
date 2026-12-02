@@ -21,14 +21,22 @@ use std::{
     path::Path,
     sync::{Arc, Mutex},
 };
-fn token(root: &Path) -> Result<String, String> {
+fn token(
+    language: sodeck_plugin_client::protocol::localization::Language,
+    root: &Path,
+) -> Result<String, String> {
     let path = root.join("access-token");
     match fs::read_to_string(&path) {
         Ok(value) => {
             if value.len() == 64 && value.chars().all(|c| c.is_ascii_hexdigit()) {
                 return Ok(value);
             }
-            return Err("接入 Token 文件无效".into());
+            return Err(crate::localization::in_language(
+                language,
+                "mcp.tokenFileInvalid",
+                serde_json::json!({}),
+                "接入 Token 文件无效",
+            ));
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(e.to_string()),
@@ -47,6 +55,7 @@ fn token(root: &Path) -> Result<String, String> {
         .map_err(|e| e.to_string())?;
     Ok(value)
 }
+mod localization;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -60,7 +69,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let (method, p) = callback.into_parts();
         if method == "initialize" {
             let root =
-                std::path::PathBuf::from(p["dataDirectory"].as_str().ok_or("缺少插件数据目录")?);
+                std::path::PathBuf::from(p["dataDirectory"].as_str().ok_or(localization::t(
+                    client,
+                    "backend.missing.plugin.data.directory",
+                    json!({}),
+                    "缺少插件数据目录",
+                ))?);
             fs::create_dir_all(&root).map_err(|e| e.to_string())?;
             fs::create_dir_all(root.join("evidence")).map_err(|e| e.to_string())?;
             let settings = client.request(api::call::Settings(api::Page {
@@ -75,12 +89,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 })
                 .unwrap_or(19846);
             if !(1024..=65535).contains(&port) {
-                return Err("端口无效".into());
+                return Err(
+                    localization::t(client, "backend.invalid.port", json!({}), "端口无效").into(),
+                );
             }
             let app = Arc::new(app::App::new(
                 client.clone(),
                 root.clone(),
-                token(&root)?,
+                token(client.locale().language, &root)?,
                 port as u16,
                 handle.clone(),
             ));
@@ -91,7 +107,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let _ = tokio::task::spawn_blocking(move || {
                         serde_json::from_value::<api::Log>(json!({"level":"error","message":e}))
                             .map_err(|_| {
-                                sodeck_plugin_client::RpcError::invalid("核心请求参数无效")
+                                sodeck_plugin_client::RpcError::invalid(localization::t(
+                                    &app.client,
+                                    "backend.invalid.core.request.parameters",
+                                    json!({}),
+                                    "核心请求参数无效",
+                                ))
                             })
                             .and_then(|params| app.client.request(api::call::Log(params)))
                     })
@@ -100,7 +121,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             });
             return Ok(json!({}));
         }
-        let app = app_state.lock().unwrap().clone().ok_or("插件未初始化")?;
+        let app = app_state.lock().unwrap().clone().ok_or(localization::t(
+            client,
+            "backend.plugin.is.not.initialized",
+            json!({}),
+            "插件未初始化",
+        ))?;
         if method == "settings.changed" {
             return settings_cache
                 .changed(&p, &["connection"])
@@ -110,7 +136,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             app.core_changes.send_modify(|n| *n += 1);
             return Ok(json!({}));
         }
-        let view = p["viewId"].as_str().ok_or("缺少 viewId")?;
+        let view = p["viewId"].as_str().ok_or(localization::t(
+            client,
+            "backend.missing.viewid",
+            json!({}),
+            "缺少 viewId",
+        ))?;
         if matches!(method, "ui.beforeClose" | "ui.save") {
             return Ok(json!({"allow":true}));
         }
@@ -121,7 +152,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         match method {
             "ui.createView" => {
                 if p["viewType"] != "status" {
-                    return Err("未知视图".into());
+                    return Err(localization::t(
+                        client,
+                        "backend.unknown.view",
+                        json!({}),
+                        "未知视图",
+                    )
+                    .into());
                 }
                 app.mount(view, &p["context"])?;
                 return Ok(json!({"metadata":{"title":"Agent MCP","dirty":false,"busy":false}}));
@@ -142,9 +179,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         .map_err(|e| e.to_string())?;
                     return Ok(json!({"data":response::ui_cancel(&result)}));
                 }
-                _ => return Err("未知操作".into()),
+                _ => {
+                    return Err(localization::t(
+                        client,
+                        "backend.unknown.operation",
+                        json!({}),
+                        "未知操作",
+                    )
+                    .into())
+                }
             },
-            _ => return Err("未知方法".into()),
+            _ => {
+                return Err(localization::t(
+                    client,
+                    "backend.unknown.method",
+                    json!({}),
+                    "未知方法",
+                )
+                .into())
+            }
         }
         Ok(
             json!({"metadata":{"title":"Agent MCP","dirty":false,"busy":false},"data":ui::snapshot(&app,view).map_err(|e|e.to_string())?}),

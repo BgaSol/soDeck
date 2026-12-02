@@ -1,3 +1,4 @@
+use crate::login_startup::{message, Language};
 use objc2::{msg_send, rc::autoreleasepool, rc::Retained, runtime::AnyClass, runtime::AnyObject};
 use objc2_foundation::{NSAppleEventManager, NSBundle, NSError, NSString, NSURL};
 use std::path::{Path, PathBuf};
@@ -17,13 +18,18 @@ pub enum State {
     NotFound,
 }
 
-fn state(value: usize) -> Result<State, String> {
+fn state(language: Language, value: usize) -> Result<State, String> {
     match value {
         0 => Ok(State::NotRegistered),
         1 => Ok(State::Enabled),
         2 => Ok(State::RequiresApproval),
         3 => Ok(State::NotFound),
-        _ => Err(format!("macOS 返回未知登录项状态：{value}")),
+        _ => Err(message(
+            language,
+            "login.macos.returned.an.unknown.login.item.status",
+            serde_json::json!({"value":value.to_string()}),
+            "macOS 返回未知登录项状态：{value}",
+        )),
     }
 }
 
@@ -31,32 +37,49 @@ pub fn available() -> bool {
     AnyClass::get(c"SMAppService").is_some()
 }
 
-fn service() -> Result<Retained<AnyObject>, String> {
-    let class = AnyClass::get(c"SMAppService").ok_or("当前系统不支持主应用登录项")?;
+fn service(language: Language) -> Result<Retained<AnyObject>, String> {
+    let class = AnyClass::get(c"SMAppService").ok_or(message(
+        language,
+        "login.this.system.does.not.support.main.application.login.items",
+        serde_json::json!({}),
+        "当前系统不支持主应用登录项",
+    ))?;
     // Class lookup keeps macOS 11/12 from linking a symbol introduced in macOS 13.
     let object: Retained<AnyObject> = unsafe { msg_send![class, mainAppService] };
     Ok(object)
 }
 
-pub fn status() -> Result<State, String> {
+pub fn status(language: Language) -> Result<State, String> {
     autoreleasepool(|_| {
-        let service = service()?;
-        state(unsafe { msg_send![&*service, status] })
+        let service = service(language)?;
+        state(language, unsafe { msg_send![&*service, status] })
     })
 }
 
-pub fn legacy_status(path: &Path) -> Result<State, String> {
+pub fn legacy_status(language: Language, path: &Path) -> Result<State, String> {
     autoreleasepool(|_| {
-        let class = AnyClass::get(c"SMAppService").ok_or("当前系统不支持登录项授权查询")?;
-        let path = NSString::from_str(path.to_str().ok_or("登录项路径不是有效 Unicode")?);
+        let class = AnyClass::get(c"SMAppService").ok_or(message(
+            language,
+            "login.this.system.does.not.support.querying.login.item.approval",
+            serde_json::json!({}),
+            "当前系统不支持登录项授权查询",
+        ))?;
+        let path = NSString::from_str(path.to_str().ok_or(message(
+            language,
+            "login.the.login.item.path.is.not.valid.unicode",
+            serde_json::json!({}),
+            "登录项路径不是有效 Unicode",
+        ))?);
         let url = NSURL::fileURLWithPath(&path);
-        state(unsafe { msg_send![class, statusForLegacyURL: &*url] })
+        state(language, unsafe {
+            msg_send![class, statusForLegacyURL: &*url]
+        })
     })
 }
 
-pub fn set(enabled: bool) -> Result<(), String> {
+pub fn set(language: Language, enabled: bool) -> Result<(), String> {
     autoreleasepool(|_| {
-        let service = service()?;
+        let service = service(language)?;
         let mut error: *mut NSError = std::ptr::null_mut();
         let success: bool = unsafe {
             if enabled {
@@ -70,8 +93,21 @@ pub fn set(enabled: bool) -> Result<(), String> {
         }
         let reason = unsafe { error.as_ref() }
             .map(|e| format!("{}（{}）", e.localizedDescription(), e.code()))
-            .unwrap_or_else(|| "系统未提供具体原因".into());
-        Err(format!("macOS 登录项修改未完成：{reason}"))
+            .unwrap_or_else(|| {
+                message(
+                    language,
+                    "login.the.system.did.not.provide.a.reason",
+                    serde_json::json!({}),
+                    "系统未提供具体原因",
+                )
+                .into()
+            });
+        Err(message(
+            language,
+            "login.the.macos.login.item.change.did.not.finish",
+            serde_json::json!({"reason":reason.to_string()}),
+            "macOS 登录项修改未完成：{reason}",
+        ))
     })
 }
 
@@ -80,13 +116,18 @@ pub struct Bundle {
     pub executable: PathBuf,
 }
 
-pub fn bundle(executable: &Path, installed: bool) -> Result<Bundle, String> {
+pub fn bundle(language: Language, executable: &Path, installed: bool) -> Result<Bundle, String> {
     autoreleasepool(|_| {
         let main = NSBundle::mainBundle();
         let path = PathBuf::from(main.bundlePath().to_string());
         let binary = PathBuf::from(
             main.executablePath()
-                .ok_or("应用 bundle 缺少可执行文件")?
+                .ok_or(message(
+                    language,
+                    "login.the.application.bundle.has.no.executable",
+                    serde_json::json!({}),
+                    "应用 bundle 缺少可执行文件",
+                ))?
                 .to_string(),
         );
         if main
@@ -100,15 +141,32 @@ pub fn bundle(executable: &Path, installed: bool) -> Result<Bundle, String> {
             || std::fs::canonicalize(&binary).map_err(|e| e.to_string())?
                 != std::fs::canonicalize(executable).map_err(|e| e.to_string())?
         {
-            return Err("当前程序不是完整的 SoDeck.app，无法修改登录项".into());
+            return Err(message(
+                language,
+                "login.this.program.is.not.a.complete.sodeck.app.and.cannot.change.login.items",
+                serde_json::json!({}),
+                "当前程序不是完整的 SoDeck.app，无法修改登录项",
+            )
+            .into());
         }
         let icon = main
             .objectForInfoDictionaryKey(&NSString::from_str("CFBundleIconFile"))
             .and_then(|value| value.downcast::<NSString>().ok())
-            .ok_or("应用 bundle 缺少图标声明")?
+            .ok_or(message(
+                language,
+                "login.the.application.bundle.has.no.icon.declaration",
+                serde_json::json!({}),
+                "应用 bundle 缺少图标声明",
+            ))?
             .to_string();
         if icon != "icon.icns" || !path.join("Contents/Resources").join(&icon).is_file() {
-            return Err("应用 bundle 图标资源不完整，请重新安装 SoDeck".into());
+            return Err(message(
+                language,
+                "login.the.application.bundle.icon.is.incomplete.reinstall.sodeck",
+                serde_json::json!({}),
+                "应用 bundle 图标资源不完整，请重新安装 SoDeck",
+            )
+            .into());
         }
         if installed {
             let real = std::fs::canonicalize(&path).map_err(|e| e.to_string())?;
@@ -120,7 +178,7 @@ pub fn bundle(executable: &Path, installed: bool) -> Result<Bundle, String> {
                     .components()
                     .any(|x| x.as_os_str() == "AppTranslocation")
             {
-                return Err("请先将 SoDeck.app 移出磁盘映像或临时目录，再开启登录启动。".into());
+                return Err(message(language,"login.move.sodeck.app.out.of.the.disk.image.or.temporary.directory.before.enabling.startup.at.l",serde_json::json!({}),"请先将 SoDeck.app 移出磁盘映像或临时目录，再开启登录启动。").into());
             }
         }
         Ok(Bundle {
@@ -130,16 +188,26 @@ pub fn bundle(executable: &Path, installed: bool) -> Result<Bundle, String> {
     })
 }
 
-pub fn register_bundle(bundle: &Bundle) -> Result<(), String> {
+pub fn register_bundle(language: Language, bundle: &Bundle) -> Result<(), String> {
     autoreleasepool(|_| {
-        let path = NSString::from_str(bundle.path.to_str().ok_or("应用路径不是有效 Unicode")?);
+        let path = NSString::from_str(bundle.path.to_str().ok_or(message(
+            language,
+            "login.the.application.path.is.not.valid.unicode",
+            serde_json::json!({}),
+            "应用路径不是有效 Unicode",
+        ))?);
         let url = NSURL::fileURLWithPath(&path);
         // NSURL and CFURL are toll-free bridged. Only update this application's registration.
         let result = unsafe { LSRegisterURL(Retained::as_ptr(&url).cast(), 1) };
         if result == 0 {
             Ok(())
         } else {
-            Err(format!("无法登记 SoDeck 应用身份：{result}"))
+            Err(message(
+                language,
+                "login.unable.to.register.the.sodeck.application.identity",
+                serde_json::json!({"result":result.to_string()}),
+                "无法登记 SoDeck 应用身份：{result}",
+            ))
         }
     })
 }
@@ -171,6 +239,7 @@ mod tests {
 
     #[test]
     fn legacy_status_reads_native_api_without_registering_a_login_item() {
+        let language = Language::ZhCn;
         if !available() {
             return; // SMAppService is only available on macOS 13+.
         }
@@ -186,6 +255,6 @@ mod tests {
 </dict></plist>"#,
         )
         .unwrap();
-        assert!(legacy_status(&path).is_ok());
+        assert!(legacy_status(language, &path).is_ok());
     }
 }

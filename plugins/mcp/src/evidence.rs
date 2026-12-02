@@ -7,7 +7,11 @@ use std::{
     path::{Path, PathBuf},
 };
 
-fn decode(chunk: &Value, terminal: bool) -> Result<Vec<u8>, String> {
+fn decode(
+    language: sodeck_plugin_client::protocol::localization::Language,
+    chunk: &Value,
+    terminal: bool,
+) -> Result<Vec<u8>, String> {
     if (if terminal {
         chunk["v"] != 2 || chunk["source"] != "terminal"
     } else {
@@ -18,9 +22,23 @@ fn decode(chunk: &Value, terminal: bool) -> Result<Vec<u8>, String> {
         .is_none()
         || !chunk["receivedAt"].is_u64()
     {
-        return Err("输出信封无效".into());
+        return Err(crate::localization::in_language(
+            language,
+            "mcp.outputEnvelope",
+            serde_json::json!({}),
+            "输出信封无效",
+        ));
     }
-    unbase64(chunk["dataBase64"].as_str().ok_or("输出编码缺失")?)
+    unbase64(
+        chunk["dataBase64"]
+            .as_str()
+            .ok_or(crate::localization::in_language(
+                language,
+                "mcp.outputEncodingMissing",
+                serde_json::json!({}),
+                "输出编码缺失",
+            ))?,
+    )
 }
 
 /// Disk schema v3 is independent of the MCP and sidebar presentation contracts.
@@ -53,13 +71,19 @@ pub fn metadata(directory: &Path, value: &Value) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 pub struct Output {
+    language: sodeck_plugin_client::protocol::localization::Language,
     file: File,
     pub committed: u64,
     terminal: bool,
 }
 impl Output {
-    pub fn new(directory: &Path, terminal: bool) -> Result<Self, String> {
+    pub fn new(
+        language: sodeck_plugin_client::protocol::localization::Language,
+        directory: &Path,
+        terminal: bool,
+    ) -> Result<Self, String> {
         Ok(Self {
+            language,
             file: OpenOptions::new()
                 .create_new(true)
                 .write(true)
@@ -70,12 +94,18 @@ impl Output {
         })
     }
     pub fn append(&mut self, chunks: &[Value]) -> Result<(), String> {
+        let language = self.language;
         for chunk in chunks {
-            decode(chunk, self.terminal)?;
+            decode(self.language, chunk, self.terminal)?;
             let mut bytes = serde_json::to_vec(chunk).map_err(|e| e.to_string())?;
             bytes.push(b'\n');
             if bytes.len() > 16 * 1024 {
-                return Err("核心输出块超限".into());
+                return Err(crate::localization::in_language(
+                    language,
+                    "mcp.outputChunkLimit",
+                    serde_json::json!({}),
+                    "核心输出块超限",
+                ));
             }
             self.file.write_all(&bytes).map_err(|e| e.to_string())?;
             self.committed += bytes.len() as u64;
@@ -144,6 +174,7 @@ impl From<serde_json::Error> for ReadError {
     }
 }
 pub fn page(
+    language: sodeck_plugin_client::protocol::localization::Language,
     path: PathBuf,
     committed: u64,
     offset: u64,
@@ -151,7 +182,12 @@ pub fn page(
     terminal: bool,
 ) -> Result<Page, ReadError> {
     if offset > committed {
-        return Err(ReadError::InvalidCursor("cursor 超出已保存范围".into()));
+        return Err(ReadError::InvalidCursor(crate::localization::in_language(
+            language,
+            "mcp.cursorBeyondEvidence",
+            serde_json::json!({}),
+            "cursor 超出已保存范围",
+        )));
     }
     let mut file = match File::open(path) {
         Ok(file) => file,
@@ -165,7 +201,12 @@ pub fn page(
         let mut previous = [0];
         file.read_exact(&mut previous)?;
         if previous[0] != b'\n' {
-            return Err(ReadError::InvalidCursor("cursor 不在完整行边界".into()));
+            return Err(ReadError::InvalidCursor(crate::localization::in_language(
+                language,
+                "mcp.cursorBoundary",
+                serde_json::json!({}),
+                "cursor 不在完整行边界",
+            )));
         }
     }
     file.seek(SeekFrom::Start(offset))?;
@@ -182,19 +223,31 @@ pub fn page(
         if size == 0 {
             if cursor != committed {
                 return Err(ReadError::EvidenceReadFailed(
-                    "证据文件短于已保存水位".into(),
+                    crate::localization::in_language(
+                        language,
+                        "mcp.evidenceShort",
+                        serde_json::json!({}),
+                        "证据文件短于已保存水位",
+                    ),
                 ));
             }
             break;
         }
         if size > 16 * 1024 || !line.ends_with(b"\n") {
-            return Err(ReadError::EvidenceReadFailed("证据行不完整或超限".into()));
+            return Err(ReadError::EvidenceReadFailed(
+                crate::localization::in_language(
+                    language,
+                    "mcp.evidenceLineLimit",
+                    serde_json::json!({}),
+                    "证据行不完整或超限",
+                ),
+            ));
         }
         if cursor - offset + size as u64 > 16 * 1024 && cursor > offset {
             break;
         }
         let chunk: Value = serde_json::from_slice(&line)?;
-        let bytes = decode(&chunk, terminal)?;
+        let bytes = decode(language, &chunk, terminal)?;
         match format {
             PageFormat::Text => {
                 if chunk["source"] == "stderr" {
@@ -224,6 +277,7 @@ pub fn page(
     })
 }
 pub fn tail(
+    language: sodeck_plugin_client::protocol::localization::Language,
     path: PathBuf,
     committed: u64,
     format: PageFormat,
@@ -238,7 +292,7 @@ pub fn tail(
         let count = reader.read_until(b'\n', &mut skipped)?;
         offset = offset - 1 + count as u64;
     }
-    page(path, committed, offset, format, terminal)
+    page(language, path, committed, offset, format, terminal)
 }
 
 #[cfg(test)]
@@ -323,18 +377,47 @@ mod tests {
         fs::create_dir(&root).unwrap();
         let path = root.join("output.jsonl");
         assert_eq!(
-            page(path.clone(), 0, 0, PageFormat::Full, false).unwrap(),
+            page(
+                sodeck_plugin_client::protocol::localization::Language::ZhCn,
+                path.clone(),
+                0,
+                0,
+                PageFormat::Full,
+                false
+            )
+            .unwrap(),
             Page::empty(PageFormat::Full, false)
         );
-        let mut output = Output::new(&root, false).unwrap();
+        let mut output = Output::new(
+            sodeck_plugin_client::protocol::localization::Language::ZhCn,
+            &root,
+            false,
+        )
+        .unwrap();
         let raw = [0, 255, 0xe4, 0xb8];
         output.append(&[json!({"v":1,"sequence":"1","source":"stdout","receivedAt":1,"dataBase64":sodeck_plugin_client::encoding::base64(&raw)})]).unwrap();
         let committed = output.committed;
         output.file.write_all(b"partial").unwrap();
-        let a = page(path.clone(), committed, 0, PageFormat::Full, false).unwrap();
+        let a = page(
+            sodeck_plugin_client::protocol::localization::Language::ZhCn,
+            path.clone(),
+            committed,
+            0,
+            PageFormat::Full,
+            false,
+        )
+        .unwrap();
         assert_eq!(
             a,
-            page(path.clone(), committed, 0, PageFormat::Full, false).unwrap()
+            page(
+                sodeck_plugin_client::protocol::localization::Language::ZhCn,
+                path.clone(),
+                committed,
+                0,
+                PageFormat::Full,
+                false
+            )
+            .unwrap()
         );
         let PageBody::Full { chunks } = &a.body else {
             panic!()
@@ -343,7 +426,15 @@ mod tests {
             unbase64(chunks[0]["dataBase64"].as_str().unwrap()).unwrap(),
             raw
         );
-        let text = page(path.clone(), committed, 0, PageFormat::Text, false).unwrap();
+        let text = page(
+            sodeck_plugin_client::protocol::localization::Language::ZhCn,
+            path.clone(),
+            committed,
+            0,
+            PageFormat::Text,
+            false,
+        )
+        .unwrap();
         let PageBody::Text { stdout, stderr } = text.body else {
             panic!()
         };
@@ -352,7 +443,14 @@ mod tests {
         assert_eq!(a.next_cursor, text.next_cursor);
         assert_eq!(a.saved_bytes, text.saved_bytes);
         assert!(matches!(
-            page(path.clone(), committed, 1, PageFormat::Text, false),
+            page(
+                sodeck_plugin_client::protocol::localization::Language::ZhCn,
+                path.clone(),
+                committed,
+                1,
+                PageFormat::Text,
+                false
+            ),
             Err(ReadError::InvalidCursor(_))
         ));
         metadata(&root, &json!({"done":false})).unwrap();
@@ -372,7 +470,14 @@ mod tests {
         drop(output);
         fs::write(&path, b"").unwrap();
         assert!(matches!(
-            page(path.clone(), committed, 0, PageFormat::Full, false),
+            page(
+                sodeck_plugin_client::protocol::localization::Language::ZhCn,
+                path.clone(),
+                committed,
+                0,
+                PageFormat::Full,
+                false
+            ),
             Err(ReadError::EvidenceReadFailed(_))
         ));
         fs::remove_dir_all(root).unwrap();
@@ -382,13 +487,25 @@ mod tests {
         let root = std::env::temp_dir().join(format!("mcp-tail-{}", rand::random::<u64>()));
         fs::create_dir(&root).unwrap();
         let path = root.join("output.jsonl");
-        let mut output = Output::new(&root, false).unwrap();
+        let mut output = Output::new(
+            sodeck_plugin_client::protocol::localization::Language::ZhCn,
+            &root,
+            false,
+        )
+        .unwrap();
         for n in 1..=20 {
             let text = format!("line-{n} {}\n", "x".repeat(2000));
             output.append(&[json!({"v":1,"sequence":n.to_string(),"source":"stdout","receivedAt":n,"dataBase64":sodeck_plugin_client::encoding::base64(text.as_bytes())})]).unwrap();
         }
         output.file.write_all(b"uncommitted").unwrap();
-        let page = tail(path, output.committed, PageFormat::Text, false).unwrap();
+        let page = tail(
+            sodeck_plugin_client::protocol::localization::Language::ZhCn,
+            path,
+            output.committed,
+            PageFormat::Text,
+            false,
+        )
+        .unwrap();
         let PageBody::Text { stdout, .. } = page.body else {
             panic!()
         };

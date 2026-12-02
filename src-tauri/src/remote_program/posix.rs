@@ -24,8 +24,7 @@ pub(super) fn encode(mode: Mode, p: &Program) -> String {
         quote(&p.file)
     ));
     if mode == Mode::NonInteractive {
-        let body =
-            r#"{"v":1,"started":false,"error":{"message":"Program executable unavailable"}}"#;
+        let body = r#"{"v":1,"started":false,"error":{"code":"programUnavailable","message":"Program executable unavailable"}}"#;
         script.push_str(&format!(
             "printf '%s' {} >&2; ",
             quote(&format!("SDP1 {}\n{body}", body.len()))

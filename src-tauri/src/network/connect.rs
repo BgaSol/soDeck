@@ -29,7 +29,7 @@ pub(super) async fn run(
             let mut result = Err(NetworkFailure::new(
                 FailureCode::TargetConnectFailed,
                 FailureStage::TargetConnect,
-                "没有可连接的目标地址",
+                &l.text("network.addressesEmpty", &json!({}), "没有可连接的目标地址"),
             ));
             for ip in addresses.into_iter().take(2) {
                 let until = if numeric {
@@ -67,7 +67,7 @@ pub(super) async fn run(
             )
             .await;
         }
-        Ok(_) => fail(&s, NetworkFailure::cancelled(FailureStage::TargetConnect)),
+        Ok(_) => fail(&s, cancelled(l.language(), FailureStage::TargetConnect)),
         Err(error) => fail(&s, error),
     }
 }
@@ -95,9 +95,9 @@ async fn open(
     };
     tokio::pin!(opening);
     let failure = tokio::select! {biased;
-        _=s.cancel.cancelled()=>NetworkFailure::cancelled(FailureStage::TargetConnect),
-        _=parent.cancelled()=>return Err(NetworkFailure::session_lost(FailureStage::TargetConnect)),
-        _=tokio::time::sleep_until(deadline.into())=>NetworkFailure::timeout(FailureStage::TargetConnect,"目标 TCP 连接超时"),
+        _=s.cancel.cancelled()=>cancelled(l.language(),FailureStage::TargetConnect),
+        _=parent.cancelled()=>return Err(session_lost(l.language(),FailureStage::TargetConnect)),
+        _=tokio::time::sleep_until(deadline.into())=>NetworkFailure::timeout(FailureStage::TargetConnect,&l.text("network.tcpTimeout",&json!({}),"目标 TCP 连接超时")),
         result=&mut opening=>return result.map(|c|Box::new(c.into_stream()) as Stream),
     };
     fail(s, failure.clone());

@@ -104,7 +104,13 @@ impl AppCore {
         let request = action["requestId"]
             .as_str()
             .filter(|id| !id.is_empty() && id.len() <= 128)
-            .ok_or("移动请求 ID 无效")?
+            .ok_or_else(|| {
+                self.text(
+                    "component.feedback.invalid.move.request.id",
+                    &json!({}),
+                    "移动请求 ID 无效",
+                )
+            })?
             .to_owned();
         use sha2::{Digest, Sha256};
         let fingerprint = Sha256::digest(
@@ -114,41 +120,84 @@ impl AppCore {
         let mut state = self.workbench_state();
         if let Some(receipt) = state.ui.tool_receipts.get(&request) {
             if receipt.fingerprint != fingerprint {
-                return Err("移动 requestId 已用于不同目标或参数".into());
+                return Err(self.text("component.feedback.the.move.requestid.was.already.used.for.another.destination.or.parameters",&json!({}),"移动 requestId 已用于不同目标或参数"));
             }
             return Ok(receipt.wire());
         }
         if state.ui.move_receipts.contains_key(&request) {
-            return Err("移动 requestId 已被占用".into());
+            return Err(self.text(
+                "component.feedback.the.move.requestid.is.already.in.use",
+                &json!({}),
+                "移动 requestId 已被占用",
+            ));
         }
         if state.ui.move_receipts.len() + state.ui.tool_receipts.len() >= 4096 {
-            return Err("移动请求记录已满".into());
+            return Err(self.text(
+                "component.feedback.the.move.request.history.is.full",
+                &json!({}),
+                "移动请求记录已满",
+            ));
         }
         let outcome = (|| -> Result<(String, u64), String> {
             state.workspaces.validate_owned(window, context)?;
             let ui = &mut state.ui;
             if self.is_closing() || ui.frozen(&context.workspace_id) {
-                return Err("工作区正在关闭".into());
+                return Err(self.text(
+                    "component.feedback.the.workspace.is.closing",
+                    &json!({}),
+                    "工作区正在关闭",
+                ));
             }
-            let key = action["key"].as_str().ok_or("缺少工具 key")?;
+            let key = action["key"].as_str().ok_or_else(|| {
+                self.text(
+                    "component.feedback.the.tool.key.is.missing",
+                    &json!({}),
+                    "缺少工具 key",
+                )
+            })?;
             let d = ui
                 .definitions
                 .get(key)
                 .filter(|d| d.available && d.definition.container == "sidebar")
-                .ok_or("只有可用工具可以移动")?;
-            let w = ui
-                .workspaces
-                .get(&context.workspace_id)
-                .ok_or("工作台已关闭")?;
+                .ok_or_else(|| {
+                    self.text(
+                        "component.feedback.only.available.tools.can.be.moved",
+                        &json!({}),
+                        "只有可用工具可以移动",
+                    )
+                })?;
+            let w = ui.workspaces.get(&context.workspace_id).ok_or_else(|| {
+                self.text(
+                    "component.feedback.the.workspace.is.closed.74",
+                    &json!({}),
+                    "工作台已关闭",
+                )
+            })?;
             let mut host = w.host(window)?.clone();
             let source = host
                 .tool_side(key)
-                .ok_or("工具位置已改变，请重新读取")?
+                .ok_or_else(|| {
+                    self.text(
+                        "component.feedback.the.tool.location.changed.read.it.again",
+                        &json!({}),
+                        "工具位置已改变，请重新读取",
+                    )
+                })?
                 .to_owned();
             if action["revision"].as_u64() != Some(host.revision) {
-                return Err("布局已改变，请重新读取".into());
+                return Err(self.text(
+                    "component.feedback.the.layout.changed.read.it.again",
+                    &json!({}),
+                    "布局已改变，请重新读取",
+                ));
             }
-            let side = action["side"].as_str().ok_or("缺少停靠侧")?;
+            let side = action["side"].as_str().ok_or_else(|| {
+                self.text(
+                    "component.feedback.the.dock.side.is.missing",
+                    &json!({}),
+                    "缺少停靠侧",
+                )
+            })?;
             let view = [&host.left, &host.right]
                 .into_iter()
                 .flat_map(|t| &t.entries)
@@ -157,13 +206,21 @@ impl AppCore {
             if let Some(id) = view {
                 let v = ui.resource_view(id)?;
                 if &v.context != context || v.plugin_instance_id != d.plugin_instance_id {
-                    return Err("工具实例或连接已改变".into());
+                    return Err(self.text(
+                        "component.feedback.the.tool.instance.or.connection.changed",
+                        &json!({}),
+                        "工具实例或连接已改变",
+                    ));
                 }
             }
             ui.layout_admission(&context.workspace_id, window, None, view, Some(&source))?;
             ui.layout_admission(&context.workspace_id, window, None, view, Some(side))?;
             if !action["beforeKey"].is_null() && !action["beforeKey"].is_string() {
-                return Err("工具顺序参数无效".into());
+                return Err(self.text(
+                    "component.feedback.invalid.tool.order.parameters",
+                    &json!({}),
+                    "工具顺序参数无效",
+                ));
             }
             host.move_tool(key, side, action["beforeKey"].as_str())?;
             let committed = (host.id.clone(), host.revision);

@@ -47,6 +47,100 @@ pub(crate) fn cleanup(directory: &std::path::Path) {
 }
 
 #[cfg(test)]
+mod localization_tests {
+    use super::*;
+    #[tokio::test]
+    async fn live_replay_changes_feedback_language_without_resetting_output() {
+        let root = tempfile::tempdir().unwrap();
+        let core = crate::AppCore::open(root.path().join("app"), "test".into()).unwrap();
+        core.set_language("en").unwrap();
+        let replay = Arc::new(
+            Replay::journaled_localized(
+                root.path().join("journal"),
+                std::sync::Arc::downgrade(&core),
+            )
+            .unwrap(),
+        );
+        let bytes = b"user raw <>&\0\xff";
+        replay
+            .push(bytes, &tokio_util::sync::CancellationToken::new())
+            .await
+            .unwrap();
+        let before = replay.watermark();
+        let english = replay
+            .metadata("expired", serde_json::json!({}))
+            .unwrap_err();
+        assert_eq!(english, "The terminal reading page expired.");
+        core.set_language("zh-CN").unwrap();
+        assert_eq!(
+            replay
+                .metadata("expired", serde_json::json!({}))
+                .unwrap_err(),
+            "终端读取页面已失效"
+        );
+        assert_eq!(replay.watermark(), before);
+        let state = replay.state.lock().unwrap();
+        assert_eq!(state.produced, bytes.len() as u64);
+        assert_eq!(
+            state
+                .journal
+                .as_ref()
+                .unwrap()
+                .read(0, bytes.len())
+                .unwrap(),
+            bytes
+        );
+        assert_eq!(english, "The terminal reading page expired.");
+    }
+    #[tokio::test]
+    async fn journal_failures_freeze_the_generated_language_and_preserve_original_files() {
+        let root = tempfile::tempdir().unwrap();
+        let core = crate::AppCore::open(root.path().join("app"), "test".into()).unwrap();
+        core.set_language("en").unwrap();
+        let blocked = root.path().join("blocked");
+        std::fs::write(&blocked, b"original").unwrap();
+        let error = Replay::journaled_localized(blocked.clone(), Arc::downgrade(&core))
+            .err()
+            .unwrap();
+        assert!(
+            error.starts_with("Unable to create the terminal recovery directory: "),
+            "{error}"
+        );
+        assert_eq!(std::fs::read(&blocked).unwrap(), b"original");
+        let journal = root.path().join("journal");
+        let replay =
+            Arc::new(Replay::journaled_localized(journal.clone(), Arc::downgrade(&core)).unwrap());
+        std::fs::create_dir(journal.join("0")).unwrap();
+        std::fs::write(journal.join("0/preserve"), b"raw <>&").unwrap();
+        replay
+            .push(b"original bytes", &CancellationToken::new())
+            .await
+            .unwrap();
+        let english = replay.state.lock().unwrap().recovery_error.clone().unwrap();
+        assert!(
+            english.starts_with("Unable to write terminal recovery data: "),
+            "{english}"
+        );
+        core.set_language("zh-CN").unwrap();
+        assert_eq!(
+            replay.state.lock().unwrap().recovery_error.as_deref(),
+            Some(english.as_str())
+        );
+        replay
+            .push(b"more bytes", &CancellationToken::new())
+            .await
+            .unwrap();
+        let chinese = replay.state.lock().unwrap().recovery_error.clone().unwrap();
+        assert!(chinese.starts_with("无法写入终端恢复数据："), "{chinese}");
+        assert_eq!(
+            std::fs::read(journal.join("0/preserve")).unwrap(),
+            b"raw <>&"
+        );
+        assert_eq!(replay.watermark(), 24);
+    }
+}
+
+#[cfg(test)]
 mod cleanup_tests {
     #[test]
     fn cleanup_only_removes_recognized_directories_whose_owner_has_exited() {
@@ -130,26 +224,52 @@ struct State {
 }
 #[derive(Default)]
 pub struct Replay {
+    localizer: crate::terminal::localization::Localizer,
     state: Mutex<State>,
     changed: Notify,
 }
 impl Replay {
     pub fn journaled(directory: std::path::PathBuf) -> Result<Self, String> {
+        Self::journaled_localized(directory, std::sync::Weak::new())
+    }
+    pub fn journaled_localized(
+        directory: std::path::PathBuf,
+        core: std::sync::Weak<crate::AppCore>,
+    ) -> Result<Self, String> {
+        let localizer = crate::terminal::localization::Localizer(core);
         Ok(Self {
             state: Mutex::new(State {
-                journal: Some(journal::Journal::new(directory)?),
+                journal: Some(
+                    journal::Journal::new_source(directory)
+                        .map_err(|source| source.render(localizer.language()))?,
+                ),
                 ..State::default()
             }),
             changed: Notify::new(),
+            localizer,
         })
     }
     pub fn metadata(&self, token: &str, metadata: Value) -> Result<(), String> {
         if metadata.to_string().len() > 8192 {
-            return Err("终端阅读状态超过上限".into());
+            return Err(self
+                .localizer
+                .text(
+                    "replayMetadata",
+                    &serde_json::json!({}),
+                    "终端阅读状态超过上限",
+                )
+                .into());
         }
         let mut state = self.state.lock().unwrap();
         if !state.readers.contains_key(token) {
-            return Err("终端读取页面已失效".into());
+            return Err(self
+                .localizer
+                .text(
+                    "readerExpired",
+                    &serde_json::json!({}),
+                    "终端读取页面已失效",
+                )
+                .into());
         }
         state.ui = metadata;
         Ok(())
@@ -175,7 +295,10 @@ impl Replay {
     ) -> Result<(), String> {
         for block in bytes.chunks(BLOCK) {
             if cancel.is_cancelled() {
-                return Err("数据流已取消".into());
+                return Err(self
+                    .localizer
+                    .text("streamCancelled", &serde_json::json!({}), "数据流已取消")
+                    .into());
             }
             if self.state.lock().unwrap().journal.is_some() {
                 loop {
@@ -188,7 +311,7 @@ impl Replay {
                     if !blocked {
                         break;
                     }
-                    tokio::select! {_=changed=>{},_=cancel.cancelled()=>return Err("数据流已取消".into())}
+                    tokio::select! {_=changed=>{},_=cancel.cancelled()=>return Err(self.localizer.text("streamCancelled", &serde_json::json!({}), "数据流已取消").into())}
                 }
                 let replay = self.clone();
                 let data = block.to_vec();
@@ -204,8 +327,8 @@ impl Replay {
                         .min(state.checkpoint.offset);
                     let journal = state.journal.as_mut().unwrap();
                     journal.prune(checkpoint);
-                    if let Err(error) = journal.append(offset, &data) {
-                        state.recovery_error = Some(error);
+                    if let Err(error) = journal.append_source(offset, &data) {
+                        state.recovery_error = Some(error.render(replay.localizer.language()));
                         state.unrecoverable_until = offset + data.len() as u64;
                     }
                     state.produced += data.len() as u64;
@@ -241,7 +364,7 @@ impl Replay {
                     self.changed.notify_waiters();
                     break;
                 }
-                tokio::select! { biased; _=cancel.cancelled()=>return Err("数据流已取消".into()), _=changed=>{} }
+                tokio::select! { biased; _=cancel.cancelled()=>return Err(self.localizer.text("streamCancelled", &serde_json::json!({}), "数据流已取消").into()), _=changed=>{} }
             }
         }
         Ok(())
@@ -284,9 +407,16 @@ impl Replay {
     }
     pub fn ack(&self, token: &str, packet: u64) -> Result<(), String> {
         let mut s = self.state.lock().unwrap();
-        let r = s.readers.get_mut(token).ok_or("数据订阅已失效")?;
+        let r = s.readers.get_mut(token).ok_or(self.localizer.text(
+            "subscriptionExpired",
+            &serde_json::json!({}),
+            "数据订阅已失效",
+        ))?;
         if packet != r.packet || packet != r.acknowledged + 1 {
-            return Err("数据确认序号无效".into());
+            return Err(self
+                .localizer
+                .text("ackSequence", &serde_json::json!({}), "数据确认序号无效")
+                .into());
         }
         r.acknowledged = packet;
         r.cursor = r.delivered;
@@ -305,15 +435,36 @@ impl Replay {
         done: bool,
     ) -> Result<(), String> {
         if bytes.len() > BLOCK {
-            return Err("快照块超过上限".into());
+            return Err(self
+                .localizer
+                .text("checkpointBlock", &serde_json::json!({}), "快照块超过上限")
+                .into());
         }
         if !metadata.is_null() && (!metadata.is_object() || metadata.to_string().len() > 8192) {
-            return Err("终端快照元数据无效或超过上限".into());
+            return Err(self
+                .localizer
+                .text(
+                    "checkpointMetadata",
+                    &serde_json::json!({}),
+                    "终端快照元数据无效或超过上限",
+                )
+                .into());
         }
         let mut s = self.state.lock().unwrap();
-        let reader = s.readers.get(token).ok_or("数据订阅已失效")?;
+        let reader = s.readers.get(token).ok_or(self.localizer.text(
+            "subscriptionExpired",
+            &serde_json::json!({}),
+            "数据订阅已失效",
+        ))?;
         if offset > reader.cursor || offset < s.checkpoint.offset {
-            return Err("快照序号不对应已消费输出".into());
+            return Err(self
+                .localizer
+                .text(
+                    "checkpointSequence",
+                    &serde_json::json!({}),
+                    "快照序号不对应已消费输出",
+                )
+                .into());
         }
         if begin {
             s.upload.insert(
@@ -334,23 +485,43 @@ impl Replay {
             .upload
             .get_mut(token)
             .filter(|c| c.offset == offset)
-            .ok_or("快照上传尚未开始")?;
+            .ok_or(self.localizer.text(
+                "checkpointNotStarted",
+                &serde_json::json!({}),
+                "快照上传尚未开始",
+            ))?;
         if c.bytes.data.len() + bytes.len() > limit {
             s.upload.remove(token);
-            return Err("终端显示快照超过恢复额度".into());
+            return Err(self
+                .localizer
+                .text(
+                    "checkpointBudget",
+                    &serde_json::json!({}),
+                    "终端显示快照超过恢复额度",
+                )
+                .into());
         }
-        let display = Arc::get_mut(&mut c.bytes).ok_or("终端快照正在共享，不能继续修改")?;
+        let display = Arc::get_mut(&mut c.bytes).ok_or(self.localizer.text(
+            "checkpointShared",
+            &serde_json::json!({}),
+            "终端快照正在共享，不能继续修改",
+        ))?;
         let required = display.data.len() + bytes.len();
         if required > display.data.capacity() {
             let capacity = required.next_power_of_two().min(limit);
             let extra = capacity - display.data.capacity();
-            journal::reserve(extra)?;
+            journal::reserve_source(extra)
+                .map_err(|source| source.render(self.localizer.language()))?;
             if let Err(error) = display
                 .data
                 .try_reserve_exact(capacity - display.data.len())
             {
                 journal::release(extra);
-                return Err(format!("无法分配终端恢复快照：{error}"));
+                return Err(self.localizer.text(
+                    "checkpointAllocation",
+                    &serde_json::json!({"error":error.to_string()}),
+                    "无法分配终端恢复快照：{error}",
+                ));
             }
             display.reserved += extra;
         }
@@ -375,11 +546,18 @@ impl Replay {
         alive: &(dyn Fn() -> bool + Sync),
     ) -> Result<(), String> {
         if !alive() {
-            return Err("界面挂载已失效".into());
+            return Err(self
+                .localizer
+                .text("mountExpired", &serde_json::json!({}), "界面挂载已失效")
+                .into());
         }
         let packet = {
             let mut s = self.state.lock().unwrap();
-            let r = s.readers.get_mut(token).ok_or("订阅已失效")?;
+            let r = s.readers.get_mut(token).ok_or(self.localizer.text(
+                "readerEnded",
+                &serde_json::json!({}),
+                "订阅已失效",
+            ))?;
             r.packet += 1;
             r.delivered = cursor;
             r.packet
@@ -390,13 +568,17 @@ impl Replay {
             let changed = self.changed.notified();
             {
                 let s = self.state.lock().unwrap();
-                let r = s.readers.get(token).ok_or("订阅已失效")?;
+                let r = s.readers.get(token).ok_or(self.localizer.text(
+                    "readerEnded",
+                    &serde_json::json!({}),
+                    "订阅已失效",
+                ))?;
                 if r.acknowledged == packet {
                     return Ok(());
                 }
             }
             // Check abandoned surfaces even when no output arrives; no payload polling.
-            tokio::select! {_=changed=>{},_=tokio::time::sleep(std::time::Duration::from_secs(2))=>if !alive(){return Err("界面已关闭".into());}}
+            tokio::select! {_=changed=>{},_=tokio::time::sleep(std::time::Duration::from_secs(2))=>if !alive(){return Err(self.localizer.text("pageClosed", &serde_json::json!({}), "界面已关闭").into());}}
         }
     }
     pub async fn subscribe(
@@ -468,7 +650,10 @@ impl Replay {
             loop {
                 let changed = self.changed.notified();
                 if !alive() {
-                    return Err("界面已关闭".into());
+                    return Err(self
+                        .localizer
+                        .text("pageClosed", &serde_json::json!({}), "界面已关闭")
+                        .into());
                 }
                 let error = self.state.lock().unwrap().recovery_error.clone();
                 if error != recovery_error {
@@ -499,6 +684,7 @@ impl Replay {
                     caught_up = true;
                 }
                 let replay = self.clone();
+                let localizer = self.localizer.clone();
                 let (chunk, ended) = tokio::task::spawn_blocking(move || {
                     let s = replay.state.lock().unwrap();
                     let memory = s
@@ -514,7 +700,15 @@ impl Replay {
                                 cursor,
                                 journal
                                     .read(cursor, (s.produced - cursor).min(BLOCK as u64) as usize)
-                                    .map_err(|_| "终端恢复数据不可用，请保留原页面".to_string())?,
+                                    .map_err(|_| {
+                                        localizer
+                                            .text(
+                                                "recoveryUnavailable",
+                                                &serde_json::json!({}),
+                                                "终端恢复数据不可用，请保留原页面",
+                                            )
+                                            .to_string()
+                                    })?,
                             ))
                         } else {
                             memory
@@ -528,7 +722,10 @@ impl Replay {
                 .map_err(|e| e.to_string())??;
                 if let Some((start, data)) = chunk {
                     if start > cursor {
-                        return Err("终端输出序号出现缺口".into());
+                        return Err(self
+                            .localizer
+                            .text("outputGap", &serde_json::json!({}), "终端输出序号出现缺口")
+                            .into());
                     }
                     let data = data[(cursor - start) as usize..].to_vec();
                     cursor += data.len() as u64;

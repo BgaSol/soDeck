@@ -2,6 +2,19 @@
 use super::*;
 
 impl Runtime {
+    pub(crate) fn set_ui_language(&mut self, language: Language) {
+        self.language = language;
+        self.memory.set_ui_language(language);
+        for workspace in self.workspaces.values_mut() {
+            workspace.language = language;
+        }
+        if let Some(source) = &self.error_source {
+            self.error = Some(source.render(language));
+        }
+    }
+    pub(super) fn text(&self, key: &str, args: &Value, fallback: &str) -> String {
+        crate::localization::text(self.language, key, args, fallback)
+    }
     pub(crate) fn layout_admission(
         &self,
         workspace: &str,
@@ -13,14 +26,18 @@ impl Runtime {
         if self.lifecycle.host_closing(workspace,window)
             || view.is_some_and(|v|self.lifecycle.view_frozen(v))
             || self.lifecycle.operations.values().any(|o|!o.phase.terminal()&&o.adopted_by.is_none()&&o.window==window&&matches!(&o.target,crate::lifecycle::Target::Group{id,workspace_id} if workspace_id==workspace && group==Some(id))) {
-            return Err("页面或标签组正在关闭".into());
+            return Err(self.text("component.feedback.the.page.or.tab.group.is.closing",&json!({}),"页面或标签组正在关闭"));
         }
         if self
             .transfers
             .values()
             .any(|t| t.movement.workspace_id == workspace && t.blocks(window, group, view, side))
         {
-            return Err("页面或目标标签组正在交接".into());
+            return Err(self.text(
+                "component.feedback.the.page.or.destination.tab.group.is.transferring",
+                &json!({}),
+                "页面或目标标签组正在交接",
+            ));
         }
         Ok(())
     }
@@ -97,7 +114,10 @@ impl Runtime {
         }
     }
     pub fn open(root: &Path) -> Result<Self, String> {
-        let (preferences, error) = match fs::read(root.join("ui-layout.json")) {
+        Self::open_localized(root, Language::ZhCn)
+    }
+    pub fn open_localized(root: &Path, language: Language) -> Result<Self, String> {
+        let (preferences, error_source) = match fs::read(root.join("ui-layout.json")) {
             Ok(bytes) => match serde_json::from_slice::<Preferences>(&bytes) {
                 Ok(p)
                     if p.schema_version == 1
@@ -112,21 +132,23 @@ impl Runtime {
                 }
                 _ => (
                     Preferences::default(),
-                    Some("组件布局无法读取，原文件已保留".into()),
+                    Some(SourceText::new("component.feedback.component.layout.could.not.be.read.the.original.file.was.preserved",json!({}),"组件布局无法读取，原文件已保留")),
                 ),
             },
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Preferences::default(), None),
             Err(e) => (
                 Preferences::default(),
-                Some(format!("组件布局无法读取：{e}")),
+                Some(SourceText::new("component.feedback.component.layout.could.not.be.read.value",json!({"e":e.to_string()}),"组件布局无法读取：{e}")),
             ),
         };
         Ok(Self {
+            language,
+            error: error_source.as_ref().map(|source| source.render(language)),
+            error_source,
             root: root.into(),
-            memory: crate::workbench_memory::Memory::open(root),
+            memory: crate::workbench_memory::Memory::open_localized(root, language),
             restoring_layout: false,
             preferences,
-            error,
             definitions: BTreeMap::new(),
             actions: BTreeMap::new(),
             open_requests: HashMap::new(),
@@ -150,15 +172,23 @@ impl Runtime {
     }
     pub fn save_widths(&mut self, left: u16, right: u16) -> Result<(), String> {
         if self.error.is_some() {
-            return Err("组件布局原文件异常，未覆盖".into());
+            return Err(self.text("component.feedback.the.original.component.layout.file.is.invalid.and.was.not.overwritten",&json!({}),"组件布局原文件异常，未覆盖"));
         }
         if !(160..=480).contains(&left) || !(160..=480).contains(&right) {
-            return Err("面板宽度超出范围".into());
+            return Err(self.text(
+                "component.feedback.the.panel.width.is.out.of.range",
+                &json!({}),
+                "面板宽度超出范围",
+            ));
         }
         let mut preferences = self.preferences.clone();
         preferences.left_width = left;
         preferences.right_width = right;
-        storage::write_json(&self.root.join("ui-layout.json"), &preferences)?;
+        storage::write_json_localized(
+            self.language,
+            &self.root.join("ui-layout.json"),
+            &preferences,
+        )?;
         self.preferences = preferences;
         Ok(())
     }
@@ -167,24 +197,67 @@ impl Runtime {
             .values()
             .flat_map(|w| &w.views)
             .find(|v| v.id == id)
-            .ok_or_else(|| "组件页面已关闭".into())
+            .ok_or_else(|| {
+                self.text(
+                    "component.feedback.the.component.page.is.closed",
+                    &json!({}),
+                    "组件页面已关闭",
+                )
+            })
     }
     pub(crate) fn resource_view(&self, id: &str) -> Result<&View, String> {
         self.view(id)
     }
     pub(crate) fn update_metadata(&mut self, id: &str, metadata: &Value) -> Result<bool, String> {
+        let language = self.language;
+        if let Some(title) = metadata["title"].as_str() {
+            if title.is_empty() || title.len() > 512 {
+                return Err(crate::localization::text(
+                    language,
+                    "component.feedback.invalidTitle",
+                    &json!({}),
+                    "组件标题无效",
+                ));
+            }
+        }
+        if let Some(message) = metadata
+            .get("titleMessage")
+            .filter(|value| !value.is_null())
+        {
+            if !message["key"]
+                .as_str()
+                .is_some_and(|key| key.starts_with("titles.") && key.len() <= 128)
+                || !message["args"].is_object()
+                || serde_json::to_vec(message).map_or(true, |bytes| bytes.len() > 2048)
+            {
+                return Err(crate::localization::text(
+                    language,
+                    "component.feedback.invalidGeneratedTitle",
+                    &json!({}),
+                    "Invalid generated title description",
+                ));
+            }
+        }
         let v = self
             .workspaces
             .values_mut()
             .flat_map(|w| &mut w.views)
             .find(|v| v.id == id)
-            .ok_or("组件页面已关闭")?;
-        let before = (v.title.clone(), v.dirty, v.busy);
+            .ok_or_else(|| {
+                crate::localization::text(
+                    language,
+                    "component.feedback.the.component.page.is.closed",
+                    &json!({}),
+                    "组件页面已关闭",
+                )
+            })?;
+        let before = (v.title.clone(), v.dirty, v.busy, v.title_message.clone());
         if let Some(title) = metadata["title"].as_str() {
-            if title.is_empty() || title.len() > 512 {
-                return Err("组件标题无效".into());
-            }
             v.title = title.into();
+            v.title_message = None;
+        }
+        if let Some(message) = metadata.get("titleMessage") {
+            v.title_message = (!message.is_null()).then(|| message.clone());
         }
         if let Some(dirty) = metadata["dirty"].as_bool() {
             v.dirty = dirty;
@@ -192,7 +265,7 @@ impl Runtime {
         if let Some(busy) = metadata["busy"].as_bool() {
             v.busy = busy;
         }
-        Ok(before != (v.title.clone(), v.dirty, v.busy))
+        Ok(before != (v.title.clone(), v.dirty, v.busy, v.title_message.clone()))
     }
     pub(crate) fn open_view(
         &mut self,
@@ -206,25 +279,42 @@ impl Runtime {
         locate: bool,
     ) -> Result<String, String> {
         if self.frozen(&context.workspace_id) {
-            return Err("工作区正在确认关闭".into());
+            return Err(self.text(
+                "component.feedback.the.workspace.is.confirming.closure",
+                &json!({}),
+                "工作区正在确认关闭",
+            ));
         }
         let d = self
             .definitions
             .get(key)
             .filter(|d| d.available)
-            .ok_or("组件未登记或不可用")?
+            .ok_or_else(|| {
+                self.text(
+                    "component.feedback.the.component.is.unregistered.or.unavailable",
+                    &json!({}),
+                    "组件未登记或不可用",
+                )
+            })?
             .clone();
         if d.definition.instance_policy == "perResource"
             && resource_key
                 .as_ref()
                 .is_none_or(|s| s.is_empty() || s.len() > 2048)
         {
-            return Err("缺少稳定资源标识".into());
+            return Err(self.text(
+                "component.feedback.a.stable.resource.identifier.is.missing",
+                &json!({}),
+                "缺少稳定资源标识",
+            ));
         }
-        let w = self
-            .workspaces
-            .get(&context.workspace_id)
-            .ok_or("组件工作区尚未初始化")?;
+        let w = self.workspaces.get(&context.workspace_id).ok_or_else(|| {
+            self.text(
+                "component.feedback.the.component.workspace.has.not.been.initialized",
+                &json!({}),
+                "组件工作区尚未初始化",
+            )
+        })?;
         let actual_window = if d.definition.container == "sidebar" {
             w.views
                 .iter()
@@ -243,14 +333,24 @@ impl Runtime {
         let host = self
             .workspaces
             .get(&context.workspace_id)
-            .ok_or("组件工作区尚未初始化")?
+            .ok_or_else(|| {
+                self.text(
+                    "component.feedback.the.component.workspace.has.not.been.initialized",
+                    &json!({}),
+                    "组件工作区尚未初始化",
+                )
+            })?
             .host(&actual_window)?;
         let destination_group = group.unwrap_or(&host.focused_group_id);
         if d.definition.container == "sidebar"
             && host.tool_side(key).is_none()
             && host.left.entries.len() + host.right.entries.len() >= 128
         {
-            return Err("此工作台的工具槽位已满".into());
+            return Err(self.text(
+                "component.feedback.this.workspace.has.reached.its.tool.slot.limit",
+                &json!({}),
+                "此工作台的工具槽位已满",
+            ));
         }
         self.layout_admission(
             &context.workspace_id,
@@ -293,6 +393,9 @@ impl Runtime {
                 resource_key,
                 params,
                 title: d.definition.title,
+                title_message: Some(
+                    json!({"key":format!("views.{}.title",d.definition.id),"args":{}}),
+                ),
                 dirty: false,
                 busy: false,
                 error: None,
@@ -341,7 +444,11 @@ impl Runtime {
             .iter()
             .any(|id| self.workspaces.get(id).is_some_and(|w| !w.views.is_empty()))
         {
-            return Err("请先完成组件页面的关闭确认".into());
+            return Err(self.text(
+                "component.feedback.finish.confirming.component.page.closure.first",
+                &json!({}),
+                "请先完成组件页面的关闭确认",
+            ));
         }
         Ok(())
     }
@@ -400,7 +507,11 @@ impl AppCore {
         }
         for a in ui.actions.values_mut() {
             a.available = false;
-            a.reason = Some("行为提供者未运行".into());
+            a.reason = Some(self.text(
+                "component.feedback.the.action.provider.is.not.running",
+                &json!({}),
+                "行为提供者未运行",
+            ));
         }
         let mut preferences = ui.preferences.clone();
         for p in plugins.iter().filter(|p| p.status == PluginStatus::Running) {
@@ -419,9 +530,15 @@ impl AppCore {
                             plugin_name: p.manifest.name.clone(),
                             plugin_instance_id: p.instance_id.clone().unwrap(),
                             available,
-                            reason: command_error
-                                .map(|e| e.to_string())
-                                .or_else(|| (!available).then(|| "行为提供者需要升级".into())),
+                            reason: command_error.map(|e| e.to_string()).or_else(|| {
+                                (!available).then(|| {
+                                    self.text(
+                                        "component.feedback.the.action.provider.needs.an.update",
+                                        &json!({}),
+                                        "行为提供者需要升级",
+                                    )
+                                })
+                            }),
                         },
                     );
                 }
@@ -474,7 +591,11 @@ impl AppCore {
                 != serde_json::to_value(&ui.preferences).unwrap()
             && !initializing
         {
-            storage::write_json(&ui.root.join("ui-layout.json"), &preferences)?;
+            storage::write_json_localized(
+                ui.language,
+                &ui.root.join("ui-layout.json"),
+                &preferences,
+            )?;
             ui.preferences = preferences;
         }
         for context in &contexts {
@@ -487,14 +608,26 @@ impl AppCore {
             }
             if !ui.workspaces.contains_key(id) {
                 let prefs = ui.preferences.definitions.clone();
-                let window = workspaces.owner(id).ok_or("工作区已关闭")?;
+                let window = workspaces.owner(id).ok_or_else(|| {
+                    self.text(
+                        "component.feedback.the.workspace.is.closed",
+                        &json!({}),
+                        "工作区已关闭",
+                    )
+                })?;
                 let mut host = crate::workbench_layout::Host::new(format!("{id}@{window}"));
                 host.layout = workspaces
                     .projection(&window)?
                     .workspaces
                     .iter()
                     .find(|w| w.context.workspace_id == *id)
-                    .ok_or("工作区已关闭")?
+                    .ok_or_else(|| {
+                        self.text(
+                            "component.feedback.the.workspace.is.closed",
+                            &json!({}),
+                            "工作区已关闭",
+                        )
+                    })?
                     .layout
                     .clone();
                 if let Some(saved) = ui.memory.primary(&context.server_id) {
@@ -505,6 +638,7 @@ impl AppCore {
                 ui.workspaces.insert(
                     id.clone(),
                     WorkspaceUi {
+                        language: ui.language,
                         preferences: prefs,
                         hosts: BTreeMap::from([(window.clone(), host)]),
                         ..Default::default()
@@ -634,6 +768,7 @@ impl AppCore {
                         resource_key: None,
                         params: Value::Null,
                         title: d.definition.title,
+                        title_message: None,
                         dirty: false,
                         busy: false,
                         error: None,
@@ -690,6 +825,15 @@ impl AppCore {
         Ok(())
     }
     pub fn ui_snapshot(&self, window: &str) -> Result<Value, String> {
+        let locale = self.locale();
+        let catalogs: HashMap<String, Value> = self
+            .store
+            .lock()
+            .unwrap()
+            .plugins
+            .iter()
+            .map(|p| (p.manifest.id.clone(), p.manifest.localizations.clone()))
+            .collect();
         let mut state = self.workbench_state();
         state.commands.refresh();
         let ui = &state.ui;
@@ -746,12 +890,12 @@ impl AppCore {
             }
             displayed.insert(id, projected);
         }
-        Ok(
-            json!({"workspace":projection,"definitions":ui.definitions,"actions":ui.actions,"defaultCreateAction":ui.preferences.default_create_action,
+        let mut result = json!({"workspace":projection,"definitions":ui.definitions,"actions":ui.actions,"defaultCreateAction":ui.preferences.default_create_action,
           "pendingAction":state.commands.pending(window,ui).into_iter().collect::<Vec<_>>(),
           "transfers":ui.transfers.values().filter(|t|t.movement.source==window||t.movement.target==window).map(|t|t.wire()).collect::<Vec<_>>(),
-          "workspaces":displayed,"error":ui.error.as_ref().or(ui.memory.error.as_ref()),"layoutSaveError":ui.memory.error}),
-        )
+          "workspaces":displayed,"error":ui.error.clone().or_else(||ui.memory.error_message(locale.language)),"layoutSaveError":ui.memory.error_message(locale.language)});
+        crate::localization::project_workbench(&mut result, &catalogs, locale.language);
+        Ok(result)
     }
     pub fn ui_action(
         &self,
@@ -764,7 +908,11 @@ impl AppCore {
             .len()
             > 24 * 1024
         {
-            return Err("UI 操作超过 24 KiB".into());
+            return Err(self.text(
+                "component.feedback.the.ui.operation.exceeds.24.kib",
+                &json!({}),
+                "UI 操作超过 24 KiB",
+            ));
         }
         if action["op"] == "open" {
             let binding = self
@@ -783,7 +931,13 @@ impl AppCore {
                     .actions
                     .get(&key)
                     .map(|a| a.definition.command.clone())
-                    .ok_or("行为没有登记命令")?;
+                    .ok_or_else(|| {
+                        self.text(
+                            "component.feedback.the.action.has.no.registered.command",
+                            &json!({}),
+                            "行为没有登记命令",
+                        )
+                    })?;
                 return self.command_host_request(window,&json!({"op":"submit","name":command,"context":context,"requestId":action["requestId"],"actionKey":key,"groupId":action["groupId"],"payload":action["params"]})).map_err(|e|e.to_string());
             }
         }
@@ -795,7 +949,11 @@ impl AppCore {
             let target: crate::tab_navigation::Target =
                 serde_json::from_value(target.clone()).map_err(|e| e.to_string())?;
             if target.context != *context || action["op"] != "select" {
-                return Err("标签操作目标无效".into());
+                return Err(self.text(
+                    "component.feedback.invalid.tab.action.target",
+                    &json!({}),
+                    "标签操作目标无效",
+                ));
             }
             crate::tab_navigation::validate(
                 &_workbench,
@@ -808,10 +966,20 @@ impl AppCore {
         workspaces.validate_owned(window, context)?;
 
         if ui.lifecycle.host_closing(&context.workspace_id, window) {
-            return Err("工作区正在确认关闭".into());
+            return Err(self.text(
+                "component.feedback.the.workspace.is.confirming.closure",
+                &json!({}),
+                "工作区正在确认关闭",
+            ));
         }
         let key = action["key"].as_str().unwrap_or_default();
-        let op = action["op"].as_str().ok_or("缺少组件操作")?;
+        let op = action["op"].as_str().ok_or_else(|| {
+            self.text(
+                "component.feedback.the.component.operation.is.missing",
+                &json!({}),
+                "缺少组件操作",
+            )
+        })?;
         if ![
             "select",
             "focus",
@@ -828,7 +996,13 @@ impl AppCore {
             let host = ui
                 .workspaces
                 .get(&context.workspace_id)
-                .ok_or("工作台已关闭")?
+                .ok_or_else(|| {
+                    self.text(
+                        "component.feedback.the.workspace.is.closed.74",
+                        &json!({}),
+                        "工作台已关闭",
+                    )
+                })?
                 .host(window)?;
             let view = action["viewId"].as_str();
             let group = action["groupId"]
@@ -862,13 +1036,23 @@ impl AppCore {
                 let w = ui
                     .workspaces
                     .get_mut(&context.workspace_id)
-                    .ok_or("工作台已关闭")?;
+                    .ok_or_else(|| {
+                        self.text(
+                            "component.feedback.the.workspace.is.closed.74",
+                            &json!({}),
+                            "工作台已关闭",
+                        )
+                    })?;
                 let mut host = w.host(window)?.clone();
                 if action["revision"]
                     .as_u64()
                     .is_some_and(|r| r != host.revision)
                 {
-                    return Err("布局已改变，请重新读取".into());
+                    return Err(self.text(
+                        "component.feedback.the.layout.changed.read.it.again",
+                        &json!({}),
+                        "布局已改变，请重新读取",
+                    ));
                 }
                 let group = action["groupId"]
                     .as_str()
@@ -879,17 +1063,33 @@ impl AppCore {
                         let id = self.next_id();
                         host.split(
                             &group,
-                            action["axis"].as_str().ok_or("缺少分屏方向")?,
+                            action["axis"].as_str().ok_or_else(|| {
+                                self.text(
+                                    "component.feedback.the.split.direction.is.missing",
+                                    &json!({}),
+                                    "缺少分屏方向",
+                                )
+                            })?,
                             id.clone(),
                             self.next_id(),
                             action["before"] == true,
                         )?;
                         if let Some(view) = action["viewId"].as_str() {
                             if !host.contains(view) {
-                                return Err("页面不属于此工作台".into());
+                                return Err(self.text(
+                                    "component.feedback.the.page.does.not.belong.to.this.workspace",
+                                    &json!({}),
+                                    "页面不属于此工作台",
+                                ));
                             }
                             // A requested split keeps its source usable even when its only page moves.
-                            let source = host.groups.get_mut(&group).ok_or("源标签组已关闭")?;
+                            let source = host.groups.get_mut(&group).ok_or_else(|| {
+                                self.text(
+                                    "component.feedback.the.source.tab.group.is.closed",
+                                    &json!({}),
+                                    "源标签组已关闭",
+                                )
+                            })?;
                             if source.view_ids.as_slice() == [view] {
                                 source.explicit_empty = true;
                             }
@@ -898,9 +1098,19 @@ impl AppCore {
                         result = json!({"groupId":id});
                     }
                     "moveView" => {
-                        let view = action["viewId"].as_str().ok_or("缺少页面")?;
+                        let view = action["viewId"].as_str().ok_or_else(|| {
+                            self.text(
+                                "component.feedback.the.page.is.missing",
+                                &json!({}),
+                                "缺少页面",
+                            )
+                        })?;
                         if !host.contains(view) {
-                            return Err("页面不属于此工作台".into());
+                            return Err(self.text(
+                                "component.feedback.the.page.does.not.belong.to.this.workspace",
+                                &json!({}),
+                                "页面不属于此工作台",
+                            ));
                         }
                         host.place(
                             view,
@@ -910,7 +1120,13 @@ impl AppCore {
                         )?;
                     }
                     "dock" | "hideTool" => {
-                        let view = action["viewId"].as_str().ok_or("缺少页面")?;
+                        let view = action["viewId"].as_str().ok_or_else(|| {
+                            self.text(
+                                "component.feedback.the.page.is.missing",
+                                &json!({}),
+                                "缺少页面",
+                            )
+                        })?;
                         if !host.contains(view)
                             || w.views
                                 .iter()
@@ -918,7 +1134,11 @@ impl AppCore {
                                 .and_then(|v| ui.definitions.get(&v.definition_key))
                                 .is_none_or(|d| d.definition.container != "sidebar")
                         {
-                            return Err("只有此工作台的工具可以停靠".into());
+                            return Err(self.text(
+                                "component.feedback.only.tools.from.this.workspace.can.be.docked",
+                                &json!({}),
+                                "只有此工作台的工具可以停靠",
+                            ));
                         }
                         let side = action["side"].as_str().unwrap_or_else(|| {
                             if host.left.view_ids().iter().any(|id| id == view) {
@@ -957,12 +1177,28 @@ impl AppCore {
                         }
                     }
                     "splitRatio" => host.resize(
-                        action["splitId"].as_str().ok_or("缺少分屏节点")?,
-                        action["ratio"].as_f64().ok_or("缺少比例")?,
+                        action["splitId"].as_str().ok_or_else(|| {
+                            self.text(
+                                "component.feedback.the.split.node.is.missing",
+                                &json!({}),
+                                "缺少分屏节点",
+                            )
+                        })?,
+                        action["ratio"].as_f64().ok_or_else(|| {
+                            self.text(
+                                "component.feedback.the.ratio.is.missing",
+                                &json!({}),
+                                "缺少比例",
+                            )
+                        })?,
                     )?,
                     "zoom" => {
                         if !host.groups.contains_key(&group) {
-                            return Err("标签组已关闭".into());
+                            return Err(self.text(
+                                "component.feedback.the.tab.group.is.closed",
+                                &json!({}),
+                                "标签组已关闭",
+                            ));
                         }
                         host.zoom_group_id = if host.zoom_group_id.as_deref() == Some(&group) {
                             None
@@ -972,13 +1208,25 @@ impl AppCore {
                         host.revision += 1;
                     }
                     "moveGroup" => host.relocate_group(
-                        action["sourceGroupId"].as_str().ok_or("缺少源标签组")?,
+                        action["sourceGroupId"].as_str().ok_or_else(|| {
+                            self.text(
+                                "component.feedback.the.source.tab.group.is.missing",
+                                &json!({}),
+                                "缺少源标签组",
+                            )
+                        })?,
                         &group,
                         action["edge"].as_str().unwrap_or("center"),
                         self.next_id(),
                     )?,
                     "mergeGroup" => host.merge_group(
-                        action["sourceGroupId"].as_str().ok_or("缺少源标签组")?,
+                        action["sourceGroupId"].as_str().ok_or_else(|| {
+                            self.text(
+                                "component.feedback.the.source.tab.group.is.missing",
+                                &json!({}),
+                                "缺少源标签组",
+                            )
+                        })?,
                         &group,
                     )?,
                     "closeEmptyGroup" => {
@@ -987,13 +1235,17 @@ impl AppCore {
                             .get(&group)
                             .is_none_or(|g| !g.view_ids.is_empty())
                         {
-                            return Err("标签组仍有页面，请先关闭页面".into());
+                            return Err(self.text("component.feedback.the.tab.group.still.contains.pages.close.the.pages.first",&json!({}),"标签组仍有页面，请先关闭页面"));
                         }
                         host.remove_group(&group)?;
                     }
                     "focusGroup" => {
                         if !host.groups.contains_key(&group) {
-                            return Err("标签组已关闭".into());
+                            return Err(self.text(
+                                "component.feedback.the.tab.group.is.closed",
+                                &json!({}),
+                                "标签组已关闭",
+                            ));
                         }
                         host.focused_group_id = group;
                         host.revision += 1;
@@ -1004,9 +1256,19 @@ impl AppCore {
                 w.hosts.insert(window.into(), host);
             }
             "open" | "toggle" | "locate" => {
-                let request = action["requestId"].as_str().ok_or("缺少 requestId")?;
+                let request = action["requestId"].as_str().ok_or_else(|| {
+                    self.text(
+                        "component.feedback.requestid.is.missing",
+                        &json!({}),
+                        "缺少 requestId",
+                    )
+                })?;
                 if request.len() > 128 {
-                    return Err("requestId 过长".into());
+                    return Err(self.text(
+                        "component.feedback.requestid.is.too.long",
+                        &json!({}),
+                        "requestId 过长",
+                    ));
                 }
                 let request_key = format!("{}:{request}", context.workspace_id);
                 if let Some(id) = ui.requests.get(&request_key) {
@@ -1014,11 +1276,24 @@ impl AppCore {
                         json!({"viewId":id,"windowId":ui.workspaces[&context.workspace_id].view_window(id)}),
                     );
                 }
-                let d = ui.definitions.get(key).ok_or("组件未登记")?.clone();
-                let state = ui
-                    .workspaces
-                    .get(&context.workspace_id)
-                    .ok_or("组件尚未就绪")?;
+                let d = ui
+                    .definitions
+                    .get(key)
+                    .ok_or_else(|| {
+                        self.text(
+                            "component.feedback.the.component.is.not.registered",
+                            &json!({}),
+                            "组件未登记",
+                        )
+                    })?
+                    .clone();
+                let state = ui.workspaces.get(&context.workspace_id).ok_or_else(|| {
+                    self.text(
+                        "component.feedback.the.component.is.not.ready",
+                        &json!({}),
+                        "组件尚未就绪",
+                    )
+                })?;
                 let host = state.host(window)?;
                 let current = [&host.left.active_view_id, &host.right.active_view_id]
                     .into_iter()
@@ -1079,18 +1354,32 @@ impl AppCore {
                 }
             }
             "select" | "focus" => {
-                let id = action["viewId"].as_str().ok_or("缺少 viewId")?;
+                let id = action["viewId"].as_str().ok_or_else(|| {
+                    self.text(
+                        "component.feedback.viewid.is.missing",
+                        &json!({}),
+                        "缺少 viewId",
+                    )
+                })?;
                 ui.clock += 1;
                 let clock = ui.clock;
                 let w = ui
                     .workspaces
                     .get_mut(&context.workspace_id)
-                    .ok_or("组件工作区已关闭")?;
-                let v = w
-                    .views
-                    .iter_mut()
-                    .find(|v| v.id == id)
-                    .ok_or("组件页面已关闭")?;
+                    .ok_or_else(|| {
+                        self.text(
+                            "component.feedback.the.component.workspace.is.closed",
+                            &json!({}),
+                            "组件工作区已关闭",
+                        )
+                    })?;
+                let v = w.views.iter_mut().find(|v| v.id == id).ok_or_else(|| {
+                    self.text(
+                        "component.feedback.the.component.page.is.closed",
+                        &json!({}),
+                        "组件页面已关闭",
+                    )
+                })?;
                 v.last_used = clock;
                 if ui
                     .definitions
@@ -1107,21 +1396,49 @@ impl AppCore {
                 let w = ui
                     .workspaces
                     .get_mut(&context.workspace_id)
-                    .ok_or("组件工作区已关闭")?;
+                    .ok_or_else(|| {
+                        self.text(
+                            "component.feedback.the.component.workspace.is.closed",
+                            &json!({}),
+                            "组件工作区已关闭",
+                        )
+                    })?;
                 match action["side"].as_str() {
                     Some("left") => w.host_mut(window)?.left.active_view_id = None,
                     Some("right") => w.host_mut(window)?.right.active_view_id = None,
-                    _ => return Err("无效侧栏".into()),
+                    _ => {
+                        return Err(self.text(
+                            "component.feedback.invalid.sidebar",
+                            &json!({}),
+                            "无效侧栏",
+                        ))
+                    }
                 }
                 w.host_mut(window)?.revision += 1;
             }
             "preference" | "recommend" => {
                 if ui.error.is_some() {
-                    return Err("布局原文件异常，请先修复 ui-layout.json".into());
+                    return Err(self.text("component.feedback.the.original.layout.file.is.invalid.repair.ui.layout.json.first",&json!({}),"布局原文件异常，请先修复 ui-layout.json"));
                 }
-                let d = ui.definitions.get(key).ok_or("组件未登记")?.clone();
+                let d = ui
+                    .definitions
+                    .get(key)
+                    .ok_or_else(|| {
+                        self.text(
+                            "component.feedback.the.component.is.not.registered",
+                            &json!({}),
+                            "组件未登记",
+                        )
+                    })?
+                    .clone();
                 let mut prefs = ui.preferences.clone();
-                let p = prefs.definitions.get_mut(key).ok_or("布局尚未就绪")?;
+                let p = prefs.definitions.get_mut(key).ok_or_else(|| {
+                    self.text(
+                        "component.feedback.the.layout.is.not.ready",
+                        &json!({}),
+                        "布局尚未就绪",
+                    )
+                })?;
                 if op == "recommend" {
                     p.side = d.definition.default_side;
                     p.side_customized = false;
@@ -1131,7 +1448,11 @@ impl AppCore {
                 }
                 if let Some(side) = action["side"].as_str() {
                     if !["left", "right"].contains(&side) {
-                        return Err("无效侧栏".into());
+                        return Err(self.text(
+                            "component.feedback.invalid.sidebar",
+                            &json!({}),
+                            "无效侧栏",
+                        ));
                     }
                     p.side = side.into();
                     p.side_customized = true;
@@ -1143,36 +1464,140 @@ impl AppCore {
                     if !["none", "reveal", "createOne"].contains(&startup)
                         || (d.definition.instance_policy == "perResource" && startup != "none")
                     {
-                        return Err("无效默认打开方式".into());
+                        return Err(self.text(
+                            "component.feedback.invalid.default.opening.behavior",
+                            &json!({}),
+                            "无效默认打开方式",
+                        ));
                     }
                     p.startup = startup.into();
                 }
                 if let Some(order) = action["order"].as_u64() {
-                    p.order = u32::try_from(order).map_err(|_| "顺序过大")?;
+                    p.order = u32::try_from(order).map_err(|_| {
+                        self.text(
+                            "component.feedback.the.order.value.is.too.large",
+                            &json!({}),
+                            "顺序过大",
+                        )
+                    })?;
                 }
                 let next = p.clone();
-                storage::write_json(&ui.root.join("ui-layout.json"), &prefs)?;
+                storage::write_json_localized(
+                    ui.language,
+                    &ui.root.join("ui-layout.json"),
+                    &prefs,
+                )?;
                 ui.preferences = prefs;
                 for w in ui.workspaces.values_mut() {
                     w.preferences.insert(key.into(), next.clone());
                 }
             }
             "reorder" => {
-                let id = action["viewId"].as_str().ok_or("缺少 viewId")?;
-                let index = action["index"].as_u64().ok_or("缺少顺序")? as usize;
+                let id = action["viewId"].as_str().ok_or_else(|| {
+                    self.text(
+                        "component.feedback.viewid.is.missing",
+                        &json!({}),
+                        "缺少 viewId",
+                    )
+                })?;
+                let index = action["index"].as_u64().ok_or_else(|| {
+                    self.text(
+                        "component.feedback.the.order.is.missing",
+                        &json!({}),
+                        "缺少顺序",
+                    )
+                })? as usize;
                 let w = ui
                     .workspaces
                     .get_mut(&context.workspace_id)
-                    .ok_or("组件工作区已关闭")?;
+                    .ok_or_else(|| {
+                        self.text(
+                            "component.feedback.the.component.workspace.is.closed",
+                            &json!({}),
+                            "组件工作区已关闭",
+                        )
+                    })?;
                 let host = w.host_mut(window)?;
-                let group = host.group_of(id).ok_or("页面不在中央标签组中")?;
+                let group = host.group_of(id).ok_or_else(|| {
+                    self.text(
+                        "component.feedback.the.page.is.not.in.a.central.tab.group",
+                        &json!({}),
+                        "页面不在中央标签组中",
+                    )
+                })?;
                 host.place(id, &group, index, false)?;
             }
-            _ => return Err("未知组件 UI 操作".into()),
+            _ => {
+                return Err(self.text(
+                    "component.feedback.unknown.component.ui.operation.98",
+                    &json!({}),
+                    "未知组件 UI 操作",
+                ))
+            }
         }
         self.sync_shared_ui_locked(&ui);
         drop(_workbench);
         self.workspace_changed();
         Ok(result)
+    }
+}
+
+#[cfg(test)]
+mod localization_metadata_tests {
+    use super::*;
+
+    #[test]
+    fn explicit_custom_titles_clear_generated_messages_and_invalid_metadata_is_atomic() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut runtime = Runtime::open(directory.path()).unwrap();
+        let context:Context=serde_json::from_value(json!({"serverId":"server","connectionId":"connection","workspaceId":"workspace","generation":1})).unwrap();
+        runtime
+            .workspaces
+            .entry("workspace".into())
+            .or_default()
+            .views
+            .push(View {
+                id: "view".into(),
+                calls: Default::default(),
+                creation: Default::default(),
+                definition_key: "plugin:terminal".into(),
+                plugin_id: "plugin".into(),
+                plugin_instance_id: "instance".into(),
+                context,
+                resource_key: None,
+                parent_view_id: None,
+                params: Value::Null,
+                title: "Terminal 1".into(),
+                dirty: false,
+                title_message: Some(json!({"key":"titles.terminal","args":{"number":1}})),
+                busy: false,
+                error: None,
+                last_used: 0,
+                ui_requested: true,
+            });
+        assert!(runtime
+            .update_metadata("view", &json!({"title":"指定命令 <>&","titleMessage":null}))
+            .unwrap());
+        let view = runtime.view("view").unwrap();
+        assert_eq!(view.title, "指定命令 <>&");
+        assert_eq!(view.title_message, None);
+        assert!(runtime
+            .update_metadata(
+                "view",
+                &json!({"title":"Must not commit","titleMessage":{"key":"invalid","args":{}}})
+            )
+            .is_err());
+        assert_eq!(runtime.view("view").unwrap().title, "指定命令 <>&");
+        runtime
+            .update_metadata(
+                "view",
+                &json!({"titleMessage":{"key":"titles.terminal","args":{"number":2}}}),
+            )
+            .unwrap();
+        assert!(runtime.view("view").unwrap().title_message.is_some());
+        runtime
+            .update_metadata("view", &json!({"title":"Custom again"}))
+            .unwrap();
+        assert_eq!(runtime.view("view").unwrap().title_message, None);
     }
 }

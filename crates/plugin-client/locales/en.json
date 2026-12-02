@@ -1,0 +1,12 @@
+{
+  "closed": "Core communication has ended",
+  "frameLimit": "The control frame exceeds 64 KiB",
+  "busy": "The component request queue is full",
+  "timeout": "The component request timed out; the result is unconfirmed",
+  "apiMismatch": "Core API mismatch; API 2.3 is required",
+  "initializing": "Initialization has already started or completed",
+  "notInitialized": "The plugin has not initialized",
+  "handlerMissing": "The command handler is not registered",
+  "queueFull": "The plugin queue is full",
+  "protocol": "JSON-RPC 2.0 is required"
+}

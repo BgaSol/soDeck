@@ -70,7 +70,13 @@ impl AppCore {
             return Ok(None);
         }
         if !state.busy.insert(id.clone()) {
-            return Err("该组件已有更新任务".into());
+            return Err(update_text(
+                self.locale().language,
+                "task.componentBusy",
+                &serde_json::json!({}),
+                "该组件已有更新任务",
+            )
+            .into());
         }
         state.candidates.insert(id.clone(), job.manifest.clone());
         let view = state.items.entry(id.clone()).or_insert_with(|| UpdateView {
@@ -94,7 +100,13 @@ impl AppCore {
         let mutation = self.mutations.lock().unwrap();
         let mut state = self.updates.inner.lock().unwrap();
         if self.is_closing() || state.is_busy() {
-            return Err("已有更新任务在处理中，或应用正在退出，请稍后重试".into());
+            return Err(update_text(
+                self.locale().language,
+                "task.busyOrClosing",
+                &serde_json::json!({}),
+                "已有更新任务在处理中，或应用正在退出，请稍后重试",
+            )
+            .into());
         }
         if let Some(error) = &state.cache_error {
             return Err(error.clone());
@@ -116,7 +128,13 @@ impl AppCore {
         let invalid = {
             let state = self.updates.inner.lock().unwrap();
             if state.official_installing || self.is_closing() {
-                return Err("当前正在安装或退出，请稍后重试".into());
+                return Err(update_text(
+                    self.locale().language,
+                    "task.installingOrClosing",
+                    &serde_json::json!({}),
+                    "当前正在安装或退出，请稍后重试",
+                )
+                .into());
             }
             !paused && state.cache_error.is_some()
         };
@@ -128,7 +146,14 @@ impl AppCore {
                     &file,
                     root.join(format!("updates-cache-invalid-{}.json", self.next_id())),
                 )
-                .map_err(|e| format!("无法保留原更新记录：{e}"))?;
+                .map_err(|e| {
+                    update_text(
+                        self.locale().language,
+                        "cache.preserve",
+                        &serde_json::json!({"error":e.to_string()}),
+                        "Update failed",
+                    )
+                })?;
             }
         }
         {
@@ -347,9 +372,19 @@ impl AppCore {
             .filter(|view| ["error", "incompatible"].contains(&view.phase.as_str()))
             .count();
         let title = if failed == 0 {
-            format!("{ready} 项更新已准备好")
+            update_text(
+                self.locale().language,
+                "summary.ready",
+                &serde_json::json!({"count":ready}),
+                "Update failed",
+            )
         } else {
-            format!("{ready} 项已准备好，{failed} 项需要处理")
+            update_text(
+                self.locale().language,
+                "summary.attention",
+                &serde_json::json!({"ready":ready,"count":failed}),
+                "Update failed",
+            )
         };
         let existing = self.store.lock().unwrap().messages.iter().any(|message| {
             message.source == "core"
@@ -364,7 +399,13 @@ impl AppCore {
                 instance_id: None,
                 received_at: crate::core::now(),
                 title,
-                body: "打开软件更新查看结果；方便时再重启，当前连接和任务不会自动中断。".into(),
+                body: update_text(
+                    self.locale().language,
+                    "summary.body",
+                    &serde_json::json!({}),
+                    "打开软件更新查看结果；方便时再重启，当前连接和任务不会自动中断。",
+                )
+                .into(),
                 level: if failed > 0 { "warning" } else { "success" }.into(),
                 read: false,
                 count: 1,
@@ -383,6 +424,61 @@ impl AppCore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn localized_summary_keeps_actions_deduplication_and_historical_text() {
+        let directory = tempfile::tempdir().unwrap();
+        let core = AppCore::open(directory.path().to_owned(), "1.0.0".into()).unwrap();
+        core.set_language("en").unwrap();
+        core.updates.inner.lock().unwrap().items.insert(
+            CORE_ID.into(),
+            UpdateView {
+                id: CORE_ID.into(),
+                phase: "ready".into(),
+                version: Some("2.0.0".into()),
+                ..Default::default()
+            },
+        );
+        core.publish_update_summary();
+        let first = core.messages().pop().unwrap();
+        assert_eq!(first.title, "1 update is ready");
+        assert_eq!(first.level, "success");
+        assert_eq!(
+            first.body,
+            "Open Software updates to review the results. Restart when convenient; current connections and tasks will not be interrupted automatically."
+        );
+        assert!(matches!(first.action, Some(MessageAction::OpenUpdates)));
+        core.set_language("zh-CN").unwrap();
+        core.publish_update_summary();
+        core.updates
+            .inner
+            .lock()
+            .unwrap()
+            .control
+            .last_summary
+            .clear();
+        core.publish_update_summary();
+        let messages = core.messages();
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0].id, first.id);
+        assert_eq!(messages[0].title, first.title);
+        assert_eq!(messages[0].body, first.body);
+        core.set_language("en").unwrap();
+        core.update_phase(CORE_ID, "error", Some("remote 原文".into()));
+        core.publish_update_summary();
+        let messages = core.messages();
+        let failed = messages
+            .iter()
+            .find(|message| message.id != first.id)
+            .unwrap();
+        assert_eq!(failed.title, "0 ready; 1 update needs attention");
+        assert_eq!(failed.level, "warning");
+        assert!(matches!(failed.action, Some(MessageAction::OpenUpdates)));
+        assert_ne!(failed.dedupe_key, first.dedupe_key);
+        assert_eq!(
+            core.update_views()[CORE_ID].error.as_deref(),
+            Some("remote 原文")
+        );
+    }
     #[test]
     fn retry_budget_and_pause_are_durable_and_success_releases_intent() {
         let directory = std::env::temp_dir().join(format!(

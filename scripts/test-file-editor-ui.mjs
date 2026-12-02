@@ -31,6 +31,14 @@ try{
  assert.equal(await page.evaluate(()=>changes),changes,'Search does not edit');
  await page.getByLabel('文件语言').selectOption('plaintext');assert.equal(await page.evaluate(()=>editor.model.getLanguageId()),'plaintext');assert.equal(await page.evaluate(()=>changes),changes);
  const state=await page.evaluate(()=>editor.state()),text=await page.evaluate(()=>editor.value());await page.evaluate(({text,state})=>mount(text,'/etc/nginx/nginx.conf',state),{text,state});assert.deepEqual(await page.evaluate(()=>editor.state().search),state.search);assert.equal(await page.evaluate(()=>editor.model.getLanguageId()),'plaintext');
+ await page.evaluate(()=>{window.localeModel=editor.model;window.localeInstance=editor.editor;window.localeQuery=document.querySelector('.editor-find input');editor.setText(editor.value()+'\n# locale');localeQuery.focus();localeQuery.setSelectionRange(1,3);window.localeState=editor.state();document.documentElement.lang='en';editor.languageChanged();});
+ assert.equal(await page.getByRole('textbox',{name:'Find in current file'}).count(),1);
+ assert.equal(await page.getByLabel('File language').inputValue(),'plaintext');
+ assert.deepEqual(await page.evaluate(()=>editor.state()),await page.evaluate(()=>localeState));
+ assert(await page.evaluate(()=>editor.model===localeModel&&editor.editor===localeInstance&&document.activeElement===localeQuery&&localeQuery.selectionStart===1&&localeQuery.selectionEnd===3),'Language updates preserve the model, editor, active search node and selection');
+ await page.waitForFunction(()=>document.querySelector('.editor-find-count').textContent.endsWith('2 matches'));
+ await page.evaluate(()=>{document.documentElement.lang='zh-CN';editor.languageChanged();editor.focus();});
+ await page.keyboard.press('Control+z');assert.equal(await page.evaluate(()=>editor.value()),text,'Undo history survives both language directions');
  await page.getByRole('button',{name:'关闭搜索'}).click();assert.equal(await page.locator('.minimap canvas').count()>0,true);
  await page.evaluate(()=>mount('a'.repeat(1048576),'dense.txt'));
  await page.evaluate(()=>editor.focus());await page.keyboard.press('Control+End');await page.keyboard.type('b');
@@ -161,5 +169,32 @@ try{
  await page.evaluate(()=>{mount('old\n','menu.txt');window.originalPosition=SoDeckMenuPosition.attachMenuPosition;window.pendingReady=[];window.positionDisposals=0;SoDeckMenuPosition.attachMenuPosition=(...args)=>{const real=originalPosition(...args);return {...real,ready:new Promise(resolve=>pendingReady.push(()=>real.ready.then(resolve))),dispose(){positionDisposals++;real.dispose();}}};});
  await dimensions(330,220);await openMenu();await page.keyboard.press('Escape');await openMenu();await page.evaluate(()=>pendingReady[0]());await page.waitForTimeout(20);assert(await page.evaluate(()=>editor.editor.hasTextFocus()),'A closed menu ready callback cannot steal focus');await page.evaluate(()=>pendingReady[1]());await page.waitForFunction(()=>document.activeElement.textContent==='剪切');await page.keyboard.press('Escape');assert.equal(await page.evaluate(()=>positionDisposals),2);
  await page.evaluate(()=>{SoDeckMenuPosition.attachMenuPosition=originalPosition;});await openMenu();await page.evaluate(()=>editor.dispose());assert.equal(await menu.count(),0);
- assert.deepEqual(errors,[]);console.log('File editor passed: real input/undo, byte limits, current-model search, dense full navigation, syntax, minimap, clipboard, state, narrow themes and owned menus');
-}catch(error){console.log(await page.locator('.monaco-scrollable-element>.scrollbar.vertical').evaluate(el=>({style:el.getAttribute('style'),visible:getComputedStyle(el).visibility,opacity:getComputedStyle(el).opacity,mode:document.querySelector('#editor-host').dataset.scrollRail})));throw error;}finally{await browser.close();await vite.close();const target=path.resolve(menuDirectory);assert.equal(path.dirname(target),path.resolve(os.tmpdir()));assert(path.basename(target).startsWith('sodeck-editor-menu-'));fs.rmSync(target,{recursive:true,force:true});}
+ await page.route(url+'editor-page.html',route=>route.fulfill({contentType:'text/html',body:`<!doctype html><html lang="en"><head><meta charset="utf-8"><link rel="stylesheet" href="/file-editor/editor.css"></head><body><main id="root"></main><script type="module">
+ import {mountRemoteFileEditor} from '/file-editor/index.js';
+ const bytes=new TextEncoder().encode('server { # 中文 Save 导出草稿 \\n}\\n'),draftRef={documentId:'document',revision:'1'};
+ window.requests=[];window.sodeck={locale:{preference:'en',language:'en',revision:'1'},request:async(method,params)=>{requests.push({method,params});if(params.action==='draft.describe'){await new Promise(resolve=>window.finishReading=resolve);return {path:'/etc/保存.conf',size:bytes.length,draftRef};}if(params.action==='draft.chunk')return {draftRef,data:Array.from(bytes)};if(params.action==='save.status')return {state:'idle'};return {};},prepared(){queueMicrotask(()=>dispatchEvent(new CustomEvent('sodeck:surfaceReady')));},flushed(){}};
+ const mount={readOnly:false,context:{workspaceId:'w',serverId:'s',connectionId:'c',generation:1},data:{fileId:'file',path:'/etc/保存.conf'},tokens:{panel:'#ffffff',text:'#263044',muted:'#64748b','color-scheme':'light'},settings:{pageId:'editor',definitionToken:'settings',revision:'1',values:{font:{source:'local',family:'monospace'},fontSize:14,lineHeight:1.5,wordWrap:false,tabSize:4}}};
+ window.pageEditor=mountRemoteFileEditor({root:document.querySelector('#root'),mount});
+ window.changeLanguage=language=>{sodeck.locale={preference:language,language,revision:String(Number(sodeck.locale.revision)+1)};document.documentElement.lang=language;dispatchEvent(new CustomEvent('sodeck:localeChanged',{detail:{locale:sodeck.locale}}));};
+ </script></body></html>`}));
+ await page.setViewportSize({width:1100,height:760});await page.goto(url+'editor-page.html');
+ await page.waitForFunction(()=>typeof finishReading==='function');
+ assert.equal(await page.getByRole('button',{name:'Export draft',exact:true}).count(),1,'The production page starts directly in English');
+ assert.match(await page.locator('.status').innerText(),/Reading file/);
+ await page.evaluate(()=>changeLanguage('zh-CN'));assert.match(await page.locator('.status').innerText(),/正在读取文件/);
+ await page.evaluate(()=>{changeLanguage('en');finishReading();});await page.waitForFunction(()=>document.querySelector('[data-ready="true"]'));
+ await page.evaluate(()=>{window.realEditor=document.querySelector('.code-editor').sodeckEditor;window.realModel=realEditor.model;realEditor.openSearch();});
+ const realQuery=page.getByRole('textbox',{name:'Find in current file'});await realQuery.fill('中文');await page.waitForFunction(()=>document.querySelector('.editor-find-count').textContent.includes('1 match'));
+ await realQuery.evaluate(node=>{window.realSearch=node;node.setSelectionRange(0,1);});const realState=await page.evaluate(()=>realEditor.state());
+ await page.evaluate(()=>changeLanguage('zh-CN'));
+ assert.equal(await page.getByRole('button',{name:'导出草稿',exact:true}).count(),1);
+ assert.equal(await page.getByRole('textbox',{name:'查找当前文件'}).inputValue(),'中文');
+ assert.equal(await page.locator('.path').textContent(),'/etc/保存.conf');
+ assert(await page.evaluate(()=>document.querySelector('.code-editor').sodeckEditor===realEditor&&realEditor.model===realModel&&document.activeElement===realSearch&&realSearch.selectionStart===0&&realSearch.selectionEnd===1));
+ assert.deepEqual(await page.evaluate(()=>realEditor.state()),realState);
+ assert.match(await page.evaluate(()=>realEditor.value()),/中文 Save 导出草稿/,'File content is preserved verbatim');
+ await page.evaluate(()=>changeLanguage('en'));assert.equal(await page.getByRole('button',{name:'Export draft',exact:true}).count(),1);
+ assert.equal(await page.evaluate(()=>requests.filter(r=>r.params.action==='draft.describe').length),1,'Language switches do not reload the document');
+ await page.evaluate(()=>pageEditor.dispose());
+ assert.deepEqual(errors,[]);console.log('File editor passed: real input/undo, byte limits, current-model search, dense full navigation, syntax, minimap, clipboard, state, narrow themes, owned menus and production-page language continuity');
+}catch(error){console.log(await page.evaluate(()=>({status:document.querySelector('.status')?.textContent,html:document.body.innerHTML.slice(-4000)})));throw error;}finally{await browser.close();await vite.close();const target=path.resolve(menuDirectory);assert.equal(path.dirname(target),path.resolve(os.tmpdir()));assert(path.basename(target).startsWith('sodeck-editor-menu-'));fs.rmSync(target,{recursive:true,force:true});}
