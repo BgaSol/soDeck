@@ -11,7 +11,7 @@ export type ServerCommand=
   | {kind:'focus';id:string;attempt:string}
   | {kind:'cancel-attempt';attempt:string}
   | {kind:'continue-attempt';attempt:string;question:string};
-export interface ServerAction {command:ServerCommand;label:string;group:'connection'|'create'|'record'|'delete';disabled?:string;danger?:boolean}
+export interface ServerAction {command:ServerCommand;label:string;detailLabel?:string;group:'connection'|'create'|'record'|'delete';disabled?:string;danger?:boolean}
 export function serverActions(node:ConnectionNode|undefined,tree:ConnectionTree,connection:ConnectionView|undefined,unavailable=''):ServerAction[]{
   if(!node)return [
     {command:{kind:'new-server'},label:t("server.actions.new.ssh.server",{},"新增 SSH 服务器"),group:'create',disabled:unavailable},
@@ -31,7 +31,7 @@ export function serverActions(node:ConnectionNode|undefined,tree:ConnectionTree,
   }
   let invalid=unavailable;try{routeTo(tree,path);}catch(error){invalid=String(error).replace(/^Error: /,'');}
   actions.push({command:{kind:'new-via',path},label:t("server.actions.new.server.through.this.node",{},"经此节点新增服务器"),group:'create',disabled:invalid},
-    {command:{kind:'edit',id,path},label:connection?.state==='failed'?t("server.actions.edit.connection.details",{},"编辑连接资料"):t("server.actions.edit.details",{},"编辑资料"),group:'record',disabled:unavailable},
+    {command:{kind:'edit',id,path},label:connection?.state==='failed'?t("server.actions.edit.connection.details",{},"编辑连接资料"):t("server.actions.edit.details",{},"编辑资料"),detailLabel:connection?.state==='failed'?t("server.actions.edit.connection.details",{},"编辑连接资料"):t("server.views.edit",{},"编辑"),group:'record',disabled:unavailable},
     {command:{kind:'copy',id,path},label:t("server.actions.duplicate.details",{},"复制资料"),group:'record',disabled:unavailable},
     {command:{kind:'delete',id,path},label:t("server.actions.delete.details",{},"删除资料"),group:'delete',danger:true,disabled:unavailable||(connection?.state==='connecting'?t("server.actions.cancel.the.connection.and.wait.for.it.to",{},"请先取消连接并等待结束"):'')});
   if(node.kind==='ssh')actions.splice(actions.length-1,0,{command:{kind:'share',id,path},label:t("server.actions.share.connections",{},"分享连接"),group:'record',disabled:unavailable});

@@ -36,7 +36,7 @@ const secretState = (r: Endpoint) => r.authentication.hasSavedSecret ? t("server
 export function commandButton(item:ServerAction,detail=false){
   const c=item.command,record='id'in c?`data-id="${e(c.id)}"`:'';
   const legacy=c.kind==='edit'||c.kind==='copy'||c.kind==='delete'||c.kind==='locate-target'?`data-server-action="${c.kind}"`:c.kind==='connect'||c.kind==='focus'?`data-connect-server="${'id'in c?e(c.id):''}"`:'';
-  const label=detail?c.kind==='edit'?(item.label===t("server.views.edit.connection.details",{},"编辑连接资料")?item.label:t("server.views.edit",{},"编辑")):c.kind==='copy'?t("server.views.copy",{},"复制"):c.kind==='delete'?t("server.views.delete",{},"删除"):item.label:item.label;
+  const label=detail?item.detailLabel??(c.kind==='copy'?t("server.views.copy",{},"复制"):c.kind==='delete'?t("server.views.delete",{},"删除"):item.label):item.label;
   return `<button type="button" data-dom-key="action:${c.kind}" data-server-command="${e(JSON.stringify(c))}" ${record} ${legacy} class="${item.danger?'quiet danger':item.group==='connection'&&c.kind!=='cancel-attempt'?'primary':''}" ${item.disabled?`disabled title="${e(item.disabled)}"`:''}>${e(label)}</button>`;
 }
 function details(c:Catalog,node:ConnectionNode,tree:ConnectionTree,connection?:ConnectionView,unavailable='') {

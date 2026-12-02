@@ -13,7 +13,7 @@ export interface StatusViewState {
 
 export function health(s: Snapshot) {
   return s.storageErrors.length || s.plugins.some(p => p.status === "failed" || p.updateError)
-    || s.network?.connections?.some(c => c.state === "failed") ? t("status.needs.attention",{},"需关注") : t("status.healthy",{},"正常");
+    || s.network?.connections?.some(c => c.state === "failed") ? 'attention' : 'healthy';
 }
 
 export function byteSize(value: string | number) {
@@ -54,7 +54,7 @@ function networkCard(s: Snapshot, total: NetworkTotal, view: StatusViewState) {
 export function status(s: Snapshot, view: StatusViewState = { paused: false, onlyErrors: false, updatedAt: 0, networkStale: false }) {
   const failed = s.plugins.filter(p => p.status === "failed" || p.updateError);
   const failedConnections = s.network?.connections?.filter(c => c.state === "failed") ?? [];
-  const attention = health(s) !== t("status.healthy",{},"正常") || view.networkStale;
+  const attention = health(s) === 'attention' || view.networkStale;
   const totals = s.network?.servers ?? [];
   const shown = view.onlyErrors ? totals.filter(t => needsAttention(s, t.serverId)) : totals;
   const working = s.plugins.filter(p => p.status === "starting" || p.status === "stopping").length;

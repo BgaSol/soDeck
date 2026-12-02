@@ -58,6 +58,11 @@ try{
  assert.equal(await input.inputValue(),'草稿 <>&');assert.equal(await page.locator('#settings-save').isEnabled(),true);
  await page.evaluate(()=>{component.dispose();document.querySelector('#component-test')?.remove();settings.mount(true);paint();});
  await captureLanguageLayouts('general');
+ const healthCodes=await page.evaluate(async()=>{
+  const {health}=await import('/status.ts');const healthy={storageErrors:[],plugins:[]},failed={storageErrors:['raw error'],plugins:[]};
+  return ['en','zh-CN'].map(language=>{accept({preference:language,language,revision:String(BigInt(locale().revision)+1n)});return [health(healthy),health(failed)];});
+ });
+ assert.deepEqual(healthCodes,[['healthy','attention'],['healthy','attention']],'Health decisions are independent of translated labels');
  await page.evaluate(async()=>{
   const {DomRegion,withLanguageUpdate}=await import('/dom-update.ts');
   const root=document.createElement('section');document.body.append(root);
