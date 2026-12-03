@@ -737,7 +737,7 @@
     "build": "Windows x64 release build and NSIS packaging passed"
   },
   "winget": {
-    "status": "submitted; CLA and upstream validation pending",
+    "status": "submitted; CLA passed; upstream installation validation and acceptance pending",
     "legacyFailureRuns": [
       47075096932,
       47078902397,
@@ -873,14 +873,187 @@
       "number": 496036,
       "state": "open",
       "merged": false,
-      "head": "c6c99b2264876824a66d5f3b41aec95597f4b2c7"
+      "head": "c6c99b2264876824a66d5f3b41aec95597f4b2c7",
+      "checkedAt": "2026-12-03T11:31:29.566Z",
+      "checks": [
+        {
+          "name": "09. Installer Metadata Validation",
+          "status": "QUEUED",
+          "conclusion": ""
+        },
+        {
+          "name": "10. Validation Completed",
+          "status": "QUEUED",
+          "conclusion": ""
+        },
+        {
+          "name": "08. Installation Validation",
+          "status": "IN_PROGRESS",
+          "conclusion": ""
+        },
+        {
+          "name": "01. Pull Request Validation",
+          "status": "COMPLETED",
+          "conclusion": "SUCCESS"
+        },
+        {
+          "name": "02. Manifest Validation",
+          "status": "COMPLETED",
+          "conclusion": "SUCCESS"
+        },
+        {
+          "name": "03. URLs Validation",
+          "status": "COMPLETED",
+          "conclusion": "SUCCESS"
+        },
+        {
+          "name": "04. URL Domain Validation",
+          "status": "COMPLETED",
+          "conclusion": "SUCCESS"
+        },
+        {
+          "name": "05. Manifest Policy Validation",
+          "status": "COMPLETED",
+          "conclusion": "SUCCESS"
+        },
+        {
+          "name": "06. Catalog Content Verification",
+          "status": "COMPLETED",
+          "conclusion": "SUCCESS"
+        },
+        {
+          "name": "07. Installers Scan",
+          "status": "COMPLETED",
+          "conclusion": "SUCCESS"
+        },
+        {
+          "name": "license/cla",
+          "status": "COMPLETED",
+          "conclusion": "SUCCESS"
+        }
+      ],
+      "claConfirmation": "https://github.com/microsoft/winget-pkgs/pull/496036#issuecomment-7376396904"
     },
     "limitations": [
       "Local-manifest test unblocks only the cache EXE with matching exact Release SHA-256; source-install reputation is not verified.",
       "Default-source install/upgrade and next normal release automatic maintenance remain unverified.",
       "Standard user elevation, custom install directory, simultaneous installation, full updater crossover and WebView2 missing-runtime matrix are not part of this native script."
     ],
-    "submissionIdentity": "Existing maintainer GitHub OAuth session, supplied to WingetCreate through environment only. Not copied into Actions Secrets."
+    "submissionIdentity": "Existing maintainer GitHub OAuth session, supplied to WingetCreate through environment only. Not copied into Actions Secrets.",
+    "finalNativeVerification": {
+      "run": 47092774874,
+      "url": "https://github.com/BgaSol/soDeck/actions/runs/47092774874",
+      "workflowSource": "fc0677fa2690e24dcab06be5abf6ef543ce49a5b",
+      "conclusion": "success",
+      "reports": [
+        {
+          "architecture": "x64",
+          "target": "x86_64-pc-windows-msvc",
+          "version": "2.15.1",
+          "source": "110de115ef96a990a4b3e9021fd7bb157a0ad32c",
+          "baselineTag": "v2.15.0",
+          "baselineSelectionSha256": "a065fa56fa720b076852e1d2069ed3bb5419465995d5e792a69954111e22717a",
+          "selectionSha256": "3c3a2e445ed2c719e1a13051f17c590621383c80dcf495f5a68bbbdc62ba1e0c",
+          "toolCommit": "a25f6c8e0b24ddd8f628c04ca33de309494b24c9",
+          "passed": true,
+          "scopes": [
+            {
+              "scope": "user",
+              "freshInstall": true,
+              "smoke": true,
+              "manualInstallUpgrade": true,
+              "wingetInstallUpgrade": true,
+              "reinstall": true,
+              "uninstall": true,
+              "dataPreserved": true,
+              "autostartPreserved": true
+            },
+            {
+              "scope": "machine",
+              "freshInstall": true,
+              "smoke": true,
+              "manualInstallUpgrade": true,
+              "wingetInstallUpgrade": true,
+              "reinstall": true,
+              "uninstall": true,
+              "dataPreserved": true,
+              "autostartPreserved": true
+            }
+          ],
+          "defaultInstall": true,
+          "defaultScope": "user",
+          "localManifestSystemConfirmation": "The isolated local-manifest harness unblocks only the exact Release SHA-256 cache EXE; this does not verify source-install reputation or absence of OS prompts."
+        },
+        {
+          "architecture": "arm64",
+          "target": "aarch64-pc-windows-msvc",
+          "version": "2.15.1",
+          "source": "110de115ef96a990a4b3e9021fd7bb157a0ad32c",
+          "baselineTag": "v2.15.0",
+          "baselineSelectionSha256": "a065fa56fa720b076852e1d2069ed3bb5419465995d5e792a69954111e22717a",
+          "selectionSha256": "3c3a2e445ed2c719e1a13051f17c590621383c80dcf495f5a68bbbdc62ba1e0c",
+          "toolCommit": "a25f6c8e0b24ddd8f628c04ca33de309494b24c9",
+          "passed": true,
+          "scopes": [
+            {
+              "scope": "user",
+              "freshInstall": true,
+              "smoke": true,
+              "manualInstallUpgrade": true,
+              "wingetInstallUpgrade": true,
+              "reinstall": true,
+              "uninstall": true,
+              "dataPreserved": true,
+              "autostartPreserved": true
+            },
+            {
+              "scope": "machine",
+              "freshInstall": true,
+              "smoke": true,
+              "manualInstallUpgrade": true,
+              "wingetInstallUpgrade": true,
+              "reinstall": true,
+              "uninstall": true,
+              "dataPreserved": true,
+              "autostartPreserved": true
+            }
+          ],
+          "defaultInstall": true,
+          "defaultScope": "user",
+          "localManifestSystemConfirmation": "The isolated local-manifest harness unblocks only the exact Release SHA-256 cache EXE; this does not verify source-install reputation or absence of OS prompts."
+        }
+      ]
+    },
+    "automatedSubmission": {
+      "secret": "WINGET_CREATE_GITHUB_TOKEN",
+      "configured": true,
+      "configuredAt": "2026-12-03T11:18:34Z",
+      "credential": "PAT classic",
+      "scopes": [
+        "public_repo"
+      ],
+      "expires": "2027-03-03",
+      "repositoryVariable": "WINGET_SUBMIT",
+      "enabled": false,
+      "workflowMerged": false,
+      "secretBackedSubmissionVerified": false
+    },
+    "finalSourceCheck": {
+      "run": 47092774973,
+      "url": "https://github.com/BgaSol/soDeck/actions/runs/47092774973",
+      "source": "fc0677fa2690e24dcab06be5abf6ef543ce49a5b",
+      "status": "completed",
+      "conclusion": "success",
+      "attempt": 2,
+      "firstFailure": {
+        "attempt": 1,
+        "jobId": 144206266340,
+        "test": "paused_intent_survives_reopen_and_continues_even_with_daily_checks_disabled",
+        "failure": "tests/updates.rs:1936 timed out waiting five seconds for ready/idle (Elapsed)",
+        "localTargetedResult": "Passed unchanged: 1 test, 0 failures, 0.30 seconds",
+        "recovery": "Only failed jobs rerun at the same source; passed without product/test modifications."
+      }
+    }
   },
   "skipped": [
     "netem",
@@ -1015,5 +1188,131 @@
         "anonymousDownload": true
       }
     ]
-  }
+  },
+  "nativeCoreUpgrade": [
+    {
+      "target": "x86_64-pc-windows-msvc",
+      "run": {
+        "id": 47090707458,
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/47090707458"
+      },
+      "from": "2.15.0",
+      "to": "2.15.1",
+      "completed": true,
+      "cleanedUp": true,
+      "fixtureDriven": true,
+      "initialInstallation": "Direct NSIS current-user installation, followed by official updater fixture; not a WinGet-origin crossover test",
+      "discovered": {
+        "completed": true,
+        "manifests": [
+          {
+            "apiVersion": "2.3",
+            "id": "sodeck.core",
+            "manifestUrl": "https://github.com/BgaSol/soDeck/releases/download/v2.15.1/core-update.json",
+            "notes": "# SoDeck 2.15.1\n\nWindows 安装器为“仅当前用户”和“所有用户”安装分别登记带 `/S` 和对应范围的静默卸载命令。Windows 包管理器可以读取该登记执行卸载，不再以空参数打开交互式卸载向导后提前报告成功。默认保留用户资料，已有的登录启动清理和原位更新规则继续生效。\n\n问题在 WinGet 本地清单原生验收中复现：2.15.0 安装成功，`winget uninstall --silent` 日志显示以空参数启动 `uninstall.exe`，命令返回后登记和主程序仍存在。没有将该失败当作卸载通过。实际包回归增加两种安装范围的 `QuietUninstallString` 校验及其真实卸载完成检查。\n\n没有新增生产依赖。分发与验证规则见[分发文档](../distribution.md)，WinGet 上游收录及持续维护的剩余验收见[接入计划](../plans/winget.md)。\n\n## 验证与发行\n\n状态：2026-12-03 已正式发行。[SoDeck 2.15.1](https://github.com/BgaSol/soDeck/releases/tag/v2.15.1)复用同一份已验证原包的完整 20 个附件。[原始打包运行](https://github.com/BgaSol/soDeck/actions/runs/47085502387)使用来源提交 [110de11](https://github.com/BgaSol/soDeck/commit/110de115ef96a990a4b3e9021fd7bb157a0ad32c)，五个平台均原生编译、签名并验收实际包的架构、资源、启动、资料重开和退出，程序包只构建一次。Windows 两种范围的静默卸载登记及真实执行通过；Linux 包含 DEB/AppImage 和原生 Fedora RPM 安装/卸载，macOS 包含 DMG、更新包及原生登录项专项。[永久来源、摘要和报告](v2.15.1-assets.json)保存实际结果。\n\n[来源提交 Check](https://github.com/BgaSol/soDeck/actions/runs/47085509769)最终全部选中任务通过：五平台原生核心、类型/格式、296 项工程脚本和完整 Linux 前端/界面检查。本机类型/格式、296 项脚本、448 项核心测试（22 项按既有条件 ignored）和正式 Windows x64 构建/NSIS 打包通过。Windows x64 的既有 `settings_follow_pending_activation_and_program_rollback` 首轮期望回滚到 0.1.0、观察到 0.1.1，保留为失败；只重跑该任务后同提交通过，未修改生产更新逻辑或测试来掩盖失败。\n\nWinGet 新版本专项和上游收录仍待执行。本地清单尚未具有社区源信誉路径，测试只对精确正式包 SHA-256 匹配的缓存 EXE 解除下载标记；不关闭 SmartScreen，不能据此声明默认源无系统提示。2.15.0 的卸载失败与早期 SmartScreen 现场记录见永久证据和接入计划。\n\n未执行 netem、物理输入/读屏、真实注销登录、完整远程插件组合、WinGet 默认源安装或下一次正常版本的自动维护验收；本次安装登记修复不改远程业务逻辑。对应专项和跳过范围分开记录。\n\n本次只修复 Windows 安装登记，不联动插件发行。现有 2.15.0 正式附件保持原字节；2.15.1 发布前仅同步 Release 与更新清单说明，程序与签名字节未变。\n",
+            "platforms": {
+              "aarch64-apple-darwin": {
+                "sha256": "",
+                "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTT0JaaTJOWDdGamQ4YXZESFVNbjIxbVF4Q1NKWndmKzJwVytHOXBQNFlyY0Y5WnhvNnZOY2x3Z21ERDNyYkVRTVFrUVJES3ErZS9NMmtraDRGbDRLaU5SSFFteVNsUGdzPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MjkzOTI3CWZpbGU6U29EZWNrLmFwcC50YXIuZ3oJdmVyc2lvbjoyLjE1LjEKY0ZmMHRBZ1IwK2UxcHYwVWhHU1hMeUZ6bS9rR2NFQzFzbjM3TG9xTnZ4UlhNWTRwQkNXR0tHeDd2dGkySEpRSkJmVkZXaGlxTXFiaHI5aW4xUGNHQ1E9PQo=",
+                "url": "https://github.com/BgaSol/soDeck/releases/download/v2.15.1/SoDeck_2.15.1_aarch64.app.tar.gz"
+              },
+              "aarch64-pc-windows-msvc": {
+                "sha256": "",
+                "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTT0JaaTJOWDdGalVTNFJHM3F3bmRoazJ6dFc4ejA0ekJtdk5ITUt4ZnkvRnlqZ1JaODNoS3UrREIzZnI0YVpzbVY0Uk83RElMTXNmVUNQeTY5L2VYUElydFpia1dQSVFZPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MjkzNzA4CWZpbGU6U29EZWNrXzIuMTUuMV9hcm02NC1zZXR1cC5leGUJdmVyc2lvbjoyLjE1LjEKMURPQ1VEZ280TjcxcEk4ZW8rdWVZVXVYTUpwTUZyVkpsTDY2a3hUVUwyWGtBSnlhVkJXT2JnVnhuNnl3aW9RUEtlY2JtMFNMN0pNeWtOaGNScTk2QUE9PQo=",
+                "url": "https://github.com/BgaSol/soDeck/releases/download/v2.15.1/SoDeck_2.15.1_arm64-setup.exe"
+              },
+              "aarch64-unknown-linux-gnu": {
+                "sha256": "",
+                "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTT0JaaTJOWDdGamFJVGlEVnZJQWlFamFXOVVrdUcvVkt2OWxVamhpczN3THN5UzUxTVdhL1A3aHExdHlLOElwa3R0WVVZQm0xeEZzMW1GRVJCdjlrYUVEVEhkd1p3NlFjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MjkzODM2CWZpbGU6U29EZWNrXzIuMTUuMV9hYXJjaDY0LkFwcEltYWdlCXZlcnNpb246Mi4xNS4xCldadVFNcGpuQmo1UmRoWmlOTWRrVEVJaDZrWTRYNkNZbkpUNHNvWjBMSjZabVlzOWZvc1JEdzlGZ2hBcWZuYllkNHBtSnVhVTgvYjdkSEp5ZUo0bUFBPT0K",
+                "url": "https://github.com/BgaSol/soDeck/releases/download/v2.15.1/SoDeck_2.15.1_aarch64.AppImage"
+              },
+              "x86_64-pc-windows-msvc": {
+                "sha256": "",
+                "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTT0JaaTJOWDdGalZEZ0t0VDRkczdiYWhYQ2pLbVBxYnZ4L2lzT0dZd09sYUp0cDg0d2J5eks3V0Y4Sm8raitoV1drOHl6b2N2d1JGRnZRUGl5Z1pNQkJDS3RkYTVNYUFJPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MjkzNzUxCWZpbGU6U29EZWNrXzIuMTUuMV94NjQtc2V0dXAuZXhlCXZlcnNpb246Mi4xNS4xCmFCaUZyTkZ0T1lqNlRBNGVGTzc4YllJRTdqakd5ZlVRaXR6elI5cFlTaG5sZzRuU0JINkdOY3U2ZkEvK2NqSzdPY1JCUnFIbnFHSEZQTWlHV3VrM0R3PT0K",
+                "url": "https://github.com/BgaSol/soDeck/releases/download/v2.15.1/SoDeck_2.15.1_x64-setup.exe"
+              },
+              "x86_64-unknown-linux-gnu": {
+                "sha256": "",
+                "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTT0JaaTJOWDdGalg2L210cVp2WVV2N0Z5dW9xNHl1ZkRJeSt1M0xicFQ0d2dtcnB5R0JhUlBaQjdGVDExdTBNdFN0L1kvQmFLdHFXK1lHY3lKODVzY0xJbHhBcVJwSnc0PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2Mjk0MDEwCWZpbGU6U29EZWNrXzIuMTUuMV9hbWQ2NC5BcHBJbWFnZQl2ZXJzaW9uOjIuMTUuMQo0cS9FaGF6Mk9ZaDRzMXhMZW5nbGROVCtrdFZsNmxNSDQySTBuQ2phbSs1MjIrQXFaZlc5bVYvZmcvNzF4M2g3N3ZxcHlydW9XbzhxeVN3VXVzNW5BQT09Cg==",
+                "url": "https://github.com/BgaSol/soDeck/releases/download/v2.15.1/SoDeck_2.15.1_amd64.AppImage"
+              }
+            },
+            "source": {
+              "repository": "BgaSol/soDeck",
+              "tagPrefix": "v"
+            },
+            "version": "2.15.1"
+          }
+        ],
+        "target": "x86_64-pc-windows-msvc"
+      },
+      "coreDigest": "fc603b3960fe1bc9b9cfb88efe7f2d4a0dd0e4eba2f038cdbfb8e57f0d2a25f2",
+      "catalogPreserved": true,
+      "settingsPreserved": true,
+      "baselineVersion": "2.15.0",
+      "activatedVersion": "2.15.1"
+    },
+    {
+      "target": "aarch64-pc-windows-msvc",
+      "run": {
+        "id": 47090717419,
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/47090717419"
+      },
+      "from": "2.15.0",
+      "to": "2.15.1",
+      "completed": true,
+      "cleanedUp": true,
+      "fixtureDriven": true,
+      "initialInstallation": "Direct NSIS current-user installation, followed by official updater fixture; not a WinGet-origin crossover test",
+      "discovered": {
+        "completed": true,
+        "manifests": [
+          {
+            "apiVersion": "2.3",
+            "id": "sodeck.core",
+            "manifestUrl": "https://github.com/BgaSol/soDeck/releases/download/v2.15.1/core-update.json",
+            "notes": "# SoDeck 2.15.1\n\nWindows 安装器为“仅当前用户”和“所有用户”安装分别登记带 `/S` 和对应范围的静默卸载命令。Windows 包管理器可以读取该登记执行卸载，不再以空参数打开交互式卸载向导后提前报告成功。默认保留用户资料，已有的登录启动清理和原位更新规则继续生效。\n\n问题在 WinGet 本地清单原生验收中复现：2.15.0 安装成功，`winget uninstall --silent` 日志显示以空参数启动 `uninstall.exe`，命令返回后登记和主程序仍存在。没有将该失败当作卸载通过。实际包回归增加两种安装范围的 `QuietUninstallString` 校验及其真实卸载完成检查。\n\n没有新增生产依赖。分发与验证规则见[分发文档](../distribution.md)，WinGet 上游收录及持续维护的剩余验收见[接入计划](../plans/winget.md)。\n\n## 验证与发行\n\n状态：2026-12-03 已正式发行。[SoDeck 2.15.1](https://github.com/BgaSol/soDeck/releases/tag/v2.15.1)复用同一份已验证原包的完整 20 个附件。[原始打包运行](https://github.com/BgaSol/soDeck/actions/runs/47085502387)使用来源提交 [110de11](https://github.com/BgaSol/soDeck/commit/110de115ef96a990a4b3e9021fd7bb157a0ad32c)，五个平台均原生编译、签名并验收实际包的架构、资源、启动、资料重开和退出，程序包只构建一次。Windows 两种范围的静默卸载登记及真实执行通过；Linux 包含 DEB/AppImage 和原生 Fedora RPM 安装/卸载，macOS 包含 DMG、更新包及原生登录项专项。[永久来源、摘要和报告](v2.15.1-assets.json)保存实际结果。\n\n[来源提交 Check](https://github.com/BgaSol/soDeck/actions/runs/47085509769)最终全部选中任务通过：五平台原生核心、类型/格式、296 项工程脚本和完整 Linux 前端/界面检查。本机类型/格式、296 项脚本、448 项核心测试（22 项按既有条件 ignored）和正式 Windows x64 构建/NSIS 打包通过。Windows x64 的既有 `settings_follow_pending_activation_and_program_rollback` 首轮期望回滚到 0.1.0、观察到 0.1.1，保留为失败；只重跑该任务后同提交通过，未修改生产更新逻辑或测试来掩盖失败。\n\nWinGet 新版本专项和上游收录仍待执行。本地清单尚未具有社区源信誉路径，测试只对精确正式包 SHA-256 匹配的缓存 EXE 解除下载标记；不关闭 SmartScreen，不能据此声明默认源无系统提示。2.15.0 的卸载失败与早期 SmartScreen 现场记录见永久证据和接入计划。\n\n未执行 netem、物理输入/读屏、真实注销登录、完整远程插件组合、WinGet 默认源安装或下一次正常版本的自动维护验收；本次安装登记修复不改远程业务逻辑。对应专项和跳过范围分开记录。\n\n本次只修复 Windows 安装登记，不联动插件发行。现有 2.15.0 正式附件保持原字节；2.15.1 发布前仅同步 Release 与更新清单说明，程序与签名字节未变。\n",
+            "platforms": {
+              "aarch64-apple-darwin": {
+                "sha256": "",
+                "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTT0JaaTJOWDdGamQ4YXZESFVNbjIxbVF4Q1NKWndmKzJwVytHOXBQNFlyY0Y5WnhvNnZOY2x3Z21ERDNyYkVRTVFrUVJES3ErZS9NMmtraDRGbDRLaU5SSFFteVNsUGdzPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MjkzOTI3CWZpbGU6U29EZWNrLmFwcC50YXIuZ3oJdmVyc2lvbjoyLjE1LjEKY0ZmMHRBZ1IwK2UxcHYwVWhHU1hMeUZ6bS9rR2NFQzFzbjM3TG9xTnZ4UlhNWTRwQkNXR0tHeDd2dGkySEpRSkJmVkZXaGlxTXFiaHI5aW4xUGNHQ1E9PQo=",
+                "url": "https://github.com/BgaSol/soDeck/releases/download/v2.15.1/SoDeck_2.15.1_aarch64.app.tar.gz"
+              },
+              "aarch64-pc-windows-msvc": {
+                "sha256": "",
+                "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTT0JaaTJOWDdGalVTNFJHM3F3bmRoazJ6dFc4ejA0ekJtdk5ITUt4ZnkvRnlqZ1JaODNoS3UrREIzZnI0YVpzbVY0Uk83RElMTXNmVUNQeTY5L2VYUElydFpia1dQSVFZPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MjkzNzA4CWZpbGU6U29EZWNrXzIuMTUuMV9hcm02NC1zZXR1cC5leGUJdmVyc2lvbjoyLjE1LjEKMURPQ1VEZ280TjcxcEk4ZW8rdWVZVXVYTUpwTUZyVkpsTDY2a3hUVUwyWGtBSnlhVkJXT2JnVnhuNnl3aW9RUEtlY2JtMFNMN0pNeWtOaGNScTk2QUE9PQo=",
+                "url": "https://github.com/BgaSol/soDeck/releases/download/v2.15.1/SoDeck_2.15.1_arm64-setup.exe"
+              },
+              "aarch64-unknown-linux-gnu": {
+                "sha256": "",
+                "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTT0JaaTJOWDdGamFJVGlEVnZJQWlFamFXOVVrdUcvVkt2OWxVamhpczN3THN5UzUxTVdhL1A3aHExdHlLOElwa3R0WVVZQm0xeEZzMW1GRVJCdjlrYUVEVEhkd1p3NlFjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MjkzODM2CWZpbGU6U29EZWNrXzIuMTUuMV9hYXJjaDY0LkFwcEltYWdlCXZlcnNpb246Mi4xNS4xCldadVFNcGpuQmo1UmRoWmlOTWRrVEVJaDZrWTRYNkNZbkpUNHNvWjBMSjZabVlzOWZvc1JEdzlGZ2hBcWZuYllkNHBtSnVhVTgvYjdkSEp5ZUo0bUFBPT0K",
+                "url": "https://github.com/BgaSol/soDeck/releases/download/v2.15.1/SoDeck_2.15.1_aarch64.AppImage"
+              },
+              "x86_64-pc-windows-msvc": {
+                "sha256": "",
+                "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTT0JaaTJOWDdGalZEZ0t0VDRkczdiYWhYQ2pLbVBxYnZ4L2lzT0dZd09sYUp0cDg0d2J5eks3V0Y4Sm8raitoV1drOHl6b2N2d1JGRnZRUGl5Z1pNQkJDS3RkYTVNYUFJPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MjkzNzUxCWZpbGU6U29EZWNrXzIuMTUuMV94NjQtc2V0dXAuZXhlCXZlcnNpb246Mi4xNS4xCmFCaUZyTkZ0T1lqNlRBNGVGTzc4YllJRTdqakd5ZlVRaXR6elI5cFlTaG5sZzRuU0JINkdOY3U2ZkEvK2NqSzdPY1JCUnFIbnFHSEZQTWlHV3VrM0R3PT0K",
+                "url": "https://github.com/BgaSol/soDeck/releases/download/v2.15.1/SoDeck_2.15.1_x64-setup.exe"
+              },
+              "x86_64-unknown-linux-gnu": {
+                "sha256": "",
+                "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTT0JaaTJOWDdGalg2L210cVp2WVV2N0Z5dW9xNHl1ZkRJeSt1M0xicFQ0d2dtcnB5R0JhUlBaQjdGVDExdTBNdFN0L1kvQmFLdHFXK1lHY3lKODVzY0xJbHhBcVJwSnc0PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2Mjk0MDEwCWZpbGU6U29EZWNrXzIuMTUuMV9hbWQ2NC5BcHBJbWFnZQl2ZXJzaW9uOjIuMTUuMQo0cS9FaGF6Mk9ZaDRzMXhMZW5nbGROVCtrdFZsNmxNSDQySTBuQ2phbSs1MjIrQXFaZlc5bVYvZmcvNzF4M2g3N3ZxcHlydW9XbzhxeVN3VXVzNW5BQT09Cg==",
+                "url": "https://github.com/BgaSol/soDeck/releases/download/v2.15.1/SoDeck_2.15.1_amd64.AppImage"
+              }
+            },
+            "source": {
+              "repository": "BgaSol/soDeck",
+              "tagPrefix": "v"
+            },
+            "version": "2.15.1"
+          }
+        ],
+        "target": "aarch64-pc-windows-msvc"
+      },
+      "coreDigest": "5cff6a65d7605f8406ad4e30c769b09d5087f8d3d8a3c8287e78bde914518c06",
+      "catalogPreserved": true,
+      "settingsPreserved": true,
+      "baselineVersion": "2.15.0",
+      "activatedVersion": "2.15.1"
+    }
+  ]
 }

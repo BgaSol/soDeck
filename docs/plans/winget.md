@@ -1,6 +1,6 @@
 # SoDeck 接入 WinGet 社区源
 
-状态：待上游收录及持续维护验收。2026-12-03 核心 2.15.1 已完成五平台原生构建、签名、实际包验收并正式发行；WinGet 两个 Windows 架构的本地清单安装/升级/卸载均通过，升级基线为 2.15.0，首次上游 PR 为 [#496036](https://github.com/microsoft/winget-pkgs/pull/496036)。当前等待维护者本人确认 CLA、上游检查和后续自动投稿身份配置，不宣称默认源已可用。
+状态：待上游收录及持续维护验收。2026-12-03 核心 2.15.1 已完成五平台原生构建、签名、实际包验收并正式发行；WinGet 两个 Windows 架构的本地清单安装/升级/卸载均通过，升级基线为 2.15.0，首次上游 PR 为 [#496036](https://github.com/microsoft/winget-pkgs/pull/496036)。个人 CLA 检查已通过，自动投稿 Secret 已配置；当前等待上游安装验证与收录，不宣称默认源已可用。
 
 ## 目标与完成条件
 
@@ -22,11 +22,11 @@
 - [生成/投稿脚本](../../scripts/winget-release.mjs)及[独立工作流](../../.github/workflows/winget.yml)已实现并验证。生成固定清单、精确 Release 输入、两个架构/范围、报告绑定和去重投稿规则以正式分发说明为准。
 - [隔离原生专项](https://github.com/BgaSol/soDeck/actions/runs/47089037730)通过两个架构的默认安装、两种范围、手工/WinGet 旧版升级、登录启动保留、程序资料重开、数据探针、重装和静默卸载。
 - 原生包、源码、公开附件和 WinGet 的实际结果与限制已迁入[2.15.1 版本记录](../releases/v2.15.1.md)和[永久证据](../releases/v2.15.1-assets.json)，包括旧版静默卸载缺陷、SmartScreen 本地清单限制、测试脚本修正及首次源码失败后的原提交重跑。历史通过不替代后续版本验收。
-- [实现 PR #35](https://github.com/BgaSol/soDeck/pull/35)保留代码及工作流；当前尚未合入 main，Release 自动入口需合入默认分支并配置身份后才可使用。
+- [实现 PR #35](https://github.com/BgaSol/soDeck/pull/35)保留代码及工作流；当前尚未合入 main，Release 自动入口需合入默认分支并开启投稿变量后才可使用。
 
 当前候选来源为 `110de115ef96a990a4b3e9021fd7bb157a0ad32c`，原始打包为 [47085502387](https://github.com/BgaSol/soDeck/actions/runs/47085502387)，Release 为 [2.15.1](https://github.com/BgaSol/soDeck/releases/tag/v2.15.1)。升级基线为公开 2.15.0，来源和原包摘要见永久证据，不以文档或清单工具的当前提交代替原始程序包提交。
 
-首次上游投稿已通过现有本地 GitHub 身份完成，凭据只在进程环境中使用，未复制成持久 Secret。本机真实安装和资料未用于安装/卸载测试；后续也只能使用隔离环境。尚未配置自动投稿 Secret 或开关。
+首次上游投稿通过现有本地 GitHub 身份完成，凭据只在进程环境中使用，未复制成持久 Secret。维护者另行授权生成仅含 `public_repo` 的 PAT classic，已保存为 `WINGET_CREATE_GITHUB_TOKEN`，到期日为 2027-03-03；未保存令牌明文到仓库或聊天。`WINGET_SUBMIT` 仍未开启。本机真实安装和资料未用于安装/卸载测试；后续也只能使用隔离环境。
 
 ## 剩余步骤与验收
 
@@ -43,11 +43,11 @@
 | 运行依赖与故障 | WebView2 引导/已存在/下载失败、权限拒绝、文件占用和运行中进程处理；无悬挂、假成功或错误降级 |
 | 双更新入口 | WinGet 安装后应用内真实升级；应用内领先源时正确显示版本；准备过旧更新后被 WinGet 升级，旧准备包失效 |
 
-现有清单 `/S`、范围参数和升级 `/UPDATE` 已通过两个原生环境的标准专项。运行中升级不能被描述为无中断，标准使用说明要求先退出应用。共存优先复用已有缓存版本检查，不提前建设更新调度器；发现可复现的资料损坏或降级缺陷必须修复。另已启动 Windows x64/ARM64 [旧版应用内升级](https://github.com/BgaSol/soDeck/actions/runs/47090707458)与 [ARM64 对照](https://github.com/BgaSol/soDeck/actions/runs/47090717419)，结果待收尾；该夹具不是 WinGet 安装后完整交叉更新的替代证据。
+现有清单 `/S`、范围参数和升级 `/UPDATE` 已通过两个原生环境的标准专项。运行中升级不能被描述为无中断，标准使用说明要求先退出应用。共存优先复用已有缓存版本检查，不提前建设更新调度器；发现可复现的资料损坏或降级缺陷必须修复。Windows x64/ARM64 的既有官方 updater 旧版升级夹具也已通过，收据和实际覆盖范围已迁入版本记录；该夹具不是 WinGet 来源完整交叉更新的替代证据。
 
 ### 2. 首次上游收录
 
-首次投稿和上游 fork 已完成，微软机器人要求 BgaSol 本人阅读并确认 CLA 后才能合并；已向用户提供 PR 和操作说明。不能代用户签署协议，也不把本地 OAuth 登录凭据自动复制为永久 Actions Secret。
+首次投稿和上游 fork 已完成。维护者确认个人项目及协议后，已按其授权提交[个人 CLA 确认](https://github.com/microsoft/winget-pkgs/pull/496036#issuecomment-7376396904)，微软 `license/cla` 检查通过。清单、URL、政策、目录及安装器扫描均通过；安装验证及后续元数据检查仍待上游完成。
 
 - 跟进既有 [#496036](https://github.com/microsoft/winget-pkgs/pull/496036) 的 schema、安装、安全扫描和维护者审核；不重复投稿。
 - 有开放 PR 或投稿响应丢失时先查上游，不重复投稿。安全扫描误报按上游样本复核流程处理，不绕过扫描；投稿不承诺消除 SmartScreen 提示。
@@ -57,7 +57,7 @@
 
 ### 3. 持续维护与文档收束
 
-- 首次收录后配置支持的投稿凭据 `WINGET_CREATE_GITHUB_TOKEN` 及变量 `WINGET_SUBMIT=true`。仅最终提交步骤使用 Secret，不为 fork PR 放开权限。
+- 投稿凭据 `WINGET_CREATE_GITHUB_TOKEN` 已配置；首次收录且工作流合入 main 后开启 `WINGET_SUBMIT=true`，并在 2027-03-03 前轮换令牌。仅最终提交步骤使用 Secret，不为 fork PR 放开权限。
 - 验证明确标签的手动生成、投稿、重复运行和失败恢复；若未来用 `GITHUB_TOKEN` 脚本发布 Release，须显式 dispatch，不能假定会触发另一个工作流。
 - 下一次正常核心发版验证 Release 事件、两个原生安装专项、自动更新 PR、上游合并及默认源升级；不为此建立伪版本或重复发布。同一版本的上游清单存在并不证明后续版本维护已通过。
 - 部分完成时回写已验证行为，本计划保留其余范围。首次收录完成后可记录该阶段完成，整体持续维护仍待验收。

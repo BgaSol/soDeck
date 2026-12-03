@@ -54,7 +54,7 @@ Windows x86_64 与 ARM64 的 NSIS 安装器使用 `both`，首次安装可选择
 
 ### WinGet 社区源接入
 
-当前已提供清单生成、隔离安装验证和投稿入口。核心 2.15.1 的 x64/ARM64 清单安装、跨版本升级与静默卸载已通过，首次投稿 [microsoft/winget-pkgs#496036](https://github.com/microsoft/winget-pkgs/pull/496036)等待维护者本人确认 CLA 和上游验证；包 ID 为 `BgaSol.SoDeck`，尚未完成收录。实际结果见[版本记录](releases/v2.15.1.md)，首次收录、默认源实际可用及后续维护的剩余验收见[接入计划](plans/winget.md)。收录前继续从 GitHub Releases 安装，不将本地清单测试视为默认源已可用。
+当前已提供清单生成、隔离安装验证和投稿入口。核心 2.15.1 的 x64/ARM64 清单安装、跨版本升级与静默卸载已通过，首次投稿 [microsoft/winget-pkgs#496036](https://github.com/microsoft/winget-pkgs/pull/496036)的个人 CLA 检查已通过，投稿 Secret 已配置；包 ID 为 `BgaSol.SoDeck`，仍待上游安装验证与收录，自动投稿开关尚未开启。实际结果见[版本记录](releases/v2.15.1.md)，首次收录、默认源实际可用及后续维护的剩余验收见[接入计划](plans/winget.md)。收录前继续从 GitHub Releases 安装，不将本地清单测试视为默认源已可用。
 
 [WinGet 工作流](../.github/workflows/winget.yml)独立于核心打包。它只读取公开的正式核心 Release，固定标签对应源码版本和原始五平台 package run，匿名下载两份 Windows EXE 并核对大小及 SHA-256；不重编译、替换附件或联动插件。复验可以在后续复用运行完成，原始包来源仍是实际执行五个平台 package 的运行；同源原始运行不唯一时要求指定 `package_run`，不自动选择最近一次。
 
@@ -74,7 +74,7 @@ Windows x64/ARM64 原生 job 在无既有 SoDeck 安装或资料的 GitHub-hoste
 
 工具版本和下载摘要固定在 [winget-tools.ps1](../scripts/winget-tools.ps1)：WinGet 1.29.380 及其原生 AppX 依赖、WingetCreate 1.28.1.0；独立投稿程序使用 .NET Runtime 9.0.15。工具只安装在隔离 runner，不进入核心包，也不新增应用生产依赖。本地生成/校验入口见[开发指南](development.md#winget-清单与隔离验证)。
 
-投稿使用维护者支持的 GitHub 身份及自身 winget-pkgs fork。自动投稿将具有 `public_repo` 权限的受支持 PAT 保存为 Actions Secret `WINGET_CREATE_GITHUB_TOKEN`，只在最终提交步骤通过环境变量提供；普通 `GITHUB_TOKEN` 不被假定可以跨仓库投稿。首次贡献可能需要 Microsoft CLA。凭据、CLA 或审核未完成均不影响原有核心 Release。
+投稿使用维护者支持的 GitHub 身份及自身 winget-pkgs fork。自动投稿将具有 `public_repo` 权限的受支持 PAT 保存为 Actions Secret `WINGET_CREATE_GITHUB_TOKEN`，只在最终提交步骤通过环境变量提供，维护者需在令牌到期前轮换；普通 `GITHUB_TOKEN` 不被假定可以跨仓库投稿。首次贡献可能需要 Microsoft CLA。凭据、CLA 或审核未完成均不影响原有核心 Release。
 
 提交前重新检查原标签、Release 附件和原始构建来源。已收录的同版本仅在清单完全相同时复用；发现开放 PR 则停止并提供链接供核对，避免重复投稿。WingetCreate 的写入不自动重试；响应丢失时先查询上游。下载、摘要、schema 或安装验证失败均停止投稿，修复后按同一明确标签恢复，不覆盖已正式发布的 EXE。
 
