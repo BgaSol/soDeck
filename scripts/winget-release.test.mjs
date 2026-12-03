@@ -155,6 +155,8 @@ test("Already merged manifests are reused only when all contents agree", async (
   const files = renderManifests(selection);
   const api = { get: async () => Object.keys(files).map(name => ({ name })), text: async file => files[path.basename(file)] };
   assert.equal((await submissionState(api, selection, files)).status, "merged");
+  api.text = async file => ("# Created using wingetcreate 1.28.1.0\n" + files[path.basename(file)]).replaceAll("\n", "\r\n");
+  assert.equal((await submissionState(api, selection, files)).status, "merged", "Pinned submit serializer comments and line endings must not create a false conflict");
   api.text = async () => "different upstream metadata";
   await assert.rejects(submissionState(api, selection, files), /differs/);
 });

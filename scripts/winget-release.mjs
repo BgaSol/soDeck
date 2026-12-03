@@ -59,7 +59,7 @@ export function renderManifests(selection) {
   const nodes = installers.flatMap(item => ["user", "machine"].map(scope => `- Architecture: ${item.architecture}\n  Scope: ${scope}\n  InstallerUrl: ${item.url}\n  InstallerSha256: ${item.sha256.toUpperCase()}\n  InstallerSwitches:\n    Custom: /${scope === "user" ? "CurrentUser" : "AllUsers"}\n`)).join("");
   return {
     [`${packageId}.yaml`]: header("version") + "DefaultLocale: en-US\n" + footer("version"),
-    [`${packageId}.installer.yaml`]: header("installer") + `InstallerType: nullsoft\nUpgradeBehavior: install\nElevationRequirement: elevatesSelf\nProductCode: SoDeck\nInstallerSwitches:\n  Silent: /S\n  SilentWithProgress: /S\n  Upgrade: /UPDATE\nInstallers:\n${nodes}` + footer("installer"),
+    [`${packageId}.installer.yaml`]: header("installer") + `InstallerType: nullsoft\nInstallerSwitches:\n  Silent: /S\n  SilentWithProgress: /S\n  Upgrade: /UPDATE\nUpgradeBehavior: install\nProductCode: SoDeck\nElevationRequirement: elevatesSelf\nInstallers:\n${nodes}` + footer("installer"),
     [`${packageId}.locale.en-US.yaml`]: header("defaultLocale") + `PackageLocale: en-US\nPublisher: bgasol\nPublisherUrl: https://github.com/BgaSol\nPublisherSupportUrl: https://github.com/${repository}/issues\nPackageName: SoDeck\nPackageUrl: https://github.com/${repository}\nLicense: Apache-2.0\nLicenseUrl: https://github.com/${repository}/blob/${tag}/LICENSE\nShortDescription: A cross-platform remote server workbench for operations.\nDescription: Manage remote server connections and use terminals, files, tunnels, system status, and Docker through separately installed plugins.\nMoniker: sodeck\nTags:\n- ssh\n- remote\n- server\n- terminal\nReleaseNotesUrl: ${releaseUrl(tag)}\nInstallationNotes: Business plugins are installed separately in SoDeck. Exit SoDeck before upgrading or uninstalling.\n` + footer("defaultLocale"),
     [`${packageId}.locale.zh-CN.yaml`]: header("locale") + `PackageLocale: zh-CN\nPublisher: bgasol\nPackageName: SoDeck\nLicense: Apache-2.0\nShortDescription: 面向运维人员的跨平台远程服务器工作台。\nDescription: 管理远程服务器连接，通过独立安装的插件使用终端、文件、网络隧道、系统状态和 Docker。\nReleaseNotesUrl: ${releaseUrl(tag)}\nInstallationNotes: 业务插件在 SoDeck 内独立安装。升级或卸载前请退出 SoDeck。\n` + footer("locale"),
   };
@@ -148,7 +148,10 @@ export async function submissionState(api, selection, files, request = fetch, to
   const existing = await api.get(route, true);
   if (existing) {
     assert.deepEqual(existing.map(item => item.name).sort(), Object.keys(files).sort(), "Upstream version has different manifest files");
-    for (const item of existing) assert.equal(await api.text(`${relativeDirectory(selection.version)}/${item.name}`, "master"), files[item.name], "Upstream version differs; do not replace it");
+    // The pinned submit tool adds a generator comment and writes CRLF; field order
+    // already follows its serializer. Other upstream edits still require review.
+    const normalize = text => text.replaceAll("\r\n", "\n").replace(/^# Created using wingetcreate [^\n]+\n/, "");
+    for (const item of existing) assert.equal(normalize(await api.text(`${relativeDirectory(selection.version)}/${item.name}`, "master")), normalize(files[item.name]), "Upstream version differs; do not replace it");
     return { status: "merged", url: `https://github.com/${upstream}/tree/master/${relativeDirectory(selection.version)}` };
   }
   const query = `repo:${upstream} is:pr is:open "${packageId}" "${selection.version}" in:title`;
