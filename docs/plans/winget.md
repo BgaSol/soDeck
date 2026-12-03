@@ -24,7 +24,8 @@
 - [独立工作流](../../.github/workflows/winget.yml)准备候选及基线，分别在 `windows-2025`、`windows-11-arm` 验证，之后才允许投稿。PR 只验证，不取投稿 Secret；手动投稿需指定版本并开启 submit。首次收录及身份准备后才通过仓库变量 `WINGET_SUBMIT=true` 开启 Release 事件自动投稿。
 - 工具和依赖的版本/摘要固定在[准备脚本](../../scripts/winget-tools.ps1)：WinGet 1.29.380、WingetCreate 1.28.1.0、后者所需 .NET Runtime 9.0.15。没有修改产品或安装器。
 - 已实际下载两版两架构正式 EXE 并校验大小及 SHA-256，两套清单通过 `winget validate`。
-- 本地完整 `npm run scripts:test`：295 项通过；新增清单、版本/来源检查、基线、报告绑定及重复投稿的回归通过；actionlint、PowerShell 语法和文档检查通过。首次全量测试因当前进程 PATH 未包含已安装 Cargo 失败，补入既有工具路径后重跑全通过，未改测试规避失败。
+- 本地完整 `npm run scripts:test`：296 项通过；新增清单、版本/来源检查、基线、报告绑定、拒绝本机安装和重复投稿的回归通过；actionlint、PowerShell 语法和文档检查通过。首次全量测试因当前进程 PATH 未包含已安装 Cargo 失败，补入既有工具路径后重跑全通过，未改测试规避失败。
+- [实现 PR #35](https://github.com/BgaSol/soDeck/pull/35)保留实现和 CI 结果。常规 Check 已通过；首次及后续两架构本地清单测试停在 ShellExecute。[现场采样运行](https://github.com/BgaSol/soDeck/actions/runs/47078902397)确认 SmartScreen 等待系统确认，x64 同包直接 NSIS 静默安装通过；该对照不算 WinGet 成功。隔离助手现仅为文件名与正式包 SHA-256 都匹配的系统提示执行确认并记录回执，仍需重跑安装验收；默认源信誉路径尚未验证。
 
 候选来源为 `e84bf6803d59e0c846285670cf97575caf33e935`，原始打包为 [47000237340](https://github.com/BgaSol/soDeck/actions/runs/47000237340)，Release 为 [2.15.0](https://github.com/BgaSol/soDeck/releases/tag/v2.15.0)，已有正式发行证据见[版本记录](../releases/v2.15.0.md)。升级基线来源为 `b089fa2fd0ea6ddaa2b9ed392c7bb33185746e5c`，原始打包为 [46950598716](https://github.com/BgaSol/soDeck/actions/runs/46950598716)，其最终包复验来自后续复用运行，不能替代原始包来源；见[2.14.0 记录](../releases/v2.14.0.md)。
 

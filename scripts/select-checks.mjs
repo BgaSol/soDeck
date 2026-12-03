@@ -87,7 +87,7 @@ export function selectChecks(files, { suite, fallback } = {}) {
       if (file === 'scripts/test-cli-arguments.mjs') { full(); continue; }
       if (file === 'scripts/test-theme-tokens.mjs') { ui(); integration.add('system-status'); integration.add('docker'); continue; }
       if (file.startsWith('.github/workflows/') || file.startsWith('.github/actions/')) plan.workflow = true;
-      if (file === '.github/workflows/winget.yml' || /^scripts\/(winget-release(?:\.test)?\.mjs|winget-tools\.ps1|test-winget-package\.mjs)$/.test(file)) { plan.scripts = true; continue; }
+      if (file === '.github/workflows/winget.yml' || /^scripts\/(winget-release(?:\.test)?\.mjs|winget-(tools|smartscreen)\.ps1|test-winget-package\.mjs)$/.test(file)) { plan.scripts = true; continue; }
       if (file === '.github/workflows/build.yml' || /^scripts\/(core-artifacts|core-release|release-metadata|collect-core|resolve-native-inputs|prepare-native-packages|verification-report|test-core-package|test-rpm-package|test-macos-login-package)\.mjs$/.test(file)) {
         plan.scripts = true;
         continue;

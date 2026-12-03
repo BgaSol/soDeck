@@ -19,13 +19,10 @@ function run(command, args, env = {}) {
   // Keep WinGet attached to the runner console and preserve live diagnostics for shell stalls.
   const consoleCommand = command === winget;
   let observer;
-  if (consoleCommand && args[0] === "install") {
-    const diagnostics = path.join(output, "reports", `${architecture}-live`);
+  if (consoleCommand && ["install", "upgrade"].includes(args[0])) {
+    const diagnostics = path.join(output, "reports", `${architecture}-system-confirmations`);
     fs.mkdirSync(diagnostics, { recursive: true });
-    observer = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `Start-Sleep -Seconds 25
-Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'winget|sodeck|webview2setup|SoDeck_.*setup|consent|smartscreen|explorer|dllhost|runtimebroker' } | Select-Object Name,ProcessId,ParentProcessId,CommandLine | ConvertTo-Json -Depth 3 | Out-File -LiteralPath (Join-Path $env:SODECK_WINGET_DIAGNOSTICS 'processes.json') -Encoding utf8
-Get-Process | Where-Object { $_.MainWindowTitle } | Select-Object ProcessName,MainWindowTitle | ConvertTo-Json | Out-File -LiteralPath (Join-Path $env:SODECK_WINGET_DIAGNOSTICS 'windows.json') -Encoding utf8
-try { Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $bounds=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $bitmap=New-Object System.Drawing.Bitmap $bounds.Width,$bounds.Height; $graphics=[System.Drawing.Graphics]::FromImage($bitmap); $graphics.CopyFromScreen($bounds.Location,[System.Drawing.Point]::Empty,$bounds.Size); $bitmap.Save((Join-Path $env:SODECK_WINGET_DIAGNOSTICS 'screen.png')); $graphics.Dispose(); $bitmap.Dispose() } catch { $_ | Out-File -LiteralPath (Join-Path $env:SODECK_WINGET_DIAGNOSTICS 'screen-error.txt') }`], { windowsHide: true, stdio: "ignore", env: { ...process.env, SODECK_WINGET_DIAGNOSTICS: diagnostics } });
+    observer = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-File", "scripts/winget-smartscreen.ps1"], { windowsHide: true, stdio: "inherit", env: { ...process.env, SODECK_WINGET_DIAGNOSTICS: diagnostics, SODECK_WINGET_OUTPUT: output, SODECK_WINGET_ARCHITECTURE: architecture, SODECK_WINGET_PARENT_PID: String(process.pid) } });
   }
   const result = spawnSync(command, args, { encoding: "utf8", windowsHide: !consoleCommand, stdio: consoleCommand ? "inherit" : "pipe", timeout: 120_000, maxBuffer: 8 * 1024 * 1024, env: { ...process.env, ...env } });
   observer?.kill();
@@ -134,6 +131,7 @@ try {
     }
   }
   report.passed = true;
+  report.localManifestSystemConfirmation = "The isolated harness may confirm SmartScreen only for the displayed SoDeck filename with the expected Release SHA-256; this does not verify source-install reputation.";
 } catch (error) {
   report.error = String(error.stack || error);
   // Compare the same verified bytes through the existing direct NSIS path; never treat this as a WinGet pass.
