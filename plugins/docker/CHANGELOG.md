@@ -5,6 +5,10 @@
 - 读取失败保留成功快照与原时间；继续核对连接、完整对象身份、引用及端口，不以旧展示数据替代执行前检查。
 - 保留菜单、焦点、正文选区和滚动位置；当前对象被外部删除时显示快照说明与返回入口。
 
+2026-12-03 软件整改已推送，尚未发布，版本仍为 0.14.0。包来源 [34a4634](https://github.com/BgaSol/soDeck/commit/34a46348ed5cfea2f3328b65f6890c1efd38eec6)；[独立原始打包运行](https://github.com/BgaSol/soDeck/actions/runs/47134716492)以 `publish=false` 完成五平台原生构建及实际归档程序启动／退出验证，没有创建 Release 或替换既有附件。包摘要、逐平台收据和实际验证／跳过范围保留在 [refresh-validation.json](release-evidence/refresh-validation.json)。
+
+本地格式／类型、299 项脚本、51 项 Docker Rust、三主题窄侧栏 UI、三种远端系统组合的实际插件进程、真实 Linux Engine／OpenSSH 和 Windows OpenSSH／Docker Desktop 流程通过。Windows x86_64 实际 WebView2 的十轮自动刷新覆盖 3022 帧，按钮、已有集合和高度未出现异常；后续附带日志压力测试只完成 16 次关闭，第 17 次因仍有调用未完成而失败，未计为整体通过，继续列入[日志剩余专项](../../docs/plans/docker-log-viewer.md)。其他平台深度 WebView、物理输入、混合 DPI 和长期日志内存未执行；包启动不替代这些验收。
+
 # 0.14.0
 
 - 支持简体中文与 English，跟随核心的应用语言，在已打开页面原地切换。

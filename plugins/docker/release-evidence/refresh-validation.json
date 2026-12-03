@@ -1,0 +1,217 @@
+{
+  "date": "2026-12-03",
+  "component": "sodeck.docker",
+  "status": "implemented, not released",
+  "source": "34a46348ed5cfea2f3328b65f6890c1efd38eec6",
+  "scope": "Docker resource-tree refresh continuity; existing layout retained",
+  "local": {
+    "host": "Windows x86_64",
+    "rustTests": 51,
+    "scriptTests": 299,
+    "frontendDataAndLayoutTests": 13,
+    "typeAndFormatChecks": "passed",
+    "browser": "three themes, 200/220/280/320/400/900 px, continuous refresh frames, delayed collection, active selection, context change with pending snapshot, candidate/remount",
+    "process": "posix/linux, windows/linux, windows/windows; refresh during mutation, cancelled close while paused, stale targets, original receipts, log sessions",
+    "realRemote": [
+      {
+        "environment": "isolated Linux Engine 24.0.9 + OpenSSH + actual core/plugin",
+        "result": "passed",
+        "integrationSeconds": 154.44
+      },
+      {
+        "environment": "Windows OpenSSH + Docker Desktop Linux Engine 29.9.2",
+        "result": "passed",
+        "integrationSeconds": 407.6
+      }
+    ]
+  },
+  "native": {
+    "environment": "Windows x86_64 WebView2, built debug core with bundled frontend, actual plugin and isolated SSH/Engine",
+    "coreSha256": "02661af15bad5b51c2aa26d9b77be25a3b859c7d532af057ea47cb6e9c0f55d4",
+    "pluginSource": "88a9041818f5df4f84b6bc2d3d71ad39227c3286",
+    "refresh": {
+      "completedUpdates": 10,
+      "frames": 3022,
+      "failures": []
+    },
+    "checks": [
+      "ten actual automatic refreshes preserve native buttons, displayed collection and layout in every sampled frame",
+      "native container tabs, keyboard, stable detail/action DOM and actual plugin/SSH/Engine observation",
+      "actual WebView2/CSP/read bridge/plugin/SSH/Engine body receipt",
+      "native held reading survives ongoing input with bounded session data",
+      "native literal query, zero-result scope and actual latest follow"
+    ],
+    "extendedLogLifecycle": {
+      "result": "failed",
+      "completedCycles": 16,
+      "requestedCycles": 20,
+      "message": "The next log view did not finish closing; UI reported an outstanding call. This is an incomplete extended log lifecycle check, not a pass.",
+      "originalAttempts": [
+        {
+          "result": "not run",
+          "reason": "Raw cargo dev binary had no bundled Tauri page; reran with npm run build -- --debug --no-bundle --features test-fixtures."
+        },
+        {
+          "result": "failed",
+          "reason": "Bundled native run: refresh passed, 16 of 20 repeated log close cycles completed."
+        }
+      ]
+    }
+  },
+  "packaging": {
+    "source": "34a46348ed5cfea2f3328b65f6890c1efd38eec6",
+    "run": "https://github.com/BgaSol/soDeck/actions/runs/47134716492",
+    "publish": false,
+    "result": "five native builds and actual archive lifecycle verification passed",
+    "reports": [
+      {
+        "id": "sodeck.docker",
+        "version": "0.14.0",
+        "target": "aarch64-apple-darwin",
+        "commit": "34a46348ed5cfea2f3328b65f6890c1efd38eec6",
+        "sha256": "bec9105c1861cc85b636b4ebc11af9ff8830be45a91853147c86f40135ca1598",
+        "runId": "47134716492",
+        "toolCommit": "34a46348ed5cfea2f3328b65f6890c1efd38eec6",
+        "passed": true,
+        "pluginIcons": [
+          "docker",
+          "log"
+        ],
+        "dataDirectory": {
+          "unicode": true,
+          "extended": false,
+          "length": 361
+        },
+        "localization": {
+          "independentResources": true,
+          "orderedProcessCallbacks": true,
+          "viewContextPreserved": true
+        },
+        "calls": [
+          "settings.get"
+        ]
+      },
+      {
+        "id": "sodeck.docker",
+        "version": "0.14.0",
+        "target": "aarch64-pc-windows-msvc",
+        "commit": "34a46348ed5cfea2f3328b65f6890c1efd38eec6",
+        "sha256": "194d1f95bafc9fd6372ddc908da34efe787b8eec679641049949e23a49c15530",
+        "runId": "47134716492",
+        "toolCommit": "34a46348ed5cfea2f3328b65f6890c1efd38eec6",
+        "passed": true,
+        "pluginIcons": [
+          "docker",
+          "log"
+        ],
+        "dataDirectory": {
+          "unicode": true,
+          "extended": true,
+          "length": 353
+        },
+        "localization": {
+          "independentResources": true,
+          "orderedProcessCallbacks": true,
+          "viewContextPreserved": true
+        },
+        "calls": [
+          "settings.get"
+        ]
+      },
+      {
+        "id": "sodeck.docker",
+        "version": "0.14.0",
+        "target": "aarch64-unknown-linux-gnu",
+        "commit": "34a46348ed5cfea2f3328b65f6890c1efd38eec6",
+        "sha256": "d51ddac9b5b49f685f90cd05fa317befaf89ed1151c1e17a95ba0fc0c96ed070",
+        "runId": "47134716492",
+        "toolCommit": "34a46348ed5cfea2f3328b65f6890c1efd38eec6",
+        "passed": true,
+        "pluginIcons": [
+          "docker",
+          "log"
+        ],
+        "dataDirectory": {
+          "unicode": true,
+          "extended": false,
+          "length": 317
+        },
+        "localization": {
+          "independentResources": true,
+          "orderedProcessCallbacks": true,
+          "viewContextPreserved": true
+        },
+        "calls": [
+          "settings.get"
+        ]
+      },
+      {
+        "id": "sodeck.docker",
+        "version": "0.14.0",
+        "target": "x86_64-pc-windows-msvc",
+        "commit": "34a46348ed5cfea2f3328b65f6890c1efd38eec6",
+        "sha256": "7057a3a3eb35ed363bf12201c102723627c1b5b74ed31858c2d4504f44881131",
+        "runId": "47134716492",
+        "toolCommit": "34a46348ed5cfea2f3328b65f6890c1efd38eec6",
+        "passed": true,
+        "pluginIcons": [
+          "docker",
+          "log"
+        ],
+        "dataDirectory": {
+          "unicode": true,
+          "extended": true,
+          "length": 353
+        },
+        "localization": {
+          "independentResources": true,
+          "orderedProcessCallbacks": true,
+          "viewContextPreserved": true
+        },
+        "calls": [
+          "settings.get"
+        ]
+      },
+      {
+        "id": "sodeck.docker",
+        "version": "0.14.0",
+        "target": "x86_64-unknown-linux-gnu",
+        "commit": "34a46348ed5cfea2f3328b65f6890c1efd38eec6",
+        "sha256": "711ec34a2b9bc4aaf10b50c1577cd4f5badbca621802c3929307e6fd0b29a518",
+        "runId": "47134716492",
+        "toolCommit": "34a46348ed5cfea2f3328b65f6890c1efd38eec6",
+        "passed": true,
+        "pluginIcons": [
+          "docker",
+          "log"
+        ],
+        "dataDirectory": {
+          "unicode": true,
+          "extended": false,
+          "length": 317
+        },
+        "localization": {
+          "independentResources": true,
+          "orderedProcessCallbacks": true,
+          "viewContextPreserved": true
+        },
+        "calls": [
+          "settings.get"
+        ]
+      }
+    ]
+  },
+  "notExecuted": [
+    "Physical input/IME, screen reader, touchpad and mixed-DPI/multi-display acceptance",
+    "Deep Docker UI interaction on the other four native system/architecture combinations",
+    "Real remote Windows Server Windows Engine (process fixture only)",
+    "One-hour sustained log capture and memory validation"
+  ],
+  "sourceChecks": {
+    "run": "https://github.com/BgaSol/soDeck/actions/runs/47134713089",
+    "source": "34a46348ed5cfea2f3328b65f6890c1efd38eec6",
+    "result": "in progress",
+    "priorRun": "https://github.com/BgaSol/soDeck/actions/runs/47131786718",
+    "priorRunResult": "superseded by follow-up source commits; completed checks/browser/desktop and four native targets passed, remaining jobs cancelled"
+  }
+}
