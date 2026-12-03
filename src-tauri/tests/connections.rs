@@ -523,10 +523,9 @@ impl Fixture {
             std::process::id(),
             SEQUENCE.fetch_add(1, Ordering::Relaxed)
         ));
-        Self {
-            core: AppCore::open(path.clone(), "test".into()).unwrap(),
-            path,
-        }
+        let core = AppCore::open(path.clone(), "test".into()).unwrap();
+        core.set_language("zh-CN").unwrap();
+        Self { core, path }
     }
     fn change(&self, v: Value) -> Value {
         self.core

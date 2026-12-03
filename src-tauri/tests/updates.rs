@@ -467,7 +467,9 @@ impl Fixture {
         Self { root, external }
     }
     fn open(&self) -> Arc<AppCore> {
-        AppCore::open(self.root.join("data"), "0.2.0".into()).unwrap()
+        let core = AppCore::open(self.root.join("data"), "0.2.0".into()).unwrap();
+        core.set_language("zh-CN").unwrap();
+        core
     }
     fn add(&self) {
         let core = self.open();

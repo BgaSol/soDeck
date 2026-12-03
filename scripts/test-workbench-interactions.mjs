@@ -6,13 +6,14 @@ import fs from 'node:fs';
 import {packageMenuAssets} from './plugin-menu-assets.mjs';
 import {createServer} from 'vite';
 import {chromium} from 'playwright';
+import {readCatalogs} from './plugin-localization-assets.mjs';
 
 let server,browser,menuAsset;
 before(async()=>{await packageMenuAssets('artifacts/menu-position/test-runtime');menuAsset=fs.readFileSync('artifacts/menu-position/test-runtime/ui/text-menu.js','utf8');server=await createServer({server:{port:0,strictPort:false}});await server.listen();browser=await chromium.launch({headless:true});});
 after(async()=>{await browser?.close();await server?.close();});
 const fixture=async()=>{
   const page=await browser.newPage({viewport:{width:400,height:540}});
-  await page.route('**/__interactions__',route=>route.fulfill({contentType:'text/html',body:`<html><head><style>@layer base,components,themes;</style><link rel="stylesheet" href="/@fs/${path.resolve('packages/ui/shared.css').replaceAll('\\','/')}"><link rel="stylesheet" href="/@fs/${path.resolve('packages/ui/themes.css').replaceAll('\\','/')}"></head><body><div id="chrome"></div><div id="tree-host"></div><script type="module">import {acceptLocale as fixtureLocale} from '/localization.ts';fixtureLocale({preference:'zh-CN',language:'zh-CN',revision:'1'});import {icon} from "/ui.ts";import {updateDOM,DomRegion} from "/dom-update.ts";const region=new DomRegion(document.querySelector("#chrome"));window.render={replace:updateDOM,patchChrome:(element,html)=>region.update(element,html),icon};</script></body></html>`}));
+  await page.route('**/__interactions__',route=>route.fulfill({contentType:'text/html',body:`<html><head><style>@layer base,components,themes;</style><link rel="stylesheet" href="/@fs/${path.resolve('packages/ui/shared.css').replaceAll('\\','/')}"><link rel="stylesheet" href="/@fs/${path.resolve('packages/ui/themes.css').replaceAll('\\','/')}"></head><body><div id="chrome"></div><div id="tree-host"></div><script type="module">import {acceptLocale as fixtureLocale} from '/localization.ts';fixtureLocale({preference:'zh-CN',language:'zh-CN',revision:'1'});window.pluginT=SoDeckLocalization.createTranslator(${JSON.stringify(readCatalogs('plugins/files'))},()=>document.documentElement.lang);import {icon} from "/ui.ts";import {updateDOM,DomRegion} from "/dom-update.ts";const region=new DomRegion(document.querySelector("#chrome"));window.render={replace:updateDOM,patchChrome:(element,html)=>region.update(element,html),icon};</script></body></html>`}));
   await page.goto(server.resolvedUrls.local[0]+'__interactions__');await page.waitForFunction(()=>window.render);
   return page;
 };
@@ -20,7 +21,7 @@ const fixture=async()=>{
 test('clipboard operations keep their original surface lifetime across real focus and lifecycle changes',async()=>{
   const page=await fixture(),errors=[];page.on('pageerror',error=>errors.push(String(error)));
   try{
-    const sdk=['index.js','clipboard.js'].map(file=>fs.readFileSync('packages/plugin-sdk/src/'+file,'utf8')).join('\n');
+    const sdk=fs.readFileSync('packages/localization/runtime.js','utf8')+'\n'+['index.js','clipboard.js'].map(file=>fs.readFileSync('packages/plugin-sdk/src/'+file,'utf8')).join('\n');
     await page.route('**/__clipboard__',route=>route.fulfill({contentType:'text/html',body:`<!doctype html><meta charset="utf-8"><textarea aria-label="输入"></textarea><script>${menuAsset}\n${sdk}</script><script>
       addEventListener('sodeck:mount',()=>window.ready=true);
       window.readClipboard=()=>{window.result=undefined;sodeckClipboard.readText().then(text=>window.result={text},error=>window.result={error:String(error)});};
@@ -40,7 +41,7 @@ test('clipboard operations keep their original surface lifetime across real focu
         await new Promise(resolve=>frame.onload=resolve);
         const surface={frame,token,visible:true,mounted:true,initialized:true,view:{id:token,context:{workspaceId:token,generation:1}}};
         component.shells.set(token,{surfaces:new Map([[token,surface]])});surfaces.push(surface);
-        component.post(surface,{type:'mount'});
+        component.post(surface,{type:'mount',locale:{preference:'zh-CN',language:'zh-CN',revision:'1'}});
       }
     });
     const frames=page.frames().filter(frame=>frame.url().endsWith('/__clipboard__'));
@@ -60,7 +61,7 @@ test('clipboard operations keep their original surface lifetime across real focu
       if(change==='context')await page.evaluate(()=>{surfaces[0].view.context.generation++;component.post(surfaces[0],{type:'contextChanged'});});
       if(change==='hidden')await page.evaluate(()=>{component.setSurfaceVisible(surfaces[0],false);component.setSurfaceVisible(surfaces[0],true);});
       if(change==='freeze')await page.evaluate(()=>{component.post(surfaces[0],{type:'flush',freeze:true});component.post(surfaces[0],{type:'transferCancelled'});});
-      if(change==='remount')await page.evaluate(()=>{component.post(surfaces[0],{type:'unmount'});component.post(surfaces[0],{type:'mount'});});
+      if(change==='remount')await page.evaluate(()=>{component.post(surfaces[0],{type:'unmount'});component.post(surfaces[0],{type:'mount',locale:{preference:'zh-CN',language:'zh-CN',revision:'1'}});});
       assert.deepEqual(await finishRead(),{text:null},change+' cancels without displaying a stale API error');
     }
     await beginRead();assert.deepEqual(await finishRead(),{text:'中文🙂'},'A fresh operation works after cancellation');

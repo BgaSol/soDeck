@@ -1158,7 +1158,7 @@ fn unpack(
         let manifest: Manifest =
             serde_json::from_slice(&fs::read(root.join("plugin.json")).map_err(|e| e.to_string())?)
                 .map_err(|e| e.to_string())?;
-        safe_path(Path::new(&manifest.entry))?;
+        safe_path(Path::new(&manifest.entry), language)?;
         fs::set_permissions(root.join(manifest.entry), fs::Permissions::from_mode(0o755))
             .map_err(|e| e.to_string())?;
     }

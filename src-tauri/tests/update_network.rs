@@ -262,6 +262,7 @@ fn settings_save_preserves_other_preferences_and_rejects_stale_or_blocked_writes
     let root = partial();
     fs::create_dir_all(&root).unwrap();
     let core = sodeck::AppCore::open(root.clone(), "0.1.0".into()).unwrap();
+    core.set_language("zh-CN").unwrap();
     core.set_theme("dark").unwrap();
     core.set_automatic_updates(false).unwrap();
     let p = Preferences {

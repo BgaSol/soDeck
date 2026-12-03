@@ -14,6 +14,7 @@ fn main() {
     }
     let core =
         sodeck::AppCore::open(std::env::args().nth(1).unwrap().into(), "2.0.0".into()).unwrap();
+    core.set_language("zh-CN").unwrap();
     let mut context = tauri::test::mock_context(tauri::test::noop_assets());
     context
         .config_mut()

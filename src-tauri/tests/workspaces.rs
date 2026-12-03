@@ -25,6 +25,7 @@ impl Fixture {
             SEQUENCE.fetch_add(1, Ordering::Relaxed)
         ));
         let core = AppCore::open(path.clone(), "test".into()).unwrap();
+        core.set_language("zh-CN").unwrap();
         core.workspace_state().ready("main").unwrap();
         Self { path, core }
     }

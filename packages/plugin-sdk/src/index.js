@@ -17,7 +17,7 @@
   const failure = (code, message, dispatch = 'notSent') => new ApiError({code, message, data: {dispatch}});
   const post = message => parent.postMessage({channel, surfaceId: surface, ...message}, parentOrigin);
   const closePending = () => {
-    for (const request of pending.values()) { clearTimeout(request.timeout); request.reject(failure('surfaceClosed', '页面挂载已结束', 'unknown')); }
+    for (const request of pending.values()) { clearTimeout(request.timeout); request.reject(failure('surfaceClosed', text('closed'), 'unknown')); }
     pending.clear();
   };
   window.sodeck = {

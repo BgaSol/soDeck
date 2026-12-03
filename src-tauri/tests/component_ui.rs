@@ -599,6 +599,7 @@ impl Fixture {
             {"id":"editor","title":"Editor","icon":"log","container":"editor","instancePolicy":"perResource"}
         ]}}).to_string()).unwrap();
         let core = AppCore::open(root.join("data"), "test".into()).unwrap();
+        core.set_language("zh-CN").unwrap();
         Self { root, plugin, core }
     }
     fn open(&self, name: &str) -> sodeck::workspaces::Workspace {
