@@ -16,7 +16,9 @@ const { selection: baseline, directory: baselineManifests } = validatePrepared(b
 const report = { architecture, target, version: selection.version, source: selection.source, baselineTag: baseline.tag, baselineSelectionSha256: sha256(path.join(baselineOutput, "selection.json")), selectionSha256: sha256(path.join(output, "selection.json")), toolCommit: process.env.GITHUB_SHA, passed: false, scopes: [] };
 const winget = process.env.WINGET_EXE || "winget";
 function run(command, args, env = {}) {
-  const result = spawnSync(command, args, { encoding: "utf8", windowsHide: true, timeout: 300_000, maxBuffer: 8 * 1024 * 1024, env: { ...process.env, ...env } });
+  // WinGet's ShellExecute path needs the runner console, just like a normal PowerShell call.
+  const consoleCommand = command === winget;
+  const result = spawnSync(command, args, { encoding: "utf8", windowsHide: !consoleCommand, stdio: consoleCommand ? "inherit" : "pipe", timeout: 120_000, maxBuffer: 8 * 1024 * 1024, env: { ...process.env, ...env } });
   process.stdout.write(result.stdout || ""); process.stderr.write(result.stderr || "");
   if (result.error?.code === "ETIMEDOUT") {
     const snapshot = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'sodeck|webview2setup|SoDeck_.*setup|consent' } | Select-Object Name,ProcessId,ParentProcessId,CommandLine | ConvertTo-Json -Compress; Get-Process | Where-Object { $_.MainWindowTitle } | Select-Object ProcessName,MainWindowTitle | ConvertTo-Json -Compress"], { windowsHide: true, encoding: "utf8", timeout: 15000 });
