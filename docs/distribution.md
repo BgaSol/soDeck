@@ -50,6 +50,32 @@ Windows x86_64 与 ARM64 的 NSIS 安装器使用 `both`，首次安装可选择
 
 应用、快捷方式、安装程序和卸载程序共用 `src-tauri/icons/icon.ico`。安装向导的页眉与欢迎/完成页侧图复用现有 `icon.png` 的 SoDeck 标识，分别提交为 `installer-header.bmp`（150 × 57）与 `installer-sidebar.bmp`（164 × 314），均为 24 位 BMP。后续更换品牌时同步这些图片及已有各平台图标；正常构建直接使用仓库资产，无需额外图片工具。NSIS 配置位于 `src-tauri/tauri.conf.json`；官方 updater 的 `passive` 设置控制更新界面的交互方式，与安装范围不同。
 
+### WinGet 社区源接入
+
+当前已提供清单生成、隔离安装验证和投稿入口，尚未完成上游收录；包 ID 建议为 `BgaSol.SoDeck`。首次收录、默认源实际可用及后续版本维护的剩余验收见[接入计划](plans/winget.md)。收录前继续从 GitHub Releases 安装，不将本地清单测试视为默认源已可用。
+
+[WinGet 工作流](../.github/workflows/winget.yml)独立于核心打包。它只读取公开的正式核心 Release，固定标签对应源码版本和原始五平台 package run，匿名下载两份 Windows EXE 并核对大小及 SHA-256；不重编译、替换附件或联动插件。复验可以在后续复用运行完成，原始包来源仍是实际执行五个平台 package 的运行；同源原始运行不唯一时要求指定 `package_run`，不自动选择最近一次。
+
+[生成脚本](../scripts/winget-release.mjs)直接输出 version、installer、英文默认说明和中文说明四份 YAML，使用固定 schema 1.28.0 并通过官方 `winget validate` 校验。该应用只有这一套固定安装规则，直接生成清单避免交互式生成及工具更新时丢失范围参数。上游清单是各版本的维护位置，本仓库不重复保存逐版本 YAML；临时产物位于 `artifacts/winget/`。
+
+安装器类型为 `nullsoft`，x64、ARM64 分别声明 user/machine 范围，同架构的两个安装项共用同一 EXE 及摘要。`Publisher` 采用实际安装登记的 `bgasol`，产品登记键为 `SoDeck`；静默安装使用 `/S`，范围分别使用 `/CurrentUser`、`/AllUsers`，升级另加 `/UPDATE` 保留原位更新及登录启动设置。清单声明安装器自行提权，不承诺 user 范围免 UAC。任何安装器/登记变化必须重新通过两个原生 Windows 环境的专项，不能仅修改清单掩盖不兼容。
+
+工作流提供以下入口：
+
+- 核心 `release: published` 生成和验证精确版本；草稿、预发行和插件不投稿。首次收录及投稿身份准备完成后，将仓库变量 `WINGET_SUBMIT` 设为 `true` 才开启该事件的自动提交。
+- 手动 `workflow_dispatch` 必须填写准确 `tag`，`submit` 默认关闭；可填 `from_tag` 指定升级基线、`package_run` 指定原始构建来源。未填基线时，从正式核心版本中选取低于目标版本的最近一个，并将两版标签、源码和摘要固定到产物中。
+- 相关 PR 只使用当前公开核心版本进行生成和原生验证，不获取投稿 Secret、不向上游写入。PR 中固定下来的标签用于本次测试，不作为后续恢复的隐式“最新版本”。
+
+Windows x64/ARM64 原生 job 在无既有 SoDeck 安装或资料的 GitHub-hosted runner 验证默认安装、两种范围、手工/WinGet 旧安装升级、登录启动保留、程序启动/资料重开、静默重装和卸载。验证使用本地清单及合成资料，不修改维护者正在使用的安装。提交步骤核对两份报告与同一份清单、安装包和基线；尚未通过的标准用户/UAC、真实默认源发现及应用内升级组合仍在计划中，不能把这些专项记为通过。
+
+工具版本和下载摘要固定在 [winget-tools.ps1](../scripts/winget-tools.ps1)：WinGet 1.29.380 及其原生 AppX 依赖、WingetCreate 1.28.1.0；独立投稿程序使用 .NET Runtime 9.0.15。工具只安装在隔离 runner，不进入核心包，也不新增应用生产依赖。本地生成/校验入口见[开发指南](development.md#winget-清单与隔离验证)。
+
+投稿使用维护者支持的 GitHub 身份及自身 winget-pkgs fork。自动投稿将具有 `public_repo` 权限的受支持 PAT 保存为 Actions Secret `WINGET_CREATE_GITHUB_TOKEN`，只在最终提交步骤通过环境变量提供；普通 `GITHUB_TOKEN` 不被假定可以跨仓库投稿。首次贡献可能需要 Microsoft CLA。凭据、CLA 或审核未完成均不影响原有核心 Release。
+
+提交前重新检查原标签、Release 附件和原始构建来源。已收录的同版本仅在清单完全相同时复用；发现开放 PR 则停止并提供链接供核对，避免重复投稿。WingetCreate 的写入不自动重试；响应丢失时先查询上游。下载、摘要、schema 或安装验证失败均停止投稿，修复后按同一明确标签恢复，不覆盖已正式发布的 EXE。
+
+PR 提交、上游合并和默认源索引可用分别记录。对应核心版本记录应保留两个包的来源、原始 package run、Release、大小/摘要、工具版本、两个原生结果、上游 PR 及实际默认源确认；临时 Artifact 不是唯一长期证据。使用仓库 `GITHUB_TOKEN` 发布 Release 通常不会再触发本工作流，脚本发布时须显式 dispatch，或在发布后手动补跑精确标签。
+
 ## 插件仓库与资源
 
 每个 Rust 插件在 plugins/<名称>/ 包含 Cargo.toml（唯一版本来源）、Cargo.lock、release.json、CHANGELOG.md 和 src/，UI 插件同时携带已构建的 UI 资源。当前目录为 terminal、files、network-proxy、system-status、docker 和 mcp。新增语言时再扩展构建适配。

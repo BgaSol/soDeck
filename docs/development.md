@@ -284,6 +284,22 @@ CI 的 npm 下载缓存按任务实际使用的锁文件配置；核心打包只
 
 MCP 的真实 OpenSSH 入口继续为 `npm run mcp:test`，覆盖多轮 pipe、跨块输入、EOF 和 PTY；Linux 额外创建一次性账号与 sudoers，用真实 sudo 验证错误密码后同任务继续。该 Linux 测试要求 openssh-server、sudo、useradd/chpasswd/visudo 及无交互 sudo 夹具管理能力，退出清理账号、配置与测试副作用。其余平台验证通用输入；不把 Linux sudo 专项推定为全部远端系统验证。
 
+## WinGet 清单与隔离验证
+
+WinGet 接入状态、投稿配置、生成规则和失败恢复统一见[分发文档](distribution.md#winget-社区源接入)。本地使用现有固定 Node 和已登录的 GitHub CLI，或通过 `GH_TOKEN` 提供本仓库读取身份：
+
+```powershell
+node scripts/winget-release.mjs prepare --tag v2.15.0 --with-baseline
+node scripts/winget-release.mjs validate
+node --test scripts/winget-release.test.mjs
+```
+
+`prepare` 要求精确正式标签；可用 `--from-tag` 选择较旧核心升级基线、`--package-run` 消除原始构建来源歧义、`--output` 指定新的产物目录。已有准备结果应使用 `validate` 检查，不向同一目录重新生成。`validate` 还会核对实际 EXE 摘要，需使用兼容 schema 的 WinGet；CI 固定工具版本见[工具准备脚本](../scripts/winget-tools.ps1)。
+
+`node scripts/test-winget-package.mjs` 只允许在干净的 GitHub-hosted 原生 Windows runner 执行，运行安装、升级和卸载；不要在日常安装了 SoDeck 的机器上仿造 CI 环境变量。正式入口为 [Publish WinGet manifest](../.github/workflows/winget.yml)，其 `tag`、`from_tag`、`package_run` 和 `submit` 与生成/投稿参数对应。`node scripts/winget-release.mjs submit` 只接受同一产物及基线绑定的 x64/ARM64 两份完整通过报告，之后重新核对线上来源并调用固定 WingetCreate。
+
+相关生成、工具和安装专项变更选择工程脚本回归，工作流变更另跑 actionlint；PR 的独立 WinGet 工作流执行两种 Windows 架构的实际清单安装验收。混合核心配置、安装 hook 或产品代码改动仍按既有映射保留相关类型、格式、构建、原生和发行检查。
+
 ## 解析依赖与性能基准
 
 MCP 使用已在 rmcp 链中的 schemars 1.2.3 生成参数结构、jsonschema 0.63.2 校验本地 schema；关闭后者默认远程引用、HTTP 和 TLS 功能。Docker 使用 chrono 0.4.45 的 std 功能处理时间、vte 0.15.0 的无 std 固定容量状态机清理控制序列，避免无界 OSC 缓冲。核心及配置写入插件使用 tempfile 3.27.0；核心使用 dunce 1.0.5；受控 SFTP 协议测试使用既有 SSH 链的 ssh-encoding 0.3.0。均固定版本并提交各自锁文件。schema、日历、终端控制和平台临时文件的替代方案是继续维护手工实现；已确认边界较多的部分采用库，POSIX 单引号编码和 Monaco 搜索适配继续保留。

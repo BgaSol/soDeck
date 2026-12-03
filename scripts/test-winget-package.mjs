@@ -1,0 +1,128 @@
+// Installs and removes SoDeck only on a clean GitHub-hosted native Windows runner.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { spawnSync } from "node:child_process";
+import { sha256, cleanupWindowsUninstaller } from "./core-artifacts.mjs";
+import { validatePrepared, windowsTargets } from "./winget-release.mjs";
+import { verifyBinary } from "./verify-binary.mjs";
+
+assert(process.platform === "win32" && process.env.GITHUB_ACTIONS === "true" && process.env.RUNNER_ENVIRONMENT === "github-hosted", "Run installation tests on an isolated GitHub-hosted Windows runner");
+const architecture = process.arch === "arm64" ? "arm64" : "x64", target = windowsTargets[architecture];
+const output = path.resolve(process.argv[2] || "artifacts/winget"), baselineOutput = path.join(output, "baseline");
+const { selection, directory: manifests } = validatePrepared(output);
+const { selection: baseline, directory: baselineManifests } = validatePrepared(baselineOutput);
+const report = { architecture, target, version: selection.version, source: selection.source, baselineTag: baseline.tag, baselineSelectionSha256: sha256(path.join(baselineOutput, "selection.json")), selectionSha256: sha256(path.join(output, "selection.json")), toolCommit: process.env.GITHUB_SHA, passed: false, scopes: [] };
+const winget = process.env.WINGET_EXE || "winget";
+function run(command, args, env = {}) {
+  const result = spawnSync(command, args, { encoding: "utf8", windowsHide: true, timeout: 300_000, maxBuffer: 8 * 1024 * 1024, env: { ...process.env, ...env } });
+  process.stdout.write(result.stdout || ""); process.stderr.write(result.stderr || "");
+  if (result.error) throw result.error;
+  assert.equal(result.status, 0, `${path.basename(command)} failed: ${result.status}`);
+  return result.stdout;
+}
+const powershell = script => run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script]);
+const registration = hive => {
+  const value = powershell(`$ErrorActionPreference='Stop'; $key='${hive}:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\SoDeck'; if(Test-Path -LiteralPath $key){Get-ItemProperty -LiteralPath $key | ConvertTo-Json -Compress}`);
+  return value.trim() ? JSON.parse(value) : null;
+};
+const modes = [
+  { scope: "user", mode: "CurrentUser", hive: "HKCU", install: path.join(process.env.LOCALAPPDATA, "Programs", "SoDeck") },
+  { scope: "machine", mode: "AllUsers", hive: "HKLM", install: path.join(process.env.ProgramW6432 || process.env.ProgramFiles, "SoDeck") },
+];
+// Refuse before any installation or system setting change, including the opposite scope.
+for (const { hive, install } of modes) { assert.equal(registration(hive), null, "An existing SoDeck installation must not be touched"); assert(!fs.existsSync(install), "An existing SoDeck directory must not be touched"); }
+assert.equal(powershell("@(Get-Process -Name sodeck -ErrorAction SilentlyContinue).Count").trim(), "0");
+const defaultData = path.join(process.env.APPDATA, "com.bgasol.sodeck");
+assert(!fs.existsSync(defaultData), "Use a clean user without existing SoDeck data");
+const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "sodeck-winget-native-")));
+const marker = path.join(defaultData, "winget-preserve-probe.txt");
+fs.mkdirSync(defaultData, { recursive: true }); fs.writeFileSync(marker, "synthetic user data\n");
+const sourceArgs = ["--accept-source-agreements", "--disable-interactivity"];
+function installArgs(manifest, scope, silent = false) {
+  return ["install", "--manifest", manifest, "--scope", scope, "--architecture", architecture, "--accept-package-agreements", ...sourceArgs, ...(silent ? ["--silent"] : [])];
+}
+function checkRegistration(mode, version) {
+  const entry = registration(mode.hive);
+  assert(entry, "Missing SoDeck registration");
+  assert.equal(entry.DisplayName, "SoDeck"); assert.equal(entry.Publisher, "bgasol"); assert.equal(entry.DisplayVersion, version);
+  assert.equal(path.resolve(entry.InstallLocation.replaceAll('"', "")).toLowerCase(), mode.install.toLowerCase());
+  assert.equal(entry[mode.mode], "1");
+  assert.equal(registration(mode.hive === "HKCU" ? "HKLM" : "HKCU"), null, "Unexpected second installation scope");
+}
+function preserved() { assert.equal(fs.readFileSync(marker, "utf8"), "synthetic user data\n"); }
+function uninstall(mode) {
+  run(winget, ["uninstall", "--manifest", manifests, "--scope", mode.scope, "--silent", ...sourceArgs]);
+  assert.equal(registration(mode.hive), null);
+  assert(!fs.existsSync(path.join(mode.install, "sodeck.exe")));
+  preserved();
+}
+try {
+  run(winget, ["validate", "--manifest", manifests, "--disable-interactivity"]);
+  run(winget, ["settings", "--enable", "LocalManifestFiles", "--disable-interactivity"]);
+  try {
+    run(winget, ["install", "--manifest", manifests, "--accept-package-agreements", ...sourceArgs]);
+    const installed = modes.filter(mode => registration(mode.hive));
+    assert.equal(installed.length, 1, "Default installation did not select one scope");
+    checkRegistration(installed[0], selection.version);
+    report.defaultInstall = true; report.defaultScope = installed[0].scope;
+  } finally {
+    for (const mode of modes) if (registration(mode.hive)) uninstall(mode);
+  }
+  for (const mode of modes) {
+    const result = { scope: mode.scope }, executable = path.join(mode.install, "sodeck.exe"), data = path.join(root, mode.scope);
+    let installed = false;
+    try {
+      installed = true;
+      run(winget, installArgs(manifests, mode.scope));
+      checkRegistration(mode, selection.version);
+      assert.equal(powershell("@(Get-Process -Name sodeck -ErrorAction SilentlyContinue).Count").trim(), "0", "Unattended installation launched the app");
+      result.freshInstall = true;
+      verifyBinary(executable, target);
+      run(process.execPath, ["scripts/smoke.mjs", executable], { SODECK_TEST_DATA_DIR: data, SODECK_PACKAGE_ONLY: "1", SODECK_EXPECT_CORE_VERSION: selection.version, SODECK_EXPECT_TARGET: target });
+      result.smoke = true;
+      uninstall(mode); installed = false;
+      for (const manual of [true, false]) {
+        installed = true;
+        if (manual) {
+          const item = baseline.installers.find(item => item.architecture === architecture);
+          run(path.join(baselineOutput, "packages", item.name), ["/S", `/${mode.mode}`]);
+        } else run(winget, installArgs(baselineManifests, mode.scope, true));
+        checkRegistration(mode, baseline.version);
+        // Same synthetic setting as the production login-startup implementation.
+        const startup = `"${executable}" --login-start`;
+        powershell(`$ErrorActionPreference='Stop'; New-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run' -Name 'com.bgasol.sodeck' -Value '${startup.replaceAll("'", "''")}' -PropertyType String -Force | Out-Null`);
+        run(winget, ["upgrade", "--manifest", manifests, "--scope", mode.scope, "--architecture", architecture, "--silent", "--accept-package-agreements", ...sourceArgs]);
+        checkRegistration(mode, selection.version); preserved();
+        const actual = powershell("(Get-ItemProperty -LiteralPath 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run').'com.bgasol.sodeck'").trim();
+        assert.equal(actual, startup, "Upgrade removed the user's login startup setting");
+        run(process.execPath, ["scripts/smoke.mjs", executable], { SODECK_TEST_DATA_DIR: data, SODECK_PACKAGE_ONLY: "1", SODECK_VERIFY_PERSISTED: "1", SODECK_EXPECT_CORE_VERSION: selection.version, SODECK_EXPECT_TARGET: target });
+        result[manual ? "manualInstallUpgrade" : "wingetInstallUpgrade"] = true;
+        uninstall(mode); installed = false;
+      }
+      installed = true;
+      run(winget, installArgs(manifests, mode.scope, true));
+      checkRegistration(mode, selection.version); preserved();
+      uninstall(mode); installed = false;
+      Object.assign(result, { reinstall: true, uninstall: true, dataPreserved: true, autostartPreserved: true });
+      report.scopes.push(result);
+    } finally {
+      if (installed && fs.existsSync(path.join(mode.install, "uninstall.exe"))) {
+        run(path.join(mode.install, "uninstall.exe"), ["/S", `/${mode.mode}`, `_?=${mode.install}`]);
+        assert.equal(registration(mode.hive), null);
+        cleanupWindowsUninstaller(mode.install);
+      }
+    }
+  }
+  report.passed = true;
+} catch (error) { report.error = String(error.stack || error); throw error; }
+finally {
+  try { run(winget, ["settings", "--disable", "LocalManifestFiles", "--disable-interactivity"]); }
+  catch (error) { report.passed = false; report.cleanupError = String(error); process.exitCode = 1; }
+  fs.mkdirSync(path.join(output, "reports"), { recursive: true });
+  fs.writeFileSync(path.join(output, "reports", `${architecture}.json`), JSON.stringify(report, null, 2) + "\n");
+  assert.equal(path.dirname(root), fs.realpathSync(os.tmpdir()));
+  fs.rmSync(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 250 });
+  // The startup marker and APPDATA probe live only on this disposable runner.
+}

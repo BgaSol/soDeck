@@ -6,6 +6,16 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { changedFiles, selectChecks, checkResults, targets, selectionSummary } from './select-checks.mjs';
 
+test('WinGet distribution selects script checks and workflow lint without unrelated product builds', () => {
+  for (const file of ['scripts/winget-release.mjs', 'scripts/winget-release.test.mjs', 'scripts/winget-tools.ps1', 'scripts/test-winget-package.mjs', '.github/workflows/winget.yml']) {
+    const p = selectChecks([file]);
+    assert(p.scripts && !p.web && !p.browser && !p.desktop);
+    assert.deepEqual(p.native, []); assert.deepEqual(p.integration, []);
+    assert.equal(p.workflow, file.endsWith('.yml'));
+  }
+  assert.equal(selectChecks(['scripts/winget-release.mjs', 'src-tauri/tauri.conf.json']).native.length, 5);
+});
+
 test('core package tooling selects scripts and workflow lint; product changes retain native coverage', () => {
   const files = ['.github/workflows/build.yml', ...['core-artifacts','core-release','release-metadata','collect-core','resolve-native-inputs','prepare-native-packages','verification-report','test-core-package','test-rpm-package','test-macos-login-package'].map(name => `scripts/${name}.mjs`)];
   for (const file of files) {
