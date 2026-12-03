@@ -72,6 +72,9 @@ function checkRegistration(mode, version) {
 function preserved() { assert.equal(fs.readFileSync(marker, "utf8"), "synthetic user data\n"); }
 function uninstall(mode) {
   run(winget, ["uninstall", "--manifest", manifests, "--scope", mode.scope, "--silent", ...sourceArgs]);
+  // NSIS can return from its launcher while the temporary uninstaller still runs.
+  const deadline = Date.now() + 30_000;
+  while ((fs.existsSync(path.join(mode.install, "sodeck.exe")) || registration(mode.hive)) && Date.now() < deadline) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200);
   assert.equal(registration(mode.hive), null);
   assert(!fs.existsSync(path.join(mode.install, "sodeck.exe")));
   preserved();
@@ -92,6 +95,7 @@ try {
   }
   for (const mode of modes) {
     const result = { scope: mode.scope }, executable = path.join(mode.install, "sodeck.exe"), data = path.join(root, mode.scope);
+    report.scopes.push(result);
     let installed = false;
     try {
       installed = true;
@@ -126,7 +130,6 @@ try {
       checkRegistration(mode, selection.version); preserved();
       uninstall(mode); installed = false;
       Object.assign(result, { reinstall: true, uninstall: true, dataPreserved: true, autostartPreserved: true });
-      report.scopes.push(result);
     } finally {
       if (installed && fs.existsSync(path.join(mode.install, "uninstall.exe"))) {
         run(path.join(mode.install, "uninstall.exe"), ["/S", `/${mode.mode}`, `_?=${mode.install}`]);
