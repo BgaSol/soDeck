@@ -68,7 +68,7 @@ impl RefreshState {
         }
     }
     pub fn settle(&mut self, now: u64) {
-        if !self.active() {
+        if !self.active() && self.deadline.is_some() {
             if self.error.is_none() {
                 self.observed_at = now;
             }
@@ -191,5 +191,16 @@ mod tests {
         assert!(!state.start(true));
         state.finish(&work, None);
         assert!(!state.active());
+    }
+    #[test]
+    fn cancelled_reads_cannot_advance_the_successful_collection_time() {
+        let mut state = RefreshState::default();
+        state.start(false);
+        state.engine_finished(None);
+        state.settle(10);
+        state.start(false);
+        state.cancel();
+        state.settle(20);
+        assert_eq!(state.observed_at, 10);
     }
 }
