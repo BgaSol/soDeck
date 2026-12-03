@@ -46,7 +46,7 @@ macOS 实际包额外核对主 bundle 的名称、标识、可执行文件、图
 
 Windows x86_64 与 ARM64 的 NSIS 安装器使用 `both`，首次安装可选择“仅当前用户”或“所有用户”。当前用户安装默认目录为 `%LOCALAPPDATA%\Programs\SoDeck`，安装登记写入 HKCU；所有用户安装默认目录为 `Program Files\SoDeck`，安装登记写入 HKLM，供所有用户启动。两种范围均由 Tauri 标准安装器处理；`both` 请求最高可用权限，打开安装器时仍可能出现管理员确认，即使随后选择仅当前用户。本设置不承诺免管理员确认的在线更新。应用自身仍以普通用户身份运行，服务器资料、凭据、设置和在线插件保存在各用户的应用数据目录，不改为全机共享。插件更新不写核心安装目录。
 
-2.15.1 起（[待发行](releases/v2.15.1.md)），安装 hook 在对应范围的卸载登记增加 `QuietUninstallString`，值为带 `/S` 及 `/CurrentUser` 或 `/AllUsers` 的本安装卸载程序。WinGet 等包管理器据此静默卸载；普通控制面板卸载仍使用原交互入口。旧版缺少该登记，不能假定 `winget uninstall --silent` 会自动补上 NSIS 参数。
+2.15.1 起（[发行验证](releases/v2.15.1.md)），安装 hook 在对应范围的卸载登记增加 `QuietUninstallString`，值为带 `/S` 及 `/CurrentUser` 或 `/AllUsers` 的本安装卸载程序。WinGet 等包管理器据此静默卸载；普通控制面板卸载仍使用原交互入口。旧版缺少该登记，不能假定 `winget uninstall --silent` 会自动补上 NSIS 参数。
 
 重新安装默认复用所选范围已有的安装目录。切换当前用户与所有用户安装范围时，先退出 SoDeck，卸载旧安装，**不要勾选删除应用数据**，再运行安装包选择新范围。同一 Windows 用户重新启动后继续使用原资料和插件。选择另一范围不会自动清理旧范围的程序、快捷方式和安装登记；切换范围按上述手动重装步骤完成，不通过在线更新切换范围。
 
@@ -54,7 +54,7 @@ Windows x86_64 与 ARM64 的 NSIS 安装器使用 `both`，首次安装可选择
 
 ### WinGet 社区源接入
 
-当前已提供清单生成、隔离安装验证和投稿入口，尚未完成上游收录；包 ID 建议为 `BgaSol.SoDeck`。首次收录、默认源实际可用及后续版本维护的剩余验收见[接入计划](plans/winget.md)。收录前继续从 GitHub Releases 安装，不将本地清单测试视为默认源已可用。
+当前已提供清单生成、隔离安装验证和投稿入口。核心 2.15.1 的 x64/ARM64 清单安装、跨版本升级与静默卸载已通过，首次投稿 [microsoft/winget-pkgs#496036](https://github.com/microsoft/winget-pkgs/pull/496036)等待维护者本人确认 CLA 和上游验证；包 ID 为 `BgaSol.SoDeck`，尚未完成收录。实际结果见[版本记录](releases/v2.15.1.md)，首次收录、默认源实际可用及后续维护的剩余验收见[接入计划](plans/winget.md)。收录前继续从 GitHub Releases 安装，不将本地清单测试视为默认源已可用。
 
 [WinGet 工作流](../.github/workflows/winget.yml)独立于核心打包。它只读取公开的正式核心 Release，固定标签对应源码版本和原始五平台 package run，匿名下载两份 Windows EXE 并核对大小及 SHA-256；不重编译、替换附件或联动插件。复验可以在后续复用运行完成，原始包来源仍是实际执行五个平台 package 的运行；同源原始运行不唯一时要求指定 `package_run`，不自动选择最近一次。
 
