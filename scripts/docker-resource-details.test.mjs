@@ -78,3 +78,46 @@ test('an older observation cannot replace newer cached pages',async()=>{
   data.select('ports');await data.refresh();revision='1';await data.refresh();
   assert.equal(data.observation.observationRevision,'2');assert.equal(data.page('ports').observationRevision,'2');
 });
+
+test('refresh keeps the displayed observation and page until the replacement page is ready',async()=>{
+  let revision='1',release;
+  const waiting=new Promise(resolve=>release=resolve),painted=[];
+  const {data}=fixture(async input=>{
+    if(input.action==='browser.object')return observation(revision);
+    if(revision==='2')await waiting;
+  });
+  data.select('mounts');await data.refresh();
+  data.changed=()=>painted.push([data.observation?.observationRevision,data.page('mounts')?.observationRevision]);
+  revision='2';const updating=data.refresh();await new Promise(resolve=>setTimeout(resolve,0));
+  assert.equal(data.page('mounts')?.observationRevision,'1');
+  assert.equal(data.observation.observationRevision,'1');
+  release();await updating;
+  assert.equal(data.page('mounts').observationRevision,'2');
+  assert(painted.every(([summary,page])=>summary===page),'every paint uses a complete same-version panel');
+});
+
+test('a failed replacement preserves the successful page and its pagination',async()=>{
+  let revision='1',fail=false;
+  const {data}=fixture(input=>{
+    if(input.action==='browser.object')return observation(revision);
+    if(fail)throw Error('read failed');
+  });
+  data.select('ports');await data.refresh();data.navigate('ports','next');await data.refresh();
+  revision='2';fail=true;await data.refresh();
+  assert.equal(data.page('ports')?.observationRevision,'1');
+  assert.equal(data.page('ports').offset,2);
+  assert.equal(data.observation.observationRevision,'1');
+  assert.equal(data.errors.get('ports'),'read failed');
+});
+
+test('a collection version conflict preserves the page and retries on the next snapshot',async()=>{
+  let revision='1',conflict=false;
+  const {data}=fixture(input=>{
+    if(input.action==='browser.object')return observation(revision);
+    if(conflict){conflict=false;return {stale:true,scopeEpoch:'1',resource,currentRevision:revision};}
+  });
+  data.select('ports');await data.refresh();
+  revision='2';data.update({resource},{scopeEpoch:'1',detail:{resource,revision,phase:'ready',generation:'2'}});conflict=true;
+  await data.sync();assert.equal(data.page('ports').observationRevision,'1');
+  await data.sync();assert.equal(data.page('ports').observationRevision,'2');
+});

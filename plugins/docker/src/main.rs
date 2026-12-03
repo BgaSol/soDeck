@@ -9,6 +9,7 @@ mod logs;
 mod object;
 mod ports;
 mod pulls;
+mod refresh;
 mod resources;
 mod runtime;
 use serde_json::{json, Value};
@@ -232,6 +233,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     v.data["engine"] = Value::Null;
                     v.context = p["context"].clone();
                     v.cancelled = true;
+                    v.refresh = Default::default();
                     v.busy = false;
                     v.data["state"] = json!("stale");
                     v.data["error"] = json!(localization::t(
@@ -257,15 +259,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
             "ui.beforeClose" => {
-                a.views
-                    .get_mut(id)
-                    .ok_or(localization::t(
-                        client,
-                        "backend.view.is.closed",
-                        json!({}),
-                        "视图已关闭",
-                    ))?
-                    .frozen = true;
+                let v = a.views.get_mut(id).ok_or(localization::t(
+                    client,
+                    "backend.view.is.closed",
+                    json!({}),
+                    "视图已关闭",
+                ))?;
+                v.frozen = true;
+                v.refresh.cancel();
+                if let Some(b) = v.browser.as_mut() {
+                    b.invalidate();
+                }
             }
             "ui.save" => {
                 if a.views

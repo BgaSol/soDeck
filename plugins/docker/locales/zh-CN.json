@@ -22,7 +22,7 @@
   "ui.deleted": "已删除",
   "ui.waiting.for.connection": "等待连接",
   "ui.waiting.for.engine": "等待 Engine",
-  "ui.offline.snapshot.refresh.needed": "离线快照 · 待刷新",
+  "ui.offline.snapshot.refresh.needed": "快照 · 待刷新",
   "ui.collected.at": "采集于 ",
   "ui.waiting.for.first.collection": "等待首次采集",
   "ui.request.in.progress": "请求处理中",
@@ -722,5 +722,11 @@
   "runtime.environmentFailed": "环境识别失败：{detail}",
   "runtime.environmentUnconfirmed": "无法确认远端执行环境",
   "runtime.unknownJob": "未知 Docker 后台任务",
-  "backend.invalidDockerSettings": "Docker 设置值无效"
+  "backend.invalidDockerSettings": "Docker 设置值无效",
+  "ui.refreshing": "刷新中",
+  "ui.refresh.failed.snapshot": "更新失败 · 显示上次数据",
+  "ui.automatic.refresh.paused": "自动刷新已暂停",
+  "tree.resourceGone": "已不存在",
+  "ui.return.resource.list": "返回资源列表",
+  "ui.resource.no.longer.exists": "该资源已不存在 · 显示上次数据"
 }

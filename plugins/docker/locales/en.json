@@ -22,7 +22,7 @@
   "ui.deleted": "Deleted",
   "ui.waiting.for.connection": "Waiting for connection",
   "ui.waiting.for.engine": "Waiting for Engine",
-  "ui.offline.snapshot.refresh.needed": "Offline snapshot · Refresh needed",
+  "ui.offline.snapshot.refresh.needed": "Snapshot · refresh required",
   "ui.collected.at": "Collected at ",
   "ui.waiting.for.first.collection": "Waiting for first collection",
   "ui.request.in.progress": "Request in progress",
@@ -752,5 +752,11 @@
   "runtime.environmentFailed": "Environment detection failed: {detail}",
   "runtime.environmentUnconfirmed": "The remote execution environment could not be confirmed",
   "runtime.unknownJob": "Unknown Docker background task",
-  "backend.invalidDockerSettings": "The Docker settings value is invalid"
+  "backend.invalidDockerSettings": "The Docker settings value is invalid",
+  "ui.refreshing": "Refresh…",
+  "ui.refresh.failed.snapshot": "Update failed · showing previous data",
+  "ui.automatic.refresh.paused": "Auto-refresh paused",
+  "tree.resourceGone": "No longer exists",
+  "ui.return.resource.list": "Return to resources",
+  "ui.resource.no.longer.exists": "Resource no longer exists · showing previous data"
 }

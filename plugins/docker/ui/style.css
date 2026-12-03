@@ -44,7 +44,12 @@ footer {display:flex;gap:5px 12px;justify-content:space-between;padding:6px 10px
 .browser-page .heading {flex-wrap:nowrap;gap:6px;}
 .browser-page header h1 {display:none;}
 .browser-page header .toolbar {gap:2px;flex-wrap:nowrap;}
-.browser-page header button {border:0;background:transparent;padding:3px 6px;min-height:28px;font-size:12px;}
+.browser-page header button {border:0;background:transparent;padding:3px 6px;min-height:28px;font-size:12px;white-space:nowrap;}
+.browser-page #refresh {min-width:50px;}
+.browser-page footer {height:30px;flex:none;min-width:0;align-items:center;}
+.browser-page footer>span {white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.browser-page footer #freshness {flex:1;min-width:0;}
+.browser-page footer #busy {flex:0 1 auto;min-width:0;max-width:60%;}
 .browser-page header button:hover {background:var(--hover);}
 .browser-page #state {display:flex;align-items:center;gap:6px;font-size:12px;white-space:nowrap;}
 .browser-page #state::before {content:"";width:6px;height:6px;border-radius:50%;background:var(--muted);flex:none;}

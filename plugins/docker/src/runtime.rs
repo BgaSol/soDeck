@@ -6,6 +6,7 @@ use crate::{
     connection::{self, Config, EngineOs, Snapshot, Target},
     object::ObjectInfo,
     ports,
+    refresh::RefreshState,
     resources::{self, Kind, ResourceRef},
 };
 use serde_json::{json, Value};
@@ -53,10 +54,12 @@ pub struct View {
     pub frozen: bool,
     pub paused: bool,
     pub cancelled: bool,
+    pub refresh: RefreshState,
     sequence: u64,
     intent: u64,
     receipts: VecDeque<(String, u64, Value)>,
     due: Instant,
+    receipt_due: Instant,
 }
 #[derive(Clone)]
 enum ConnectionAction {
@@ -195,6 +198,7 @@ struct Job {
     target: Option<Snapshot>,
     config: Config,
     deadline: Option<Instant>,
+    refresh_generation: Option<u64>,
 }
 struct Exec {
     bytes: Vec<u8>,
@@ -209,6 +213,25 @@ struct DeleteScan {
     refs: Vec<Value>,
 }
 impl View {
+    fn owns_read(&self, job: &Job) -> bool {
+        if let Some(generation) = job.refresh_generation {
+            return self.refresh.generation == generation && self.refresh.engine_pending;
+        }
+        job.action
+            .browser()
+            .is_none_or(|work| self.browser.as_ref().is_some_and(|b| b.owns(work)))
+    }
+    fn finish_job(&mut self, job: &Job) {
+        if job.refresh_generation.is_none() {
+            self.busy = false;
+        }
+    }
+    fn fail_refresh(&mut self) {
+        self.refresh
+            .engine_finished(self.data["error"].as_str().map(str::to_string));
+        self.refresh.settle(now());
+        self.revision += 1;
+    }
     pub fn intent_receipt(&self, request: &str) -> Option<&(String, u64, Value)> {
         self.receipts.iter().find(|(r, _, _)| r == request)
     }
@@ -401,10 +424,12 @@ impl App {
             frozen: false,
             paused: false,
             cancelled: false,
+            refresh: RefreshState::default(),
             sequence: 0,
             intent: 0,
             receipts: VecDeque::new(),
             due: Instant::now() + Duration::from_secs(self.refresh_seconds),
+            receipt_due: Instant::now(),
         };
         self.views.insert(id.into(), view);
         self.enqueue(id, "refresh")
@@ -451,10 +476,14 @@ impl App {
         data["scopeEpoch"] = json!(v.epoch.to_string());
         data["pull"] = v.pull.clone();
         data["directoryPublication"] = v.data["directoryPublication"].clone();
+        data["refresh"] = v.refresh.snapshot();
         if let Some(b) = &v.browser {
             data["indexes"] = b.metadata();
             data["tree"] = b.last_page.clone();
             data["count"] = json!(b.indexes[&Kind::Container].rows.len());
+            data["detail"] = ResourceRef::read(language, &v.navigation["inline"]["resource"])
+                .map(|resource| b.detail_marker(&resource))
+                .unwrap_or(Value::Null);
         }
         if browser::bytes(&data) > 24 * 1024 {
             data["tree"] = json!({"nodes":[],"total":v.browser.as_ref().map_or(0,|b|b.last_page["total"].as_u64().unwrap_or(0)),"reloadPage":true});
@@ -492,6 +521,9 @@ impl App {
         action: &str,
         target: Option<&Value>,
     ) -> Result<(), String> {
+        if action == "refresh" && self.views.get(id).is_some_and(|v| v.kind == "browser") {
+            return self.request_refresh(id, false);
+        }
         let language = self.language;
         let tr = |key: &str, fallback: &str| {
             crate::localization::in_language(language, key, json!({}), fallback)
@@ -555,6 +587,63 @@ impl App {
                 .cloned()
                 .unwrap_or_default(),
             deadline: None,
+            refresh_generation: None,
+        });
+        Ok(())
+    }
+    fn request_refresh(&mut self, id: &str, manual: bool) -> Result<(), String> {
+        let language = self.language;
+        let v = self.views.get_mut(id).ok_or_else(|| {
+            crate::localization::in_language(
+                language,
+                "runtime.view.is.closed",
+                json!({}),
+                "视图已关闭",
+            )
+        })?;
+        if v.frozen {
+            return Err(crate::localization::in_language(
+                self.language,
+                "runtime.page.is.closing",
+                json!({}),
+                "页面正在关闭",
+            ));
+        }
+        if v.refresh.active() && v.refresh.engine_started {
+            v.refresh.manual |= manual;
+            v.revision += 1;
+            return Ok(());
+        }
+        if self.jobs.len() >= 15 {
+            return Err(crate::localization::in_language(
+                self.language,
+                "runtime.docker.request.queue.is.full",
+                json!({}),
+                "Docker 请求队列已满",
+            ));
+        }
+        v.refresh.start(manual);
+        if !v.busy {
+            v.cancelled = false;
+        }
+        v.revision += 1;
+        self.jobs.push_back(Job {
+            epoch: v.epoch,
+            resource: None,
+            view: id.into(),
+            context: v.context.clone(),
+            endpoint: v.endpoint.clone(),
+            container: String::new(),
+            engine: v.expected_engine.clone(),
+            action: JobAction::Refresh,
+            target: v.target.clone(),
+            config: self
+                .configs
+                .get(v.context["serverId"].as_str().unwrap())
+                .cloned()
+                .unwrap_or_default(),
+            deadline: v.refresh.deadline(),
+            refresh_generation: Some(v.refresh.generation),
         });
         Ok(())
     }
@@ -600,6 +689,12 @@ impl App {
             || input["endpoint"] != v.endpoint
             || input["expectedContext"] != v.context
             || input["scopeEpoch"] != v.epoch.to_string()
+            || v.browser.as_ref().is_some_and(|b| {
+                matches!(
+                    b.indexes[&Kind::Container].phase.as_str(),
+                    "failed" | "stale"
+                ) || b.indexes[&Kind::Container].error.is_some()
+            })
         {
             return Err(tr(
                 "runtime.container.connection.changed.or.data.is.stale.select.it.again",
@@ -661,11 +756,7 @@ impl App {
                         || other.kind != "browser"
                         || other.terminal.unresolved()
                         || other.tunnel.unresolved()
-                        || matches!(other.pull["state"].as_str(), Some("opening" | "running"))
-                        || other
-                            .browser
-                            .as_ref()
-                            .is_some_and(|b| b.indexes.values().any(|i| i.phase == "loading")))
+                        || matches!(other.pull["state"].as_str(), Some("opening" | "running")))
             })
         {
             return Err(
@@ -723,22 +814,31 @@ impl App {
             crate::localization::in_language(language, key, json!({}), fallback)
         };
 
-        if self.jobs.len() >= 16 {
-            return Err(tr(
+        if self.jobs.len() >= 15 {
+            let error = tr(
                 "runtime.docker.request.queue.is.full",
                 "Docker 请求队列已满",
-            )
-            .into());
+            );
+            if let Some(v) = self.views.get_mut(id) {
+                v.refresh.track(&work);
+                v.browser.as_mut().unwrap().fail(&work, error.clone());
+                v.refresh.finish(&work, Some(error.clone()));
+            }
+            return Err(error);
         }
         let v = self
             .views
             .get_mut(id)
             .ok_or(tr("runtime.view.is.closed", "视图已关闭"))?;
         if v.frozen {
+            let error = tr("runtime.page.is.closing", "页面正在关闭");
+            v.browser.as_mut().unwrap().fail(&work, error.clone());
+            v.refresh.finish(&work, Some(error));
             return Err(tr("runtime.page.is.closing", "页面正在关闭").into());
         }
-        v.cancelled = false;
+        v.refresh.track(&work);
         v.revision += 1;
+        let deadline = v.refresh.deadline();
         self.jobs.push_back(Job {
             epoch: v.epoch,
             resource: None,
@@ -754,7 +854,8 @@ impl App {
                 .get(v.context["serverId"].as_str().unwrap())
                 .cloned()
                 .unwrap_or_default(),
-            deadline: None,
+            deadline,
+            refresh_generation: None,
         });
         Ok(())
     }
@@ -773,11 +874,33 @@ impl App {
                     .target
                     .as_ref()
                     .map_or(Value::Null, |t| json!({"kind":t.environment["kind"]}));
-                b.page(language, &engine, &v.navigation, budget);
+                let mut navigation = v.navigation.clone();
+                if v.data["operation"]["state"] == "succeeded"
+                    && matches!(
+                        v.data["operation"]["action"].as_str(),
+                        Some("remove" | "resource.remove")
+                    )
+                    && (v.data["operation"]["resource"] == navigation["inline"]["resource"]
+                        || v.data["operation"]["containerId"]
+                            == navigation["inline"]["resource"]["id"])
+                {
+                    navigation["inline"] = Value::Null;
+                }
+                b.page(language, &engine, &navigation, budget);
             }
         }
     }
     pub fn refresh_loaded(&mut self, id: &str) {
+        self.refresh_resources(id, true);
+    }
+    fn refresh_resources(&mut self, id: &str, include_image: bool) {
+        if !self
+            .views
+            .get(id)
+            .is_some_and(|v| !v.frozen && v.browser.is_some())
+        {
+            return;
+        }
         let kinds = self
             .views
             .get(id)
@@ -785,17 +908,15 @@ impl App {
             .map(|b| {
                 Kind::ALL
                     .into_iter()
-                    .filter(|k| *k == Kind::Image || b.indexes[k].phase != "unloaded")
+                    .filter(|k| {
+                        *k == Kind::Container
+                            || include_image && *k == Kind::Image
+                            || b.indexes[k].phase != "unloaded"
+                    })
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
-        if let Some(b) = self.views.get_mut(id).and_then(|v| v.browser.as_mut()) {
-            b.invalidate();
-        }
         for kind in kinds {
-            if self.jobs.len() >= 16 {
-                break;
-            }
             let work = self
                 .views
                 .get_mut(id)
@@ -803,6 +924,21 @@ impl App {
                 .and_then(|b| b.load(kind));
             if let Some(work) = work {
                 let _ = self.enqueue_browser(id, work);
+            }
+        }
+        let resource = self
+            .views
+            .get(id)
+            .filter(|v| v.browser.as_ref().is_some_and(|b| b.visible))
+            .and_then(|v| {
+                ResourceRef::read(self.language, &v.navigation["inline"]["resource"]).ok()
+            });
+        if let Some(resource) = resource {
+            let b = self.views.get_mut(id).unwrap().browser.as_mut().unwrap();
+            if b.row(&resource).is_some() {
+                if let Ok(Some(work)) = b.load_object(self.language, resource) {
+                    let _ = self.enqueue_browser(id, work);
+                }
             }
         }
         self.repage(id);
@@ -857,10 +993,7 @@ impl App {
         if action == "browser.object" {
             let resource = ResourceRef::read(language, &d["resource"])?;
             let b = v.browser.as_ref().unwrap();
-            let row = b.row(&resource).ok_or(tr(
-                "runtime.resource.is.not.in.the.current.index",
-                "资源不在当前索引中",
-            ))?;
+            let row = b.row(&resource).unwrap_or(&Value::Null);
             let aliases = row["tags"].as_array().map(Vec::as_slice).unwrap_or(&[]);
             let mut shown = vec![];
             let mut size = 0;
@@ -874,7 +1007,7 @@ impl App {
             }
             let relation = b.objects.get(&resource.key());
             return Ok(
-                json!({"resource":resource,"revision":b.indexes[&resource.kind].revision.to_string(),"complete":b.indexes[&resource.kind].complete,"aliases":shown,"aliasesTotal":aliases.len(),"aliasesTruncated":shown.len()<aliases.len(),"relation":relation.map(|r|json!({"phase":r.phase,"complete":r.complete,"count":r.items.len()})),"scopeEpoch":v.epoch.to_string(),"observationRevision":relation.map(|r|r.generation.to_string()),"info":relation.and_then(|r|r.info.as_ref()).map(ObjectInfo::summary),"stats":relation.map(|r|&r.stats),"error":relation.and_then(|r|r.error.as_ref())}),
+                json!({"resource":resource,"revision":b.indexes[&resource.kind].revision.to_string(),"complete":b.indexes[&resource.kind].complete,"aliases":shown,"aliasesTotal":aliases.len(),"aliasesTruncated":shown.len()<aliases.len(),"relation":relation.map(|r|json!({"phase":r.phase,"complete":r.complete,"count":r.items.len()})),"scopeEpoch":v.epoch.to_string(),"observationRevision":relation.filter(|r|r.revision>0).map(|r|r.revision.to_string()),"info":relation.and_then(|r|r.info.as_ref()).map(ObjectInfo::summary),"stats":relation.map(|r|&r.stats),"error":relation.and_then(|r|r.error.as_ref())}),
             );
         }
         if action == "browser.collection" {
@@ -886,12 +1019,10 @@ impl App {
                 .objects
                 .get(&resource.key())
                 .ok_or(tr("runtime.object.has.not.been.read", "对象尚未读取"))?;
-            if d["observationRevision"] != object.generation.to_string() {
-                return Err(tr(
-                    "runtime.object.observation.changed.read.it.again",
-                    "对象观察已更新，请重新读取",
-                )
-                .into());
+            if d["observationRevision"] != object.revision.to_string() {
+                return Ok(
+                    json!({"stale":true,"currentRevision":object.revision.to_string(),"resource":resource,"scopeEpoch":v.epoch.to_string()}),
+                );
             }
             let name = d["collection"]
                 .as_str()
@@ -908,7 +1039,7 @@ impl App {
             let mut result = page(&json!(rows), d["offset"].as_u64().unwrap_or(0) as usize, 5);
             result["resource"] = json!(resource);
             result["scopeEpoch"] = json!(v.epoch.to_string());
-            result["observationRevision"] = json!(object.generation.to_string());
+            result["observationRevision"] = json!(object.revision.to_string());
             return Ok(result);
         }
         if action == "browser.stats" {
@@ -1037,7 +1168,7 @@ impl App {
             "请从资源树执行维护",
         ))?;
         let index = &b.indexes[&resource.kind];
-        if !index.complete || d["observationRevision"] != index.revision.to_string() {
+        if !index.usable() || d["observationRevision"] != index.revision.to_string() {
             return Err(tr("runtime.resource.index.is.incomplete.or.its.observation.changed.read.and.confirm.again","资源索引不完整或观察版本已改变，请重新读取和确认").into());
         }
         let row = b.row(&resource).ok_or(tr(
@@ -1049,7 +1180,7 @@ impl App {
         let proof = b
             .objects
             .get(&resource.key())
-            .filter(|r| r.complete && r.phase == "ready")
+            .filter(|r| r.complete && r.usable())
             .ok_or(tr(
                 "runtime.expand.the.resource.and.read.all.references.first",
                 "请先展开资源并完整读取引用",
@@ -1080,6 +1211,7 @@ impl App {
         }
         let v = self.views.get_mut(id).unwrap();
         v.browser.as_mut().unwrap().invalidate();
+        v.refresh.cancel();
         v.data["operation"] = json!({"action":"resource.remove","resource":resource,"name":name,"state":"checking","message":tr("runtime.checking.identity.and.all.references.again","重新检查身份和完整引用"),"submittedAt":now()});
         self.snapshot(id)
     }
@@ -1154,7 +1286,7 @@ impl App {
                     b.objects
                         .get(&format!("container:{}", input["id"].as_str().unwrap()))
                 })
-                .filter(|o| o.phase == "ready")
+                .filter(|o| o.usable())
                 .and_then(|o| o.info.as_ref())
                 .and_then(|info| info.collection(language, "ports").ok())
                 .is_some_and(|rows| rows.iter().any(|row| row["binding"] == d["binding"]))
@@ -1250,6 +1382,7 @@ impl App {
             target: v.target.clone(),
             config: Config::default(),
             deadline: None,
+            refresh_generation: None,
         };
         self.jobs
             .retain(|j| j.view != id || !matches!(j.action, JobAction::Directory(_)));
@@ -1366,7 +1499,13 @@ impl App {
                 .get_mut(id)
                 .ok_or(tr("runtime.view.is.closed", "视图已关闭"))?
                 .navigation = d["state"].clone();
-        } else if action == "refresh" || action == "stats" {
+        } else if action == "refresh" {
+            if self.views.get(id).is_some_and(|v| v.kind == "browser") {
+                self.request_refresh(id, true)?;
+            } else {
+                self.enqueue(id, action)?;
+            }
+        } else if action == "stats" {
             self.enqueue(id, action)?;
         } else if action == "cancel" {
             let v = self
@@ -1374,6 +1513,7 @@ impl App {
                 .get_mut(id)
                 .ok_or(tr("runtime.view.is.closed", "视图已关闭"))?;
             v.cancelled = true;
+            v.refresh.cancel();
             if let Some(b) = &mut v.browser {
                 b.invalidate();
             }
@@ -1483,6 +1623,7 @@ impl App {
             if let Some(b) = &mut v.browser {
                 b.invalidate();
             }
+            v.refresh.cancel();
             v.intent = seq;
             v.receipts.push_back((request.into(), seq, input.clone()));
             if v.receipts.len() > 64 {
@@ -1520,6 +1661,7 @@ fn alive(app: &Shared, job: &Job, client: &Client) -> bool {
                     .as_ref()
                     .is_none_or(|t| v.target.as_ref().is_some_and(|current| current.same(t)))
                 && !v.cancelled
+                && v.owns_read(job)
         })
 }
 fn execute(
@@ -1584,6 +1726,7 @@ fn execute_prepared(
                 .is_some_and(|t| !v.target.as_ref().is_some_and(|current| current.same(t)))
             || v.frozen
             || v.cancelled
+            || !v.owns_read(job)
         {
             return Err(tr(
                 "runtime.request.cancelled.or.context.changed",
@@ -1866,6 +2009,7 @@ fn connection_request(app: &Shared, job: &Job, client: &Client) {
                 .filter(|v| v.context["serverId"] == server)
             {
                 v.epoch += 1;
+                v.refresh = RefreshState::default();
                 v.target = if v.context == job.context {
                     Some(target.clone())
                 } else {
@@ -1963,6 +2107,7 @@ pub fn log_target(
                 .cloned()
                 .unwrap_or_default(),
             deadline: None,
+            refresh_generation: None,
         }
     };
     let info: Value = serde_json::from_slice(&checked(
@@ -2569,7 +2714,7 @@ fn browser_read(app: &Shared, job: &Job, client: &Client) -> Result<Option<Work>
                 if !b.owns(work) {
                     return Ok(None);
                 }
-                b.indexes.get_mut(kind).unwrap().partial = partial;
+                b.indexes.get_mut(kind).unwrap().staged_partial = partial;
                 return Ok(Some(Work::Index {
                     kind: *kind,
                     generation: *generation,
@@ -2618,22 +2763,13 @@ fn browser_read(app: &Shared, job: &Job, client: &Client) -> Result<Option<Work>
                     > browser::INDEX_LIMIT
                 {
                     cap = true;
-                    index.partial = true;
+                    index.staged_partial = true;
                     break;
                 }
                 index.staged.push(row);
             }
             if complete || cap {
-                index.rows = std::mem::take(&mut index.staged);
-                index.rows.sort_by(|a, b| {
-                    a["name"]
-                        .as_str()
-                        .cmp(&b["name"].as_str())
-                        .then(a["id"].as_str().cmp(&b["id"].as_str()))
-                });
-                index.complete = !index.partial;
-                index.phase = if index.complete { "ready" } else { "partial" }.into();
-                index.revision += 1;
+                b.commit_index(*kind, now());
                 v.revision += 1;
             } else {
                 v.revision += 1;
@@ -2713,7 +2849,14 @@ fn browser_read(app: &Shared, job: &Job, client: &Client) -> Result<Option<Work>
                 if !b.owns(work) {
                     return Ok(None);
                 }
-                let r = b.objects.get_mut(&resource.key()).unwrap();
+                let stats_bytes = browser::bytes(&b.objects[&resource.key()].stats);
+                let r = b
+                    .objects
+                    .get_mut(&resource.key())
+                    .unwrap()
+                    .pending
+                    .as_mut()
+                    .unwrap();
                 r.observation = if resource.kind == Kind::Volume {
                     resources::volume_observation(&current)
                 } else {
@@ -2726,7 +2869,7 @@ fn browser_read(app: &Shared, job: &Job, client: &Client) -> Result<Option<Work>
                         .as_array()
                         .cloned()
                         .unwrap_or_default();
-                    if browser::bytes(&json!([r.items, r.observation, r.info, r.stats]))
+                    if stats_bytes + browser::bytes(&json!([r.items, r.observation, r.info]))
                         > browser::RELATION_LIMIT
                     {
                         return Err(tr(
@@ -2736,8 +2879,7 @@ fn browser_read(app: &Shared, job: &Job, client: &Client) -> Result<Option<Work>
                         .into());
                     }
                     b.trim_objects(language, &resource.key())?;
-                    let r = b.objects.get_mut(&resource.key()).unwrap();
-                    r.phase = "ready".into();
+                    b.commit_object(resource, now());
                     v.revision += 1;
                     return Ok(None);
                 }
@@ -2786,9 +2928,16 @@ fn browser_read(app: &Shared, job: &Job, client: &Client) -> Result<Option<Work>
             if !b.owns(work) {
                 return Ok(None);
             }
-            let r = b.objects.get_mut(&resource.key()).unwrap();
+            let stats_bytes = browser::bytes(&b.objects[&resource.key()].stats);
+            let r = b
+                .objects
+                .get_mut(&resource.key())
+                .unwrap()
+                .pending
+                .as_mut()
+                .unwrap();
             r.items.extend(refs);
-            if browser::bytes(&json!([r.items, r.observation, r.info, r.stats]))
+            if stats_bytes + browser::bytes(&json!([r.items, r.observation, r.info]))
                 > browser::RELATION_LIMIT
             {
                 return Err(tr(
@@ -2798,10 +2947,9 @@ fn browser_read(app: &Shared, job: &Job, client: &Client) -> Result<Option<Work>
                 .into());
             }
             b.trim_objects(language, &resource.key())?;
-            let r = b.objects.get_mut(&resource.key()).unwrap();
             v.revision += 1;
             if end >= ids.len() {
-                r.phase = "ready".into();
+                b.commit_object(resource, now());
                 Ok(None)
             } else {
                 Ok(Some(Work::Object {
@@ -2961,9 +3109,8 @@ fn publish_directory(app: &Shared, job: &Job, client: &Client, work: &Value) -> 
                 && v.data["directoryPublication"]["publicationId"] == location["publicationId"]
                 && v.browser.as_ref().is_some_and(|b| {
                     b.indexes[&Kind::Container].revision.to_string() == work["indexRevision"]
-                        && b.indexes[&Kind::Container].complete
+                        && b.indexes[&Kind::Container].usable()
                         && !b.indexes[&Kind::Container].partial
-                        && b.indexes[&Kind::Container].phase == "ready"
                 })
         })
     };
@@ -3037,6 +3184,7 @@ pub fn start(app: Shared, client: Client) {
                             && !v.busy
                             && !v.frozen
                             && !v.paused
+                            && !v.refresh.active()
                             && v.due <= Instant::now()
                     })
                     .map(|(id, _)| id.clone())
@@ -3047,7 +3195,7 @@ pub fn start(app: Shared, client: Client) {
                 let commands = a
                     .views
                     .iter()
-                    .filter(|(_, v)| !v.busy && !v.frozen && v.due <= Instant::now())
+                    .filter(|(_, v)| !v.busy && !v.frozen && v.receipt_due <= Instant::now())
                     .filter_map(|(id, v)| {
                         if v.terminal.pending() {
                             Some((id.clone(), "terminalStatus"))
@@ -3066,7 +3214,9 @@ pub fn start(app: Shared, client: Client) {
                 } else {
                     a.jobs
                         .iter()
-                        .position(|j| j.action.browser().is_none())
+                        .position(|j| {
+                            j.action.browser().is_none() && j.refresh_generation.is_none()
+                        })
                         .unwrap_or(0)
                 };
                 let job = a.jobs.remove(index);
@@ -3078,6 +3228,22 @@ pub fn start(app: Shared, client: Client) {
                 job
             };
             if let Some(mut job) = job {
+                if (job.refresh_generation.is_some() || job.action.browser().is_some())
+                    && app
+                        .lock()
+                        .unwrap()
+                        .views
+                        .get(&job.view)
+                        .is_some_and(|v| v.busy)
+                {
+                    app.lock().unwrap().jobs.push_back(job);
+                    continue;
+                }
+                if !app.lock().unwrap().views.get(&job.view).is_some_and(|v| {
+                    v.epoch == job.epoch && v.context == job.context && v.owns_read(&job)
+                }) {
+                    continue;
+                }
                 if let JobAction::Directory(work) = &job.action {
                     let location = &work["location"];
                     let result = publish_directory(&app, &job, &client, work);
@@ -3122,8 +3288,11 @@ pub fn start(app: Shared, client: Client) {
                                 Ok(target) => target,
                                 Err(error) => {
                                     if let Some(v) = a.views.get_mut(&job.view) {
-                                        v.busy = false;
+                                        v.finish_job(&job);
                                         v.data["error"] = json!(error);
+                                        if job.refresh_generation.is_some() {
+                                            v.fail_refresh();
+                                        }
                                         v.data["state"] = json!("stale");
                                     }
                                     continue;
@@ -3140,9 +3309,12 @@ pub fn start(app: Shared, client: Client) {
                                     && job.endpoint != target.endpoint.uri())
                             {
                                 let v = a.views.get_mut(&job.view).unwrap();
-                                v.busy = false;
+                                v.finish_job(&job);
                                 v.data["state"] = json!("stale");
                                 v.data["error"] = json!(tr("runtime.original.resource.connection.changed.reopen.it.from.the.resource.tree","原资源连接身份已改变，请从资源树重新打开"));
+                                if job.refresh_generation.is_some() {
+                                    v.fail_refresh();
+                                }
                                 continue;
                             }
                             a.bindings.insert(job.context.to_string(), target.clone());
@@ -3167,9 +3339,12 @@ pub fn start(app: Shared, client: Client) {
                                 .get_mut(&job.view)
                                 .filter(|v| v.epoch == job.epoch && v.context == job.context)
                             {
-                                v.busy = false;
+                                v.finish_job(&job);
                                 v.data["state"] = json!("stale");
                                 v.data["error"] = json!(commands::text(&error, 2048));
+                                if job.refresh_generation.is_some() {
+                                    v.fail_refresh();
+                                }
                                 v.revision += 1;
                             }
                             continue;
@@ -3178,6 +3353,7 @@ pub fn start(app: Shared, client: Client) {
                 }
                 if let Some(work) = job.action.browser() {
                     let result = browser_read(&app, &job, &client);
+                    let read_error = result.as_ref().err().cloned();
                     let mut a = app.lock().unwrap();
                     let owns = a.views.get(&job.view).is_some_and(|v| {
                         v.context == job.context
@@ -3208,6 +3384,10 @@ pub fn start(app: Shared, client: Client) {
                         .get_mut(&job.view)
                         .filter(|v| v.context == job.context && v.epoch == job.epoch)
                     {
+                        if !v.browser.as_ref().unwrap().owns(work) {
+                            v.refresh.finish(work, read_error);
+                            v.refresh.settle(now());
+                        }
                         if v.browser
                             .as_ref()
                             .is_some_and(|b| !b.indexes.values().any(|i| i.phase == "loading"))
@@ -3224,9 +3404,10 @@ pub fn start(app: Shared, client: Client) {
                         v.context == job.context
                             && v.epoch == job.epoch
                             && v.endpoint == job.endpoint
+                            && v.owns_read(&job)
                     }) {
-                        v.busy = false;
-                        v.due = Instant::now() + Duration::from_secs(1);
+                        v.finish_job(&job);
+                        v.receipt_due = Instant::now() + Duration::from_secs(1);
                         v.revision += 1;
                         let intent = v.command_mut(work.kind);
                         let mut receipt = result.unwrap_or_else(
@@ -3322,10 +3503,14 @@ pub fn start(app: Shared, client: Client) {
                             && (!job.container.is_empty() || job.resource.is_some())
                     }) {
                         if job.action.as_str() == "stats" {
-                            if let Some(o) = v.browser.as_mut().and_then(|b| {
-                                b.objects.get_mut(&format!("container:{}", job.container))
-                            }) {
-                                o.stats = data["stats"].clone();
+                            if let Some(b) = v.browser.as_mut() {
+                                b.set_stats(
+                                    &ResourceRef {
+                                        kind: Kind::Container,
+                                        id: job.container.clone(),
+                                    },
+                                    data["stats"].clone(),
+                                );
                             }
                         }
                         let mut rows = v.container_rows().to_vec();
@@ -3389,9 +3574,12 @@ pub fn start(app: Shared, client: Client) {
                         v.context == job.context
                             && v.epoch == job.epoch
                             && v.endpoint == job.endpoint
+                            && v.owns_read(&job)
                     }) {
-                        v.busy = false;
-                        v.cancelled = false;
+                        v.finish_job(&job);
+                        if job.refresh_generation.is_none() {
+                            v.cancelled = false;
+                        }
                         v.due = Instant::now() + Duration::from_secs(5);
                         v.revision += 1;
                         match result {
@@ -3430,7 +3618,13 @@ pub fn start(app: Shared, client: Client) {
                                 }
                                 data["directoryPublication"] =
                                     v.data["directoryPublication"].clone();
-                                v.data = data;
+                                if job.refresh_generation.is_some() {
+                                    for key in ["engine", "observedAt", "state", "error"] {
+                                        v.data[key] = data[key].clone();
+                                    }
+                                } else {
+                                    v.data = data;
+                                }
                             }
                             Ok(_) => {
                                 v.data["error"] = json!(tr(
@@ -3461,63 +3655,31 @@ pub fn start(app: Shared, client: Client) {
                         }
                         let name = v.data["name"].as_str().unwrap_or("Docker");
                         Some(
-                            json!({"viewId":job.view,"metadata":{"title":if v.kind=="browser"{"Docker".into()}else if v.kind=="logs"{format!("{name} · 日志")}else{name.to_string()},"titleMessage":if v.kind=="logs"{json!({"key":"titles.logs","args":{"name":name}})}else{Value::Null},"dirty":false,"busy":false}}),
+                            json!({"viewId":job.view,"metadata":{"title":if v.kind=="browser"{"Docker".into()}else if v.kind=="logs"{format!("{name} · 日志")}else{name.to_string()},"titleMessage":if v.kind=="logs"{json!({"key":"titles.logs","args":{"name":name}})}else{Value::Null},"dirty":false,"busy":v.busy}}),
                         )
                     } else {
                         None
                     }
                 };
-                {
+                if job.action.as_str() != "stats" {
                     let mut a = app.lock().unwrap();
-                    let kinds = a
-                        .views
-                        .get(&job.view)
-                        .filter(|v| v.kind == "browser" && v.data["state"] == "ready")
-                        .and_then(|v| v.browser.as_ref())
-                        .map(|b| {
-                            Kind::ALL
-                                .into_iter()
-                                .filter(|k| {
-                                    *k == Kind::Container || b.indexes[k].phase != "unloaded"
-                                })
-                                .collect::<Vec<_>>()
-                        })
-                        .unwrap_or_default();
-                    for kind in kinds {
-                        let work = a
-                            .views
-                            .get_mut(&job.view)
-                            .and_then(|v| v.browser.as_mut())
-                            .and_then(|b| b.load(kind));
-                        if let Some(work) = work {
-                            let _ = a.enqueue_browser(&job.view, work);
+                    let current = a.views.get(&job.view).is_some_and(|v| {
+                        v.epoch == job.epoch && v.context == job.context && v.owns_read(&job)
+                    });
+                    if current {
+                        if a.views[&job.view].data["state"] == "ready" {
+                            a.refresh_resources(&job.view, false);
                         }
-                    }
-                    let resource = a
-                        .views
-                        .get(&job.view)
-                        .filter(|v| {
-                            v.kind == "browser"
-                                && v.data["state"] == "ready"
-                                && v.browser.as_ref().is_some_and(|b| b.visible)
-                        })
-                        .and_then(|v| {
-                            ResourceRef::read(language, &v.navigation["inline"]["resource"]).ok()
-                        });
-                    if let Some(resource) = resource {
-                        if let Ok(Some(work)) = a
-                            .views
-                            .get_mut(&job.view)
-                            .unwrap()
-                            .browser
-                            .as_mut()
-                            .unwrap()
-                            .load_object(language, resource)
-                        {
-                            let _ = a.enqueue_browser(&job.view, work);
+                        let interval = a.refresh_seconds;
+                        let v = a.views.get_mut(&job.view).unwrap();
+                        if job.refresh_generation.is_some() {
+                            v.refresh
+                                .engine_finished(v.data["error"].as_str().map(str::to_string));
                         }
+                        v.refresh.settle(now());
+                        v.due = Instant::now() + Duration::from_secs(interval);
+                        v.revision += 1;
                     }
-                    a.repage(&job.view);
                 }
                 if let Some(metadata) = metadata {
                     let _ = serde_json::from_value::<api::UpdateView>(metadata)

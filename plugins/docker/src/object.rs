@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 // Only fields used by the inline resource view leave this projection.
 pub const CONTAINER: &str = r#"{"Id":{{json .Id}},"Image":{{json .Image}},"Config":{"Image":{{json .Config.Image}}},"State":{{json .State}},"HostConfig":{"RestartPolicy":{{json .HostConfig.RestartPolicy}}},"Mounts":{{json .Mounts}},"NetworkSettings":{{json .NetworkSettings}}}"#;
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, PartialEq)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum ObjectInfo {
     Container {

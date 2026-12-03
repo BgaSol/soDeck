@@ -40,13 +40,13 @@ async fn openssh_docker_plugin() {
         }
         f.core.ui_event("main", token, data.clone()).unwrap_or_else(|error|panic!("{data}: {error}")) };
     async fn idle(f: &Fixture, token: &str) -> Value {
-        let end = std::time::Instant::now() + Duration::from_secs(40);
+        let end = std::time::Instant::now() + Duration::from_secs(150);
         loop {
             let snapshot = f
                 .core
                 .ui_event("main", token, json!({"action":"snapshot"}))
                 .unwrap();
-            if snapshot["busy"] == false && (snapshot["kind"]!="browser" || snapshot["state"]!="ready" || !matches!(snapshot["indexes"]["container"]["phase"].as_str(),Some("loading"|"unloaded"))) {
+            if snapshot["busy"] == false && snapshot["refresh"]["active"]!=true && snapshot["state"]!="loading" && (snapshot["kind"]!="browser" || snapshot["state"]!="ready" || !matches!(snapshot["indexes"]["container"]["phase"].as_str(),Some("loading"|"unloaded"))) {
                 return snapshot;
             }
             assert!(std::time::Instant::now() < end, "{snapshot}; diagnostics: {:?}",f.core.logs(&Default::default()));

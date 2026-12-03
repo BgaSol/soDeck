@@ -30,7 +30,22 @@ export class ResourceDetailsData {
   previous(name) { return this.previousOffsets[name]?.at(-1) ?? (this.offset(name) ? 0 : null); }
   page(name) {
     const page = this.pages.get(name);
-    return page && page.observationRevision === this.observation?.observationRevision && page.offset === this.offset(name) ? page : null;
+    return page && page.offset === this.offset(name) ? page : null;
+  }
+  pageCurrent(name) {
+    const page=this.page(name),marker=this.snapshot?.detail;
+    return !!page && page.observationRevision===this.observation?.observationRevision
+      && (!marker || marker.revision===page.observationRevision) && !this.errors.has(name);
+  }
+  sync() {
+    if(!this.active || !this.node || this.snapshot?.detail?.gone)return Promise.resolve();
+    const marker=this.snapshot?.detail;
+    if(marker&&!sameResource(marker.resource,this.node.resource))return Promise.resolve();
+    const key=JSON.stringify(marker?[marker.resource,marker.revision]:[this.node.revision,this.snapshot?.stats]);
+    const retry=marker?.phase==='ready' && marker.generation!==this.lastGeneration && (this.error||this.errors.size);
+    if(key===this.readKey && !retry)return Promise.resolve();
+    this.readKey=key;this.lastGeneration=marker?.generation;
+    return this.refresh();
   }
   navigation() {
     return this.node?.resource.kind === 'container' ? { tab: this.tab, offsets: { ...this.offsets }, previousOffsets: structuredClone(this.previousOffsets) } : {};
@@ -41,7 +56,7 @@ export class ResourceDetailsData {
     return true;
   }
   navigate(name, direction) {
-    const page = this.page(name);
+    const page = this.pageCurrent(name) && this.page(name);
     if (!page) return false;
     const history = this.previousOffsets[name] ||= [];
     if (direction === 'next') {
@@ -55,9 +70,9 @@ export class ResourceDetailsData {
     this.errors.delete(name);
     return true;
   }
-  collections() {
+  collections(observation=this.observation) {
     if (this.node.resource.kind === 'container') return containerCollections.includes(this.tab) ? [this.tab] : [];
-    return [...Object.keys(this.observation?.info?.counts || {}), 'references'];
+    return [...Object.keys(observation?.info?.counts || {}), 'references'];
   }
   valid(epoch, scope, resource) {
     return this.active && epoch === this.epoch && scope === this.snapshot?.scopeEpoch && sameResource(resource, this.node?.resource);
@@ -74,43 +89,48 @@ export class ResourceDetailsData {
   async read(epoch) {
     while (this.wanted && this.active && epoch === this.epoch) {
       this.wanted = false;
-      const resource = { ...this.node.resource }, scope = this.snapshot.scopeEpoch;
+      const resource = { ...this.node.resource }, scope = this.snapshot.scopeEpoch,tab=this.tab;
       try {
         const observation = await this.request({ action: 'browser.object', resource, scopeEpoch: scope });
         if (!this.valid(epoch, scope, resource) || !observation || observation.scopeEpoch !== scope || !sameResource(observation.resource, resource)) continue;
         const revision = observation.observationRevision;
+        const expected=this.snapshot?.detail?.revision;
+        if(expected&&revision&&BigInt(revision)<BigInt(expected)){this.readKey=null;continue;}
         if (this.observation?.observationRevision != null && revision != null && BigInt(revision) < BigInt(this.observation.observationRevision)) continue;
-        if (revision !== this.observation?.observationRevision) { this.pages.clear(); this.errors.clear(); }
-        if (observation.relation?.count !== this.observation?.relation?.count) this.pages.delete('references');
-        this.observation = observation;
-        this.error = '';
-        for (const [name, count] of Object.entries({ ...observation.info?.counts, references: observation.relation?.count })) {
-          if (Number.isSafeInteger(count) && this.offset(name) > 0 && this.offset(name) >= count) {
-            this.offsets[name] = Math.max(0, count - 1);
-            this.previousOffsets[name] = (this.previousOffsets[name] || []).filter(offset => offset < this.offset(name));
-          }
+        if (!observation.info || !revision) {
+          if(!this.observation){this.observation=observation;this.changed();}
+          continue;
         }
-        this.changed();
-        if (!observation.info || !revision) continue;
-        for (const name of this.collections()) {
+        const pages=new Map(this.pages),offsets={...this.offsets},previousOffsets=structuredClone(this.previousOffsets);
+        let failed=false;
+        for (const name of this.collections(observation)) {
           if (!this.valid(epoch, scope, resource)) break;
           if (resource.kind === 'container' && name !== this.tab) break;
-          if (this.page(name) && !this.errors.has(name)) continue;
-          const offset = this.offset(name);
+          const count=name==='references'?observation.relation?.count:observation.info.counts?.[name];
+          const offset=Number.isSafeInteger(count)?Math.min(this.offset(name),Math.max(0,count-1)):this.offset(name);
+          offsets[name]=offset;
+          if(offset!==this.offset(name))previousOffsets[name]=(previousOffsets[name]||[]).filter(value=>value<offset);
+          const cached=pages.get(name);
+          if (cached?.observationRevision===revision && cached.offset===offset && !this.errors.has(name)) continue;
           try {
             const page = await this.request({ action: 'browser.collection', resource, scopeEpoch: scope, observationRevision: revision, collection: name, offset });
-            if (!this.valid(epoch, scope, resource) || !page || page.scopeEpoch !== scope || !sameResource(page.resource, resource) || page.observationRevision !== revision || this.observation.observationRevision !== revision || page.offset !== offset) continue;
-            this.pages.set(name, page);
+            if (!this.valid(epoch, scope, resource) || !page || page.scopeEpoch !== scope || !sameResource(page.resource, resource) || page.observationRevision !== revision || page.offset !== offset) { if(page?.stale)this.readKey=null;failed=true;continue; }
+            pages.set(name, {...page,observation});
             this.errors.delete(name);
           } catch (error) {
-            if (this.valid(epoch, scope, resource) && this.offset(name) === offset) this.errors.set(name, error.message || String(error));
+            failed=true;
+            if (this.valid(epoch, scope, resource)) this.errors.set(name, error.message || String(error));
           }
-          if (this.valid(epoch, scope, resource)) this.changed();
         }
+        if(!this.valid(epoch,scope,resource)||tab!==this.tab)continue;
+        if(!failed || !this.observation?.info){
+          this.observation=observation;this.pages=pages;this.offsets=offsets;this.previousOffsets=previousOffsets;this.error='';
+        }
+        this.changed();
       } catch (error) {
         if (this.valid(epoch, scope, resource)) { this.error = error.message || String(error); this.changed(); }
       }
     }
   }
-  dispose() { this.epoch++; this.active = false; this.wanted = false; this.running = null; this.node = null; this.pages.clear(); this.errors.clear(); }
+  dispose() { this.epoch++; this.active = false; this.wanted = false; this.running = null; this.node = null; this.readKey=null;this.lastGeneration=null;this.pages.clear(); this.errors.clear(); }
 }

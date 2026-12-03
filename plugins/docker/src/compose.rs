@@ -13,7 +13,7 @@ pub fn directory(
     project: &str,
     environment: &Value,
 ) -> Result<Value, String> {
-    if !index.complete || index.partial || index.phase != "ready" {
+    if !index.usable() || index.partial {
         return Err(crate::localization::in_language(
             language,
             "compose.refresh",

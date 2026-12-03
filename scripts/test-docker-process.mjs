@@ -107,7 +107,7 @@ const request=async(method,viewId,extra={})=>{
    return peer.request(method,{viewId,context,...extra}).catch(error=>{error.message=method+' '+viewId+' '+(extra.data?.action||extra.viewType||'')+': '+error.message;throw error;});
  };
 const state=id=>request('ui.getView',id).then(r=>r.data);
-const idle=id=>until(()=>state(id),s=>!s.busy&&(s.kind!=='browser'||s.state!=='ready'||!['loading','unloaded'].includes(s.indexes?.container?.phase)));
+const idle=id=>until(()=>state(id),s=>!s.busy&&!s.refresh?.active&&s.state!=='loading'&&(s.kind!=='browser'||s.state!=='ready'||!['loading','unloaded'].includes(s.indexes?.container?.phase)));
 try{
   await assert.rejects(peer.initialize({dataDirectory:directory,coreApiVersion:"1.0"}),/API/);
   await peer.initialize({dataDirectory:directory});
@@ -170,7 +170,11 @@ try{
   malformed=false;await request('ui.event','detail',{data:{action:'refresh'}});await idle('detail');
   const before=commands.length;for(let i=0;i<3;i++)await request('ui.getView','detail');assert.equal(commands.length,before,'mount/getView must not create commands');
   const mutation={action:'operate',requestId:'stop-once',intentSequence:'1',operation:'stop'};
+  hold=true;await request('ui.event','detail',{data:{action:'refresh'}});
+  await until(async()=>[...tasks.values()].some(task=>task.operationId.startsWith('docker-detail-')),Boolean);
+  const reading=await state('detail');assert.equal(reading.busy,false,'background reading does not occupy the mutation slot');assert.equal(reading.refresh.active,true);
   await request('ui.event','detail',{data:mutation});await request('ui.event','detail',{data:mutation});
+  hold=false;
   let detail=await idle('detail');assert.equal(detail.operation.containerId,id);assert.equal(detail.operation.state,'succeeded');
   assert.equal(commands.filter(c=>c.includes("'stop'")).length,1);
   await assert.rejects(request('ui.event','detail',{data:{...mutation,operation:'restart'}}),/相同请求参数不同/);
@@ -207,7 +211,7 @@ try{
   assert(diagnostics.some(d=>d.method==='messages.publish'&&d.notify===false));assert(!JSON.stringify(diagnostics).includes('TOKEN'));
   hold=true;await request('ui.event','detail',{data:{action:'refresh'}});
   await until(async()=>tasks.size,n=>n>0);
-  assert.equal((await request('ui.beforeClose','detail')).metadata.busy,true);
+  assert.equal((await request('ui.beforeClose','detail')).metadata.busy,false,'read-only refresh does not block closing');
   await assert.rejects(request('ui.event','detail',{data:{action:'refresh'}}),/关闭/);
   await request('ui.disposeView','detail');await until(async()=>tasks.size,n=>n===0);hold=false;
   await request('ui.disposeView','logs');await until(async()=>streams.size,n=>n===0);

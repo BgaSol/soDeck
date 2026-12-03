@@ -16,6 +16,8 @@ pub struct Index {
     pub phase: String,
     pub complete: bool,
     pub partial: bool,
+    pub staged_partial: bool,
+    pub observed_at: u64,
     pub error: Option<String>,
 }
 impl Default for Index {
@@ -28,12 +30,21 @@ impl Default for Index {
             phase: "unloaded".into(),
             complete: false,
             partial: false,
+            staged_partial: false,
+            observed_at: 0,
             error: None,
         }
     }
 }
+impl Index {
+    pub fn usable(&self) -> bool {
+        self.complete && matches!(self.phase.as_str(), "ready" | "loading") && self.error.is_none()
+    }
+}
 pub struct ObjectObservation {
     pub generation: u64,
+    pub revision: u64,
+    pub observed_at: u64,
     pub phase: String,
     pub items: Vec<Value>,
     pub info: Option<ObjectInfo>,
@@ -41,6 +52,32 @@ pub struct ObjectObservation {
     pub observation: Value,
     pub complete: bool,
     pub error: Option<String>,
+    pub pending: Option<ObjectRead>,
+}
+#[derive(Default)]
+pub struct ObjectRead {
+    pub items: Vec<Value>,
+    pub info: Option<ObjectInfo>,
+    pub observation: Value,
+    pub complete: bool,
+}
+impl ObjectObservation {
+    fn bytes(&self) -> usize {
+        bytes(&json!([
+            self.items,
+            self.observation,
+            self.info,
+            self.stats
+        ])) + self
+            .pending
+            .as_ref()
+            .map_or(0, |r| bytes(&json!([r.items, r.observation, r.info])))
+    }
+    pub fn usable(&self) -> bool {
+        self.revision > 0
+            && matches!(self.phase.as_str(), "ready" | "loading")
+            && self.error.is_none()
+    }
 }
 #[derive(Clone)]
 pub enum Work {
@@ -87,7 +124,7 @@ impl BrowserState {
         while self
             .objects
             .values()
-            .map(|r| bytes(&json!([r.items, r.observation, r.info, r.stats])))
+            .map(ObjectObservation::bytes)
             .sum::<usize>()
             > 2 * 1024 * 1024
         {
@@ -115,7 +152,7 @@ impl BrowserState {
             + self
                 .objects
                 .values()
-                .map(|r| bytes(&json!([r.items, r.observation, r.info, r.stats])))
+                .map(ObjectObservation::bytes)
                 .sum::<usize>()
             + bytes(&self.last_page)
     }
@@ -123,15 +160,15 @@ impl BrowserState {
         self.serial += 1;
         for i in self.indexes.values_mut() {
             i.generation += 1;
-            i.complete = false;
             i.staged.clear();
             if i.phase != "unloaded" {
                 i.phase = "stale".into();
             }
         }
         for object in self.objects.values_mut() {
+            object.generation += 1;
             object.phase = "stale".into();
-            object.complete = false;
+            object.pending = None;
         }
     }
     pub fn load(&mut self, kind: Kind) -> Option<Work> {
@@ -142,9 +179,7 @@ impl BrowserState {
         i.generation += 1;
         i.phase = "loading".into();
         i.staged.clear();
-        i.partial = false;
-        i.complete = false;
-        i.error = None;
+        i.staged_partial = false;
         Some(Work::Index {
             kind,
             generation: i.generation,
@@ -177,20 +212,25 @@ impl BrowserState {
             self.objects.remove(&victim);
         }
         self.serial += 1;
-        let previous = self.objects.remove(&key);
-        self.objects.insert(
-            key,
-            ObjectObservation {
-                generation: self.serial,
-                phase: "loading".into(),
+        let object = self
+            .objects
+            .entry(key)
+            .or_insert_with(|| ObjectObservation {
+                generation: 0,
+                revision: 0,
+                observed_at: 0,
+                phase: "unloaded".into(),
                 items: vec![],
-                info: previous.as_ref().and_then(|o| o.info.clone()),
-                stats: previous.map_or(Value::Null, |o| o.stats),
+                info: None,
+                stats: Value::Null,
                 observation: Value::Null,
                 complete: false,
                 error: None,
-            },
-        );
+                pending: None,
+            });
+        object.generation = self.serial;
+        object.phase = "loading".into();
+        object.pending = Some(ObjectRead::default());
         Ok(Some(Work::Object {
             resource,
             generation: self.serial,
@@ -223,26 +263,87 @@ impl BrowserState {
         }
     }
     pub fn fail(&mut self, work: &Work, error: String) {
+        if !self.current(work) {
+            return;
+        }
         match work {
             Work::Index { kind, .. } => {
                 let i = self.indexes.get_mut(kind).unwrap();
                 i.phase = "failed".into();
                 i.error = Some(commands::text(&error, 1024));
-                i.complete = false;
                 i.staged.clear();
             }
             Work::Object { resource, .. } => {
                 if let Some(r) = self.objects.get_mut(&resource.key()) {
                     r.phase = "failed".into();
                     r.error = Some(commands::text(&error, 1024));
-                    r.complete = false;
-                    r.items.clear();
-                    r.info = None;
-                    r.stats = Value::Null;
-                    r.observation = Value::Null;
+                    r.pending = None;
                 }
             }
         }
+    }
+    pub fn commit_index(&mut self, kind: Kind, now: u64) {
+        let index = self.indexes.get_mut(&kind).unwrap();
+        let mut rows = std::mem::take(&mut index.staged);
+        rows.sort_by(|a, b| {
+            a["name"]
+                .as_str()
+                .cmp(&b["name"].as_str())
+                .then(a["id"].as_str().cmp(&b["id"].as_str()))
+        });
+        let complete = !index.staged_partial;
+        if index.revision == 0
+            || index.rows != rows
+            || index.complete != complete
+            || index.partial != index.staged_partial
+        {
+            index.revision += 1;
+        }
+        index.rows = rows;
+        index.complete = complete;
+        index.partial = index.staged_partial;
+        index.phase = if complete { "ready" } else { "partial" }.into();
+        index.observed_at = now;
+        index.error = None;
+    }
+    pub fn commit_object(&mut self, resource: &ResourceRef, now: u64) {
+        let object = self.objects.get_mut(&resource.key()).unwrap();
+        let Some(result) = object.pending.take() else {
+            return;
+        };
+        if object.revision == 0
+            || object.info != result.info
+            || object.items != result.items
+            || object.observation != result.observation
+            || object.complete != result.complete
+        {
+            self.serial += 1;
+            object.revision = self.serial;
+        }
+        object.info = result.info;
+        object.items = result.items;
+        object.observation = result.observation;
+        object.complete = result.complete;
+        object.phase = "ready".into();
+        object.error = None;
+        object.observed_at = now;
+    }
+    pub fn set_stats(&mut self, resource: &ResourceRef, stats: Value) {
+        if let Some(object) = self.objects.get_mut(&resource.key()) {
+            if object.stats != stats {
+                self.serial += 1;
+                object.revision = self.serial;
+                object.stats = stats;
+            }
+        }
+    }
+    pub fn detail_marker(&self, resource: &ResourceRef) -> Value {
+        let index = &self.indexes[&resource.kind];
+        let gone = index.complete && index.phase == "ready" && self.row(resource).is_none();
+        let object = self.objects.get(&resource.key());
+        json!({"resource":resource,"revision":object.map(|o|o.revision.to_string()),
+            "generation":object.map(|o|o.generation.to_string()),"phase":object.map(|o|o.phase.as_str()),
+            "observedAt":object.map(|o|o.observed_at),"error":object.and_then(|o|o.error.as_ref()),"gone":gone})
     }
     pub fn row(&self, resource: &ResourceRef) -> Option<&Value> {
         self.indexes[&resource.kind]
@@ -251,7 +352,7 @@ impl BrowserState {
             .find(|r| r["id"] == resource.id)
     }
     pub fn metadata(&self) -> Value {
-        json!(self.indexes.iter().map(|(k,i)|(k.name(),json!({"phase":i.phase,"revision":i.revision.to_string(),"count":i.rows.len(),"readCount":i.staged.len(),"complete":i.complete,"error":i.error}))).collect::<BTreeMap<_,_>>())
+        json!(self.indexes.iter().map(|(k,i)|(k.name(),json!({"phase":i.phase,"revision":i.revision.to_string(),"count":i.rows.len(),"readCount":i.staged.len(),"complete":i.complete,"observedAt":i.observed_at,"error":i.error}))).collect::<BTreeMap<_,_>>())
     }
     pub fn page(
         &mut self,
@@ -291,14 +392,46 @@ impl BrowserState {
         let mut size = 0;
         let mut total = 0;
         let mut filled = false;
-        let anchor_key = inline_key(state);
-        let mut inline_anchor = Value::Null;
+        let mut anchor_key = inline_key(state).to_string();
+        let old_anchor = self.last_page["inlineAnchor"].clone();
+        let resource = ResourceRef::read(language, &state["inline"]["resource"]).ok();
+        let mut exact = false;
+        let mut alias = None;
         self.visit_nodes(language, engine, state, |n| {
+            if n["key"] == anchor_key {
+                exact = true;
+            }
+            if alias.is_none() && resource.as_ref().is_some_and(|r| n["resource"] == json!(r)) {
+                alias = n["key"].as_str().map(str::to_string);
+            }
+        });
+        if !exact {
+            if let Some(alias) = alias {
+                anchor_key = alias;
+            }
+        }
+        let missing = resource
+            .as_ref()
+            .filter(|r| self.detail_marker(r)["gone"] == true)
+            .filter(|r| old_anchor["node"]["resource"] == json!(r))
+            .map(|_| {
+                let mut n = old_anchor["node"].clone();
+                n["gone"] = json!(true);
+                n["status"] = json!("gone");
+                n["loading"] = json!(false);
+                n["canDelete"] = json!(false);
+                n["metaParts"] = Value::Null;
+                n["metaMessage"] = message("tree.resourceGone", json!({}), "已不存在");
+                n
+            });
+        let mut inline_anchor = Value::Null;
+        let mut append = |mut n: Value| {
             let position = total;
             if n["key"] == anchor_key
                 && (state["inline"]["kind"] != "resource"
                     || n["resource"] == state["inline"]["resource"])
             {
+                n["expanded"] = json!(true);
                 inline_anchor = json!({"index":position,"node":n});
             }
             total += 1;
@@ -312,7 +445,23 @@ impl BrowserState {
             }
             size += len;
             selected.push(n);
+        };
+        let mut position = 0;
+        let insertion = old_anchor["index"].as_u64().unwrap_or(0) as usize;
+        self.visit_nodes(language, engine, state, |n| {
+            if position == insertion {
+                if let Some(n) = missing.as_ref() {
+                    append(n.clone());
+                }
+            }
+            append(n);
+            position += 1;
         });
+        if position <= insertion {
+            if let Some(n) = missing {
+                append(n);
+            }
+        }
         if offset >= total && total > 0 {
             let mut state = state.clone();
             state["offset"] = json!(total - 1);
@@ -663,8 +812,9 @@ impl BrowserState {
                                 .contains(&label.as_str())
                     );
                     n["canDelete"] = json!(
-                        index.complete
-                            && relation.is_some_and(|r| r.complete && r.items.is_empty())
+                        index.usable()
+                            && relation
+                                .is_some_and(|r| r.usable() && r.complete && r.items.is_empty())
                             && n["system"] != true
                     );
                     emit(n);
@@ -999,6 +1149,120 @@ fn status(r: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn successful_identical_reads_keep_data_versions_and_update_times() {
+        let language = sodeck_plugin_client::protocol::localization::Language::ZhCn;
+        let mut b = BrowserState::default();
+        let resource = ResourceRef {
+            kind: Kind::Container,
+            id: "a".repeat(64),
+        };
+        for time in [10, 20] {
+            b.load(Kind::Container);
+            b.indexes.get_mut(&Kind::Container).unwrap().staged =
+                vec![json!({"id":resource.id,"name":"api"})];
+            b.commit_index(Kind::Container, time);
+            b.load_object(language, resource.clone()).unwrap();
+            let pending = b
+                .objects
+                .get_mut(&resource.key())
+                .unwrap()
+                .pending
+                .as_mut()
+                .unwrap();
+            pending.info = Some(ObjectInfo::read(
+                language,
+                Kind::Container,
+                &json!({"State":{"Status":"running"}}),
+            ));
+            pending.complete = true;
+            let old = b.objects[&resource.key()].revision;
+            b.commit_object(&resource, time);
+            if time == 20 {
+                assert_eq!(b.objects[&resource.key()].revision, old);
+            }
+            assert_eq!(b.indexes[&Kind::Container].revision, 1);
+            assert_eq!(b.objects[&resource.key()].observed_at, time);
+        }
+    }
+    #[test]
+    fn disappeared_inline_object_stays_as_one_read_only_anchor() {
+        let language = sodeck_plugin_client::protocol::localization::Language::ZhCn;
+        let mut b = BrowserState::default();
+        let resource = ResourceRef {
+            kind: Kind::Container,
+            id: "a".repeat(64),
+        };
+        let nav = json!({"expandedKeys":["engine","category:container"],"group":false,"inline":{"kind":"resource","nodeKey":resource.key(),"resource":resource}});
+        let index = b.indexes.get_mut(&Kind::Container).unwrap();
+        index.rows = vec![json!({"id":resource.id,"name":"api","status":"running"})];
+        index.complete = true;
+        index.phase = "ready".into();
+        let original = b.page(language, &json!({"name":"engine"}), &nav, 16000);
+        b.indexes.get_mut(&Kind::Container).unwrap().rows.clear();
+        let removed = b.page(language, &json!({"name":"engine"}), &nav, 16000);
+        assert_eq!(removed["inlineAnchor"]["node"]["gone"], true);
+        assert_eq!(
+            removed["inlineAnchor"]["index"],
+            original["inlineAnchor"]["index"]
+        );
+        assert!(b.row(&resource).is_none());
+        assert_eq!(
+            removed["nodes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|n| n["gone"] == true)
+                .count(),
+            1
+        );
+        let cleared = b.page(
+            language,
+            &json!({"name":"engine"}),
+            &json!({"expandedKeys":["engine","category:container"]}),
+            16000,
+        );
+        assert!(cleared["inlineAnchor"].is_null());
+    }
+    #[test]
+    fn rereading_and_failure_preserve_committed_object_and_index() {
+        let language = sodeck_plugin_client::protocol::localization::Language::ZhCn;
+        let mut b = BrowserState::default();
+        let index = b.indexes.get_mut(&Kind::Container).unwrap();
+        index.rows = vec![json!({"id":"a".repeat(64)})];
+        index.complete = true;
+        index.phase = "ready".into();
+        let resource = ResourceRef {
+            kind: Kind::Container,
+            id: "a".repeat(64),
+        };
+        b.load_object(language, resource.clone()).unwrap();
+        let object = b.objects.get_mut(&resource.key()).unwrap();
+        object.info = Some(ObjectInfo::read(
+            language,
+            Kind::Container,
+            &json!({"State":{"Status":"running"}}),
+        ));
+        object.items = vec![json!({"label":"existing"})];
+        object.complete = true;
+        object.phase = "ready".into();
+        let work = b.load_object(language, resource.clone()).unwrap().unwrap();
+        assert_eq!(b.objects[&resource.key()].items.len(), 1);
+        assert!(b.objects[&resource.key()].complete);
+        b.fail(&work, "offline".into());
+        assert!(b.objects[&resource.key()].info.is_some());
+        assert_eq!(b.objects[&resource.key()].items.len(), 1);
+        let work = b.load(Kind::Container).unwrap();
+        assert!(b.indexes[&Kind::Container].complete);
+        b.fail(&work, "offline".into());
+        assert!(b.indexes[&Kind::Container].complete);
+        assert_eq!(b.indexes[&Kind::Container].rows.len(), 1);
+        b.load(Kind::Container);
+        assert!(
+            !b.indexes[&Kind::Container].usable(),
+            "retrying does not certify a previously failed observation"
+        );
+    }
     #[test]
     fn completed_work_is_current_until_invalidated() {
         let mut b = BrowserState::default();

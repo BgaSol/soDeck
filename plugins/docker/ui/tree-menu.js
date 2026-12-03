@@ -7,10 +7,12 @@ export class TreeMenu {
   }
   localize(){if(!this.menu.hidden)this.menuLocale?.();this.formLocale?.();}
   update(items){const buttons=[...this.menu.querySelectorAll('button')];items.filter(item=>!item.separator).forEach((item,index)=>{const button=buttons[index];if(button){button.textContent=item.label;button.title=item.reason||'';button.disabled=!!item.disabled;}});}
+  validate(items,valid){if(this.menu.hidden)return;const current=new Map(items.map(item=>[item.action,item]));for(const [index,item]of (this.items||[]).entries()){const button=this.menu.querySelectorAll('button')[index];if(!button)continue;button.disabled=!valid||(item.action?!current.has(item.action)||current.get(item.action).disabled:item.disabled);}}
   hideMenu(){this.position?.dispose();this.position=null;this.menu.hidden=true;this.expanded(false);}
   close(focus=true){const open=!this.menu.hidden||!this.panel.hidden;this.hideMenu();if(!this.panel.hidden)SoDeckMotion.exitMotion(this.panel);this.panel.hidden=true;this.expanded(false);if(focus&&open)this.restore?.();this.target=null;}
   expanded(value){if(this.trigger?.hasAttribute('aria-haspopup'))this.trigger.setAttribute('aria-expanded',String(value));}
   open(node,items,trigger,restore){this.close(false);this.target=node;this.trigger=trigger;this.restore=restore;this.menu.replaceChildren();
+    this.items=items.filter(item=>!item.separator);
     for(const item of items){if(item.separator){const line=document.createElement('hr');line.setAttribute('role','separator');this.menu.append(line);continue;}const button=document.createElement('button');button.type='button';button.setAttribute('role','menuitem');button.textContent=item.label;button.disabled=!!item.disabled;button.title=item.reason||'';button.classList.toggle('danger',!!item.danger);button.onclick=()=>{this.hideMenu();item.run();};this.menu.append(button);}
     this.menu.hidden=false;this.expanded(true);
     const position=this.position=SoDeckMenuPosition.attachMenuPosition(this.menu,trigger,{onInvalid:()=>this.close(false)});
