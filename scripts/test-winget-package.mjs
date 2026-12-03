@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { sha256, cleanupWindowsUninstaller } from "./core-artifacts.mjs";
 import { validatePrepared, windowsTargets } from "./winget-release.mjs";
 import { verifyBinary } from "./verify-binary.mjs";
@@ -16,9 +16,19 @@ const { selection: baseline, directory: baselineManifests } = validatePrepared(b
 const report = { architecture, target, version: selection.version, source: selection.source, baselineTag: baseline.tag, baselineSelectionSha256: sha256(path.join(baselineOutput, "selection.json")), selectionSha256: sha256(path.join(output, "selection.json")), toolCommit: process.env.GITHUB_SHA, passed: false, scopes: [] };
 const winget = process.env.WINGET_EXE || "winget";
 function run(command, args, env = {}) {
-  // WinGet's ShellExecute path needs the runner console, just like a normal PowerShell call.
+  // Keep WinGet attached to the runner console and preserve live diagnostics for shell stalls.
   const consoleCommand = command === winget;
+  let observer;
+  if (consoleCommand && args[0] === "install") {
+    const diagnostics = path.join(output, "reports", `${architecture}-live`);
+    fs.mkdirSync(diagnostics, { recursive: true });
+    observer = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `Start-Sleep -Seconds 25
+Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'winget|sodeck|webview2setup|SoDeck_.*setup|consent|smartscreen|explorer|dllhost|runtimebroker' } | Select-Object Name,ProcessId,ParentProcessId,CommandLine | ConvertTo-Json -Depth 3 | Out-File -LiteralPath (Join-Path $env:SODECK_WINGET_DIAGNOSTICS 'processes.json') -Encoding utf8
+Get-Process | Where-Object { $_.MainWindowTitle } | Select-Object ProcessName,MainWindowTitle | ConvertTo-Json | Out-File -LiteralPath (Join-Path $env:SODECK_WINGET_DIAGNOSTICS 'windows.json') -Encoding utf8
+try { Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $bounds=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $bitmap=New-Object System.Drawing.Bitmap $bounds.Width,$bounds.Height; $graphics=[System.Drawing.Graphics]::FromImage($bitmap); $graphics.CopyFromScreen($bounds.Location,[System.Drawing.Point]::Empty,$bounds.Size); $bitmap.Save((Join-Path $env:SODECK_WINGET_DIAGNOSTICS 'screen.png')); $graphics.Dispose(); $bitmap.Dispose() } catch { $_ | Out-File -LiteralPath (Join-Path $env:SODECK_WINGET_DIAGNOSTICS 'screen-error.txt') }`], { windowsHide: true, stdio: "ignore", env: { ...process.env, SODECK_WINGET_DIAGNOSTICS: diagnostics } });
+  }
   const result = spawnSync(command, args, { encoding: "utf8", windowsHide: !consoleCommand, stdio: consoleCommand ? "inherit" : "pipe", timeout: 120_000, maxBuffer: 8 * 1024 * 1024, env: { ...process.env, ...env } });
+  observer?.kill();
   process.stdout.write(result.stdout || ""); process.stderr.write(result.stderr || "");
   if (result.error?.code === "ETIMEDOUT") {
     const snapshot = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'sodeck|webview2setup|SoDeck_.*setup|consent' } | Select-Object Name,ProcessId,ParentProcessId,CommandLine | ConvertTo-Json -Compress; Get-Process | Where-Object { $_.MainWindowTitle } | Select-Object ProcessName,MainWindowTitle | ConvertTo-Json -Compress"], { windowsHide: true, encoding: "utf8", timeout: 15000 });
@@ -124,7 +134,25 @@ try {
     }
   }
   report.passed = true;
-} catch (error) { report.error = String(error.stack || error); throw error; }
+} catch (error) {
+  report.error = String(error.stack || error);
+  // Compare the same verified bytes through the existing direct NSIS path; never treat this as a WinGet pass.
+  if (!modes.some(mode => registration(mode.hive))) {
+    const mode = modes[0], item = selection.installers.find(item => item.architecture === architecture);
+    try {
+      run(path.join(output, "packages", item.name), ["/S", "/CurrentUser"]);
+      checkRegistration(mode, selection.version);
+      report.directInstallerProbe = "passed";
+    } catch (probeError) { report.directInstallerProbe = String(probeError); }
+    finally {
+      if (registration(mode.hive) && fs.existsSync(path.join(mode.install, "uninstall.exe"))) {
+        run(path.join(mode.install, "uninstall.exe"), ["/S", "/CurrentUser", `_?=${mode.install}`]);
+        cleanupWindowsUninstaller(mode.install);
+      }
+    }
+  }
+  throw error;
+}
 finally {
   try { run(winget, ["settings", "--disable", "LocalManifestFiles", "--disable-interactivity"]); }
   catch (error) { report.passed = false; report.cleanupError = String(error); process.exitCode = 1; }
