@@ -4,7 +4,11 @@
 - 本插件的名称、设置、操作反馈与失败说明随独立包携带译文，离线可用；远端内容和用户命名保留原文。
 - 使用核心 API 2.3，要求先升级到核心 2.15.0；切换语言不重启插件、不重建连接、任务或编辑草稿。未新增生产依赖。
 
-验证与发行：准备中，待本次源码检查和五平台独立原生包验收完成后补齐原始打包运行、包来源与 Release。历史设备结果不代替本次验收。
+2026-12-03 已正式发行 [terminal 0.13.0](https://github.com/BgaSol/soDeck/releases/tag/plugin-terminal-v0.13.0)，保持非 Latest。包来源 [e84bf68](https://github.com/BgaSol/soDeck/commit/e84bf6803d59e0c846285670cf97575caf33e935)；[原始独立打包与实际包验收](https://github.com/BgaSol/soDeck/actions/runs/47000245453)的五个平台原生构建、包内语言资源/回调、架构、生命周期与启动/退出全部通过。直接发布同一草稿归档，仅更新说明文字和清单 notes；六个附件匿名完整下载的大小/SHA-256及五平台更新清单均一致。[永久附件及原生报告](release-evidence/v0.13.0-assets.json)。
+
+本次[完整源码与业务 Check](https://github.com/BgaSol/soDeck/actions/runs/47002632201)通过；原包与检查源码的等价范围、初次失败修正和[五平台实际远程组合](https://github.com/BgaSol/soDeck/actions/runs/47003716233)范围统一见[核心版本记录](../../docs/releases/v2.15.0.md)。该远程组合使用本插件的本次原包。
+
+未执行 netem、物理 IME/DPI/读屏、实体 Touch Bar、真实注销登录、正式旧版实际安装升级或全部远端系统组合。
 
 # 0.12.2
 

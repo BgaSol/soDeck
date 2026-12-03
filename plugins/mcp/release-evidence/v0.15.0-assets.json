@@ -1,0 +1,437 @@
+{
+  "component": "mcp",
+  "version": "0.15.0",
+  "source": "e84bf6803d59e0c846285670cf97575caf33e935",
+  "packageRun": {
+    "id": 47000281778,
+    "url": "https://github.com/BgaSol/soDeck/actions/runs/47000281778",
+    "source": "e84bf6803d59e0c846285670cf97575caf33e935",
+    "attempt": 1,
+    "conclusion": "success",
+    "jobs": [
+      {
+        "id": 143890719446,
+        "name": "select",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/47000281778/job/143890719446",
+        "startedAt": "2026-12-03T00:05:10Z",
+        "completedAt": "2026-12-03T00:05:34Z"
+      },
+      {
+        "id": 143890957427,
+        "name": "linux-aarch64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/47000281778/job/143890957427",
+        "startedAt": "2026-12-03T00:12:07Z",
+        "completedAt": "2026-12-03T00:13:57Z"
+      },
+      {
+        "id": 143890957483,
+        "name": "linux-x86_64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/47000281778/job/143890957483",
+        "startedAt": "2026-12-03T00:09:51Z",
+        "completedAt": "2026-12-03T00:12:17Z"
+      },
+      {
+        "id": 143890957548,
+        "name": "windows-aarch64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/47000281778/job/143890957548",
+        "startedAt": "2026-12-03T00:12:20Z",
+        "completedAt": "2026-12-03T00:15:49Z"
+      },
+      {
+        "id": 143890957601,
+        "name": "macos-aarch64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/47000281778/job/143890957601",
+        "startedAt": "2026-12-03T00:11:02Z",
+        "completedAt": "2026-12-03T00:16:05Z"
+      },
+      {
+        "id": 143890957687,
+        "name": "windows-x86_64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/47000281778/job/143890957687",
+        "startedAt": "2026-12-03T00:12:34Z",
+        "completedAt": "2026-12-03T00:16:22Z"
+      },
+      {
+        "id": 143896440052,
+        "name": "verify-linux-x86_64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/47000281778/job/143896440052",
+        "startedAt": "2026-12-03T00:16:25Z",
+        "completedAt": "2026-12-03T00:16:53Z"
+      },
+      {
+        "id": 143896440057,
+        "name": "verify-windows-aarch64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/47000281778/job/143896440057",
+        "startedAt": "2026-12-03T00:16:25Z",
+        "completedAt": "2026-12-03T00:17:21Z"
+      },
+      {
+        "id": 143896440114,
+        "name": "verify-linux-aarch64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/47000281778/job/143896440114",
+        "startedAt": "2026-12-03T00:16:27Z",
+        "completedAt": "2026-12-03T00:16:55Z"
+      },
+      {
+        "id": 143896440130,
+        "name": "verify-windows-x86_64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/47000281778/job/143896440130",
+        "startedAt": "2026-12-03T00:16:25Z",
+        "completedAt": "2026-12-03T00:17:08Z"
+      },
+      {
+        "id": 143896440153,
+        "name": "verify-macos-aarch64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/47000281778/job/143896440153",
+        "startedAt": "2026-12-03T00:16:25Z",
+        "completedAt": "2026-12-03T00:17:02Z"
+      },
+      {
+        "id": 143896941068,
+        "name": "release",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/47000281778/job/143896941068",
+        "startedAt": "2026-12-03T00:17:24Z",
+        "completedAt": "2026-12-03T00:17:57Z"
+      }
+    ]
+  },
+  "release": {
+    "id": 467073438,
+    "tag": "plugin-mcp-v0.15.0",
+    "url": "https://github.com/BgaSol/soDeck/releases/tag/plugin-mcp-v0.15.0",
+    "draft": false,
+    "publishedAt": "2026-12-03T00:39:50Z"
+  },
+  "reports": [
+    {
+      "id": "sodeck.mcp",
+      "version": "0.15.0",
+      "target": "aarch64-unknown-linux-gnu",
+      "commit": "e84bf6803d59e0c846285670cf97575caf33e935",
+      "sha256": "5df24dc948365201005b144098abe544fcde03c62bf4b54cdba2bf93af96b55c",
+      "runId": "47000281778",
+      "toolCommit": "e84bf6803d59e0c846285670cf97575caf33e935",
+      "passed": true,
+      "pluginIcons": [
+        "bot"
+      ],
+      "dataDirectory": {
+        "unicode": true,
+        "extended": false,
+        "length": 317
+      },
+      "localization": {
+        "independentResources": true,
+        "orderedProcessCallbacks": true,
+        "viewContextPreserved": true
+      },
+      "mcpHttp": true,
+      "mcpQueries": true,
+      "mcpConnections": true,
+      "calls": [
+        "settings.get",
+        "session.target.describe",
+        "session.target.describe",
+        "session.target.describe"
+      ]
+    },
+    {
+      "id": "sodeck.mcp",
+      "version": "0.15.0",
+      "target": "x86_64-unknown-linux-gnu",
+      "commit": "e84bf6803d59e0c846285670cf97575caf33e935",
+      "sha256": "4847a17208afdcf7b0252fe3fbaab892ab29cc072a112d612a373a79bc2a8667",
+      "runId": "47000281778",
+      "toolCommit": "e84bf6803d59e0c846285670cf97575caf33e935",
+      "passed": true,
+      "pluginIcons": [
+        "bot"
+      ],
+      "dataDirectory": {
+        "unicode": true,
+        "extended": false,
+        "length": 317
+      },
+      "localization": {
+        "independentResources": true,
+        "orderedProcessCallbacks": true,
+        "viewContextPreserved": true
+      },
+      "mcpHttp": true,
+      "mcpQueries": true,
+      "mcpConnections": true,
+      "calls": [
+        "settings.get",
+        "session.target.describe",
+        "session.target.describe",
+        "session.target.describe"
+      ]
+    },
+    {
+      "id": "sodeck.mcp",
+      "version": "0.15.0",
+      "target": "aarch64-apple-darwin",
+      "commit": "e84bf6803d59e0c846285670cf97575caf33e935",
+      "sha256": "1b1eba43b1ca78d5d761d0958985eede15fc7ca2e3420f6095f5d7b94d992989",
+      "runId": "47000281778",
+      "toolCommit": "e84bf6803d59e0c846285670cf97575caf33e935",
+      "passed": true,
+      "pluginIcons": [
+        "bot"
+      ],
+      "dataDirectory": {
+        "unicode": true,
+        "extended": false,
+        "length": 361
+      },
+      "localization": {
+        "independentResources": true,
+        "orderedProcessCallbacks": true,
+        "viewContextPreserved": true
+      },
+      "mcpHttp": true,
+      "mcpQueries": true,
+      "mcpConnections": true,
+      "calls": [
+        "settings.get",
+        "session.target.describe",
+        "session.target.describe",
+        "session.target.describe"
+      ]
+    },
+    {
+      "id": "sodeck.mcp",
+      "version": "0.15.0",
+      "target": "aarch64-pc-windows-msvc",
+      "commit": "e84bf6803d59e0c846285670cf97575caf33e935",
+      "sha256": "9fee24fa8e1d41774a8500a4df8979b4d2f0896d122b1aa9dcc4d7133962a1df",
+      "runId": "47000281778",
+      "toolCommit": "e84bf6803d59e0c846285670cf97575caf33e935",
+      "passed": true,
+      "pluginIcons": [
+        "bot"
+      ],
+      "dataDirectory": {
+        "unicode": true,
+        "extended": true,
+        "length": 353
+      },
+      "localization": {
+        "independentResources": true,
+        "orderedProcessCallbacks": true,
+        "viewContextPreserved": true
+      },
+      "mcpHttp": true,
+      "mcpQueries": true,
+      "mcpConnections": true,
+      "calls": [
+        "settings.get",
+        "session.target.describe",
+        "session.target.describe",
+        "session.target.describe"
+      ]
+    },
+    {
+      "id": "sodeck.mcp",
+      "version": "0.15.0",
+      "target": "x86_64-pc-windows-msvc",
+      "commit": "e84bf6803d59e0c846285670cf97575caf33e935",
+      "sha256": "2b3d8ccddc25e269c604d80fc946e53142d56265a9aa1cc1931226a8913d1ede",
+      "runId": "47000281778",
+      "toolCommit": "e84bf6803d59e0c846285670cf97575caf33e935",
+      "passed": true,
+      "pluginIcons": [
+        "bot"
+      ],
+      "dataDirectory": {
+        "unicode": true,
+        "extended": true,
+        "length": 353
+      },
+      "localization": {
+        "independentResources": true,
+        "orderedProcessCallbacks": true,
+        "viewContextPreserved": true
+      },
+      "mcpHttp": true,
+      "mcpQueries": true,
+      "mcpConnections": true,
+      "calls": [
+        "settings.get",
+        "session.target.describe",
+        "session.target.describe",
+        "session.target.describe"
+      ]
+    }
+  ],
+  "assets": [
+    {
+      "id": 824773743,
+      "name": "plugin-update.json",
+      "size": 1931,
+      "sha256": "9c860ee5c94421d3db5163e8beb1c383660a0e222fd9727ebbc86067db892aae",
+      "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-mcp-v0.15.0/plugin-update.json"
+    },
+    {
+      "id": 824731231,
+      "name": "sodeck-mcp_0.15.0_aarch64-apple-darwin.tar.gz",
+      "size": 4240884,
+      "sha256": "1b1eba43b1ca78d5d761d0958985eede15fc7ca2e3420f6095f5d7b94d992989",
+      "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-mcp-v0.15.0/sodeck-mcp_0.15.0_aarch64-apple-darwin.tar.gz"
+    },
+    {
+      "id": 824731103,
+      "name": "sodeck-mcp_0.15.0_aarch64-pc-windows-msvc.zip",
+      "size": 4402631,
+      "sha256": "9fee24fa8e1d41774a8500a4df8979b4d2f0896d122b1aa9dcc4d7133962a1df",
+      "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-mcp-v0.15.0/sodeck-mcp_0.15.0_aarch64-pc-windows-msvc.zip"
+    },
+    {
+      "id": 824731188,
+      "name": "sodeck-mcp_0.15.0_aarch64-unknown-linux-gnu.tar.gz",
+      "size": 4308207,
+      "sha256": "5df24dc948365201005b144098abe544fcde03c62bf4b54cdba2bf93af96b55c",
+      "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-mcp-v0.15.0/sodeck-mcp_0.15.0_aarch64-unknown-linux-gnu.tar.gz"
+    },
+    {
+      "id": 824731050,
+      "name": "sodeck-mcp_0.15.0_x86_64-pc-windows-msvc.zip",
+      "size": 4802098,
+      "sha256": "2b3d8ccddc25e269c604d80fc946e53142d56265a9aa1cc1931226a8913d1ede",
+      "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-mcp-v0.15.0/sodeck-mcp_0.15.0_x86_64-pc-windows-msvc.zip"
+    },
+    {
+      "id": 824731148,
+      "name": "sodeck-mcp_0.15.0_x86_64-unknown-linux-gnu.tar.gz",
+      "size": 4733982,
+      "sha256": "4847a17208afdcf7b0252fe3fbaab892ab29cc072a112d612a373a79bc2a8667",
+      "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-mcp-v0.15.0/sodeck-mcp_0.15.0_x86_64-unknown-linux-gnu.tar.gz"
+    }
+  ],
+  "publicValidation": {
+    "verifiedAt": "2026-12-03T00:43:14.802Z",
+    "tag": "plugin-mcp-v0.15.0",
+    "anonymous": true,
+    "releaseId": 467073438,
+    "assetCount": 6,
+    "manifest": {
+      "id": "sodeck.mcp",
+      "version": "0.15.0",
+      "apiVersion": "2.3",
+      "notes": "# Agent MCP 0.15.0\n\n支持简体中文和 English，跟随核心的应用语言，在已打开页面原地切换。名称、设置、操作反馈与失败说明随插件独立包离线提供；切换保留连接、任务和草稿，用户命名与远端内容保持原文。\n\n要求核心 2.15.0 / API 2.3，请先升级核心。插件启用及升级仍在重启后生效。未新增生产依赖。\n\n提供五个平台的原生独立包；[版本与验证记录](https://github.com/BgaSol/soDeck/blob/main/plugins/mcp/CHANGELOG.md)。\n",
+      "platforms": {
+        "aarch64-apple-darwin": {
+          "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-mcp-v0.15.0/sodeck-mcp_0.15.0_aarch64-apple-darwin.tar.gz",
+          "sha256": "1b1eba43b1ca78d5d761d0958985eede15fc7ca2e3420f6095f5d7b94d992989"
+        },
+        "aarch64-pc-windows-msvc": {
+          "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-mcp-v0.15.0/sodeck-mcp_0.15.0_aarch64-pc-windows-msvc.zip",
+          "sha256": "9fee24fa8e1d41774a8500a4df8979b4d2f0896d122b1aa9dcc4d7133962a1df"
+        },
+        "aarch64-unknown-linux-gnu": {
+          "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-mcp-v0.15.0/sodeck-mcp_0.15.0_aarch64-unknown-linux-gnu.tar.gz",
+          "sha256": "5df24dc948365201005b144098abe544fcde03c62bf4b54cdba2bf93af96b55c"
+        },
+        "x86_64-pc-windows-msvc": {
+          "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-mcp-v0.15.0/sodeck-mcp_0.15.0_x86_64-pc-windows-msvc.zip",
+          "sha256": "2b3d8ccddc25e269c604d80fc946e53142d56265a9aa1cc1931226a8913d1ede"
+        },
+        "x86_64-unknown-linux-gnu": {
+          "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-mcp-v0.15.0/sodeck-mcp_0.15.0_x86_64-unknown-linux-gnu.tar.gz",
+          "sha256": "4847a17208afdcf7b0252fe3fbaab892ab29cc072a112d612a373a79bc2a8667"
+        }
+      }
+    },
+    "assets": [
+      {
+        "name": "plugin-update.json",
+        "size": 1931,
+        "sha256": "9c860ee5c94421d3db5163e8beb1c383660a0e222fd9727ebbc86067db892aae",
+        "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-mcp-v0.15.0/plugin-update.json",
+        "anonymous": true
+      },
+      {
+        "name": "sodeck-mcp_0.15.0_aarch64-apple-darwin.tar.gz",
+        "size": 4240884,
+        "sha256": "1b1eba43b1ca78d5d761d0958985eede15fc7ca2e3420f6095f5d7b94d992989",
+        "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-mcp-v0.15.0/sodeck-mcp_0.15.0_aarch64-apple-darwin.tar.gz",
+        "anonymous": true
+      },
+      {
+        "name": "sodeck-mcp_0.15.0_aarch64-pc-windows-msvc.zip",
+        "size": 4402631,
+        "sha256": "9fee24fa8e1d41774a8500a4df8979b4d2f0896d122b1aa9dcc4d7133962a1df",
+        "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-mcp-v0.15.0/sodeck-mcp_0.15.0_aarch64-pc-windows-msvc.zip",
+        "anonymous": true
+      },
+      {
+        "name": "sodeck-mcp_0.15.0_aarch64-unknown-linux-gnu.tar.gz",
+        "size": 4308207,
+        "sha256": "5df24dc948365201005b144098abe544fcde03c62bf4b54cdba2bf93af96b55c",
+        "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-mcp-v0.15.0/sodeck-mcp_0.15.0_aarch64-unknown-linux-gnu.tar.gz",
+        "anonymous": true
+      },
+      {
+        "name": "sodeck-mcp_0.15.0_x86_64-pc-windows-msvc.zip",
+        "size": 4802098,
+        "sha256": "2b3d8ccddc25e269c604d80fc946e53142d56265a9aa1cc1931226a8913d1ede",
+        "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-mcp-v0.15.0/sodeck-mcp_0.15.0_x86_64-pc-windows-msvc.zip",
+        "anonymous": true
+      },
+      {
+        "name": "sodeck-mcp_0.15.0_x86_64-unknown-linux-gnu.tar.gz",
+        "size": 4733982,
+        "sha256": "4847a17208afdcf7b0252fe3fbaab892ab29cc072a112d612a373a79bc2a8667",
+        "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-mcp-v0.15.0/sodeck-mcp_0.15.0_x86_64-unknown-linux-gnu.tar.gz",
+        "anonymous": true
+      }
+    ]
+  },
+  "check": {
+    "runId": 47002632201,
+    "url": "https://github.com/BgaSol/soDeck/actions/runs/47002632201",
+    "source": "5d1df1b5a23916976a0650d724565e426b2b8b2a",
+    "sourceEquivalence": {
+      "packageSource": "e84bf6803d59e0c846285670cf97575caf33e935",
+      "checkSource": "5d1df1b5a23916976a0650d724565e426b2b8b2a",
+      "coreAndFivePluginsProductionInputsEqual": true,
+      "verifiedPaths": [
+        "src",
+        "src-tauri/src",
+        "src-tauri/tauri.conf.json",
+        "src-tauri/Cargo.toml",
+        "src-tauri/Cargo.lock",
+        "src-tauri/build.rs",
+        "src-tauri/icons",
+        "src-tauri/capabilities",
+        "package.json",
+        "package-lock.json",
+        "packages",
+        "crates",
+        "plugins/shared",
+        ".github/workflows",
+        "scripts/package-plugin.mjs",
+        "scripts/core-release.mjs",
+        "scripts/release-metadata.mjs",
+        "scripts/plugin-release.mjs"
+      ],
+      "files": {
+        "packageSource": "d17f26b9fe940d2ab7fc676b191fe13903b06511",
+        "onlyLaterChange": "src-tauri/tests/lifecycle.rs: native spawn failure test denies execution on Unix instead of relying on invalid executable bytes"
+      },
+      "sourceCheckNote": "The package-source check failed in old files 0.15.0 business/UI and macOS test-fixture assumptions. The full follow-up check includes corrected files 0.15.1 and the deterministic native test; product core and other five plugin inputs are identical."
+    }
+  }
+}

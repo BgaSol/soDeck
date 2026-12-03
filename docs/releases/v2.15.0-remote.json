@@ -1,0 +1,687 @@
+{
+  "runId": 47003716233,
+  "url": "https://github.com/BgaSol/soDeck/actions/runs/47003716233",
+  "schemaVersion": 1,
+  "testCommit": "5d1df1b5a23916976a0650d724565e426b2b8b2a",
+  "scope": "all",
+  "success": true,
+  "inputs": {
+    "schemaVersion": 1,
+    "repository": "BgaSol/soDeck",
+    "testCommit": "5d1df1b5a23916976a0650d724565e426b2b8b2a",
+    "components": {
+      "core": {
+        "id": "sodeck.core",
+        "version": "2.15.0",
+        "apiVersion": "2.3",
+        "commit": "e84bf6803d59e0c846285670cf97575caf33e935",
+        "rpmRelease": "1",
+        "source": {
+          "kind": "artifact",
+          "runId": "47000237340",
+          "conclusion": "success",
+          "tag": null
+        },
+        "platforms": {
+          "x86_64-pc-windows-msvc": {
+            "file": "SoDeck_2.15.0_x64-setup.exe",
+            "artifact": {
+              "id": 15671060047,
+              "name": "SoDeck-windows-x86_64",
+              "size": 8537156,
+              "sha256": "7970955fe7d3fed09b9665bf509851abe44a5ef0c535336a1192f811f24ccca8"
+            }
+          },
+          "aarch64-pc-windows-msvc": {
+            "file": "SoDeck_2.15.0_arm64-setup.exe",
+            "artifact": {
+              "id": 15669102871,
+              "name": "SoDeck-windows-aarch64",
+              "size": 7427887,
+              "sha256": "29ca8f762a7884d05d4084433be6edab76aeb0aca3121aa7d04178b7a40df9ff"
+            }
+          },
+          "x86_64-unknown-linux-gnu": {
+            "file": "SoDeck_2.15.0_amd64.deb",
+            "artifact": {
+              "id": 15670236419,
+              "name": "SoDeck-linux-x86_64",
+              "size": 114221330,
+              "sha256": "c479c96265f471afd6d9dfef9f83bb18e8968a5b132e4d7b74a159f4d4d3a9ef"
+            }
+          },
+          "aarch64-unknown-linux-gnu": {
+            "file": "SoDeck_2.15.0_arm64.deb",
+            "artifact": {
+              "id": 15670835229,
+              "name": "SoDeck-linux-aarch64",
+              "size": 109767450,
+              "sha256": "a565d4f963081cc5f83f69558c7487f871cc3e710f76a303b488ae7eac55b228"
+            }
+          },
+          "aarch64-apple-darwin": {
+            "file": "SoDeck_2.15.0_aarch64.dmg",
+            "artifact": {
+              "id": 15670730378,
+              "name": "SoDeck-macos-aarch64",
+              "size": 22572452,
+              "sha256": "935b62f78110bb69bd2c4191a3d667a5906548df4d01a242f45bb37f8871b26b"
+            }
+          }
+        }
+      },
+      "terminal": {
+        "id": "sodeck.terminal",
+        "version": "0.13.0",
+        "apiVersion": "2.3",
+        "binary": "sodeck-terminal",
+        "commit": "e84bf6803d59e0c846285670cf97575caf33e935",
+        "source": {
+          "kind": "artifact",
+          "runId": "47000245453",
+          "conclusion": "success",
+          "tag": null
+        },
+        "platforms": {
+          "x86_64-pc-windows-msvc": {
+            "file": "sodeck-terminal_0.13.0_x86_64-pc-windows-msvc.zip",
+            "artifact": {
+              "id": 15669316925,
+              "name": "Plugin-terminal-windows-x86_64",
+              "size": 1204602,
+              "sha256": "d4bf4f840a9ff6f538ff744d7e2fd028b81868a8928be3dbf269ab759105e601"
+            }
+          },
+          "aarch64-pc-windows-msvc": {
+            "file": "sodeck-terminal_0.13.0_aarch64-pc-windows-msvc.zip",
+            "artifact": {
+              "id": 15668064418,
+              "name": "Plugin-terminal-windows-aarch64",
+              "size": 1168825,
+              "sha256": "4ee3d67b5edd104206c1b43228c6eda47f79cae400966c8078b801262069ec29"
+            }
+          },
+          "x86_64-unknown-linux-gnu": {
+            "file": "sodeck-terminal_0.13.0_x86_64-unknown-linux-gnu.tar.gz",
+            "artifact": {
+              "id": 15667549750,
+              "name": "Plugin-terminal-linux-x86_64",
+              "size": 1250334,
+              "sha256": "ff79d9d932309c849321a175ef51138e3e8865cf2148090568b51837f489b667"
+            }
+          },
+          "aarch64-unknown-linux-gnu": {
+            "file": "sodeck-terminal_0.13.0_aarch64-unknown-linux-gnu.tar.gz",
+            "artifact": {
+              "id": 15669691110,
+              "name": "Plugin-terminal-linux-aarch64",
+              "size": 1190525,
+              "sha256": "c16234d6379822b207bbca3438a93c4d38451fab055a20a3b1b09571cab3d665"
+            }
+          },
+          "aarch64-apple-darwin": {
+            "file": "sodeck-terminal_0.13.0_aarch64-apple-darwin.tar.gz",
+            "artifact": {
+              "id": 15670102244,
+              "name": "Plugin-terminal-macos-aarch64",
+              "size": 1180574,
+              "sha256": "540ac07272022de332675cb3e9b51101f64b316236b77eef9b801df3b05bafc4"
+            }
+          }
+        }
+      },
+      "files": {
+        "id": "sodeck.files",
+        "version": "0.15.1",
+        "apiVersion": "2.3",
+        "binary": "sodeck-files",
+        "commit": "d17f26b9fe940d2ab7fc676b191fe13903b06511",
+        "source": {
+          "kind": "artifact",
+          "runId": "47002324278",
+          "conclusion": "success",
+          "tag": null
+        },
+        "platforms": {
+          "x86_64-pc-windows-msvc": {
+            "file": "sodeck-files_0.15.1_x86_64-pc-windows-msvc.zip",
+            "artifact": {
+              "id": 15671021272,
+              "name": "Plugin-files-windows-x86_64",
+              "size": 2323453,
+              "sha256": "51b6b470f4a7de13b3f28de3040e4c4396c4951ef218132f2b223bf4ae51719b"
+            }
+          },
+          "aarch64-pc-windows-msvc": {
+            "file": "sodeck-files_0.15.1_aarch64-pc-windows-msvc.zip",
+            "artifact": {
+              "id": 15670956535,
+              "name": "Plugin-files-windows-aarch64",
+              "size": 2255591,
+              "sha256": "36c2ffac4683cb70d0bd9090791e2d3feaa8d3d24ba285b21a4fad12e095fbc5"
+            }
+          },
+          "x86_64-unknown-linux-gnu": {
+            "file": "sodeck-files_0.15.1_x86_64-unknown-linux-gnu.tar.gz",
+            "artifact": {
+              "id": 15669904868,
+              "name": "Plugin-files-linux-x86_64",
+              "size": 2332431,
+              "sha256": "05d1b82981b54f4a919a105027baf072c1712b2625c8420f5c800a7e76a1f032"
+            }
+          },
+          "aarch64-unknown-linux-gnu": {
+            "file": "sodeck-files_0.15.1_aarch64-unknown-linux-gnu.tar.gz",
+            "artifact": {
+              "id": 15669772778,
+              "name": "Plugin-files-linux-aarch64",
+              "size": 2250635,
+              "sha256": "bf88352e88e1a51684d20296fda81fc9597f59be52ce6907ffec0c5e0d02185c"
+            }
+          },
+          "aarch64-apple-darwin": {
+            "file": "sodeck-files_0.15.1_aarch64-apple-darwin.tar.gz",
+            "artifact": {
+              "id": 15669488169,
+              "name": "Plugin-files-macos-aarch64",
+              "size": 2239269,
+              "sha256": "b5bb19f634825b7dc9ebdb1659bf2088e967b065e8a812e2ea6fc8a33c85451d"
+            }
+          }
+        }
+      },
+      "network": {
+        "id": "sodeck.network-proxy",
+        "version": "0.9.0",
+        "apiVersion": "2.3",
+        "binary": "sodeck-network-proxy",
+        "commit": "e84bf6803d59e0c846285670cf97575caf33e935",
+        "source": {
+          "kind": "artifact",
+          "runId": "47000259258",
+          "conclusion": "success",
+          "tag": null
+        },
+        "platforms": {
+          "x86_64-pc-windows-msvc": {
+            "file": "sodeck-network-proxy_0.9.0_x86_64-pc-windows-msvc.zip",
+            "artifact": {
+              "id": 15670261344,
+              "name": "Plugin-network-proxy-windows-x86_64",
+              "size": 810781,
+              "sha256": "c1d279e1a220e27d4d61a7c2421eaaa9d0bb8206fc4e44bfbaa58b1f94990bd3"
+            }
+          },
+          "aarch64-pc-windows-msvc": {
+            "file": "sodeck-network-proxy_0.9.0_aarch64-pc-windows-msvc.zip",
+            "artifact": {
+              "id": 15670845167,
+              "name": "Plugin-network-proxy-windows-aarch64",
+              "size": 758031,
+              "sha256": "5061fb7f40e4685af27bae92929062ccd464eb2fa32b87d3d38146a3a34a28de"
+            }
+          },
+          "x86_64-unknown-linux-gnu": {
+            "file": "sodeck-network-proxy_0.9.0_x86_64-unknown-linux-gnu.tar.gz",
+            "artifact": {
+              "id": 15667814804,
+              "name": "Plugin-network-proxy-linux-x86_64",
+              "size": 851738,
+              "sha256": "273d7acdfed8023f90386b6694911d2f5b65ae5f74e176ee152a633d0a4d9437"
+            }
+          },
+          "aarch64-unknown-linux-gnu": {
+            "file": "sodeck-network-proxy_0.9.0_aarch64-unknown-linux-gnu.tar.gz",
+            "artifact": {
+              "id": 15669117214,
+              "name": "Plugin-network-proxy-linux-aarch64",
+              "size": 762542,
+              "sha256": "e68997fbde278bf900b7c6e207e1b155c05ab18836355394e913edb62d0d5176"
+            }
+          },
+          "aarch64-apple-darwin": {
+            "file": "sodeck-network-proxy_0.9.0_aarch64-apple-darwin.tar.gz",
+            "artifact": {
+              "id": 15671035229,
+              "name": "Plugin-network-proxy-macos-aarch64",
+              "size": 757960,
+              "sha256": "2b30d7e4b1190c9b89a908cd2b679b5eb84078ea66539688d97e57ac7f85db1c"
+            }
+          }
+        }
+      }
+    }
+  },
+  "platforms": [
+    {
+      "platform": "windows-x86_64",
+      "target": "x86_64-pc-windows-msvc",
+      "status": "success",
+      "stage": "complete",
+      "url": "https://github.com/BgaSol/soDeck/actions/runs/47003716233/job/143903215987",
+      "result": {
+        "schemaVersion": 1,
+        "target": "x86_64-pc-windows-msvc",
+        "platform": "windows-x86_64",
+        "testCommit": "5d1df1b5a23916976a0650d724565e426b2b8b2a",
+        "status": "success",
+        "stage": "complete",
+        "components": {
+          "core": {
+            "id": "sodeck.core",
+            "version": "2.15.0",
+            "apiVersion": "2.3",
+            "commit": "e84bf6803d59e0c846285670cf97575caf33e935",
+            "source": {
+              "kind": "artifact",
+              "runId": "47000237340",
+              "conclusion": "success",
+              "tag": null
+            },
+            "file": "SoDeck_2.15.0_x64-setup.exe",
+            "size": 8548910,
+            "sha256": "0bbab83be31578c5f72da47a3ee31a3b228cbf669a6b8b39ab3955323ef4d061"
+          },
+          "terminal": {
+            "id": "sodeck.terminal",
+            "version": "0.13.0",
+            "apiVersion": "2.3",
+            "commit": "e84bf6803d59e0c846285670cf97575caf33e935",
+            "source": {
+              "kind": "artifact",
+              "runId": "47000245453",
+              "conclusion": "success",
+              "tag": null
+            },
+            "file": "sodeck-terminal_0.13.0_x86_64-pc-windows-msvc.zip",
+            "size": 1219387,
+            "sha256": "7b63b9844d214b6c17d61c5868b0be06a6ee995dd87b0263599db23cdd332a36"
+          },
+          "files": {
+            "id": "sodeck.files",
+            "version": "0.15.1",
+            "apiVersion": "2.3",
+            "commit": "d17f26b9fe940d2ab7fc676b191fe13903b06511",
+            "source": {
+              "kind": "artifact",
+              "runId": "47002324278",
+              "conclusion": "success",
+              "tag": null
+            },
+            "file": "sodeck-files_0.15.1_x86_64-pc-windows-msvc.zip",
+            "size": 2341627,
+            "sha256": "e0b573157c4fd55a09e156346088c08d4818741da361ab2e83de3499412651ad"
+          },
+          "network": {
+            "id": "sodeck.network-proxy",
+            "version": "0.9.0",
+            "apiVersion": "2.3",
+            "commit": "e84bf6803d59e0c846285670cf97575caf33e935",
+            "source": {
+              "kind": "artifact",
+              "runId": "47000259258",
+              "conclusion": "success",
+              "tag": null
+            },
+            "file": "sodeck-network-proxy_0.9.0_x86_64-pc-windows-msvc.zip",
+            "size": 818609,
+            "sha256": "566548d18a1106cd568e78267e5285a7d0016b85120b2668b39f3e1087dc73a1"
+          }
+        },
+        "runtime": {
+          "version": "2.15.0",
+          "target": "x86_64-pc-windows-msvc",
+          "completed": true,
+          "workspaceNative": true,
+          "sshNative": true,
+          "networkNative": true,
+          "desktopFilesNative": false
+        }
+      }
+    },
+    {
+      "platform": "windows-aarch64",
+      "target": "aarch64-pc-windows-msvc",
+      "status": "success",
+      "stage": "complete",
+      "url": "https://github.com/BgaSol/soDeck/actions/runs/47003716233/job/143903216055",
+      "result": {
+        "schemaVersion": 1,
+        "target": "aarch64-pc-windows-msvc",
+        "platform": "windows-aarch64",
+        "testCommit": "5d1df1b5a23916976a0650d724565e426b2b8b2a",
+        "status": "success",
+        "stage": "complete",
+        "components": {
+          "core": {
+            "id": "sodeck.core",
+            "version": "2.15.0",
+            "apiVersion": "2.3",
+            "commit": "e84bf6803d59e0c846285670cf97575caf33e935",
+            "source": {
+              "kind": "artifact",
+              "runId": "47000237340",
+              "conclusion": "success",
+              "tag": null
+            },
+            "file": "SoDeck_2.15.0_arm64-setup.exe",
+            "size": 7439963,
+            "sha256": "587f78dc0a3b39472c033811c142a0363bd66a697c6bd684c6a7fb6d5a7b7d93"
+          },
+          "terminal": {
+            "id": "sodeck.terminal",
+            "version": "0.13.0",
+            "apiVersion": "2.3",
+            "commit": "e84bf6803d59e0c846285670cf97575caf33e935",
+            "source": {
+              "kind": "artifact",
+              "runId": "47000245453",
+              "conclusion": "success",
+              "tag": null
+            },
+            "file": "sodeck-terminal_0.13.0_aarch64-pc-windows-msvc.zip",
+            "size": 1183864,
+            "sha256": "3399ef3b3907e132308c02bea66d9c7150952aa144f3f294cedf0990fa33f5e3"
+          },
+          "files": {
+            "id": "sodeck.files",
+            "version": "0.15.1",
+            "apiVersion": "2.3",
+            "commit": "d17f26b9fe940d2ab7fc676b191fe13903b06511",
+            "source": {
+              "kind": "artifact",
+              "runId": "47002324278",
+              "conclusion": "success",
+              "tag": null
+            },
+            "file": "sodeck-files_0.15.1_aarch64-pc-windows-msvc.zip",
+            "size": 2273281,
+            "sha256": "64d1af833dbbc96c37e40dad980fb9ab09477531cec780e9be47e83ec0bca3d6"
+          },
+          "network": {
+            "id": "sodeck.network-proxy",
+            "version": "0.9.0",
+            "apiVersion": "2.3",
+            "commit": "e84bf6803d59e0c846285670cf97575caf33e935",
+            "source": {
+              "kind": "artifact",
+              "runId": "47000259258",
+              "conclusion": "success",
+              "tag": null
+            },
+            "file": "sodeck-network-proxy_0.9.0_aarch64-pc-windows-msvc.zip",
+            "size": 765787,
+            "sha256": "674cf549afa9fdf97a919e17c8192026adcaf47d3e790132c8dbb3828e3fc0be"
+          }
+        },
+        "runtime": {
+          "version": "2.15.0",
+          "target": "aarch64-pc-windows-msvc",
+          "completed": true,
+          "workspaceNative": true,
+          "sshNative": true,
+          "networkNative": true,
+          "desktopFilesNative": false
+        }
+      }
+    },
+    {
+      "platform": "linux-x86_64",
+      "target": "x86_64-unknown-linux-gnu",
+      "status": "success",
+      "stage": "complete",
+      "url": "https://github.com/BgaSol/soDeck/actions/runs/47003716233/job/143903215941",
+      "result": {
+        "schemaVersion": 1,
+        "target": "x86_64-unknown-linux-gnu",
+        "platform": "linux-x86_64",
+        "testCommit": "5d1df1b5a23916976a0650d724565e426b2b8b2a",
+        "status": "success",
+        "stage": "complete",
+        "components": {
+          "core": {
+            "id": "sodeck.core",
+            "version": "2.15.0",
+            "apiVersion": "2.3",
+            "commit": "e84bf6803d59e0c846285670cf97575caf33e935",
+            "source": {
+              "kind": "artifact",
+              "runId": "47000237340",
+              "conclusion": "success",
+              "tag": null
+            },
+            "file": "SoDeck_2.15.0_amd64.deb",
+            "size": 12493890,
+            "sha256": "a9c74dc0f319e1b0419fa04594af41dbb6b8ac0dc03c0ae71e62b68c4c9dabd3"
+          },
+          "terminal": {
+            "id": "sodeck.terminal",
+            "version": "0.13.0",
+            "apiVersion": "2.3",
+            "commit": "e84bf6803d59e0c846285670cf97575caf33e935",
+            "source": {
+              "kind": "artifact",
+              "runId": "47000245453",
+              "conclusion": "success",
+              "tag": null
+            },
+            "file": "sodeck-terminal_0.13.0_x86_64-unknown-linux-gnu.tar.gz",
+            "size": 1250127,
+            "sha256": "9975609b02fd249290489223b54dbbf01a63c2f1177adf152a267380c8c88412"
+          },
+          "files": {
+            "id": "sodeck.files",
+            "version": "0.15.1",
+            "apiVersion": "2.3",
+            "commit": "d17f26b9fe940d2ab7fc676b191fe13903b06511",
+            "source": {
+              "kind": "artifact",
+              "runId": "47002324278",
+              "conclusion": "success",
+              "tag": null
+            },
+            "file": "sodeck-files_0.15.1_x86_64-unknown-linux-gnu.tar.gz",
+            "size": 2334706,
+            "sha256": "7e3fe67f63348f5f38383d87dd06cbc7e7be28f76ef993d89dd56b67730228e5"
+          },
+          "network": {
+            "id": "sodeck.network-proxy",
+            "version": "0.9.0",
+            "apiVersion": "2.3",
+            "commit": "e84bf6803d59e0c846285670cf97575caf33e935",
+            "source": {
+              "kind": "artifact",
+              "runId": "47000259258",
+              "conclusion": "success",
+              "tag": null
+            },
+            "file": "sodeck-network-proxy_0.9.0_x86_64-unknown-linux-gnu.tar.gz",
+            "size": 851714,
+            "sha256": "4a2cf291bf2af8508c1edea0f43c38d5725dea454d9a8589bb35a011ee8898ad"
+          }
+        },
+        "runtime": {
+          "version": "2.15.0",
+          "target": "x86_64-unknown-linux-gnu",
+          "completed": true,
+          "workspaceNative": true,
+          "sshNative": true,
+          "networkNative": true,
+          "desktopFilesNative": false
+        }
+      }
+    },
+    {
+      "platform": "linux-aarch64",
+      "target": "aarch64-unknown-linux-gnu",
+      "status": "success",
+      "stage": "complete",
+      "url": "https://github.com/BgaSol/soDeck/actions/runs/47003716233/job/143903216109",
+      "result": {
+        "schemaVersion": 1,
+        "target": "aarch64-unknown-linux-gnu",
+        "platform": "linux-aarch64",
+        "testCommit": "5d1df1b5a23916976a0650d724565e426b2b8b2a",
+        "status": "success",
+        "stage": "complete",
+        "components": {
+          "core": {
+            "id": "sodeck.core",
+            "version": "2.15.0",
+            "apiVersion": "2.3",
+            "commit": "e84bf6803d59e0c846285670cf97575caf33e935",
+            "source": {
+              "kind": "artifact",
+              "runId": "47000237340",
+              "conclusion": "success",
+              "tag": null
+            },
+            "file": "SoDeck_2.15.0_arm64.deb",
+            "size": 11612842,
+            "sha256": "efbc31f2274633e8bf7106455e7ab8e2f11b951487ad4ee0fabf81e68f0c8549"
+          },
+          "terminal": {
+            "id": "sodeck.terminal",
+            "version": "0.13.0",
+            "apiVersion": "2.3",
+            "commit": "e84bf6803d59e0c846285670cf97575caf33e935",
+            "source": {
+              "kind": "artifact",
+              "runId": "47000245453",
+              "conclusion": "success",
+              "tag": null
+            },
+            "file": "sodeck-terminal_0.13.0_aarch64-unknown-linux-gnu.tar.gz",
+            "size": 1190524,
+            "sha256": "e1abbb0c747cfbf948f6ad7bc5b1b84faeb0c5cbedbb023c819728b057ccb8f4"
+          },
+          "files": {
+            "id": "sodeck.files",
+            "version": "0.15.1",
+            "apiVersion": "2.3",
+            "commit": "d17f26b9fe940d2ab7fc676b191fe13903b06511",
+            "source": {
+              "kind": "artifact",
+              "runId": "47002324278",
+              "conclusion": "success",
+              "tag": null
+            },
+            "file": "sodeck-files_0.15.1_aarch64-unknown-linux-gnu.tar.gz",
+            "size": 2252792,
+            "sha256": "7e40e90edc7b12c38259554515f2446651966c6bfb80557704d87fe1da398cb6"
+          },
+          "network": {
+            "id": "sodeck.network-proxy",
+            "version": "0.9.0",
+            "apiVersion": "2.3",
+            "commit": "e84bf6803d59e0c846285670cf97575caf33e935",
+            "source": {
+              "kind": "artifact",
+              "runId": "47000259258",
+              "conclusion": "success",
+              "tag": null
+            },
+            "file": "sodeck-network-proxy_0.9.0_aarch64-unknown-linux-gnu.tar.gz",
+            "size": 762835,
+            "sha256": "73d71b2492828132c66794c3b49c76c9a923562065b846209d0d0ea83815ea76"
+          }
+        },
+        "runtime": {
+          "version": "2.15.0",
+          "target": "aarch64-unknown-linux-gnu",
+          "completed": true,
+          "workspaceNative": true,
+          "sshNative": true,
+          "networkNative": true,
+          "desktopFilesNative": false
+        }
+      }
+    },
+    {
+      "platform": "macos-aarch64",
+      "target": "aarch64-apple-darwin",
+      "status": "success",
+      "stage": "complete",
+      "url": "https://github.com/BgaSol/soDeck/actions/runs/47003716233/job/143903215944",
+      "result": {
+        "schemaVersion": 1,
+        "target": "aarch64-apple-darwin",
+        "platform": "macos-aarch64",
+        "testCommit": "5d1df1b5a23916976a0650d724565e426b2b8b2a",
+        "status": "success",
+        "stage": "complete",
+        "components": {
+          "core": {
+            "id": "sodeck.core",
+            "version": "2.15.0",
+            "apiVersion": "2.3",
+            "commit": "e84bf6803d59e0c846285670cf97575caf33e935",
+            "source": {
+              "kind": "artifact",
+              "runId": "47000237340",
+              "conclusion": "success",
+              "tag": null
+            },
+            "file": "SoDeck_2.15.0_aarch64.dmg",
+            "size": 11157296,
+            "sha256": "044c3364b231cced13b75e9c7e4016554d9df4bfe9fc6b44fe5ce5e2ab27208c"
+          },
+          "terminal": {
+            "id": "sodeck.terminal",
+            "version": "0.13.0",
+            "apiVersion": "2.3",
+            "commit": "e84bf6803d59e0c846285670cf97575caf33e935",
+            "source": {
+              "kind": "artifact",
+              "runId": "47000245453",
+              "conclusion": "success",
+              "tag": null
+            },
+            "file": "sodeck-terminal_0.13.0_aarch64-apple-darwin.tar.gz",
+            "size": 1180866,
+            "sha256": "3eb5cf0bdbde5b30f801c477c16d2928add321ac27cb3bbbbb624490585cb951"
+          },
+          "files": {
+            "id": "sodeck.files",
+            "version": "0.15.1",
+            "apiVersion": "2.3",
+            "commit": "d17f26b9fe940d2ab7fc676b191fe13903b06511",
+            "source": {
+              "kind": "artifact",
+              "runId": "47002324278",
+              "conclusion": "success",
+              "tag": null
+            },
+            "file": "sodeck-files_0.15.1_aarch64-apple-darwin.tar.gz",
+            "size": 2241887,
+            "sha256": "ba986633f25d870d1fff474ae6feac731e9d3444d91831eb44c6fc9f830e647a"
+          },
+          "network": {
+            "id": "sodeck.network-proxy",
+            "version": "0.9.0",
+            "apiVersion": "2.3",
+            "commit": "e84bf6803d59e0c846285670cf97575caf33e935",
+            "source": {
+              "kind": "artifact",
+              "runId": "47000259258",
+              "conclusion": "success",
+              "tag": null
+            },
+            "file": "sodeck-network-proxy_0.9.0_aarch64-apple-darwin.tar.gz",
+            "size": 758437,
+            "sha256": "fff0ff88223f6d42490f53d782b3fe680cd11a31192ba19a650a92a06b151875"
+          }
+        },
+        "runtime": {
+          "version": "2.15.0",
+          "target": "aarch64-apple-darwin",
+          "completed": true,
+          "workspaceNative": true,
+          "sshNative": true,
+          "networkNative": true,
+          "desktopFilesNative": false
+        }
+      }
+    }
+  ]
+}

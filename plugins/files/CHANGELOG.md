@@ -5,7 +5,11 @@
 - 使用核心 API 2.3，要求先升级到核心 2.15.0；切换语言不重启插件、不重建连接、任务或编辑草稿。未新增生产依赖。
 - 文件名标题保持原文；仅文件浏览器的应用标题参与翻译，保存与导出并行时不会覆盖编辑器标题。
 
-验证与发行：准备中，待本次源码检查和五平台独立原生包验收完成后补齐原始打包运行、包来源与 Release。历史设备结果不代替本次验收。
+2026-12-03 已正式发行 [files 0.15.1](https://github.com/BgaSol/soDeck/releases/tag/plugin-files-v0.15.1)，保持非 Latest。包来源 [d17f26b](https://github.com/BgaSol/soDeck/commit/d17f26b9fe940d2ab7fc676b191fe13903b06511)；[原始独立打包与实际包验收](https://github.com/BgaSol/soDeck/actions/runs/47002324278)的五个平台原生构建、包内语言资源/回调、架构、生命周期与启动/退出全部通过。直接发布同一草稿归档，仅更新说明文字和清单 notes；六个附件匿名完整下载的大小/SHA-256及五平台更新清单均一致。[永久附件及原生报告](release-evidence/v0.15.1-assets.json)。
+
+本次[完整源码与业务 Check](https://github.com/BgaSol/soDeck/actions/runs/47002632201)通过；原包与检查源码的等价范围、初次失败修正和[五平台实际远程组合](https://github.com/BgaSol/soDeck/actions/runs/47003716233)范围统一见[核心版本记录](../../docs/releases/v2.15.0.md)。该远程组合使用本插件的本次原包。
+
+未执行 netem、物理 IME/DPI/读屏、实体 Touch Bar、真实注销登录、正式旧版实际安装升级或全部远端系统组合。未发布的 0.15.0 候选因编辑器标题被标记为可翻译的浏览器标题而废弃；0.15.1 保留文件名并通过真实并行保存/导出回归。
 
 # 0.14.2
 

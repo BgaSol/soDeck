@@ -1,0 +1,460 @@
+{
+  "date": "2026-12-03",
+  "runs": [
+    {
+      "id": 46998477504,
+      "url": "https://github.com/BgaSol/soDeck/actions/runs/46998477504",
+      "source": "f136b5d7fb2bcad11f4347b6a6e3242168ce0740",
+      "status": "completed",
+      "conclusion": "failure",
+      "scope": "Initial full check: Unix unpack missed the language argument; old browser and native test fixtures assumed the system was Chinese. Corrected before package freeze.",
+      "jobs": [
+        {
+          "name": "select",
+          "conclusion": "success",
+          "url": "https://github.com/BgaSol/soDeck/actions/runs/46998477504/job/143884266862"
+        },
+        {
+          "name": "checks",
+          "conclusion": "success",
+          "url": "https://github.com/BgaSol/soDeck/actions/runs/46998477504/job/143884489069"
+        },
+        {
+          "name": "browser",
+          "conclusion": "failure",
+          "url": "https://github.com/BgaSol/soDeck/actions/runs/46998477504/job/143884489084"
+        },
+        {
+          "name": "integration-business-linux-x86_64",
+          "conclusion": "failure",
+          "url": "https://github.com/BgaSol/soDeck/actions/runs/46998477504/job/143884489097"
+        },
+        {
+          "name": "integration-network-linux-x86_64",
+          "conclusion": "failure",
+          "url": "https://github.com/BgaSol/soDeck/actions/runs/46998477504/job/143884489123"
+        },
+        {
+          "name": "desktop",
+          "conclusion": "success",
+          "url": "https://github.com/BgaSol/soDeck/actions/runs/46998477504/job/143884489130"
+        },
+        {
+          "name": "integration-network-linux-aarch64",
+          "conclusion": "failure",
+          "url": "https://github.com/BgaSol/soDeck/actions/runs/46998477504/job/143884489147"
+        },
+        {
+          "name": "native-linux-x86_64",
+          "conclusion": "failure",
+          "url": "https://github.com/BgaSol/soDeck/actions/runs/46998477504/job/143884489181"
+        },
+        {
+          "name": "native-linux-aarch64",
+          "conclusion": "failure",
+          "url": "https://github.com/BgaSol/soDeck/actions/runs/46998477504/job/143884489186"
+        },
+        {
+          "name": "native-windows-aarch64",
+          "conclusion": "failure",
+          "url": "https://github.com/BgaSol/soDeck/actions/runs/46998477504/job/143884489209"
+        },
+        {
+          "name": "native-windows-x86_64",
+          "conclusion": "failure",
+          "url": "https://github.com/BgaSol/soDeck/actions/runs/46998477504/job/143884489216"
+        },
+        {
+          "name": "native-macos-aarch64",
+          "conclusion": "failure",
+          "url": "https://github.com/BgaSol/soDeck/actions/runs/46998477504/job/143884489306"
+        },
+        {
+          "name": "netem",
+          "conclusion": "skipped",
+          "url": "https://github.com/BgaSol/soDeck/actions/runs/46998477504/job/143884492169"
+        },
+        {
+          "name": "format",
+          "conclusion": "failure",
+          "url": "https://github.com/BgaSol/soDeck/actions/runs/46998477504/job/143887361380"
+        }
+      ]
+    },
+    {
+      "id": 46999660798,
+      "url": "https://github.com/BgaSol/soDeck/actions/runs/46999660798",
+      "source": "04651934ca593306b721d78bea880219c5cfd0a6",
+      "status": "completed",
+      "conclusion": "cancelled",
+      "scope": "Superseded branch check; cancelled after main acquired the same product changes and UTF-8 fixture correction.",
+      "jobs": [
+        {
+          "name": "select",
+          "conclusion": "success",
+          "url": "https://github.com/BgaSol/soDeck/actions/runs/46999660798/job/143888475392"
+        },
+        {
+          "name": "desktop",
+          "conclusion": "success",
+          "url": "https://github.com/BgaSol/soDeck/actions/runs/46999660798/job/143888616807"
+        },
+        {
+          "name": "integration-network-linux-aarch64",
+          "conclusion": "cancelled",
+          "url": "https://github.com/BgaSol/soDeck/actions/runs/46999660798/job/143888616897"
+        },
+        {
+          "name": "browser",
+          "conclusion": "cancelled",
+          "url": "https://github.com/BgaSol/soDeck/actions/runs/46999660798/job/143888616943"
+        },
+        {
+          "name": "native-linux-x86_64",
+          "conclusion": "cancelled",
+          "url": "https://github.com/BgaSol/soDeck/actions/runs/46999660798/job/143888616968"
+        },
+        {
+          "name": "integration-business-linux-x86_64",
+          "conclusion": "cancelled",
+          "url": "https://github.com/BgaSol/soDeck/actions/runs/46999660798/job/143888616990"
+        },
+        {
+          "name": "checks",
+          "conclusion": "success",
+          "url": "https://github.com/BgaSol/soDeck/actions/runs/46999660798/job/143888617013"
+        },
+        {
+          "name": "native-windows-aarch64",
+          "conclusion": "cancelled",
+          "url": "https://github.com/BgaSol/soDeck/actions/runs/46999660798/job/143888617030"
+        },
+        {
+          "name": "integration-network-linux-x86_64",
+          "conclusion": "cancelled",
+          "url": "https://github.com/BgaSol/soDeck/actions/runs/46999660798/job/143888617043"
+        },
+        {
+          "name": "native-macos-aarch64",
+          "conclusion": "cancelled",
+          "url": "https://github.com/BgaSol/soDeck/actions/runs/46999660798/job/143888617124"
+        },
+        {
+          "name": "native-linux-aarch64",
+          "conclusion": "cancelled",
+          "url": "https://github.com/BgaSol/soDeck/actions/runs/46999660798/job/143888617138"
+        },
+        {
+          "name": "native-windows-x86_64",
+          "conclusion": "cancelled",
+          "url": "https://github.com/BgaSol/soDeck/actions/runs/46999660798/job/143888617380"
+        },
+        {
+          "name": "netem",
+          "conclusion": "skipped",
+          "url": "https://github.com/BgaSol/soDeck/actions/runs/46999660798/job/143888620100"
+        },
+        {
+          "name": "format",
+          "conclusion": "failure",
+          "url": "https://github.com/BgaSol/soDeck/actions/runs/46999660798/job/143891190030"
+        }
+      ]
+    },
+    {
+      "id": 47000236293,
+      "url": "https://github.com/BgaSol/soDeck/actions/runs/47000236293",
+      "source": "e84bf6803d59e0c846285670cf97575caf33e935",
+      "status": "completed",
+      "conclusion": "failure",
+      "scope": "Package-source check: four native platforms and browser/network passed; files 0.15.0 overwrote original editor filename titles; macOS startup-failure test assumed invalid executable bytes always fail before spawning. Fixed and revalidated.",
+      "jobs": [
+        {
+          "name": "select",
+          "conclusion": "success",
+          "url": "https://github.com/BgaSol/soDeck/actions/runs/47000236293/job/143890548517"
+        },
+        {
+          "name": "checks",
+          "conclusion": "success",
+          "url": "https://github.com/BgaSol/soDeck/actions/runs/47000236293/job/143890753895"
+        },
+        {
+          "name": "desktop",
+          "conclusion": "success",
+          "url": "https://github.com/BgaSol/soDeck/actions/runs/47000236293/job/143890753949"
+        },
+        {
+          "name": "native-windows-x86_64",
+          "conclusion": "success",
+          "url": "https://github.com/BgaSol/soDeck/actions/runs/47000236293/job/143890754125"
+        },
+        {
+          "name": "integration-network-linux-x86_64",
+          "conclusion": "success",
+          "url": "https://github.com/BgaSol/soDeck/actions/runs/47000236293/job/143890754179"
+        },
+        {
+          "name": "native-macos-aarch64",
+          "conclusion": "failure",
+          "url": "https://github.com/BgaSol/soDeck/actions/runs/47000236293/job/143890754197"
+        },
+        {
+          "name": "native-linux-x86_64",
+          "conclusion": "success",
+          "url": "https://github.com/BgaSol/soDeck/actions/runs/47000236293/job/143890754233"
+        },
+        {
+          "name": "integration-business-linux-x86_64",
+          "conclusion": "failure",
+          "url": "https://github.com/BgaSol/soDeck/actions/runs/47000236293/job/143890754248"
+        },
+        {
+          "name": "browser",
+          "conclusion": "success",
+          "url": "https://github.com/BgaSol/soDeck/actions/runs/47000236293/job/143890754496"
+        },
+        {
+          "name": "native-linux-aarch64",
+          "conclusion": "success",
+          "url": "https://github.com/BgaSol/soDeck/actions/runs/47000236293/job/143890754757"
+        },
+        {
+          "name": "native-windows-aarch64",
+          "conclusion": "success",
+          "url": "https://github.com/BgaSol/soDeck/actions/runs/47000236293/job/143890754795"
+        },
+        {
+          "name": "integration-network-linux-aarch64",
+          "conclusion": "success",
+          "url": "https://github.com/BgaSol/soDeck/actions/runs/47000236293/job/143890755277"
+        },
+        {
+          "name": "netem",
+          "conclusion": "skipped",
+          "url": "https://github.com/BgaSol/soDeck/actions/runs/47000236293/job/143890756368"
+        },
+        {
+          "name": "format",
+          "conclusion": "failure",
+          "url": "https://github.com/BgaSol/soDeck/actions/runs/47000236293/job/143897716265"
+        }
+      ]
+    },
+    {
+      "id": 47002405482,
+      "url": "https://github.com/BgaSol/soDeck/actions/runs/47002405482",
+      "source": "d17f26b9fe940d2ab7fc676b191fe13903b06511",
+      "status": "completed",
+      "conclusion": "cancelled",
+      "scope": "Superseded check after deterministic macOS spawn-failure test correction; cancelled.",
+      "jobs": [
+        {
+          "name": "select",
+          "conclusion": "success",
+          "url": "https://github.com/BgaSol/soDeck/actions/runs/47002405482/job/143898320264"
+        },
+        {
+          "name": "browser",
+          "conclusion": "cancelled",
+          "url": "https://github.com/BgaSol/soDeck/actions/runs/47002405482/job/143898472044"
+        },
+        {
+          "name": "desktop",
+          "conclusion": "cancelled",
+          "url": "https://github.com/BgaSol/soDeck/actions/runs/47002405482/job/143898472061"
+        },
+        {
+          "name": "checks",
+          "conclusion": "success",
+          "url": "https://github.com/BgaSol/soDeck/actions/runs/47002405482/job/143898472145"
+        },
+        {
+          "name": "integration-network-linux-x86_64",
+          "conclusion": "cancelled",
+          "url": "https://github.com/BgaSol/soDeck/actions/runs/47002405482/job/143898472163"
+        },
+        {
+          "name": "integration-network-linux-aarch64",
+          "conclusion": "cancelled",
+          "url": "https://github.com/BgaSol/soDeck/actions/runs/47002405482/job/143898472205"
+        },
+        {
+          "name": "native-windows-aarch64",
+          "conclusion": "cancelled",
+          "url": "https://github.com/BgaSol/soDeck/actions/runs/47002405482/job/143898472293"
+        },
+        {
+          "name": "native-linux-x86_64",
+          "conclusion": "cancelled",
+          "url": "https://github.com/BgaSol/soDeck/actions/runs/47002405482/job/143898472296"
+        },
+        {
+          "name": "native-windows-x86_64",
+          "conclusion": "cancelled",
+          "url": "https://github.com/BgaSol/soDeck/actions/runs/47002405482/job/143898472303"
+        },
+        {
+          "name": "integration-business-linux-x86_64",
+          "conclusion": "cancelled",
+          "url": "https://github.com/BgaSol/soDeck/actions/runs/47002405482/job/143898472325"
+        },
+        {
+          "name": "native-macos-aarch64",
+          "conclusion": "cancelled",
+          "url": "https://github.com/BgaSol/soDeck/actions/runs/47002405482/job/143898472329"
+        },
+        {
+          "name": "native-linux-aarch64",
+          "conclusion": "cancelled",
+          "url": "https://github.com/BgaSol/soDeck/actions/runs/47002405482/job/143898472425"
+        },
+        {
+          "name": "netem",
+          "conclusion": "skipped",
+          "url": "https://github.com/BgaSol/soDeck/actions/runs/47002405482/job/143898474406"
+        },
+        {
+          "name": "format",
+          "conclusion": "failure",
+          "url": "https://github.com/BgaSol/soDeck/actions/runs/47002405482/job/143899217462"
+        }
+      ]
+    },
+    {
+      "id": 47002632201,
+      "url": "https://github.com/BgaSol/soDeck/actions/runs/47002632201",
+      "source": "5d1df1b5a23916976a0650d724565e426b2b8b2a",
+      "status": "completed",
+      "conclusion": "success",
+      "scope": "Final complete check: core and five plugin production inputs equal the package source; files uses corrected 0.15.1. all excludes netem.",
+      "jobs": [
+        {
+          "name": "select",
+          "conclusion": "success",
+          "url": "https://github.com/BgaSol/soDeck/actions/runs/47002632201/job/143899344524"
+        },
+        {
+          "name": "integration-network-linux-x86_64",
+          "conclusion": "success",
+          "url": "https://github.com/BgaSol/soDeck/actions/runs/47002632201/job/143899486199"
+        },
+        {
+          "name": "checks",
+          "conclusion": "success",
+          "url": "https://github.com/BgaSol/soDeck/actions/runs/47002632201/job/143899486208"
+        },
+        {
+          "name": "desktop",
+          "conclusion": "success",
+          "url": "https://github.com/BgaSol/soDeck/actions/runs/47002632201/job/143899486258"
+        },
+        {
+          "name": "integration-network-linux-aarch64",
+          "conclusion": "success",
+          "url": "https://github.com/BgaSol/soDeck/actions/runs/47002632201/job/143899486319"
+        },
+        {
+          "name": "native-macos-aarch64",
+          "conclusion": "success",
+          "url": "https://github.com/BgaSol/soDeck/actions/runs/47002632201/job/143899486339"
+        },
+        {
+          "name": "native-linux-x86_64",
+          "conclusion": "success",
+          "url": "https://github.com/BgaSol/soDeck/actions/runs/47002632201/job/143899486358"
+        },
+        {
+          "name": "native-windows-aarch64",
+          "conclusion": "success",
+          "url": "https://github.com/BgaSol/soDeck/actions/runs/47002632201/job/143899486390"
+        },
+        {
+          "name": "integration-business-linux-x86_64",
+          "conclusion": "success",
+          "url": "https://github.com/BgaSol/soDeck/actions/runs/47002632201/job/143899486393"
+        },
+        {
+          "name": "native-linux-aarch64",
+          "conclusion": "success",
+          "url": "https://github.com/BgaSol/soDeck/actions/runs/47002632201/job/143899486403"
+        },
+        {
+          "name": "native-windows-x86_64",
+          "conclusion": "success",
+          "url": "https://github.com/BgaSol/soDeck/actions/runs/47002632201/job/143899486417"
+        },
+        {
+          "name": "browser",
+          "conclusion": "success",
+          "url": "https://github.com/BgaSol/soDeck/actions/runs/47002632201/job/143899486499"
+        },
+        {
+          "name": "netem",
+          "conclusion": "skipped",
+          "url": "https://github.com/BgaSol/soDeck/actions/runs/47002632201/job/143899489956"
+        },
+        {
+          "name": "format",
+          "conclusion": "success",
+          "url": "https://github.com/BgaSol/soDeck/actions/runs/47002632201/job/143907183775"
+        }
+      ]
+    }
+  ],
+  "equivalence": {
+    "packageSource": "e84bf6803d59e0c846285670cf97575caf33e935",
+    "checkSource": "5d1df1b5a23916976a0650d724565e426b2b8b2a",
+    "coreAndFivePluginsProductionInputsEqual": true,
+    "verifiedPaths": [
+      "src",
+      "src-tauri/src",
+      "src-tauri/tauri.conf.json",
+      "src-tauri/Cargo.toml",
+      "src-tauri/Cargo.lock",
+      "src-tauri/build.rs",
+      "src-tauri/icons",
+      "src-tauri/capabilities",
+      "package.json",
+      "package-lock.json",
+      "packages",
+      "crates",
+      "plugins/shared",
+      ".github/workflows",
+      "scripts/package-plugin.mjs",
+      "scripts/core-release.mjs",
+      "scripts/release-metadata.mjs",
+      "scripts/plugin-release.mjs"
+    ],
+    "files": {
+      "packageSource": "d17f26b9fe940d2ab7fc676b191fe13903b06511",
+      "onlyLaterChange": "src-tauri/tests/lifecycle.rs: native spawn failure test denies execution on Unix instead of relying on invalid executable bytes"
+    },
+    "sourceCheckNote": "The package-source check failed in old files 0.15.0 business/UI and macOS test-fixture assumptions. The full follow-up check includes corrected files 0.15.1 and the deterministic native test; product core and other five plugin inputs are identical."
+  },
+  "local": {
+    "platform": "Windows x86_64",
+    "results": [
+      "Core TypeScript and Rust formatting, plugin formatting",
+      "283 script tests",
+      "Core Rust suite; shared protocol/client and all six plugin Rust suites",
+      "Localization catalogs and UI including queued pointer input, selection, IME composition, multi-window stale state, storage failure",
+      "47 interaction tests, complete UI plus actual production frontend, desktop policy and settings",
+      "Shared Monaco editor real model/undo and language switching",
+      "Terminal startup/input, shared plugin localization, system-status, Docker and MCP UI",
+      "Actual isolated OpenSSH files flow and shipped file UI after filename correction"
+    ],
+    "notClaimed": [
+      "Physical IME/DPI/screen reader/Touch Bar",
+      "Real logout-login",
+      "netem",
+      "All remote OS and Docker Engine combinations",
+      "Formal old-to-new installed-release upgrade"
+    ]
+  },
+  "remote": {
+    "runId": 47003716233,
+    "url": "https://github.com/BgaSol/soDeck/actions/runs/47003716233",
+    "summary": "Five native packaged core + terminal/files/network-proxy combinations passed; desktop_files, desktop_open and deep file_editor specializations were not selected."
+  }
+}

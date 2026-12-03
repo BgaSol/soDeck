@@ -32,6 +32,6 @@ SoDeck 提供简体中文和 English，语言属于应用级偏好。入口为�
 
 - 语言归属见[架构](../architecture.md)，插件字段与兼容见[插件 API](../plugin-api.md#语言与显示投影)。
 - 维护与检查见[开发指南](../development.md#界面翻译维护)。`localization:test` 检查实际字典及核心生产模块；编辑器、终端和 Docker UI 回归另验证真实模型和插件页面。
-- 原生设备与实际包的验证按[交付要求](../../AGENTS.md)分别执行。浏览器和本机 Windows x86_64 结果不能代替另外四个平台或真实 IME、读屏及 Touch Bar 设备验收；尚未完成的本轮范围保留在[实施计划](../plans/internationalization.md)。
+- 原生设备与实际包的验证按[交付要求](../../AGENTS.md)分别执行。浏览器和本机 Windows x86_64 结果不能代替另外四个平台或真实 IME、读屏及 Touch Bar 设备验收；本轮发行范围与设备专项限制见[2.15.0 发行记录](../releases/v2.15.0.md)。
 
 返回[设置](settings.md) · [文档索引](../README.md)。

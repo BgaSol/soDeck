@@ -1,0 +1,457 @@
+{
+  "component": "terminal",
+  "version": "0.13.0",
+  "source": "e84bf6803d59e0c846285670cf97575caf33e935",
+  "packageRun": {
+    "id": 47000245453,
+    "url": "https://github.com/BgaSol/soDeck/actions/runs/47000245453",
+    "source": "e84bf6803d59e0c846285670cf97575caf33e935",
+    "attempt": 1,
+    "conclusion": "success",
+    "jobs": [
+      {
+        "id": 143890590132,
+        "name": "select",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/47000245453/job/143890590132",
+        "startedAt": "2026-12-03T00:04:55Z",
+        "completedAt": "2026-12-03T00:05:18Z"
+      },
+      {
+        "id": 143890818054,
+        "name": "windows-x86_64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/47000245453/job/143890818054",
+        "startedAt": "2026-12-03T00:06:47Z",
+        "completedAt": "2026-12-03T00:08:23Z"
+      },
+      {
+        "id": 143890818084,
+        "name": "windows-aarch64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/47000245453/job/143890818084",
+        "startedAt": "2026-12-03T00:06:33Z",
+        "completedAt": "2026-12-03T00:08:18Z"
+      },
+      {
+        "id": 143890818239,
+        "name": "linux-aarch64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/47000245453/job/143890818239",
+        "startedAt": "2026-12-03T00:05:59Z",
+        "completedAt": "2026-12-03T00:06:49Z"
+      },
+      {
+        "id": 143890818624,
+        "name": "macos-aarch64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/47000245453/job/143890818624",
+        "startedAt": "2026-12-03T00:12:57Z",
+        "completedAt": "2026-12-03T00:14:04Z"
+      },
+      {
+        "id": 143890818659,
+        "name": "linux-x86_64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/47000245453/job/143890818659",
+        "startedAt": "2026-12-03T00:05:37Z",
+        "completedAt": "2026-12-03T00:06:30Z"
+      },
+      {
+        "id": 143895304540,
+        "name": "verify-windows-x86_64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/47000245453/job/143895304540",
+        "startedAt": "2026-12-03T00:14:07Z",
+        "completedAt": "2026-12-03T00:14:26Z"
+      },
+      {
+        "id": 143895304560,
+        "name": "verify-linux-x86_64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/47000245453/job/143895304560",
+        "startedAt": "2026-12-03T00:14:08Z",
+        "completedAt": "2026-12-03T00:14:23Z"
+      },
+      {
+        "id": 143895304580,
+        "name": "verify-linux-aarch64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/47000245453/job/143895304580",
+        "startedAt": "2026-12-03T00:14:13Z",
+        "completedAt": "2026-12-03T00:14:30Z"
+      },
+      {
+        "id": 143895304612,
+        "name": "verify-macos-aarch64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/47000245453/job/143895304612",
+        "startedAt": "2026-12-03T00:14:08Z",
+        "completedAt": "2026-12-03T00:14:34Z"
+      },
+      {
+        "id": 143895304669,
+        "name": "verify-windows-aarch64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/47000245453/job/143895304669",
+        "startedAt": "2026-12-03T00:14:08Z",
+        "completedAt": "2026-12-03T00:14:39Z"
+      },
+      {
+        "id": 143895587291,
+        "name": "release",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/47000245453/job/143895587291",
+        "startedAt": "2026-12-03T00:14:42Z",
+        "completedAt": "2026-12-03T00:15:11Z"
+      }
+    ]
+  },
+  "release": {
+    "id": 467071077,
+    "tag": "plugin-terminal-v0.13.0",
+    "url": "https://github.com/BgaSol/soDeck/releases/tag/plugin-terminal-v0.13.0",
+    "draft": false,
+    "publishedAt": "2026-12-03T00:39:21Z"
+  },
+  "reports": [
+    {
+      "id": "sodeck.terminal",
+      "version": "0.13.0",
+      "target": "aarch64-unknown-linux-gnu",
+      "commit": "e84bf6803d59e0c846285670cf97575caf33e935",
+      "sha256": "e1abbb0c747cfbf948f6ad7bc5b1b84faeb0c5cbedbb023c819728b057ccb8f4",
+      "runId": "47000245453",
+      "toolCommit": "e84bf6803d59e0c846285670cf97575caf33e935",
+      "passed": true,
+      "pluginIcons": [
+        "terminal"
+      ],
+      "dataDirectory": {
+        "unicode": true,
+        "extended": false,
+        "length": 317
+      },
+      "localization": {
+        "independentResources": true,
+        "orderedProcessCallbacks": true,
+        "viewContextPreserved": true
+      },
+      "terminalStartup": {
+        "initialSize": {
+          "cols": 61,
+          "rows": 27
+        },
+        "singleResource": true
+      },
+      "calls": [
+        "settings.get",
+        "settings.get",
+        "terminal.open",
+        "terminal.close"
+      ]
+    },
+    {
+      "id": "sodeck.terminal",
+      "version": "0.13.0",
+      "target": "x86_64-unknown-linux-gnu",
+      "commit": "e84bf6803d59e0c846285670cf97575caf33e935",
+      "sha256": "9975609b02fd249290489223b54dbbf01a63c2f1177adf152a267380c8c88412",
+      "runId": "47000245453",
+      "toolCommit": "e84bf6803d59e0c846285670cf97575caf33e935",
+      "passed": true,
+      "pluginIcons": [
+        "terminal"
+      ],
+      "dataDirectory": {
+        "unicode": true,
+        "extended": false,
+        "length": 317
+      },
+      "localization": {
+        "independentResources": true,
+        "orderedProcessCallbacks": true,
+        "viewContextPreserved": true
+      },
+      "terminalStartup": {
+        "initialSize": {
+          "cols": 61,
+          "rows": 27
+        },
+        "singleResource": true
+      },
+      "calls": [
+        "settings.get",
+        "settings.get",
+        "terminal.open",
+        "terminal.close"
+      ]
+    },
+    {
+      "id": "sodeck.terminal",
+      "version": "0.13.0",
+      "target": "aarch64-apple-darwin",
+      "commit": "e84bf6803d59e0c846285670cf97575caf33e935",
+      "sha256": "3eb5cf0bdbde5b30f801c477c16d2928add321ac27cb3bbbbb624490585cb951",
+      "runId": "47000245453",
+      "toolCommit": "e84bf6803d59e0c846285670cf97575caf33e935",
+      "passed": true,
+      "pluginIcons": [
+        "terminal"
+      ],
+      "dataDirectory": {
+        "unicode": true,
+        "extended": false,
+        "length": 361
+      },
+      "localization": {
+        "independentResources": true,
+        "orderedProcessCallbacks": true,
+        "viewContextPreserved": true
+      },
+      "terminalStartup": {
+        "initialSize": {
+          "cols": 61,
+          "rows": 27
+        },
+        "singleResource": true
+      },
+      "calls": [
+        "settings.get",
+        "settings.get",
+        "terminal.open",
+        "terminal.close"
+      ]
+    },
+    {
+      "id": "sodeck.terminal",
+      "version": "0.13.0",
+      "target": "aarch64-pc-windows-msvc",
+      "commit": "e84bf6803d59e0c846285670cf97575caf33e935",
+      "sha256": "3399ef3b3907e132308c02bea66d9c7150952aa144f3f294cedf0990fa33f5e3",
+      "runId": "47000245453",
+      "toolCommit": "e84bf6803d59e0c846285670cf97575caf33e935",
+      "passed": true,
+      "pluginIcons": [
+        "terminal"
+      ],
+      "dataDirectory": {
+        "unicode": true,
+        "extended": true,
+        "length": 353
+      },
+      "localization": {
+        "independentResources": true,
+        "orderedProcessCallbacks": true,
+        "viewContextPreserved": true
+      },
+      "terminalStartup": {
+        "initialSize": {
+          "cols": 61,
+          "rows": 27
+        },
+        "singleResource": true
+      },
+      "calls": [
+        "settings.get",
+        "settings.get",
+        "terminal.open",
+        "terminal.close"
+      ]
+    },
+    {
+      "id": "sodeck.terminal",
+      "version": "0.13.0",
+      "target": "x86_64-pc-windows-msvc",
+      "commit": "e84bf6803d59e0c846285670cf97575caf33e935",
+      "sha256": "7b63b9844d214b6c17d61c5868b0be06a6ee995dd87b0263599db23cdd332a36",
+      "runId": "47000245453",
+      "toolCommit": "e84bf6803d59e0c846285670cf97575caf33e935",
+      "passed": true,
+      "pluginIcons": [
+        "terminal"
+      ],
+      "dataDirectory": {
+        "unicode": true,
+        "extended": true,
+        "length": 353
+      },
+      "localization": {
+        "independentResources": true,
+        "orderedProcessCallbacks": true,
+        "viewContextPreserved": true
+      },
+      "terminalStartup": {
+        "initialSize": {
+          "cols": 61,
+          "rows": 27
+        },
+        "singleResource": true
+      },
+      "calls": [
+        "settings.get",
+        "settings.get",
+        "terminal.open",
+        "terminal.close"
+      ]
+    }
+  ],
+  "assets": [
+    {
+      "id": 824769779,
+      "name": "plugin-update.json",
+      "size": 1988,
+      "sha256": "763583976245cbf2a1c513e3df1806be487674e4270566b0d406aa18bc23fd1b",
+      "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-terminal-v0.13.0/plugin-update.json"
+    },
+    {
+      "id": 824723632,
+      "name": "sodeck-terminal_0.13.0_aarch64-apple-darwin.tar.gz",
+      "size": 1180866,
+      "sha256": "3eb5cf0bdbde5b30f801c477c16d2928add321ac27cb3bbbbb624490585cb951",
+      "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-terminal-v0.13.0/sodeck-terminal_0.13.0_aarch64-apple-darwin.tar.gz"
+    },
+    {
+      "id": 824723477,
+      "name": "sodeck-terminal_0.13.0_aarch64-pc-windows-msvc.zip",
+      "size": 1183864,
+      "sha256": "3399ef3b3907e132308c02bea66d9c7150952aa144f3f294cedf0990fa33f5e3",
+      "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-terminal-v0.13.0/sodeck-terminal_0.13.0_aarch64-pc-windows-msvc.zip"
+    },
+    {
+      "id": 824723577,
+      "name": "sodeck-terminal_0.13.0_aarch64-unknown-linux-gnu.tar.gz",
+      "size": 1190524,
+      "sha256": "e1abbb0c747cfbf948f6ad7bc5b1b84faeb0c5cbedbb023c819728b057ccb8f4",
+      "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-terminal-v0.13.0/sodeck-terminal_0.13.0_aarch64-unknown-linux-gnu.tar.gz"
+    },
+    {
+      "id": 824723427,
+      "name": "sodeck-terminal_0.13.0_x86_64-pc-windows-msvc.zip",
+      "size": 1219387,
+      "sha256": "7b63b9844d214b6c17d61c5868b0be06a6ee995dd87b0263599db23cdd332a36",
+      "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-terminal-v0.13.0/sodeck-terminal_0.13.0_x86_64-pc-windows-msvc.zip"
+    },
+    {
+      "id": 824723524,
+      "name": "sodeck-terminal_0.13.0_x86_64-unknown-linux-gnu.tar.gz",
+      "size": 1250127,
+      "sha256": "9975609b02fd249290489223b54dbbf01a63c2f1177adf152a267380c8c88412",
+      "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-terminal-v0.13.0/sodeck-terminal_0.13.0_x86_64-unknown-linux-gnu.tar.gz"
+    }
+  ],
+  "publicValidation": {
+    "verifiedAt": "2026-12-03T00:41:43.118Z",
+    "tag": "plugin-terminal-v0.13.0",
+    "anonymous": true,
+    "releaseId": 467071077,
+    "assetCount": 6,
+    "manifest": {
+      "id": "sodeck.terminal",
+      "version": "0.13.0",
+      "apiVersion": "2.3",
+      "notes": "# 终端 0.13.0\n\n支持简体中文和 English，跟随核心的应用语言，在已打开页面原地切换。名称、设置、操作反馈与失败说明随插件独立包离线提供；切换保留连接、任务和草稿，用户命名与远端内容保持原文。\n\n要求核心 2.15.0 / API 2.3，请先升级核心。插件启用及升级仍在重启后生效。未新增生产依赖。\n\n提供五个平台的原生独立包；[版本与验证记录](https://github.com/BgaSol/soDeck/blob/main/plugins/terminal/CHANGELOG.md)。\n",
+      "platforms": {
+        "aarch64-apple-darwin": {
+          "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-terminal-v0.13.0/sodeck-terminal_0.13.0_aarch64-apple-darwin.tar.gz",
+          "sha256": "3eb5cf0bdbde5b30f801c477c16d2928add321ac27cb3bbbbb624490585cb951"
+        },
+        "aarch64-pc-windows-msvc": {
+          "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-terminal-v0.13.0/sodeck-terminal_0.13.0_aarch64-pc-windows-msvc.zip",
+          "sha256": "3399ef3b3907e132308c02bea66d9c7150952aa144f3f294cedf0990fa33f5e3"
+        },
+        "aarch64-unknown-linux-gnu": {
+          "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-terminal-v0.13.0/sodeck-terminal_0.13.0_aarch64-unknown-linux-gnu.tar.gz",
+          "sha256": "e1abbb0c747cfbf948f6ad7bc5b1b84faeb0c5cbedbb023c819728b057ccb8f4"
+        },
+        "x86_64-pc-windows-msvc": {
+          "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-terminal-v0.13.0/sodeck-terminal_0.13.0_x86_64-pc-windows-msvc.zip",
+          "sha256": "7b63b9844d214b6c17d61c5868b0be06a6ee995dd87b0263599db23cdd332a36"
+        },
+        "x86_64-unknown-linux-gnu": {
+          "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-terminal-v0.13.0/sodeck-terminal_0.13.0_x86_64-unknown-linux-gnu.tar.gz",
+          "sha256": "9975609b02fd249290489223b54dbbf01a63c2f1177adf152a267380c8c88412"
+        }
+      }
+    },
+    "assets": [
+      {
+        "name": "plugin-update.json",
+        "size": 1988,
+        "sha256": "763583976245cbf2a1c513e3df1806be487674e4270566b0d406aa18bc23fd1b",
+        "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-terminal-v0.13.0/plugin-update.json",
+        "anonymous": true
+      },
+      {
+        "name": "sodeck-terminal_0.13.0_aarch64-apple-darwin.tar.gz",
+        "size": 1180866,
+        "sha256": "3eb5cf0bdbde5b30f801c477c16d2928add321ac27cb3bbbbb624490585cb951",
+        "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-terminal-v0.13.0/sodeck-terminal_0.13.0_aarch64-apple-darwin.tar.gz",
+        "anonymous": true
+      },
+      {
+        "name": "sodeck-terminal_0.13.0_aarch64-pc-windows-msvc.zip",
+        "size": 1183864,
+        "sha256": "3399ef3b3907e132308c02bea66d9c7150952aa144f3f294cedf0990fa33f5e3",
+        "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-terminal-v0.13.0/sodeck-terminal_0.13.0_aarch64-pc-windows-msvc.zip",
+        "anonymous": true
+      },
+      {
+        "name": "sodeck-terminal_0.13.0_aarch64-unknown-linux-gnu.tar.gz",
+        "size": 1190524,
+        "sha256": "e1abbb0c747cfbf948f6ad7bc5b1b84faeb0c5cbedbb023c819728b057ccb8f4",
+        "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-terminal-v0.13.0/sodeck-terminal_0.13.0_aarch64-unknown-linux-gnu.tar.gz",
+        "anonymous": true
+      },
+      {
+        "name": "sodeck-terminal_0.13.0_x86_64-pc-windows-msvc.zip",
+        "size": 1219387,
+        "sha256": "7b63b9844d214b6c17d61c5868b0be06a6ee995dd87b0263599db23cdd332a36",
+        "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-terminal-v0.13.0/sodeck-terminal_0.13.0_x86_64-pc-windows-msvc.zip",
+        "anonymous": true
+      },
+      {
+        "name": "sodeck-terminal_0.13.0_x86_64-unknown-linux-gnu.tar.gz",
+        "size": 1250127,
+        "sha256": "9975609b02fd249290489223b54dbbf01a63c2f1177adf152a267380c8c88412",
+        "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-terminal-v0.13.0/sodeck-terminal_0.13.0_x86_64-unknown-linux-gnu.tar.gz",
+        "anonymous": true
+      }
+    ]
+  },
+  "check": {
+    "runId": 47002632201,
+    "url": "https://github.com/BgaSol/soDeck/actions/runs/47002632201",
+    "source": "5d1df1b5a23916976a0650d724565e426b2b8b2a",
+    "sourceEquivalence": {
+      "packageSource": "e84bf6803d59e0c846285670cf97575caf33e935",
+      "checkSource": "5d1df1b5a23916976a0650d724565e426b2b8b2a",
+      "coreAndFivePluginsProductionInputsEqual": true,
+      "verifiedPaths": [
+        "src",
+        "src-tauri/src",
+        "src-tauri/tauri.conf.json",
+        "src-tauri/Cargo.toml",
+        "src-tauri/Cargo.lock",
+        "src-tauri/build.rs",
+        "src-tauri/icons",
+        "src-tauri/capabilities",
+        "package.json",
+        "package-lock.json",
+        "packages",
+        "crates",
+        "plugins/shared",
+        ".github/workflows",
+        "scripts/package-plugin.mjs",
+        "scripts/core-release.mjs",
+        "scripts/release-metadata.mjs",
+        "scripts/plugin-release.mjs"
+      ],
+      "files": {
+        "packageSource": "d17f26b9fe940d2ab7fc676b191fe13903b06511",
+        "onlyLaterChange": "src-tauri/tests/lifecycle.rs: native spawn failure test denies execution on Unix instead of relying on invalid executable bytes"
+      },
+      "sourceCheckNote": "The package-source check failed in old files 0.15.0 business/UI and macOS test-fixture assumptions. The full follow-up check includes corrected files 0.15.1 and the deterministic native test; product core and other five plugin inputs are identical."
+    }
+  }
+}
