@@ -1528,10 +1528,15 @@ impl App {
                 .ok_or(tr("runtime.missing.pause.state", "缺少暂停状态"))?;
             v.revision += 1;
         } else if action == "resumeInput" {
-            self.views
+            let v = self
+                .views
                 .get_mut(id)
-                .ok_or(tr("runtime.view.is.closed", "视图已关闭"))?
-                .frozen = false;
+                .ok_or(tr("runtime.view.is.closed", "视图已关闭"))?;
+            let refresh = v.frozen && v.kind == "browser";
+            v.frozen = false;
+            if refresh {
+                self.request_refresh(id, false)?;
+            }
         } else if matches!(
             action,
             "setEndpoint" | "connection.test" | "connection.save" | "connection.identify"

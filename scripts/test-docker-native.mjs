@@ -53,6 +53,19 @@ try {
   }
   await browserFrame.locator('[data-details-tab=ports]').click();await browserFrame.locator('[data-details-tab=ports]').press('ArrowRight');
   assert.equal(await browserFrame.locator('[data-details-tab=mounts]').getAttribute('aria-selected'),'true');
+  await browserFrame.locator('[data-collection=mounts] .details-item').first().waitFor();
+  await browserFrame.locator('.resource-details').evaluate(element=>{
+    const measure=()=>['header','footer','.resource-details'].flatMap(selector=>{const r=document.querySelector(selector).getBoundingClientRect();return [r.top,r.height];});
+    const buttons=[...element.querySelectorAll('.details-actions button')],base=measure(),disabled=buttons.map(button=>button.disabled);
+    const probe=window.__refreshProbe={frames:0,failures:[],base};
+    const tick=()=>{probe.frames++;const actual=measure();if(!buttons.every(button=>button.isConnected)||buttons.some((button,index)=>button.disabled!==disabled[index])||actual.some((value,index)=>Math.abs(value-base[index])>1)||!element.querySelector('[data-collection=mounts] .details-item')){if(probe.failures.length<10)probe.failures.push({actual,disabled:buttons.map(button=>button.disabled)});}probe.raf=requestAnimationFrame(tick);};probe.raf=requestAnimationFrame(tick);
+  });
+  const refreshTimes=new Set();
+  await until(async()=>{const snapshot=await browserFrame.locator('body').evaluate(()=>sodeck.request('event',{action:'snapshot'}));if(snapshot.refresh?.observedAt)refreshTimes.add(snapshot.refresh.observedAt);return refreshTimes.size>=11;},'Ten native automatic refreshes did not complete',150000);
+  const refreshProbe=await browserFrame.locator('body').evaluate(()=>{const probe=window.__refreshProbe;cancelAnimationFrame(probe.raf);return {frames:probe.frames,failures:probe.failures};});
+  assert(refreshProbe.frames>30);assert.deepEqual(refreshProbe.failures,[],'native refresh must preserve action availability, content and geometry');
+  report.refresh={completedUpdates:refreshTimes.size-1,...refreshProbe};
+  report.checks.push('ten actual automatic refreshes preserve native buttons, displayed collection and layout in every sampled frame');
   await page.screenshot({path:path.join(reportRoot,'native-details.png')});
   report.checks.push('native container tabs, keyboard, stable detail/action DOM and actual plugin/SSH/Engine observation');save();
   await browserFrame.getByRole('button',{name:'日志',exact:true}).click();

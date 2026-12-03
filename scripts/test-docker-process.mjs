@@ -213,6 +213,10 @@ try{
   await until(async()=>tasks.size,n=>n>0);
   assert.equal((await request('ui.beforeClose','detail')).metadata.busy,false,'read-only refresh does not block closing');
   await assert.rejects(request('ui.event','detail',{data:{action:'refresh'}}),/关闭/);
+  await request('ui.event','detail',{data:{action:'pauseRefresh',paused:true}});
+  await request('ui.event','detail',{data:{action:'resumeInput'}});hold=false;
+  const resumed=await idle('detail');assert.equal(resumed.paused,true);assert.equal(resumed.indexes.container.phase,'ready','cancelled closing refreshes invalidated data once even when automatic refresh is paused');
+  await request('ui.beforeClose','detail');
   await request('ui.disposeView','detail');await until(async()=>tasks.size,n=>n===0);hold=false;
   await request('ui.disposeView','logs');await until(async()=>streams.size,n=>n===0);
   browser=await idle('browser');const oldEndpoint=browser.endpoint;
