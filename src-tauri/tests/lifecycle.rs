@@ -151,7 +151,14 @@ fn runtime_failures_localize_at_source_and_preserve_earlier_messages() {
         let f = Fixture::new(if kind == "init-error" { kind } else { "" });
         if kind == "startup" {
             let binary = format!("fixture{}", std::env::consts::EXE_SUFFIX);
-            fs::write(f.plugin.join(binary), b"not a native executable").unwrap();
+            let path = f.plugin.join(binary);
+            fs::write(&path, b"not a native executable").unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                // macOS may run an executable text file through a shell; deny execution instead.
+                fs::set_permissions(path, fs::Permissions::from_mode(0o644)).unwrap();
+            }
         } else if kind == "api-mismatch" {
             f.set_manifest_field("apiVersion", "2.3");
         }
