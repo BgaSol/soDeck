@@ -196,6 +196,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 context: p["context"].clone(),
             });
         }
+        let title_message =
+            (!editors.contains(view)).then(|| json!({"key":"titles.files","args":{}}));
         let mut all = views.lock().unwrap();
         if method == "ui.event"
             && p["data"]["action"]
@@ -323,7 +325,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ))?;
             if p["data"]["action"] == "prepareBatch" {
                 return Ok(
-                    json!({"data":{"closeViews":affected},"metadata":{"title":v.title,"titleMessage":{"key":"titles.files","args":{}},"dirty":v.dirty,"busy":v.busy||tasks.busy(view)}}),
+                    json!({"data":{"closeViews":affected},"metadata":{"title":v.title,"titleMessage":title_message,"dirty":v.dirty,"busy":v.busy||tasks.busy(view)}}),
                 );
             }
             if !affected.is_empty() {
@@ -512,7 +514,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             };
             if let Some(result) = task_result {
                 return Ok(
-                    json!({"data":result,"metadata":{"title":v.title,"titleMessage":{"key":"titles.files","args":{}},"dirty":v.dirty,"busy":v.busy||tasks.busy(view)}}),
+                    json!({"data":result,"metadata":{"title":v.title,"titleMessage":title_message,"dirty":v.dirty,"busy":v.busy||tasks.busy(view)}}),
                 );
             }
             match d["action"].as_str() {
@@ -600,7 +602,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         let busy = v.busy || tasks.busy(view);
         Ok(
-            json!({"data":{"fileId":v.id,"path":v.path,"navigation":v.navigation,"tasks":tasks.snapshot(&p["context"])},"metadata":{"title":v.title,"titleMessage":{"key":"titles.files","args":{}},"dirty":v.dirty,"busy":busy}}),
+            json!({"data":{"fileId":v.id,"path":v.path,"navigation":v.navigation,"tasks":tasks.snapshot(&p["context"])},"metadata":{"title":v.title,"titleMessage":title_message,"dirty":v.dirty,"busy":busy}}),
         )
     })
 }

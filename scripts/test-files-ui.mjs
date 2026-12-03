@@ -74,8 +74,8 @@ try{
  for(const name of ['many-a','many-b']){await sidebar.locator(`button[data-directory$="/${name}"]`).click();await wait(()=>sidebar.locator(`.tree-row[data-path*="/${name}/"]`).count().then(n=>n===215));}
  await locate(path.join(remote,'many-a','item-214.txt'));await wait(()=>sidebar.locator('.tree-row[data-path$="/many-a/item-214.txt"]').getAttribute('aria-selected').then(v=>v==='true'));
  await main.evaluate(()=>window.manager.flush());const pagedScroll=await sidebar.getByRole('tree').evaluate(el=>el.scrollTop);await main.reload();await main.waitForFunction(()=>window.ready);await wait(()=>sidebar.getByRole('textbox',{name:'远端路径'}).isEnabled());
- for(const name of ['many-a','many-b'])assert.equal(await sidebar.locator(`.tree-row[data-path*="/${name}/"]`).count(),215);
- assert.equal(await sidebar.getByRole('tree').evaluate(el=>el.scrollTop),pagedScroll);
+ for(const name of ['many-a','many-b'])await wait(()=>sidebar.locator(`.tree-row[data-path*="/${name}/"]`).count().then(n=>n===215));
+ await wait(()=>sidebar.getByRole('tree').evaluate((el,scroll)=>el.scrollTop===scroll,pagedScroll));
  // A failed branch retries locally after the remote directory becomes readable again.
  fs.rmdirSync(path.join(remote,'empty'));await row('empty').locator('.tree-arrow').click();await sidebar.getByRole('button',{name:'读取失败 · 重试'}).waitFor();
  fs.mkdirSync(path.join(remote,'empty'));await sidebar.getByRole('button',{name:'读取失败 · 重试'}).click();await wait(()=>sidebar.getByRole('button',{name:'读取失败 · 重试'}).count().then(n=>n===0));
