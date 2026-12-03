@@ -116,7 +116,7 @@ try {
         checkRegistration(mode, baseline.version);
         // Same synthetic setting as the production login-startup implementation.
         const startup = `"${executable}" --login-start`;
-        powershell(`$ErrorActionPreference='Stop'; New-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run' -Name 'com.bgasol.sodeck' -Value '${startup.replaceAll("'", "''")}' -PropertyType String -Force | Out-Null`);
+        powershell(`$ErrorActionPreference='Stop'; $key='HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'; New-Item -Path $key -Force | Out-Null; New-ItemProperty -LiteralPath $key -Name 'com.bgasol.sodeck' -Value '${startup.replaceAll("'", "''")}' -PropertyType String -Force | Out-Null`);
         run(winget, ["upgrade", "--manifest", manifests, "--scope", mode.scope, "--architecture", architecture, "--silent", "--accept-package-agreements", ...sourceArgs]);
         checkRegistration(mode, selection.version); preserved();
         const actual = powershell("(Get-ItemProperty -LiteralPath 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run').'com.bgasol.sodeck'").trim();
