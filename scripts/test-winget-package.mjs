@@ -20,9 +20,9 @@ function run(command, args, env = {}) {
   const consoleCommand = command === winget;
   let observer;
   if (consoleCommand && ["install", "upgrade"].includes(args[0])) {
-    const diagnostics = path.join(output, "reports", `${architecture}-system-confirmations`);
+    const diagnostics = path.join(output, "reports", `${architecture}-local-installer`);
     fs.mkdirSync(diagnostics, { recursive: true });
-    observer = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-File", "scripts/winget-smartscreen.ps1"], { windowsHide: true, stdio: "inherit", env: { ...process.env, SODECK_WINGET_DIAGNOSTICS: diagnostics, SODECK_WINGET_OUTPUT: output, SODECK_WINGET_ARCHITECTURE: architecture, SODECK_WINGET_PARENT_PID: String(process.pid) } });
+    observer = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-File", "scripts/winget-local-installer.ps1"], { windowsHide: true, stdio: "inherit", env: { ...process.env, SODECK_WINGET_DIAGNOSTICS: diagnostics, SODECK_WINGET_OUTPUT: output, SODECK_WINGET_ARCHITECTURE: architecture } });
   }
   const result = spawnSync(command, args, { encoding: "utf8", windowsHide: !consoleCommand, stdio: consoleCommand ? "inherit" : "pipe", timeout: 120_000, maxBuffer: 8 * 1024 * 1024, env: { ...process.env, ...env } });
   observer?.kill();
@@ -131,7 +131,7 @@ try {
     }
   }
   report.passed = true;
-  report.localManifestSystemConfirmation = "The isolated harness may confirm SmartScreen only for the displayed SoDeck filename with the expected Release SHA-256; this does not verify source-install reputation.";
+  report.localManifestSystemConfirmation = "The isolated local-manifest harness unblocks only the exact Release SHA-256 cache EXE; this does not verify source-install reputation or absence of OS prompts.";
 } catch (error) {
   report.error = String(error.stack || error);
   // Compare the same verified bytes through the existing direct NSIS path; never treat this as a WinGet pass.

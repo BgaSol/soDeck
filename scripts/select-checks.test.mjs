@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { changedFiles, selectChecks, checkResults, targets, selectionSummary } from './select-checks.mjs';
 
 test('WinGet distribution selects script checks and workflow lint without unrelated product builds', () => {
-  for (const file of ['scripts/winget-release.mjs', 'scripts/winget-release.test.mjs', 'scripts/winget-tools.ps1', 'scripts/winget-smartscreen.ps1', 'scripts/test-winget-package.mjs', '.github/workflows/winget.yml']) {
+  for (const file of ['scripts/winget-release.mjs', 'scripts/winget-release.test.mjs', 'scripts/winget-tools.ps1', 'scripts/winget-local-installer.ps1', 'scripts/test-winget-package.mjs', '.github/workflows/winget.yml']) {
     const p = selectChecks([file]);
     assert(p.scripts && !p.web && !p.browser && !p.desktop);
     assert.deepEqual(p.native, []); assert.deepEqual(p.integration, []);

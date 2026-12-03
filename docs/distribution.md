@@ -68,7 +68,7 @@ Windows x86_64 与 ARM64 的 NSIS 安装器使用 `both`，首次安装可选择
 
 Windows x64/ARM64 原生 job 在无既有 SoDeck 安装或资料的 GitHub-hosted runner 验证默认安装、两种范围、手工/WinGet 旧安装升级、登录启动保留、程序启动/资料重开、静默重装和卸载。验证使用本地清单及合成资料，不修改维护者正在使用的安装。提交步骤核对两份报告与同一份清单、安装包和基线；尚未通过的标准用户/UAC、真实默认源发现及应用内升级组合仍在计划中，不能把这些专项记为通过。
 
-本地清单测试中的 EXE 尚未经过社区源的信誉路径，实际出现 SmartScreen 确认。[隔离确认助手](../scripts/winget-smartscreen.ps1)仅在 hosted runner 中为当前测试启动的 WinGet 处理该系统确认，先匹配窗口显示的 SoDeck 文件名并校验 WinGet 缓存 EXE 的预期 SHA-256，之后记录确认回执；不关闭 SmartScreen、不修改系统策略，也不处理其他程序。安装器本身的无人值守行为在该系统确认之后验证，这不代表无系统提示或默认源安装的信誉验收已通过。上游入源后仍需实际验证默认源路径。
+本地清单测试中的 EXE 尚未经过社区源的信誉路径，实际出现 SmartScreen 确认。[隔离本地包助手](../scripts/winget-local-installer.ps1)仅在 hosted runner 中为当前清单版本、架构的 WinGet 缓存 EXE 校验正式包 SHA-256，再对这一文件执行 `Unblock-File` 并记录回执；不关闭 SmartScreen、不修改系统策略，也不处理其他程序。此专项验证安装器本身的无人值守行为，不代表无系统提示或默认源安装的信誉验收已通过。上游入源后仍需实际验证默认源路径。
 
 工具版本和下载摘要固定在 [winget-tools.ps1](../scripts/winget-tools.ps1)：WinGet 1.29.380 及其原生 AppX 依赖、WingetCreate 1.28.1.0；独立投稿程序使用 .NET Runtime 9.0.15。工具只安装在隔离 runner，不进入核心包，也不新增应用生产依赖。本地生成/校验入口见[开发指南](development.md#winget-清单与隔离验证)。
 
