@@ -22,7 +22,7 @@
 - [生成/投稿脚本](../../scripts/winget-release.mjs)及[独立工作流](../../.github/workflows/winget.yml)已实现并验证。生成固定清单、精确 Release 输入、两个架构/范围、报告绑定和去重投稿规则以正式分发说明为准。
 - [隔离原生专项](https://github.com/BgaSol/soDeck/actions/runs/47089037730)通过两个架构的默认安装、两种范围、手工/WinGet 旧版升级、登录启动保留、程序资料重开、数据探针、重装和静默卸载。
 - 原生包、源码、公开附件和 WinGet 的实际结果与限制已迁入[2.15.1 版本记录](../releases/v2.15.1.md)和[永久证据](../releases/v2.15.1-assets.json)，包括旧版静默卸载缺陷、SmartScreen 本地清单限制、测试脚本修正及首次源码失败后的原提交重跑。历史通过不替代后续版本验收。
-- [实现 PR #35](https://github.com/BgaSol/soDeck/pull/35)保留代码及工作流；当前尚未合入 main，Release 自动入口需合入默认分支并开启投稿变量后才可使用。
+- [实现 PR #35](https://github.com/BgaSol/soDeck/pull/35)已合入 main，提交为 [f23eaa1](https://github.com/BgaSol/soDeck/commit/f23eaa1d0778631bffdf354d868c7e73fa9e76cf)；最终提交的源码检查与两个 Windows 架构的 WinGet 专项均通过。Release 自动入口已在默认分支，待首次收录后开启投稿变量。
 
 当前候选来源为 `110de115ef96a990a4b3e9021fd7bb157a0ad32c`，原始打包为 [47085502387](https://github.com/BgaSol/soDeck/actions/runs/47085502387)，Release 为 [2.15.1](https://github.com/BgaSol/soDeck/releases/tag/v2.15.1)。升级基线为公开 2.15.0，来源和原包摘要见永久证据，不以文档或清单工具的当前提交代替原始程序包提交。
 
@@ -57,7 +57,7 @@
 
 ### 3. 持续维护与文档收束
 
-- 投稿凭据 `WINGET_CREATE_GITHUB_TOKEN` 已配置；首次收录且工作流合入 main 后开启 `WINGET_SUBMIT=true`，并在 2027-03-03 前轮换令牌。仅最终提交步骤使用 Secret，不为 fork PR 放开权限。
+- 投稿凭据 `WINGET_CREATE_GITHUB_TOKEN` 已配置，工作流已合入 main；首次收录后开启 `WINGET_SUBMIT=true`，并在 2027-03-03 前轮换令牌。仅最终提交步骤使用 Secret，不为 fork PR 放开权限。
 - 验证明确标签的手动生成、投稿、重复运行和失败恢复；若未来用 `GITHUB_TOKEN` 脚本发布 Release，须显式 dispatch，不能假定会触发另一个工作流。
 - 下一次正常核心发版验证 Release 事件、两个原生安装专项、自动更新 PR、上游合并及默认源升级；不为此建立伪版本或重复发布。同一版本的上游清单存在并不证明后续版本维护已通过。
 - 部分完成时回写已验证行为，本计划保留其余范围。首次收录完成后可记录该阶段完成，整体持续维护仍待验收。

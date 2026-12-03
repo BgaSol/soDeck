@@ -54,7 +54,7 @@ Windows x86_64 与 ARM64 的 NSIS 安装器使用 `both`，首次安装可选择
 
 ### WinGet 社区源接入
 
-当前已提供清单生成、隔离安装验证和投稿入口。核心 2.15.1 的 x64/ARM64 清单安装、跨版本升级与静默卸载已通过，首次投稿 [microsoft/winget-pkgs#496036](https://github.com/microsoft/winget-pkgs/pull/496036)的个人 CLA 检查已通过，投稿 Secret 已配置；包 ID 为 `BgaSol.SoDeck`，仍待上游安装验证与收录，自动投稿开关尚未开启。实际结果见[版本记录](releases/v2.15.1.md)，首次收录、默认源实际可用及后续维护的剩余验收见[接入计划](plans/winget.md)。收录前继续从 GitHub Releases 安装，不将本地清单测试视为默认源已可用。
+当前已提供清单生成、隔离安装验证和投稿入口，相关代码与工作流已合入 main。核心 2.15.1 的 x64/ARM64 清单安装、跨版本升级与静默卸载已通过，首次投稿 [microsoft/winget-pkgs#496036](https://github.com/microsoft/winget-pkgs/pull/496036)的个人 CLA 检查已通过，投稿 Secret 已配置；包 ID 为 `BgaSol.SoDeck`，仍待上游安装验证与收录，自动投稿开关尚未开启。实际结果见[版本记录](releases/v2.15.1.md)，首次收录、默认源实际可用及后续维护的剩余验收见[接入计划](plans/winget.md)。收录前继续从 GitHub Releases 安装，不将本地清单测试视为默认源已可用。
 
 [WinGet 工作流](../.github/workflows/winget.yml)独立于核心打包。它只读取公开的正式核心 Release，固定标签对应源码版本和原始五平台 package run，匿名下载两份 Windows EXE 并核对大小及 SHA-256；不重编译、替换附件或联动插件。复验可以在后续复用运行完成，原始包来源仍是实际执行五个平台 package 的运行；同源原始运行不唯一时要求指定 `package_run`，不自动选择最近一次。
 
