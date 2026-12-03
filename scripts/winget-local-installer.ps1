@@ -13,6 +13,7 @@ foreach ($file in @('selection.json', 'baseline/selection.json')) {
 }
 $deadline = (Get-Date).AddSeconds(110)
 $verified = @{}
+Set-Content -LiteralPath $env:SODECK_WINGET_READY -Value 'ready' -Encoding ascii
 while ((Get-Date) -lt $deadline) {
     foreach ($installer in $expected) {
         if (-not (Test-Path -LiteralPath $installer.Path)) { continue }

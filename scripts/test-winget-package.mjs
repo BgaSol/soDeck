@@ -22,7 +22,12 @@ function run(command, args, env = {}) {
   if (consoleCommand && ["install", "upgrade"].includes(args[0])) {
     const diagnostics = path.join(output, "reports", `${architecture}-local-installer`);
     fs.mkdirSync(diagnostics, { recursive: true });
-    observer = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-File", "scripts/winget-local-installer.ps1"], { windowsHide: true, stdio: "inherit", env: { ...process.env, SODECK_WINGET_DIAGNOSTICS: diagnostics, SODECK_WINGET_OUTPUT: output, SODECK_WINGET_ARCHITECTURE: architecture } });
+    const ready = path.join(diagnostics, `${Date.now()}.ready`);
+    observer = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-File", "scripts/winget-local-installer.ps1"], { windowsHide: true, stdio: "inherit", env: { ...process.env, SODECK_WINGET_DIAGNOSTICS: diagnostics, SODECK_WINGET_OUTPUT: output, SODECK_WINGET_ARCHITECTURE: architecture, SODECK_WINGET_READY: ready } });
+    const deadline = Date.now() + 10_000;
+    while (!fs.existsSync(ready) && Date.now() < deadline) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+    if (!fs.existsSync(ready)) { observer.kill(); throw new Error("Isolated local-installer helper did not initialize"); }
+    fs.unlinkSync(ready);
   }
   const result = spawnSync(command, args, { encoding: "utf8", windowsHide: !consoleCommand, stdio: consoleCommand ? "inherit" : "pipe", timeout: 120_000, maxBuffer: 8 * 1024 * 1024, env: { ...process.env, ...env } });
   observer?.kill();
