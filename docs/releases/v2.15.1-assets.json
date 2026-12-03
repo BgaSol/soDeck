@@ -1035,7 +1035,7 @@
       "expires": "2027-03-03",
       "repositoryVariable": "WINGET_SUBMIT",
       "enabled": false,
-      "workflowMerged": false,
+      "workflowMerged": true,
       "secretBackedSubmissionVerified": false
     },
     "finalSourceCheck": {
@@ -1052,6 +1052,33 @@
         "failure": "tests/updates.rs:1936 timed out waiting five seconds for ready/idle (Elapsed)",
         "localTargetedResult": "Passed unchanged: 1 test, 0 failures, 0.30 seconds",
         "recovery": "Only failed jobs rerun at the same source; passed without product/test modifications."
+      }
+    },
+    "repositoryIntegration": {
+      "pullRequest": "https://github.com/BgaSol/soDeck/pull/35",
+      "mergedAt": "2026-12-03T11:48:37Z",
+      "mergeCommit": "f23eaa1d0778631bffdf354d868c7e73fa9e76cf",
+      "verifiedHead": "4754bfd319220547cad393405a646dda7c204c4a",
+      "sourceCheck": {
+        "id": 47096869917,
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/47096869917",
+        "source": "4754bfd319220547cad393405a646dda7c204c4a",
+        "conclusion": "success",
+        "attempt": 2
+      },
+      "nativeVerification": {
+        "id": 47096869937,
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/47096869937",
+        "source": "4754bfd319220547cad393405a646dda7c204c4a",
+        "conclusion": "success",
+        "attempt": 1
+      },
+      "firstFailure": {
+        "attempt": 1,
+        "jobId": 144220224184,
+        "test": "remote_program::resolve::tests::native_posix_controller_reaps_slow_queries_and_preserves_arguments",
+        "failure": "src/remote_program/resolve.rs:152 expected Addresses([127.0.0.1, ::1]) from the fast mock resolver, observed Timeout on native Linux ARM64",
+        "recovery": "Only failed jobs rerun at the same source; passed without product/test modifications. The intermittent cause remains unresolved."
       }
     }
   },
