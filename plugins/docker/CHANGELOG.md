@@ -5,13 +5,17 @@
 - 读取失败保留成功快照与原时间；继续核对连接、完整对象身份、引用及端口，不以旧展示数据替代执行前检查。
 - 保留菜单、焦点、正文选区和滚动位置；当前对象被外部删除时显示快照说明与返回入口。
 
-核心 API 保持 2.3，要求核心 2.15.0 或更高版本；插件更新后重启生效，未新增生产依赖。2026-12-04 准备独立发行 0.14.1，待本版本五平台原生打包、实际包验证和同源源码检查完成后发布。
+核心 API 保持 2.3，要求核心 2.15.0 或更高版本；插件更新后重启生效，未新增生产依赖。
+
+2026-12-04 已正式发行 [docker 0.14.1](https://github.com/BgaSol/soDeck/releases/tag/plugin-docker-v0.14.1)，显式保持非 Latest，仓库 Latest 仍为核心 2.15.1。包来源 [3f0532d](https://github.com/BgaSol/soDeck/commit/3f0532d309978c3c7f553ca6d8ff05214c6db808)；[原始独立打包运行](https://github.com/BgaSol/soDeck/actions/runs/47157629471)完成 Windows x86_64/ARM64、Linux x86_64/ARM64、macOS ARM64 五平台原生构建及实际归档程序架构、资源、生命周期与启动／退出验证。[同源 Check](https://github.com/BgaSol/soDeck/actions/runs/47157589829)全部选中项通过，包括五平台 Docker Rust、真实 Linux Docker／OpenSSH、UI 与进程回归。
+
+直接发布同一草稿的五个原生归档，仅同步发行说明与清单 notes；六个公开附件均匿名完整下载验证大小和 SHA-256，五平台更新清单与原包一致。[永久附件摘要、原生报告和检查范围](release-evidence/v0.14.1-assets.json)。macOS 初次因托管 ARM64 runner 容量不足未启动，仅重跑该平台及后续任务；业务 Check 初次因 Ubuntu 字体包下载连接失败而未执行测试，仅重跑失败业务与汇总，均在第二次通过。
 
 实现来源 [34a4634](https://github.com/BgaSol/soDeck/commit/34a46348ed5cfea2f3328b65f6890c1efd38eec6)的[独立验证运行](https://github.com/BgaSol/soDeck/actions/runs/47134716492)曾以 `publish=false` 完成五平台原生构建及实际归档程序启动／退出验证；该候选仍标为 0.14.0，没有发布或替换既有附件，不作为 0.14.1 的发行包。该轮摘要、逐平台收据和实际验证／跳过范围保留在 [refresh-validation.json](release-evidence/refresh-validation.json)。
 
 本地格式／类型、299 项脚本、51 项 Docker Rust、三主题窄侧栏 UI、三种远端系统组合的实际插件进程、真实 Linux Engine／OpenSSH 和 Windows OpenSSH／Docker Desktop 流程通过。Windows x86_64 实际 WebView2 的十轮自动刷新覆盖 3022 帧，按钮、已有集合和高度未出现异常；后续附带日志压力测试只完成 16 次关闭，第 17 次因仍有调用未完成而失败，未计为整体通过，继续列入[日志剩余专项](../../docs/plans/docker-log-viewer.md)。其他平台深度 WebView、物理输入、混合 DPI 和长期日志内存未执行；包启动不替代这些验收。
 
-同一源码的 [Check](https://github.com/BgaSol/soDeck/actions/runs/47134713089) 全部选中项通过，包括五平台 Docker 原生源码测试、真实 Linux Docker／OpenSSH、Docker UI 与进程回归；按范围未运行的 netem、通用 browser 和 desktop 项在收据中明确标为 skipped，相关 Docker 浏览器回归已在业务任务执行。
+实现来源 34a4634 的 [Check](https://github.com/BgaSol/soDeck/actions/runs/47134713089) 全部选中项通过，包括五平台 Docker 原生源码测试、真实 Linux Docker／OpenSSH、Docker UI 与进程回归；本次发行再次对 3f0532d 完成上述相关检查。两轮按范围未运行的 netem、通用 browser 和 desktop 项在收据中明确标为 skipped，相关 Docker 浏览器回归已在业务任务执行；本次未执行正式旧版插件安装升级。
 
 # 0.14.0
 

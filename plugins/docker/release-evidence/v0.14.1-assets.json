@@ -1,0 +1,1710 @@
+{
+  "component": "docker",
+  "version": "0.14.1",
+  "source": "3f0532d309978c3c7f553ca6d8ff05214c6db808",
+  "packageRun": {
+    "id": 47157629471,
+    "url": "https://github.com/BgaSol/soDeck/actions/runs/47157629471",
+    "source": "3f0532d309978c3c7f553ca6d8ff05214c6db808",
+    "attempt": 2,
+    "conclusion": "success",
+    "jobs": [
+      {
+        "name": "macos-aarch64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/47157629471/job/144448160587",
+        "steps": [
+          {
+            "name": "Set up job",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run actions/checkout@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run actions/setup-node@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run actions/setup-node@v7",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Run dtolnay/rust-toolchain@master",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run npm ci",
+            "conclusion": "success"
+          },
+          {
+            "name": "Windows terminal shell hooks",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Run node scripts/package-plugin.mjs --plugin \"$PLUGIN\" --target 'aarch64-apple-darwin'",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run actions/upload-artifact@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Post Run Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0",
+            "conclusion": "success"
+          },
+          {
+            "name": "Post Run actions/setup-node@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Post Run actions/checkout@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Complete job",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "name": "select",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/47157629471/job/144448161071",
+        "steps": [
+          {
+            "name": "Set up job",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run actions/checkout@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run dtolnay/rust-toolchain@master",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run actions/setup-node@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run node scripts/plugin-release.mjs preflight \"$PLUGIN\"",
+            "conclusion": "success"
+          },
+          {
+            "name": "Post Run actions/setup-node@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Post Run actions/checkout@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Complete job",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "name": "linux-aarch64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/47157629471/job/144448162324",
+        "steps": [
+          {
+            "name": "Set up job",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run actions/checkout@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run actions/setup-node@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run actions/setup-node@v7",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Run dtolnay/rust-toolchain@master",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run npm ci",
+            "conclusion": "success"
+          },
+          {
+            "name": "Windows terminal shell hooks",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Run node scripts/package-plugin.mjs --plugin \"$PLUGIN\" --target 'aarch64-unknown-linux-gnu'",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run actions/upload-artifact@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Post Run Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0",
+            "conclusion": "success"
+          },
+          {
+            "name": "Post Run actions/setup-node@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Post Run actions/checkout@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Complete job",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "name": "windows-x86_64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/47157629471/job/144448162578",
+        "steps": [
+          {
+            "name": "Set up job",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run actions/checkout@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run actions/setup-node@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run actions/setup-node@v7",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Run dtolnay/rust-toolchain@master",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run npm ci",
+            "conclusion": "success"
+          },
+          {
+            "name": "Windows terminal shell hooks",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Run node scripts/package-plugin.mjs --plugin \"$PLUGIN\" --target 'x86_64-pc-windows-msvc'",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run actions/upload-artifact@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Post Run Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0",
+            "conclusion": "success"
+          },
+          {
+            "name": "Post Run actions/setup-node@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Post Run actions/checkout@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Complete job",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "name": "linux-x86_64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/47157629471/job/144448162963",
+        "steps": [
+          {
+            "name": "Set up job",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run actions/checkout@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run actions/setup-node@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run actions/setup-node@v7",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Run dtolnay/rust-toolchain@master",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run npm ci",
+            "conclusion": "success"
+          },
+          {
+            "name": "Windows terminal shell hooks",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Run node scripts/package-plugin.mjs --plugin \"$PLUGIN\" --target 'x86_64-unknown-linux-gnu'",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run actions/upload-artifact@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Post Run Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0",
+            "conclusion": "success"
+          },
+          {
+            "name": "Post Run actions/setup-node@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Post Run actions/checkout@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Complete job",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "name": "windows-aarch64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/47157629471/job/144448275879",
+        "steps": [
+          {
+            "name": "Set up job",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run actions/checkout@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run actions/setup-node@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run actions/setup-node@v7",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Run dtolnay/rust-toolchain@master",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run npm ci",
+            "conclusion": "success"
+          },
+          {
+            "name": "Windows terminal shell hooks",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Run node scripts/package-plugin.mjs --plugin \"$PLUGIN\" --target 'aarch64-pc-windows-msvc'",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run actions/upload-artifact@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Post Run Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0",
+            "conclusion": "success"
+          },
+          {
+            "name": "Post Run actions/setup-node@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Post Run actions/checkout@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Complete job",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "name": "verify-windows-aarch64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/47157629471/job/144449075614",
+        "steps": [
+          {
+            "name": "Set up job",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run actions/checkout@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run actions/setup-node@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run actions/download-artifact@v5",
+            "conclusion": "success"
+          },
+          {
+            "name": "Verify actual native plugin archive",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run actions/upload-artifact@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Post Run actions/setup-node@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Post Run actions/checkout@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Complete job",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "name": "verify-linux-aarch64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/47157629471/job/144449075705",
+        "steps": [
+          {
+            "name": "Set up job",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run actions/checkout@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run actions/setup-node@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run actions/download-artifact@v5",
+            "conclusion": "success"
+          },
+          {
+            "name": "Verify actual native plugin archive",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run actions/upload-artifact@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Post Run actions/setup-node@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Post Run actions/checkout@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Complete job",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "name": "verify-windows-x86_64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/47157629471/job/144449075738",
+        "steps": [
+          {
+            "name": "Set up job",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run actions/checkout@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run actions/setup-node@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run actions/download-artifact@v5",
+            "conclusion": "success"
+          },
+          {
+            "name": "Verify actual native plugin archive",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run actions/upload-artifact@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Post Run actions/setup-node@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Post Run actions/checkout@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Complete job",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "name": "verify-linux-x86_64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/47157629471/job/144449075759",
+        "steps": [
+          {
+            "name": "Set up job",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run actions/checkout@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run actions/setup-node@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run actions/download-artifact@v5",
+            "conclusion": "success"
+          },
+          {
+            "name": "Verify actual native plugin archive",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run actions/upload-artifact@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Post Run actions/setup-node@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Post Run actions/checkout@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Complete job",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "name": "verify-macos-aarch64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/47157629471/job/144449075936",
+        "steps": [
+          {
+            "name": "Set up job",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run actions/checkout@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run actions/setup-node@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run actions/download-artifact@v5",
+            "conclusion": "success"
+          },
+          {
+            "name": "Verify actual native plugin archive",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run actions/upload-artifact@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Post Run actions/setup-node@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Post Run actions/checkout@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Complete job",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "name": "release",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/47157629471/job/144449487678",
+        "steps": [
+          {
+            "name": "Set up job",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run actions/checkout@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run dtolnay/rust-toolchain@master",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run actions/setup-node@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run actions/download-artifact@v5",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run actions/download-artifact@v5",
+            "conclusion": "success"
+          },
+          {
+            "name": "Bind results to the package bytes",
+            "conclusion": "success"
+          },
+          {
+            "name": "Prepare optional plugin draft",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run actions/upload-artifact@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Post Run actions/setup-node@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Post Run actions/checkout@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Complete job",
+            "conclusion": "success"
+          }
+        ]
+      }
+    ]
+  },
+  "check": {
+    "id": 47157589829,
+    "url": "https://github.com/BgaSol/soDeck/actions/runs/47157589829",
+    "source": "3f0532d309978c3c7f553ca6d8ff05214c6db808",
+    "attempt": 2,
+    "conclusion": "success",
+    "jobs": [
+      {
+        "name": "integration-business-linux-x86_64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/47157589829/job/144448323808",
+        "steps": [
+          {
+            "name": "Set up job",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run actions/checkout@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run dtolnay/rust-toolchain@master",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run actions/setup-node@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Install native fixture and OpenSSH dependencies",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run npm ci",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run npx playwright install --with-deps chromium",
+            "conclusion": "success"
+          },
+          {
+            "name": "Prepare selected source plugin fixtures once",
+            "conclusion": "success"
+          },
+          {
+            "name": "Real network plugin, independent SOCKS server and curl",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "File editor source types",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Real files plugin and SFTP",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "File editor syntax, minimap, search and byte limits",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Real terminal plugin and PTY",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Automatic Bash and Zsh startup in real PTYs",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Real system status plugin and background sampling",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Actual Docker Engine, directory collaboration and OpenSSH",
+            "conclusion": "success"
+          },
+          {
+            "name": "Docker UI and source process regression",
+            "conclusion": "success"
+          },
+          {
+            "name": "MCP remote investigation and process regression",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Three real plugins and shared state communication",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Run actions/upload-artifact@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Post Run Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0",
+            "conclusion": "success"
+          },
+          {
+            "name": "Post Run actions/setup-node@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Post Run actions/checkout@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Complete job",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "name": "checks",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/47157589829/job/144448325957",
+        "steps": [
+          {
+            "name": "Set up job",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run actions/checkout@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run dtolnay/rust-toolchain@master",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run actions/setup-node@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run npm ci",
+            "conclusion": "success"
+          },
+          {
+            "name": "Core frontend source types",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Format affected Rust components",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run npm run scripts:test",
+            "conclusion": "success"
+          },
+          {
+            "name": "Post Run actions/setup-node@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Post Run actions/checkout@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Complete job",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "name": "browser",
+        "conclusion": "skipped",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/47157589829/job/144448326909",
+        "steps": []
+      },
+      {
+        "name": "native-linux-x86_64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/47157589829/job/144448327484",
+        "steps": [
+          {
+            "name": "Set up job",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run actions/checkout@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run actions/setup-node@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run dtolnay/rust-toolchain@master",
+            "conclusion": "success"
+          },
+          {
+            "name": "Verify native Rust host",
+            "conclusion": "success"
+          },
+          {
+            "name": "Install core fixture build dependencies",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Run Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run npm ci",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "macOS Zsh startup and actual terminal rendering",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Verify macOS default-handler fixture",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Shared plugin client source tests",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Native core source tests",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Scripts on native host",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Native network plugin source tests",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Native files plugin source tests",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Native terminal plugin source tests",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Native system status plugin source tests",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Native Docker plugin source tests",
+            "conclusion": "success"
+          },
+          {
+            "name": "Native MCP plugin source tests",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Post Run Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0",
+            "conclusion": "success"
+          },
+          {
+            "name": "Post Run actions/setup-node@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Post Run actions/checkout@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Complete job",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "name": "native-windows-aarch64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/47157589829/job/144448327723",
+        "steps": [
+          {
+            "name": "Set up job",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run actions/checkout@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run actions/setup-node@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run dtolnay/rust-toolchain@master",
+            "conclusion": "success"
+          },
+          {
+            "name": "Verify native Rust host",
+            "conclusion": "success"
+          },
+          {
+            "name": "Install core fixture build dependencies",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Run Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run npm ci",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "macOS Zsh startup and actual terminal rendering",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Verify macOS default-handler fixture",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Shared plugin client source tests",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Native core source tests",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Scripts on native host",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Native network plugin source tests",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Native files plugin source tests",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Native terminal plugin source tests",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Native system status plugin source tests",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Native Docker plugin source tests",
+            "conclusion": "success"
+          },
+          {
+            "name": "Native MCP plugin source tests",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Post Run Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0",
+            "conclusion": "success"
+          },
+          {
+            "name": "Post Run actions/setup-node@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Post Run actions/checkout@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Complete job",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "name": "native-macos-aarch64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/47157589829/job/144448327903",
+        "steps": [
+          {
+            "name": "Set up job",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run actions/checkout@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run actions/setup-node@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run dtolnay/rust-toolchain@master",
+            "conclusion": "success"
+          },
+          {
+            "name": "Verify native Rust host",
+            "conclusion": "success"
+          },
+          {
+            "name": "Install core fixture build dependencies",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Run Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run npm ci",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "macOS Zsh startup and actual terminal rendering",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Verify macOS default-handler fixture",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Shared plugin client source tests",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Native core source tests",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Scripts on native host",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Native network plugin source tests",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Native files plugin source tests",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Native terminal plugin source tests",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Native system status plugin source tests",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Native Docker plugin source tests",
+            "conclusion": "success"
+          },
+          {
+            "name": "Native MCP plugin source tests",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Post Run Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0",
+            "conclusion": "success"
+          },
+          {
+            "name": "Post Run actions/setup-node@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Post Run actions/checkout@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Complete job",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "name": "native-linux-aarch64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/47157589829/job/144448328652",
+        "steps": [
+          {
+            "name": "Set up job",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run actions/checkout@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run actions/setup-node@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run dtolnay/rust-toolchain@master",
+            "conclusion": "success"
+          },
+          {
+            "name": "Verify native Rust host",
+            "conclusion": "success"
+          },
+          {
+            "name": "Install core fixture build dependencies",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Run Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run npm ci",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "macOS Zsh startup and actual terminal rendering",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Verify macOS default-handler fixture",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Shared plugin client source tests",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Native core source tests",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Scripts on native host",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Native network plugin source tests",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Native files plugin source tests",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Native terminal plugin source tests",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Native system status plugin source tests",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Native Docker plugin source tests",
+            "conclusion": "success"
+          },
+          {
+            "name": "Native MCP plugin source tests",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Post Run Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0",
+            "conclusion": "success"
+          },
+          {
+            "name": "Post Run actions/setup-node@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Post Run actions/checkout@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Complete job",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "name": "netem",
+        "conclusion": "skipped",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/47157589829/job/144448426274",
+        "steps": []
+      },
+      {
+        "name": "select",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/47157589829/job/144448432791",
+        "steps": [
+          {
+            "name": "Set up job",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run actions/checkout@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run actions/setup-node@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run node scripts/select-checks.mjs",
+            "conclusion": "success"
+          },
+          {
+            "name": "Install locked documentation dependencies",
+            "conclusion": "success"
+          },
+          {
+            "name": "Check documentation structure and local file links",
+            "conclusion": "success"
+          },
+          {
+            "name": "Lint GitHub Actions workflows",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Post Run actions/setup-node@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Post Run actions/checkout@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Complete job",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "name": "desktop",
+        "conclusion": "skipped",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/47157589829/job/144448439940",
+        "steps": []
+      },
+      {
+        "name": "native-windows-x86_64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/47157589829/job/144448450610",
+        "steps": [
+          {
+            "name": "Set up job",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run actions/checkout@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run actions/setup-node@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run dtolnay/rust-toolchain@master",
+            "conclusion": "success"
+          },
+          {
+            "name": "Verify native Rust host",
+            "conclusion": "success"
+          },
+          {
+            "name": "Install core fixture build dependencies",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Run Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run npm ci",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "macOS Zsh startup and actual terminal rendering",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Verify macOS default-handler fixture",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Shared plugin client source tests",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Native core source tests",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Scripts on native host",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Native network plugin source tests",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Native files plugin source tests",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Native terminal plugin source tests",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Native system status plugin source tests",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Native Docker plugin source tests",
+            "conclusion": "success"
+          },
+          {
+            "name": "Native MCP plugin source tests",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Post Run Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0",
+            "conclusion": "success"
+          },
+          {
+            "name": "Post Run actions/setup-node@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Post Run actions/checkout@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Complete job",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "name": "format",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/47157589829/job/144454967492",
+        "steps": [
+          {
+            "name": "Set up job",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run actions/checkout@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run actions/setup-node@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Report executed and skipped checks; reject failed or missing selected jobs",
+            "conclusion": "success"
+          },
+          {
+            "name": "Post Run actions/setup-node@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Post Run actions/checkout@v7",
+            "conclusion": "success"
+          },
+          {
+            "name": "Complete job",
+            "conclusion": "success"
+          }
+        ]
+      }
+    ]
+  },
+  "reports": [
+    {
+      "id": "sodeck.docker",
+      "version": "0.14.1",
+      "target": "x86_64-pc-windows-msvc",
+      "commit": "3f0532d309978c3c7f553ca6d8ff05214c6db808",
+      "sha256": "d3ccc2d35f99333fffe303b1a55b323a6a7dbed6ca0a4579c87ab103160042c0",
+      "runId": "47157629471",
+      "toolCommit": "3f0532d309978c3c7f553ca6d8ff05214c6db808",
+      "passed": true,
+      "pluginIcons": [
+        "docker",
+        "log"
+      ],
+      "dataDirectory": {
+        "unicode": true,
+        "extended": true,
+        "length": 353
+      },
+      "localization": {
+        "independentResources": true,
+        "orderedProcessCallbacks": true,
+        "viewContextPreserved": true
+      },
+      "calls": [
+        "settings.get"
+      ]
+    },
+    {
+      "id": "sodeck.docker",
+      "version": "0.14.1",
+      "target": "aarch64-pc-windows-msvc",
+      "commit": "3f0532d309978c3c7f553ca6d8ff05214c6db808",
+      "sha256": "0a88c0244a5da6ae010bda4f7d39b46e6216fe8a626369f54f772f16b6f2d0cb",
+      "runId": "47157629471",
+      "toolCommit": "3f0532d309978c3c7f553ca6d8ff05214c6db808",
+      "passed": true,
+      "pluginIcons": [
+        "docker",
+        "log"
+      ],
+      "dataDirectory": {
+        "unicode": true,
+        "extended": true,
+        "length": 353
+      },
+      "localization": {
+        "independentResources": true,
+        "orderedProcessCallbacks": true,
+        "viewContextPreserved": true
+      },
+      "calls": [
+        "settings.get"
+      ]
+    },
+    {
+      "id": "sodeck.docker",
+      "version": "0.14.1",
+      "target": "x86_64-unknown-linux-gnu",
+      "commit": "3f0532d309978c3c7f553ca6d8ff05214c6db808",
+      "sha256": "39f36d5c57222e27ff24292ba5a024c20fbe89fbefc9bb7c1fe9664bc9c40e27",
+      "runId": "47157629471",
+      "toolCommit": "3f0532d309978c3c7f553ca6d8ff05214c6db808",
+      "passed": true,
+      "pluginIcons": [
+        "docker",
+        "log"
+      ],
+      "dataDirectory": {
+        "unicode": true,
+        "extended": false,
+        "length": 317
+      },
+      "localization": {
+        "independentResources": true,
+        "orderedProcessCallbacks": true,
+        "viewContextPreserved": true
+      },
+      "calls": [
+        "settings.get"
+      ]
+    },
+    {
+      "id": "sodeck.docker",
+      "version": "0.14.1",
+      "target": "aarch64-unknown-linux-gnu",
+      "commit": "3f0532d309978c3c7f553ca6d8ff05214c6db808",
+      "sha256": "051e141d83dcc194a7bd318e28e949179a67efc132a59858b00c4cf0614ce44b",
+      "runId": "47157629471",
+      "toolCommit": "3f0532d309978c3c7f553ca6d8ff05214c6db808",
+      "passed": true,
+      "pluginIcons": [
+        "docker",
+        "log"
+      ],
+      "dataDirectory": {
+        "unicode": true,
+        "extended": false,
+        "length": 317
+      },
+      "localization": {
+        "independentResources": true,
+        "orderedProcessCallbacks": true,
+        "viewContextPreserved": true
+      },
+      "calls": [
+        "settings.get"
+      ]
+    },
+    {
+      "id": "sodeck.docker",
+      "version": "0.14.1",
+      "target": "aarch64-apple-darwin",
+      "commit": "3f0532d309978c3c7f553ca6d8ff05214c6db808",
+      "sha256": "cd34880cb7cfbbc1a91ed991dbc74c767a6ddb814f2848ab7385b64f1bb6f439",
+      "runId": "47157629471",
+      "toolCommit": "3f0532d309978c3c7f553ca6d8ff05214c6db808",
+      "passed": true,
+      "pluginIcons": [
+        "docker",
+        "log"
+      ],
+      "dataDirectory": {
+        "unicode": true,
+        "extended": false,
+        "length": 361
+      },
+      "localization": {
+        "independentResources": true,
+        "orderedProcessCallbacks": true,
+        "viewContextPreserved": true
+      },
+      "calls": [
+        "settings.get"
+      ]
+    }
+  ],
+  "release": {
+    "id": 468093290,
+    "tag": "plugin-docker-v0.14.1",
+    "url": "https://github.com/BgaSol/soDeck/releases/tag/plugin-docker-v0.14.1",
+    "draft": false,
+    "publishedAt": "2026-12-03T17:30:50Z"
+  },
+  "manifest": {
+    "id": "sodeck.docker",
+    "version": "0.14.1",
+    "apiVersion": "2.3",
+    "notes": "# Docker 0.14.1\n\n- 后台刷新保留已有详情、数量和分页，新结果准备完整后一起显示，修复按钮闪烁与展开区反复收缩。\n- 普通读取不再禁用维护按钮或阻挡关闭；手动和自动刷新合并，关闭取消后恢复读取。\n- 读取失败或取消时保留成功快照与原时间；保留菜单、焦点、正文选区和滚动位置。\n- 当前对象被外部删除时显示只读快照说明与返回入口，维护操作继续核对实际目标。\n\n要求核心 2.15.0 或更高版本（API 2.3）；插件更新后重启生效。未新增生产依赖。\n\nWindows x86_64/ARM64、Linux x86_64/ARM64、macOS ARM64 五平台原生独立包均通过实际归档程序启动、生命周期与退出验证；同源源码与 Docker 业务回归通过。\n\n已知限制：既有 Windows 原生日志重复关闭压力测试仅完成 16/20 次，第 17 次仍有在途调用而失败；其他平台深度 WebView、物理输入、混合 DPI 和长期日志内存专项尚未完成。完整来源与范围见 [CHANGELOG](https://github.com/BgaSol/soDeck/blob/main/plugins/docker/CHANGELOG.md#0141)。\n",
+    "platforms": {
+      "aarch64-apple-darwin": {
+        "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-docker-v0.14.1/sodeck-docker_0.14.1_aarch64-apple-darwin.tar.gz",
+        "sha256": "cd34880cb7cfbbc1a91ed991dbc74c767a6ddb814f2848ab7385b64f1bb6f439"
+      },
+      "aarch64-pc-windows-msvc": {
+        "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-docker-v0.14.1/sodeck-docker_0.14.1_aarch64-pc-windows-msvc.zip",
+        "sha256": "0a88c0244a5da6ae010bda4f7d39b46e6216fe8a626369f54f772f16b6f2d0cb"
+      },
+      "aarch64-unknown-linux-gnu": {
+        "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-docker-v0.14.1/sodeck-docker_0.14.1_aarch64-unknown-linux-gnu.tar.gz",
+        "sha256": "051e141d83dcc194a7bd318e28e949179a67efc132a59858b00c4cf0614ce44b"
+      },
+      "x86_64-pc-windows-msvc": {
+        "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-docker-v0.14.1/sodeck-docker_0.14.1_x86_64-pc-windows-msvc.zip",
+        "sha256": "d3ccc2d35f99333fffe303b1a55b323a6a7dbed6ca0a4579c87ab103160042c0"
+      },
+      "x86_64-unknown-linux-gnu": {
+        "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-docker-v0.14.1/sodeck-docker_0.14.1_x86_64-unknown-linux-gnu.tar.gz",
+        "sha256": "39f36d5c57222e27ff24292ba5a024c20fbe89fbefc9bb7c1fe9664bc9c40e27"
+      }
+    }
+  },
+  "assets": [
+    {
+      "name": "plugin-update.json",
+      "size": 2576,
+      "sha256": "582800bdb1b9304c0e277c9bede59737907e5fb8db297e4db2dfa9d8086e5738",
+      "id": 828259860,
+      "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-docker-v0.14.1/plugin-update.json",
+      "anonymous": true
+    },
+    {
+      "name": "sodeck-docker_0.14.1_aarch64-apple-darwin.tar.gz",
+      "size": 1375952,
+      "sha256": "cd34880cb7cfbbc1a91ed991dbc74c767a6ddb814f2848ab7385b64f1bb6f439",
+      "id": 828226072,
+      "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-docker-v0.14.1/sodeck-docker_0.14.1_aarch64-apple-darwin.tar.gz",
+      "anonymous": true
+    },
+    {
+      "name": "sodeck-docker_0.14.1_aarch64-pc-windows-msvc.zip",
+      "size": 1463234,
+      "sha256": "0a88c0244a5da6ae010bda4f7d39b46e6216fe8a626369f54f772f16b6f2d0cb",
+      "id": 828225855,
+      "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-docker-v0.14.1/sodeck-docker_0.14.1_aarch64-pc-windows-msvc.zip",
+      "anonymous": true
+    },
+    {
+      "name": "sodeck-docker_0.14.1_aarch64-unknown-linux-gnu.tar.gz",
+      "size": 1388665,
+      "sha256": "051e141d83dcc194a7bd318e28e949179a67efc132a59858b00c4cf0614ce44b",
+      "id": 828225997,
+      "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-docker-v0.14.1/sodeck-docker_0.14.1_aarch64-unknown-linux-gnu.tar.gz",
+      "anonymous": true
+    },
+    {
+      "name": "sodeck-docker_0.14.1_x86_64-pc-windows-msvc.zip",
+      "size": 1566876,
+      "sha256": "d3ccc2d35f99333fffe303b1a55b323a6a7dbed6ca0a4579c87ab103160042c0",
+      "id": 828225816,
+      "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-docker-v0.14.1/sodeck-docker_0.14.1_x86_64-pc-windows-msvc.zip",
+      "anonymous": true
+    },
+    {
+      "name": "sodeck-docker_0.14.1_x86_64-unknown-linux-gnu.tar.gz",
+      "size": 1531151,
+      "sha256": "39f36d5c57222e27ff24292ba5a024c20fbe89fbefc9bb7c1fe9664bc9c40e27",
+      "id": 828225924,
+      "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-docker-v0.14.1/sodeck-docker_0.14.1_x86_64-unknown-linux-gnu.tar.gz",
+      "anonymous": true
+    }
+  ],
+  "implementationValidation": "refresh-validation.json",
+  "retries": [
+    {
+      "runId": 47157629471,
+      "attempt": 1,
+      "job": "macos-aarch64",
+      "result": "cancelled before startup",
+      "reason": "GitHub hosted macOS ARM64 capacity: job was not acquired after multiple attempts",
+      "recovery": "Reran only macOS package and dependent verify/release jobs; kept the four successful native packages"
+    },
+    {
+      "runId": 47157589829,
+      "attempt": 1,
+      "job": "integration-business-linux-x86_64",
+      "result": "failed before business tests",
+      "reason": "Ubuntu archive HTTP connections failed while Playwright installed fonts; apt exited 100",
+      "recovery": "Reran only failed business job and final summary"
+    }
+  ],
+  "local": {
+    "typeAndFormat": "passed",
+    "dockerRustTests": 51,
+    "documents": "passed"
+  },
+  "skipped": [
+    "netem",
+    "general browser and desktop jobs (Docker browser tests run in business job)",
+    "formal installed upgrade from old plugin",
+    "other-platform deep native WebView",
+    "physical input and mixed DPI",
+    "long-running log memory"
+  ],
+  "knownFailure": "Previous Windows native extended log close test completed 16/20 cycles; cycle 17 had an outstanding call. This is not counted as passed.",
+  "publicValidation": {
+    "verifiedAt": "2026-12-03T17:31:00.735Z",
+    "anonymous": true,
+    "latestCoreTag": "v2.15.1",
+    "assets": [
+      {
+        "name": "plugin-update.json",
+        "size": 2576,
+        "sha256": "582800bdb1b9304c0e277c9bede59737907e5fb8db297e4db2dfa9d8086e5738",
+        "id": 828259860,
+        "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-docker-v0.14.1/plugin-update.json",
+        "anonymous": true
+      },
+      {
+        "name": "sodeck-docker_0.14.1_aarch64-apple-darwin.tar.gz",
+        "size": 1375952,
+        "sha256": "cd34880cb7cfbbc1a91ed991dbc74c767a6ddb814f2848ab7385b64f1bb6f439",
+        "id": 828226072,
+        "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-docker-v0.14.1/sodeck-docker_0.14.1_aarch64-apple-darwin.tar.gz",
+        "anonymous": true
+      },
+      {
+        "name": "sodeck-docker_0.14.1_aarch64-pc-windows-msvc.zip",
+        "size": 1463234,
+        "sha256": "0a88c0244a5da6ae010bda4f7d39b46e6216fe8a626369f54f772f16b6f2d0cb",
+        "id": 828225855,
+        "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-docker-v0.14.1/sodeck-docker_0.14.1_aarch64-pc-windows-msvc.zip",
+        "anonymous": true
+      },
+      {
+        "name": "sodeck-docker_0.14.1_aarch64-unknown-linux-gnu.tar.gz",
+        "size": 1388665,
+        "sha256": "051e141d83dcc194a7bd318e28e949179a67efc132a59858b00c4cf0614ce44b",
+        "id": 828225997,
+        "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-docker-v0.14.1/sodeck-docker_0.14.1_aarch64-unknown-linux-gnu.tar.gz",
+        "anonymous": true
+      },
+      {
+        "name": "sodeck-docker_0.14.1_x86_64-pc-windows-msvc.zip",
+        "size": 1566876,
+        "sha256": "d3ccc2d35f99333fffe303b1a55b323a6a7dbed6ca0a4579c87ab103160042c0",
+        "id": 828225816,
+        "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-docker-v0.14.1/sodeck-docker_0.14.1_x86_64-pc-windows-msvc.zip",
+        "anonymous": true
+      },
+      {
+        "name": "sodeck-docker_0.14.1_x86_64-unknown-linux-gnu.tar.gz",
+        "size": 1531151,
+        "sha256": "39f36d5c57222e27ff24292ba5a024c20fbe89fbefc9bb7c1fe9664bc9c40e27",
+        "id": 828225924,
+        "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-docker-v0.14.1/sodeck-docker_0.14.1_x86_64-unknown-linux-gnu.tar.gz",
+        "anonymous": true
+      }
+    ]
+  }
+}
