@@ -65,6 +65,7 @@ jobs:
           name: WinGet-prepared
           path: artifacts/winget/
           if-no-files-found: error
+          overwrite: true
           retention-days: 30
   verify:
     needs: prepare
@@ -98,6 +99,7 @@ jobs:
           name: WinGet-verification-${{ matrix.architecture }}
           path: artifacts/winget/reports/
           if-no-files-found: warn
+          overwrite: true
           retention-days: 30
   submit:
     needs: [prepare, verify]
