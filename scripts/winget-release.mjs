@@ -66,6 +66,8 @@ export function renderManifests(selection) {
 }
 
 export async function originalPackageRun(api, source, id) {
+  assert(/^[a-f0-9]{40}$/.test(source), "Invalid package source commit");
+  if (id !== undefined) assert(/^[1-9]\d*$/.test(String(id)), "Invalid original package run ID");
   const runs = id ? [await api.get(`/actions/runs/${id}`)] : await api.list(`/actions/workflows/build.yml/runs?head_sha=${source}&status=completed`, "workflow_runs");
   const matching = [];
   for (const run of runs) {
@@ -111,6 +113,10 @@ export function validatePrepared(output) {
   assert.equal(selection.packageId, packageId);
   assert.equal(selection.manifestVersion, manifestVersion);
   assert(/^[a-f0-9]{40}$/.test(selection.source));
+  assert(Number.isSafeInteger(selection.releaseId) && selection.releaseId > 0);
+  assert.equal(selection.releaseUrl, releaseUrl(selection.tag));
+  assert(Number.isSafeInteger(selection.packageRun?.id) && selection.packageRun.id > 0);
+  assert.equal(selection.packageRun.url, `https://github.com/${repository}/actions/runs/${selection.packageRun.id}`);
   const directory = path.resolve(output, relativeDirectory(selection.version));
   const files = renderManifests(selection);
   assert.deepEqual(fs.readdirSync(directory).sort(), Object.keys(files).sort(), "Unexpected manifest files");

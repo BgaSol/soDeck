@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
+import { spawnSync } from "node:child_process";
 import { wingetVersion, releaseInstallers, prepareWinget, renderManifests, validatePrepared, submissionState, originalPackageRun, previousCoreTag, validateNativeReports } from "./winget-release.mjs";
 import { sha256 } from "./core-artifacts.mjs";
 
@@ -45,6 +46,12 @@ function directory(t) {
 test("WinGet accepts only exact stable core versions", () => {
   assert.equal(wingetVersion(tag), "2.15.0");
   for (const value of [undefined, "latest", "2.15.0", "v02.15.0", "v2.15.0-beta", "plugin-files-v2.15.0", "v2.15.0\n"]) assert.throws(() => wingetVersion(value));
+});
+
+test("Native installation driver refuses non-hosted environments before changing anything", () => {
+  const result = spawnSync(process.execPath, ["scripts/test-winget-package.mjs"], { encoding: "utf8", windowsHide: true, env: { ...process.env, GITHUB_ACTIONS: "false", RUNNER_ENVIRONMENT: "self-hosted" } });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /isolated GitHub-hosted Windows runner/);
 });
 
 test("Upgrade baseline uses numeric core versions and excludes plugins, drafts and prereleases", () => {

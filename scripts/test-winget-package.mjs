@@ -18,6 +18,10 @@ const winget = process.env.WINGET_EXE || "winget";
 function run(command, args, env = {}) {
   const result = spawnSync(command, args, { encoding: "utf8", windowsHide: true, timeout: 300_000, maxBuffer: 8 * 1024 * 1024, env: { ...process.env, ...env } });
   process.stdout.write(result.stdout || ""); process.stderr.write(result.stderr || "");
+  if (result.error?.code === "ETIMEDOUT") {
+    const snapshot = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'sodeck|webview2setup|SoDeck_.*setup|consent' } | Select-Object Name,ProcessId,ParentProcessId,CommandLine | ConvertTo-Json -Compress; Get-Process | Where-Object { $_.MainWindowTitle } | Select-Object ProcessName,MainWindowTitle | ConvertTo-Json -Compress"], { windowsHide: true, encoding: "utf8", timeout: 15000 });
+    process.stderr.write(snapshot.stdout || snapshot.stderr || "");
+  }
   if (result.error) throw result.error;
   assert.equal(result.status, 0, `${path.basename(command)} failed: ${result.status}`);
   return result.stdout;
@@ -39,7 +43,7 @@ assert(!fs.existsSync(defaultData), "Use a clean user without existing SoDeck da
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "sodeck-winget-native-")));
 const marker = path.join(defaultData, "winget-preserve-probe.txt");
 fs.mkdirSync(defaultData, { recursive: true }); fs.writeFileSync(marker, "synthetic user data\n");
-const sourceArgs = ["--accept-source-agreements", "--disable-interactivity"];
+const sourceArgs = ["--accept-source-agreements", "--disable-interactivity", "--verbose-logs"];
 function installArgs(manifest, scope, silent = false) {
   return ["install", "--manifest", manifest, "--scope", scope, "--architecture", architecture, "--accept-package-agreements", ...sourceArgs, ...(silent ? ["--silent"] : [])];
 }
@@ -66,6 +70,8 @@ try {
     const installed = modes.filter(mode => registration(mode.hive));
     assert.equal(installed.length, 1, "Default installation did not select one scope");
     checkRegistration(installed[0], selection.version);
+    verifyBinary(path.join(installed[0].install, "sodeck.exe"), target);
+    assert.equal(powershell("@(Get-Process -Name sodeck -ErrorAction SilentlyContinue).Count").trim(), "0", "Default unattended installation launched the app");
     report.defaultInstall = true; report.defaultScope = installed[0].scope;
   } finally {
     for (const mode of modes) if (registration(mode.hive)) uninstall(mode);
@@ -121,6 +127,8 @@ finally {
   try { run(winget, ["settings", "--disable", "LocalManifestFiles", "--disable-interactivity"]); }
   catch (error) { report.passed = false; report.cleanupError = String(error); process.exitCode = 1; }
   fs.mkdirSync(path.join(output, "reports"), { recursive: true });
+  const diagnosticLogs = path.join(process.env.LOCALAPPDATA, "Packages/Microsoft.DesktopAppInstaller_8wekyb3d8bbwe/LocalState/DiagOutputDir");
+  if (fs.existsSync(diagnosticLogs)) fs.cpSync(diagnosticLogs, path.join(output, "reports", `${architecture}-logs`), { recursive: true });
   fs.writeFileSync(path.join(output, "reports", `${architecture}.json`), JSON.stringify(report, null, 2) + "\n");
   assert.equal(path.dirname(root), fs.realpathSync(os.tmpdir()));
   fs.rmSync(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 250 });
