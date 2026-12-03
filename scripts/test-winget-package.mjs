@@ -23,7 +23,7 @@ function run(command, args, env = {}) {
     const diagnostics = path.join(output, "reports", `${architecture}-local-installer`);
     fs.mkdirSync(diagnostics, { recursive: true });
     const ready = path.join(diagnostics, `${Date.now()}.ready`);
-    observer = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-File", "scripts/winget-local-installer.ps1"], { windowsHide: true, stdio: "inherit", env: { ...process.env, SODECK_WINGET_DIAGNOSTICS: diagnostics, SODECK_WINGET_OUTPUT: output, SODECK_WINGET_ARCHITECTURE: architecture, SODECK_WINGET_READY: ready } });
+    observer = spawn("pwsh.exe", ["-NoProfile", "-NonInteractive", "-File", "scripts/winget-local-installer.ps1"], { windowsHide: true, stdio: "inherit", env: { ...process.env, SODECK_WINGET_DIAGNOSTICS: diagnostics, SODECK_WINGET_OUTPUT: output, SODECK_WINGET_ARCHITECTURE: architecture, SODECK_WINGET_READY: ready } });
     const deadline = Date.now() + 10_000;
     while (!fs.existsSync(ready) && Date.now() < deadline) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
     if (!fs.existsSync(ready)) { observer.kill(); throw new Error("Isolated local-installer helper did not initialize"); }
@@ -42,7 +42,7 @@ function run(command, args, env = {}) {
 }
 const powershell = script => run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script]);
 const registration = hive => {
-  const value = powershell(`$ErrorActionPreference='Stop'; $key='${hive}:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\SoDeck'; if(Test-Path -LiteralPath $key){Get-ItemProperty -LiteralPath $key | ConvertTo-Json -Compress}`);
+  const value = powershell(`$ErrorActionPreference='Stop'; $key='${hive}:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\SoDeck'; if(Test-Path -LiteralPath $key){Get-ItemProperty -LiteralPath $key | Select-Object DisplayName,Publisher,DisplayVersion,InstallLocation,CurrentUser,AllUsers | ConvertTo-Json -Compress}`);
   return value.trim() ? JSON.parse(value) : null;
 };
 const modes = [
