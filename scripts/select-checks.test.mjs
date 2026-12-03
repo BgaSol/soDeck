@@ -14,6 +14,9 @@ test('WinGet distribution selects script checks and workflow lint without unrela
     assert.equal(p.workflow, file.endsWith('.yml'));
   }
   assert.equal(selectChecks(['scripts/winget-release.mjs', 'src-tauri/tauri.conf.json']).native.length, 5);
+  const installer = selectChecks(['src-tauri/installer-hooks.nsh']);
+  assert.equal(installer.native.length, 5); assert(installer.web && installer.browser && installer.scripts);
+  assert.deepEqual(installer.plugins, []);
 });
 
 test('core package tooling selects scripts and workflow lint; product changes retain native coverage', () => {

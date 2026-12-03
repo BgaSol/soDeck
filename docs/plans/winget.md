@@ -1,6 +1,6 @@
 # SoDeck 接入 WinGet 社区源
 
-状态：实施中。2026-12-03 已实现生成、隔离验证和投稿入口，本地验证通过；尚未完成两个 Windows 架构的真实清单安装、上游收录及持续维护验收。候选为核心 2.15.0，升级基线为 2.14.0。
+状态：实施中。2026-12-03 已实现生成、隔离验证和投稿入口，本地验证通过；2.15.0 原生清单安装通过后复现静默卸载缺陷，候选调整为修复该缺陷的核心 2.15.1（待打包与发行），升级基线后续固定为 2.15.0。尚未完成新候选的两个 Windows 架构完整验收、上游收录及持续维护验收。
 
 ## 目标与完成条件
 
@@ -26,6 +26,7 @@
 - 已实际下载两版两架构正式 EXE 并校验大小及 SHA-256，两套清单通过 `winget validate`。
 - 本地完整 `npm run scripts:test`：296 项通过；新增清单、版本/来源检查、基线、报告绑定、拒绝本机安装和重复投稿的回归通过；actionlint、PowerShell 语法和文档检查通过。首次全量测试因当前进程 PATH 未包含已安装 Cargo 失败，补入既有工具路径后重跑全通过，未改测试规避失败。
 - [实现 PR #35](https://github.com/BgaSol/soDeck/pull/35)保留实现和 CI 结果。常规 Check 已通过；首次及后续两架构本地清单测试停在 ShellExecute。[现场采样运行](https://github.com/BgaSol/soDeck/actions/runs/47078902397)确认 SmartScreen 等待系统确认，x64 同包直接 NSIS 静默安装通过；该对照不算 WinGet 成功。系统窗口自动化未能可靠识别确认控件，已移除；隔离助手改为仅对精确版本/架构、正式包 SHA-256 匹配的缓存 EXE 执行 `Unblock-File` 并记录，仍需重跑安装器行为验收；默认源信誉路径尚未验证。
+- [实际安装与卸载复现](https://github.com/BgaSol/soDeck/actions/runs/47084173488)中，WinGet 安装成功，版本/范围/原生架构和不自动启动均通过；静默卸载失败。详细日志确认 WinGet 以空参数启动 `uninstall.exe`，因为 NSIS 未登记 `QuietUninstallString`。已在安装 hook 增加范围专属命令，核心升级为 2.15.1，并在标准实际包测试断言登记和真实静默卸载；新包五平台验证仍待执行，见[版本记录](../releases/v2.15.1.md)。
 
 候选来源为 `e84bf6803d59e0c846285670cf97575caf33e935`，原始打包为 [47000237340](https://github.com/BgaSol/soDeck/actions/runs/47000237340)，Release 为 [2.15.0](https://github.com/BgaSol/soDeck/releases/tag/v2.15.0)，已有正式发行证据见[版本记录](../releases/v2.15.0.md)。升级基线来源为 `b089fa2fd0ea6ddaa2b9ed392c7bb33185746e5c`，原始打包为 [46950598716](https://github.com/BgaSol/soDeck/actions/runs/46950598716)，其最终包复验来自后续复用运行，不能替代原始包来源；见[2.14.0 记录](../releases/v2.14.0.md)。
 
