@@ -29,8 +29,12 @@ while ((Get-Date) -lt $deadline) {
     Start-Sleep -Milliseconds 500
     $clients = @(Get-CimInstance Win32_Process -Filter "Name='winget.exe'" | Where-Object { $_.ParentProcessId -eq [int]$env:SODECK_WINGET_PARENT_PID })
     foreach ($client in $clients) {
-        $condition = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::ProcessIdProperty),([int]$client.ProcessId)
-        $window = [System.Windows.Automation.AutomationElement]::RootElement.FindFirst([System.Windows.Automation.TreeScope]::Children, $condition)
+        $windows = [System.Windows.Automation.AutomationElement]::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)
+        $windows | ForEach-Object { @{ name = $_.Current.Name; processId = $_.Current.ProcessId; class = $_.Current.ClassName } } | ConvertTo-Json | Out-File -LiteralPath (Join-Path $directory 'desktop-windows.json') -Encoding utf8
+        $screenProcesses = @(Get-CimInstance Win32_Process -Filter "Name='CHXSmartScreen.exe'")
+        $allowedPids = @([int]$client.ProcessId) + @($screenProcesses | ForEach-Object { [int]$_.ProcessId })
+        $window = @($windows | Where-Object { $allowedPids -contains $_.Current.ProcessId -and $_.Current.Name -ne '' } | Select-Object -First 1)
+        if ($window.Count -eq 1) { $window = $window[0] } else { continue }
         if (-not $window) { continue }
         try {
             $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name } | Out-File -LiteralPath (Join-Path $directory 'observed-controls.txt') -Encoding utf8
