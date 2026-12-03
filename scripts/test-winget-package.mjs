@@ -42,7 +42,7 @@ function run(command, args, env = {}) {
 }
 const powershell = script => run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script]);
 const registration = hive => {
-  const value = powershell(`$ErrorActionPreference='Stop'; $key='${hive}:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\SoDeck'; if(Test-Path -LiteralPath $key){Get-ItemProperty -LiteralPath $key | Select-Object DisplayName,Publisher,DisplayVersion,InstallLocation,CurrentUser,AllUsers | ConvertTo-Json -Compress}`);
+  const value = powershell(`$ErrorActionPreference='Stop'; $key='${hive}:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\SoDeck'; try {Get-ItemProperty -LiteralPath $key -ErrorAction Stop | Select-Object DisplayName,Publisher,DisplayVersion,InstallLocation,CurrentUser,AllUsers | ConvertTo-Json -Compress} catch [System.Management.Automation.ItemNotFoundException] {} catch {Write-Error $_; exit 1}; exit 0`);
   return value.trim() ? JSON.parse(value) : null;
 };
 const modes = [
