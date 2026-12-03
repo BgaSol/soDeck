@@ -210,8 +210,58 @@
   "sourceChecks": {
     "run": "https://github.com/BgaSol/soDeck/actions/runs/47134713089",
     "source": "34a46348ed5cfea2f3328b65f6890c1efd38eec6",
-    "result": "in progress",
+    "result": "passed",
     "priorRun": "https://github.com/BgaSol/soDeck/actions/runs/47131786718",
-    "priorRunResult": "superseded by follow-up source commits; completed checks/browser/desktop and four native targets passed, remaining jobs cancelled"
+    "priorRunResult": "superseded by follow-up source commits; completed checks/browser/desktop and four native targets passed, remaining jobs cancelled",
+    "jobs": [
+      {
+        "name": "select",
+        "conclusion": "success"
+      },
+      {
+        "name": "integration-business-linux-x86_64",
+        "conclusion": "success"
+      },
+      {
+        "name": "checks",
+        "conclusion": "success"
+      },
+      {
+        "name": "native-windows-x86_64",
+        "conclusion": "success"
+      },
+      {
+        "name": "native-windows-aarch64",
+        "conclusion": "success"
+      },
+      {
+        "name": "native-macos-aarch64",
+        "conclusion": "success"
+      },
+      {
+        "name": "native-linux-x86_64",
+        "conclusion": "success"
+      },
+      {
+        "name": "native-linux-aarch64",
+        "conclusion": "success"
+      },
+      {
+        "name": "netem",
+        "conclusion": "skipped"
+      },
+      {
+        "name": "browser",
+        "conclusion": "skipped"
+      },
+      {
+        "name": "desktop",
+        "conclusion": "skipped"
+      },
+      {
+        "name": "format",
+        "conclusion": "success"
+      }
+    ]
   }
 }

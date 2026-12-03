@@ -9,6 +9,8 @@
 
 本地格式／类型、299 项脚本、51 项 Docker Rust、三主题窄侧栏 UI、三种远端系统组合的实际插件进程、真实 Linux Engine／OpenSSH 和 Windows OpenSSH／Docker Desktop 流程通过。Windows x86_64 实际 WebView2 的十轮自动刷新覆盖 3022 帧，按钮、已有集合和高度未出现异常；后续附带日志压力测试只完成 16 次关闭，第 17 次因仍有调用未完成而失败，未计为整体通过，继续列入[日志剩余专项](../../docs/plans/docker-log-viewer.md)。其他平台深度 WebView、物理输入、混合 DPI 和长期日志内存未执行；包启动不替代这些验收。
 
+同一源码的 [Check](https://github.com/BgaSol/soDeck/actions/runs/47134713089) 全部选中项通过，包括五平台 Docker 原生源码测试、真实 Linux Docker／OpenSSH、Docker UI 与进程回归；按范围未运行的 netem、通用 browser 和 desktop 项在收据中明确标为 skipped，相关 Docker 浏览器回归已在业务任务执行。
+
 # 0.14.0
 
 - 支持简体中文与 English，跟随核心的应用语言，在已打开页面原地切换。
