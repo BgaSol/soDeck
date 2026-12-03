@@ -236,7 +236,7 @@ Check 始终响应 main push/PR，不使用 workflow 级 `paths` 跳过。`selec
 | --- | --- |
 | Markdown、docs 下的说明/配图 | 仅文档检查及其根目录依赖准备；不安装 Rust/插件依赖，不构建产品 |
 | 核心前端 | 脚本、Linux 完整 UI（含 interactions、settings、正式前端构建/tsc）；不因此运行 SSH、网络或原生 Rust 矩阵 |
-| Tauri 版本/核心配置、capabilities | 核心格式/脚本、Linux 完整 UI 与五平台原生核心；不追加插件源码和普通网络/文件/终端业务 |
+| Tauri 版本/核心配置、capabilities、NSIS 安装 hook | 核心格式/脚本、Linux 完整 UI 与五平台原生核心；不追加插件源码和普通网络/文件/终端业务 |
 | 单插件 UI/发行元数据 | 脚本和该插件普通业务验收；终端额外验证输入，网络使用 Linux 两架构，文件/终端使用 Linux x86_64 |
 | 单插件 Rust/清单/锁文件/构建输入 | 该插件格式与五平台原生 Rust 测试、该插件普通业务验收；其他插件不跟随 |
 | desktop_files 的 windows/linux/macos.rs | 对应系统两架构/一个 macOS 架构的核心测试、文件业务；Windows 保留系统专项，普通 UI 不跟随 |
@@ -283,6 +283,22 @@ CI 的 npm 下载缓存按任务实际使用的锁文件配置；核心打包只
 `core-release-v2` 是一次性的缓存迁移标识，不随提交、版本或 run ID 变化。它保留固定 action 的默认工具链/环境/Cargo 输入隔离，只缓存依赖编译结果；宿主构建依赖与目标架构 release 依赖一并保留，不开启 workspace crate 或 incremental 缓存。恢复后仍执行 `npm ci`、当前前端及当前核心的正式构建。main 手动打包会保存依赖，后续适用分支和标签可恢复默认分支缓存；详见[分发文档](distribution.md)。Linux 打包依赖安装复用官方软件源修正与有限重试，不缓存系统安装状态。
 
 MCP 的真实 OpenSSH 入口继续为 `npm run mcp:test`，覆盖多轮 pipe、跨块输入、EOF 和 PTY；Linux 额外创建一次性账号与 sudoers，用真实 sudo 验证错误密码后同任务继续。该 Linux 测试要求 openssh-server、sudo、useradd/chpasswd/visudo 及无交互 sudo 夹具管理能力，退出清理账号、配置与测试副作用。其余平台验证通用输入；不把 Linux sudo 专项推定为全部远端系统验证。
+
+## WinGet 清单与隔离验证
+
+WinGet 接入状态、投稿配置、生成规则和失败恢复统一见[分发文档](distribution.md#winget-社区源接入)。本地使用现有固定 Node 和已登录的 GitHub CLI，或通过 `GH_TOKEN` 提供本仓库读取身份：
+
+```powershell
+node scripts/winget-release.mjs prepare --tag v2.15.0 --with-baseline
+node scripts/winget-release.mjs validate
+node --test scripts/winget-release.test.mjs
+```
+
+`prepare` 要求精确正式标签；可用 `--from-tag` 选择较旧核心升级基线、`--package-run` 消除原始构建来源歧义、`--output` 指定新的产物目录。已有准备结果应使用 `validate` 检查，不向同一目录重新生成。`validate` 还会核对实际 EXE 摘要，需使用兼容 schema 的 WinGet；CI 固定工具版本见[工具准备脚本](../scripts/winget-tools.ps1)。
+
+`node scripts/test-winget-package.mjs` 只允许在干净的 GitHub-hosted 原生 Windows runner 执行，运行安装、升级和卸载；不要在日常安装了 SoDeck 的机器上仿造 CI 环境变量。正式入口为 [Publish WinGet manifest](../.github/workflows/winget.yml)，其 `tag`、`from_tag`、`package_run` 和 `submit` 与生成/投稿参数对应。`node scripts/winget-release.mjs submit` 只接受同一产物及基线绑定的 x64/ARM64 两份完整通过报告，之后重新核对线上来源并调用固定 WingetCreate。
+
+相关生成、工具和安装专项变更选择工程脚本回归，工作流变更另跑 actionlint；PR 的独立 WinGet 工作流执行两种 Windows 架构的实际清单安装验收。混合核心配置、安装 hook 或产品代码改动仍按既有映射保留相关类型、格式、构建、原生和发行检查。
 
 ## 解析依赖与性能基准
 

@@ -52,10 +52,14 @@ try {
         assert(entry, `Missing ${mode} installation registration`);
         assert.equal(entry.InstallLocation.replaceAll('"', ''), install);
         assert.equal(entry[mode], "1", `Missing ${mode} installation marker`);
+        if (metadata.version.localeCompare("2.15.1", "en", { numeric: true }) >= 0) assert.equal(entry.QuietUninstallString, `"${path.join(install, "uninstall.exe")}" /S /${mode}`, "Missing scope-specific quiet uninstall command for WinGet");
         assert.equal(registration(hive === "HKCU" ? "HKLM" : "HKCU"), null);
         smoke(path.join(install, "sodeck.exe"));
       } finally {
-        run(path.join(install, "uninstall.exe"), ["/S", `/${mode}`, `_?=${install}`]);
+        // Exercise the command registered for package managers, including NSIS's temp copy.
+        run(path.join(install, "uninstall.exe"), ["/S", `/${mode}`]);
+        const deadline = Date.now() + 30_000;
+        while ((fs.existsSync(path.join(install, "sodeck.exe")) || registration(hive)) && Date.now() < deadline) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200);
       }
       assert.equal(registration(hive), null, `${mode} uninstall left installation registration`);
       assert(!fs.existsSync(path.join(install, "sodeck.exe")), `${mode} uninstall left the application`);

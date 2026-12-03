@@ -1,0 +1,129 @@
+name: Publish WinGet manifest
+run-name: "WinGet · ${{ inputs.tag || github.event.release.tag_name || 'published core validation' }}"
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Exact published stable core tag (vX.Y.Z)
+        type: string
+        required: true
+      from_tag:
+        description: Exact older stable core tag; empty selects the preceding stable release
+        type: string
+      package_run:
+        description: Original five-platform package run ID; required only if source selection is ambiguous
+        type: string
+      submit:
+        description: Submit the verified manifests to microsoft/winget-pkgs
+        type: boolean
+        default: false
+  pull_request:
+    paths:
+      - .github/workflows/winget.yml
+      - scripts/winget-*
+      - scripts/test-winget-package.mjs
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: winget-${{ inputs.tag || github.event.release.tag_name || github.head_ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    if: github.event_name != 'release' || (startsWith(github.event.release.tag_name, 'v') && !github.event.release.prerelease && !github.event.release.draft)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    outputs:
+      tag: ${{ steps.manifests.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+      - name: Test release selection and manifest preparation
+        run: node --test scripts/winget-release.test.mjs
+      - name: Prepare exact Release installers and upgrade baseline
+        id: manifests
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WINGET_TAG: ${{ inputs.tag || github.event.release.tag_name }}
+          FROM_TAG: ${{ inputs.from_tag }}
+          PACKAGE_RUN: ${{ inputs.package_run }}
+        run: |
+          args=(prepare --with-baseline)
+          if [ -n "$FROM_TAG" ]; then args+=(--from-tag "$FROM_TAG"); fi
+          if [ -n "$PACKAGE_RUN" ]; then args+=(--package-run "$PACKAGE_RUN"); fi
+          node scripts/winget-release.mjs "${args[@]}"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: WinGet-prepared
+          path: artifacts/winget/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30
+  verify:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - architecture: x64
+            runner: windows-2025
+          - architecture: arm64
+            runner: windows-11-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+      - uses: actions/download-artifact@v5
+        with:
+          name: WinGet-prepared
+          path: artifacts/winget/
+      - name: Install pinned native WinGet and runtime dependencies
+        shell: pwsh
+        run: ./scripts/winget-tools.ps1
+      - name: Verify native install, old-version upgrades and uninstall
+        run: node scripts/test-winget-package.mjs
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: WinGet-verification-${{ matrix.architecture }}
+          path: artifacts/winget/reports/
+          if-no-files-found: warn
+          overwrite: true
+          retention-days: 30
+  submit:
+    needs: [prepare, verify]
+    if: (github.event_name == 'release' && vars.WINGET_SUBMIT == 'true') || (github.event_name == 'workflow_dispatch' && inputs.submit)
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+      - uses: actions/download-artifact@v5
+        with:
+          name: WinGet-prepared
+          path: artifacts/winget/
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: WinGet-verification-*
+          merge-multiple: true
+          path: artifacts/winget/reports/
+      - name: Install pinned submission tools
+        shell: pwsh
+        run: ./scripts/winget-tools.ps1 -Submission
+      - name: Submit the same verified manifests
+        env:
+          WINGET_CREATE_GITHUB_TOKEN: ${{ secrets.WINGET_CREATE_GITHUB_TOKEN }}
+        run: node scripts/winget-release.mjs submit

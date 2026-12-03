@@ -87,6 +87,7 @@ export function selectChecks(files, { suite, fallback } = {}) {
       if (file === 'scripts/test-cli-arguments.mjs') { full(); continue; }
       if (file === 'scripts/test-theme-tokens.mjs') { ui(); integration.add('system-status'); integration.add('docker'); continue; }
       if (file.startsWith('.github/workflows/') || file.startsWith('.github/actions/')) plan.workflow = true;
+      if (file === '.github/workflows/winget.yml' || /^scripts\/(winget-release(?:\.test)?\.mjs|winget-(tools|local-installer)\.ps1|test-winget-package\.mjs)$/.test(file)) { plan.scripts = true; continue; }
       if (file === '.github/workflows/build.yml' || /^scripts\/(core-artifacts|core-release|release-metadata|collect-core|resolve-native-inputs|prepare-native-packages|verification-report|test-core-package|test-rpm-package|test-macos-login-package)\.mjs$/.test(file)) {
         plan.scripts = true;
         continue;
@@ -104,7 +105,7 @@ export function selectChecks(files, { suite, fallback } = {}) {
       }
       if(file.startsWith('packages/file-editor/')){plan.scripts=true;for(const name of pluginNames){const meta=JSON.parse(fs.readFileSync(new URL('../plugins/'+name+'/release.json',import.meta.url),'utf8'));if(meta.build?.fileEditor){plugin(name);integration.add(name);}}continue;}
       if (file.startsWith('plugins/shared/')) { sharedUi(); continue; }
-      if (/^src-tauri\/(tauri(?:\.[a-z-]+)?\.conf\.json|capabilities\/.+\.json)$/.test(file)) {
+      if (file === 'src-tauri/installer-hooks.nsh' || /^src-tauri\/(tauri(?:\.[a-z-]+)?\.conf\.json|capabilities\/.+\.json)$/.test(file)) {
         core(); ui();
         continue;
       }
