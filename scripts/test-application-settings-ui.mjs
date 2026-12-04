@@ -9,11 +9,11 @@ const url=server.resolvedUrls.local[0],errors=[];page.on('pageerror',error=>erro
 await page.clock.setFixedTime(new Date('2026-12-04T12:00:00+08:00'));
 await page.route(url,route=>route.fulfill({contentType:'text/html; charset=utf-8',body:`<html><head><meta charset="utf-8"><link rel="stylesheet" href="/style.css"></head><body><div id="app"></div><script type="module">import {acceptLocale as fixtureLocale} from '/localization.ts';fixtureLocale({preference:'zh-CN',language:'zh-CN',revision:'1'});
 import {GeneralSettings} from '/general-settings.ts';import {settings as settingsView,settingsNavigation} from '/settings-views.ts';import {updateDOM} from '/dom-update.ts';import {Shell} from '/shell.ts';
-window.calls=[];window.state={enabled:false,state:'disabled',reason:null};window.os='windows';window.pending=null;window.fail=false;window.holdReads=false;window.reads=[];window.readFail=false;window.holdTheme=false;window.paints=0;
+window.calls=[];window.state={enabled:false,state:'disabled',reason:null};window.os='windows';window.pending=null;window.fail=false;window.holdReads=false;window.reads=[];window.readFail=false;window.holdTheme=false;window.paints=0;window.holdSnapshots=false;window.snapshotReads=[];
 window.snapshot={os,preferences:{theme:'system',closeBehavior:'background'},version:'test',target:'test',dataDirectory:'data',logDirectory:'logs'};
 window.__TAURI_INTERNALS__={invoke:async(command,args)=>{
  calls.push({command,args});
- if(command==='snapshot')return structuredClone(snapshot);
+ if(command==='snapshot'){const value=structuredClone(snapshot);if(holdSnapshots)await new Promise(resolve=>snapshotReads.push(resolve));return value;}
  if(command==='network_snapshot')return {servers:[],plugins:[]};
  if(command==='update_snapshot')return {items:{},overview:{}};
  if(command==='login_startup_state'){const value=structuredClone(state);if(holdReads)await new Promise(resolve=>reads.push(resolve));if(readFail)throw Error('无法读取登录项');return value;}
@@ -25,8 +25,8 @@ window.__TAURI_INTERNALS__={invoke:async(command,args)=>{
 }};
 window.shell=new Shell(document.querySelector('#app'),true);shell.attach({setHostVisible(){},setHostCallbacks(changed){changed({window:{activeWorkspace:'w'},workspaces:[]});}},{setNavigation(){}});
 shell.snapshot=snapshot;
-window.section='general';window.paint=()=>{paints++;shell.updateSettingsNavigation(settingsNavigation(section,''));updateDOM(document.querySelector('#layer-content'),settingsView({...snapshot,os},section,settings.state));document.documentElement.dataset.theme=snapshot.preferences.theme==='system'?'light':snapshot.preferences.theme;};
-window.settings=new GeneralSettings(paint,async()=>{shell.read();paint();});shell.onRead=()=>paint();
+window.section='general';window.paint=()=>{paints++;shell.updateSettingsNavigation(settingsNavigation(section,''));updateDOM(document.querySelector('#layer-content'),settingsView({...shell.snapshot,os},section,settings.state));document.documentElement.dataset.theme=snapshot.preferences.theme==='system'?'light':snapshot.preferences.theme;};
+window.settings=new GeneralSettings(paint,async()=>{await shell.read();paint();});shell.onRead=()=>paint();
 shell.onPage=()=>{document.querySelector('#layer-content').className='layer-content settings-content';paint();};shell.onConsoleVisibility=page=>settings.mount(page==='settings'&&section==='general');
 window.showSection=next=>{section=next;shell.navigate('settings');settings.mount(shell.visibleConsolePage==='settings'&&section==='general');};
 document.addEventListener('change',event=>{if(event.target.id==='winter-snow')void settings.setSnowEnabled(event.target.checked);if(event.target.id==='login-startup')void settings.setLoginStartup(event.target.checked);if(event.target.id==='close-behavior')void settings.setCloseBehavior(event.target.value);});
@@ -65,7 +65,12 @@ try{
  await snow.uncheck();await page.evaluate(()=>paint());assert.equal(await snow.isDisabled(),true);assert.equal(await snow.isChecked(),false);
  const snowWrites=await count('set_snow_enabled');await page.evaluate(()=>settings.setSnowEnabled(true));assert.equal(await count('set_snow_enabled'),snowWrites);
  await page.evaluate(()=>snowPending.reject(Error('飘雪设置保存失败')));await page.locator('#winter-snow-feedback').filter({hasText:'飘雪设置保存失败'}).waitFor();assert.equal(await snow.isChecked(),true);
- await snow.uncheck();await page.evaluate(()=>snowPending.resolve());await page.waitForFunction(()=>!document.querySelector('#winter-snow').disabled);assert.equal(await snow.isChecked(),false);
+ await snow.uncheck();await page.evaluate(()=>{holdSnapshots=true;shell.read();});await page.waitForFunction(()=>snapshotReads.length===1);
+ await page.evaluate(()=>snowPending.resolve());await page.waitForTimeout(30);
+ assert.equal(await snow.isDisabled(),true,'Saving waits for a fresh application snapshot');assert.equal(await snow.isChecked(),false,'An older in-flight snapshot cannot restore the previous switch state');
+ await page.evaluate(()=>snapshotReads.shift()());await page.waitForFunction(()=>snapshotReads.length===1);
+ assert.equal(await snow.isDisabled(),true);assert.equal(await snow.isChecked(),false,'Queued readback keeps the requested state');
+ await page.evaluate(()=>{holdSnapshots=false;snapshotReads.shift()();});await page.waitForFunction(()=>!document.querySelector('#winter-snow').disabled);assert.equal(await snow.isChecked(),false);
  assert.equal(await snowfall.isVisible(),false);assert.equal(await snowfall.locator('svg,i').count(),0,'Disabling removes both falling snow and the bank');
  await page.evaluate(()=>showSection('about'));await page.evaluate(()=>showSection('general'));assert.equal(await snow.isChecked(),false,'Saved snow preference survives settings remount');
  await snow.check();await page.evaluate(()=>snowPending.resolve());await snowfall.waitFor();

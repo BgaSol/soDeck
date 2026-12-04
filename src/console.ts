@@ -174,7 +174,7 @@ function toast(text: string, message?: Message, error = false) {
   settleMotion(holder,before);
   setTimeout(remove, 5000);
 }
-async function refresh() { shell.read(); }
+async function refresh() { await shell.read(); }
 shell.onRead = updates => {
     if(hostDisposed)return;
     const networkRevision = snapshot?.preferences.updateNetwork?.revision;

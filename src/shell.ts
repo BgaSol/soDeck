@@ -25,7 +25,7 @@ export class Shell {
   error = '';
   networkStale = true;
   onRead?: (updates?: UpdateSnapshot) => void;
-  private reads = new Map<string, {busy: boolean; dirty: boolean}>();
+  private reads = new Map<string, {busy: boolean; dirty: boolean; completion?: Promise<void>}>();
   private readErrors = new Map<string, string>();
   private network?: Snapshot['network'];
   private projection?: Projection;
@@ -132,7 +132,7 @@ export class Shell {
     this.root.querySelector('[data-shell-retry-layout]')?.addEventListener('click',()=>void this.workspaces?.retryLayoutSave());
   }
   read() {
-    this.readPart(tr("shell.application.state",{},"应用状态"), async () => {
+    const application = this.readPart(tr("shell.application.state",{},"应用状态"), async () => {
       const application = await core.snapshot();
       if(this.disposed)return;
       if(application.locale)acceptLocale(application.locale);
@@ -150,20 +150,21 @@ export class Shell {
         this.networkStale=false;this.network=network;if(this.snapshot)this.snapshot.network=network;
       } catch(error) {this.networkStale=true;throw error;}
     });
+    return application;
   }
-  private readPart(part: string, read: () => Promise<UpdateSnapshot | void>) {
-    if(this.disposed)return;
+  private readPart(part: string, read: () => Promise<UpdateSnapshot | void>): Promise<void> {
+    if(this.disposed)return Promise.resolve();
     let state=this.reads.get(part);
     if(!state){state={busy:false,dirty:false};this.reads.set(part,state);}
-    if(state.busy){state.dirty=true;return;}
+    if(state.busy){state.dirty=true;return state.completion!;}
     state.busy=true;
     let updates: UpdateSnapshot | undefined;
-    void read().then(value=>{updates=value || undefined;this.readErrors.delete(part);},error=>this.readErrors.set(part,String(error))).finally(()=>{
+    return state.completion=read().then(value=>{updates=value || undefined;this.readErrors.delete(part);},error=>{this.readErrors.set(part,String(error));}).finally(()=>{
       state!.busy=false;
       if(this.disposed)return;
       this.error=[...this.readErrors].map(([name,error])=>name+tr("shell.read.failed",{},"读取失败：")+error).join('；');
       this.renderStatus();this.onRead?.(updates);
-      if(state!.dirty){state!.dirty=false;this.readPart(part,read);}
+      if(state!.dirty){state!.dirty=false;return this.readPart(part,read);}
     });
   }
   private refreshLanguage(){
