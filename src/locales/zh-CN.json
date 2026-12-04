@@ -1,4 +1,7 @@
 {
+  "settings.snow.label": "冬日飘雪",
+  "settings.snow.description": "每年 11 月至次年 2 月，在窗口顶部飘落小雪。跟随系统的减少动态效果设置。",
+  "settings.snow.saving": "正在保存飘雪设置…",
   "settings.general": "通用",
   "settings.about": "应用与数据",
   "settings.language.title": "Language / 语言",

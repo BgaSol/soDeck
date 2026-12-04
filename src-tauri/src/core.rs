@@ -834,6 +834,12 @@ impl AppCore {
         result
     }
 
+    pub fn set_snow_enabled(&self, enabled: bool) -> Result<(), String> {
+        let result = self.store.lock().unwrap().set_snow_enabled(enabled);
+        self.changed();
+        result
+    }
+
     pub fn set_automatic_updates(&self, enabled: bool) -> Result<(), String> {
         self.store.lock().unwrap().set_automatic_updates(enabled)?;
         self.update_wake().notify_one();
@@ -1240,6 +1246,7 @@ mod desktop_message_tests {
         assert_eq!(preferences.close_behavior, CloseBehavior::Background);
         assert!(!preferences.background_close_explained);
         assert_eq!(preferences.theme, "dark");
+        assert!(preferences.snow_enabled);
         assert!(serde_json::from_value::<CloseBehavior>(json!("unknown")).is_err());
     }
 }

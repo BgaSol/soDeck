@@ -46,7 +46,7 @@ export interface Snapshot {
   uptimeMs: number;
   dataDirectory: string;
   logDirectory: string;
-  preferences: { theme: string; language?:LanguagePreference; automaticUpdates: boolean; updateNetwork?: UpdateNetwork; closeBehavior?:'background'|'exit'; backgroundCloseExplained?:boolean };
+  preferences: { theme: string; snowEnabled?:boolean; language?:LanguagePreference; automaticUpdates: boolean; updateNetwork?: UpdateNetwork; closeBehavior?:'background'|'exit'; backgroundCloseExplained?:boolean };
   updateMirrors?: BuiltinMirror[];
   plugins: Plugin[];
   unreadCount: number;
@@ -125,6 +125,7 @@ export const core = {
   checkUpdate: (id: string) => invoke<void>("check_update", { id }),
   forget: (id: string) => invoke<void>("forget_plugin", { id }),
   theme: (theme: string) => invoke<void>("set_theme", { theme }),
+  snowEnabled: (enabled:boolean) => invoke<void>('set_snow_enabled',{enabled}),
   language: (language:LanguagePreference) => invoke<LocaleState>('set_language',{language}),
   closeBehavior: (behavior:'background'|'exit') => invoke<void>('set_close_behavior',{behavior}),
   logs: (filter: Filter) => invoke<Log[]>("read_logs", { filter }),

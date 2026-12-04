@@ -480,6 +480,22 @@ try {
   await page.waitForFunction(()=>document.documentElement.lang==='zh-CN'&&!document.querySelector('#language-preference').disabled);
   assert.equal(await page.evaluate(()=>Object.entries(languageNodes).every(([key,node])=>node===document.querySelector(key==='app'?'#app':key==='catalog'?'#catalog-tab':'#language-preference'))),true,'Language changes retain the actual bundled application and control nodes');
   checks.push('Bundled language preference: English and Chinese apply immediately, retain application/control nodes and survive reload');
+  const winterSnow=page.getByRole('switch',{name:'冬日飘雪'});
+  assert.equal(await winterSnow.isChecked(),true);
+  await winterSnow.uncheck();await page.locator('.winter-snow').waitFor({state:'hidden'});
+  assert.equal((await call('snapshot')).preferences.snowEnabled,false,'Bundled switch writes the real core preference');
+  await page.reload();await page.locator('#settings-button').click();await page.locator('#settings-nav-general').click();
+  assert.equal(await winterSnow.isChecked(),false,'Disabled snowfall survives frontend reload');
+  assert.equal(await page.locator('.winter-snow i,.winter-snow svg').count(),0);
+  await winterSnow.check();await page.waitForFunction(()=>!document.querySelector('#winter-snow').disabled);
+  const snowSeason=await page.evaluate(()=>{const month=new Date().getMonth();return month>=10||month<=1;});
+  assert.equal(await page.locator('.winter-snow').isVisible(),snowSeason);
+  if(snowSeason){
+    const flake=page.locator('.winter-snow i').nth(10),before=await flake.evaluate(n=>getComputedStyle(n).transform);
+    await page.waitForTimeout(180);assert.notEqual(await flake.evaluate(n=>getComputedStyle(n).transform),before,'Minified production CSS retains actual snowfall');
+    await page.emulateMedia({reducedMotion:'reduce'});assert.equal(await flake.evaluate(n=>getComputedStyle(n).animationName),'none');await page.emulateMedia({reducedMotion:'no-preference'});
+  }
+  checks.push('Bundled winter snow: real core save/reload, seasonal visibility and production animation/reduced motion');
   const appearanceNav = page.locator('[data-action="section"][data-id="general"]');
   await appearanceNav.focus(); await page.keyboard.press('Enter');
   assert.equal(await appearanceNav.evaluate(el => el === document.activeElement), true, 'Changed settings pages retain navigation focus');

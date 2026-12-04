@@ -1,4 +1,7 @@
 {
+  "settings.snow.label": "Winter snow",
+  "settings.snow.description": "A little snow along the top of the window, November through February. Respects your system's reduced motion setting.",
+  "settings.snow.saving": "Saving snow setting…",
   "settings.general": "General",
   "settings.about": "Application & data",
   "settings.language.title": "Language / 语言",

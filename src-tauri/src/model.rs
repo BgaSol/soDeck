@@ -226,6 +226,8 @@ pub struct PublishMessage {
 #[serde(rename_all = "camelCase")]
 pub struct Preferences {
     pub theme: String,
+    #[serde(default = "snow_enabled_default")]
+    pub snow_enabled: bool,
     #[serde(default = "default_language", deserialize_with = "read_language")]
     pub language: String,
     #[serde(default)]
@@ -249,6 +251,9 @@ pub enum CloseBehavior {
 fn automatic_updates_default() -> bool {
     true
 }
+fn snow_enabled_default() -> bool {
+    true
+}
 fn default_language() -> String {
     "system".into()
 }
@@ -263,6 +268,7 @@ impl Default for Preferences {
     fn default() -> Self {
         Self {
             theme: "system".into(),
+            snow_enabled: true,
             language: default_language(),
             close_behavior: CloseBehavior::Background,
             background_close_explained: false,

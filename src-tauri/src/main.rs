@@ -807,6 +807,10 @@ fn set_theme(app: State<Application>, theme: String) -> Result<(), String> {
     app.core.set_theme(&theme)
 }
 #[tauri::command]
+fn set_snow_enabled(app: State<Application>, enabled: bool) -> Result<(), String> {
+    app.core.set_snow_enabled(enabled)
+}
+#[tauri::command]
 fn get_locale(app: State<Application>) -> sodeck::localization::LocaleState {
     app.core.locale()
 }
@@ -1201,6 +1205,7 @@ fn run() -> Result<(), String> {
             check_update,
             forget_plugin,
             set_theme,
+            set_snow_enabled,
             get_locale, set_language,
             read_logs,
             read_messages,

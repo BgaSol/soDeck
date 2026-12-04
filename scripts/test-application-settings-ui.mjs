@@ -6,24 +6,30 @@ import {chromium} from 'playwright';
 const server=await createServer({server:{host:'127.0.0.1',port:0}});await server.listen();
 const browser=await chromium.launch({headless:true});const page=await browser.newPage({viewport:{width:720,height:480}});
 const url=server.resolvedUrls.local[0],errors=[];page.on('pageerror',error=>errors.push(String(error)));
+await page.clock.setFixedTime(new Date('2026-12-04T12:00:00+08:00'));
 await page.route(url,route=>route.fulfill({contentType:'text/html; charset=utf-8',body:`<html><head><meta charset="utf-8"><link rel="stylesheet" href="/style.css"></head><body><div id="app"></div><script type="module">import {acceptLocale as fixtureLocale} from '/localization.ts';fixtureLocale({preference:'zh-CN',language:'zh-CN',revision:'1'});
 import {GeneralSettings} from '/general-settings.ts';import {settings as settingsView,settingsNavigation} from '/settings-views.ts';import {updateDOM} from '/dom-update.ts';import {Shell} from '/shell.ts';
 window.calls=[];window.state={enabled:false,state:'disabled',reason:null};window.os='windows';window.pending=null;window.fail=false;window.holdReads=false;window.reads=[];window.readFail=false;window.holdTheme=false;window.paints=0;
 window.snapshot={os,preferences:{theme:'system',closeBehavior:'background'},version:'test',target:'test',dataDirectory:'data',logDirectory:'logs'};
 window.__TAURI_INTERNALS__={invoke:async(command,args)=>{
  calls.push({command,args});
+ if(command==='snapshot')return structuredClone(snapshot);
+ if(command==='network_snapshot')return {servers:[],plugins:[]};
+ if(command==='update_snapshot')return {items:{},overview:{}};
  if(command==='login_startup_state'){const value=structuredClone(state);if(holdReads)await new Promise(resolve=>reads.push(resolve));if(readFail)throw Error('无法读取登录项');return value;}
  if(command==='set_close_behavior'){await new Promise((resolve,reject)=>window.closePending={resolve,reject});snapshot.preferences.closeBehavior=args.behavior;return;}
  if(command==='set_theme'){if(holdTheme)await new Promise((resolve,reject)=>window.themePending={resolve,reject});snapshot.preferences.theme=args.theme;return;}
+ if(command==='set_snow_enabled'){await new Promise((resolve,reject)=>window.snowPending={resolve,reject});snapshot.preferences.snowEnabled=args.enabled;return;}
  if(command==='set_login_startup'){await new Promise(resolve=>pending=resolve);if(fail){fail=false;throw Error('系统拒绝修改');}state={enabled:args.enabled,state:args.enabled?'enabled':'disabled',reason:null};return structuredClone(state);}
  throw Error(command);
 }};
 window.shell=new Shell(document.querySelector('#app'),true);shell.attach({setHostVisible(){},setHostCallbacks(changed){changed({window:{activeWorkspace:'w'},workspaces:[]});}},{setNavigation(){}});
+shell.snapshot=snapshot;
 window.section='general';window.paint=()=>{paints++;shell.updateSettingsNavigation(settingsNavigation(section,''));updateDOM(document.querySelector('#layer-content'),settingsView({...snapshot,os},section,settings.state));document.documentElement.dataset.theme=snapshot.preferences.theme==='system'?'light':snapshot.preferences.theme;};
-window.settings=new GeneralSettings(paint,async()=>paint());
+window.settings=new GeneralSettings(paint,async()=>{shell.read();paint();});shell.onRead=()=>paint();
 shell.onPage=()=>{document.querySelector('#layer-content').className='layer-content settings-content';paint();};shell.onConsoleVisibility=page=>settings.mount(page==='settings'&&section==='general');
 window.showSection=next=>{section=next;shell.navigate('settings');settings.mount(shell.visibleConsolePage==='settings'&&section==='general');};
-document.addEventListener('change',event=>{if(event.target.id==='login-startup')void settings.setLoginStartup(event.target.checked);if(event.target.id==='close-behavior')void settings.setCloseBehavior(event.target.value);});
+document.addEventListener('change',event=>{if(event.target.id==='winter-snow')void settings.setSnowEnabled(event.target.checked);if(event.target.id==='login-startup')void settings.setLoginStartup(event.target.checked);if(event.target.id==='close-behavior')void settings.setCloseBehavior(event.target.value);});
 document.addEventListener('click',event=>{const button=event.target.closest('[data-action]');if(!button)return;const action=button.dataset.action;if(action==='login-startup-retry')void settings.retry();if(action==='login-startup-update')void settings.updateLoginStartup();if(action==='theme')void settings.setTheme(button.dataset.id);if(action==='section')showSection(button.dataset.id);});
 showSection('general');window.ready=true;
 </script></body></html>`}));
@@ -38,6 +44,31 @@ try{
  assert.equal(logoResponse.status(),200);assert.deepEqual(await logoResponse.body(),fs.readFileSync('src-tauri/icons/icon.png'),'Application and installer share the same brand asset');
  await page.evaluate(()=>showSection('general'));
  await page.waitForFunction(()=>!document.querySelector('#login-startup').disabled);assert.equal(await toggle.isChecked(),false);
+ const snowfall=page.locator('.winter-snow');await snowfall.waitFor();assert.equal(await snowfall.locator('i').count(),32);
+ assert.equal(await snowfall.getAttribute('aria-hidden'),'true');assert.equal(await snowfall.evaluate(n=>getComputedStyle(n).pointerEvents),'none');
+ assert.equal(await page.evaluate(()=>!!document.elementFromPoint(40,41)?.closest('#catalog-tab')),true,'Snow and accumulation do not intercept header input');
+ const falling=await snowfall.locator('i').nth(10).evaluate(n=>getComputedStyle(n).transform);await page.waitForTimeout(180);
+ assert.notEqual(await snowfall.locator('i').nth(10).evaluate(n=>getComputedStyle(n).transform),falling,'Snow actually falls');
+ await page.evaluate(()=>{window.firstFlake=document.querySelector('.winter-snow i');shell.read();});await page.waitForTimeout(20);
+ assert.equal(await page.evaluate(()=>firstFlake===document.querySelector('.winter-snow i')),true,'Snapshot refresh does not restart snowfall');
+ for(const [date,visible]of [['2027-03-01',false],['2026-10-31',false],['2026-11-01',true],['2027-02-28',true],['2026-12-04',true]]){
+  await page.clock.setFixedTime(new Date(date+'T12:00:00+08:00'));await page.evaluate(()=>shell.read());await page.waitForFunction(visible=>!document.querySelector('.winter-snow').hidden===visible,visible);
+ }
+ await page.evaluate(()=>shell.setWindowVisible(false));assert.equal(await snowfall.locator('i').count(),0,'Hidden native window releases snow');
+ await page.evaluate(()=>shell.setWindowVisible(true));await snowfall.waitFor();assert.equal(await snowfall.locator('i').count(),32);
+ await page.evaluate(()=>{Object.defineProperty(document,'hidden',{configurable:true,value:true});document.dispatchEvent(new Event('visibilitychange'));});assert.equal(await snowfall.locator('i').count(),0);
+ await page.evaluate(()=>{delete document.hidden;document.dispatchEvent(new Event('visibilitychange'));});await snowfall.waitFor();
+ await page.emulateMedia({reducedMotion:'reduce'});await page.waitForFunction(()=>document.querySelector('.winter-snow').classList.contains('is-still'));
+ assert.equal(await snowfall.locator('i').first().evaluate(n=>getComputedStyle(n).animationName),'none');assert.equal(await snowfall.locator('svg').isVisible(),true);
+ await page.emulateMedia({reducedMotion:'no-preference'});await page.waitForFunction(()=>!document.querySelector('.winter-snow').classList.contains('is-still'));
+ const snow=page.getByRole('switch',{name:'冬日飘雪'});assert.equal(await snow.isChecked(),true);
+ await snow.uncheck();await page.evaluate(()=>paint());assert.equal(await snow.isDisabled(),true);assert.equal(await snow.isChecked(),false);
+ const snowWrites=await count('set_snow_enabled');await page.evaluate(()=>settings.setSnowEnabled(true));assert.equal(await count('set_snow_enabled'),snowWrites);
+ await page.evaluate(()=>snowPending.reject(Error('飘雪设置保存失败')));await page.locator('#winter-snow-feedback').filter({hasText:'飘雪设置保存失败'}).waitFor();assert.equal(await snow.isChecked(),true);
+ await snow.uncheck();await page.evaluate(()=>snowPending.resolve());await page.waitForFunction(()=>!document.querySelector('#winter-snow').disabled);assert.equal(await snow.isChecked(),false);
+ assert.equal(await snowfall.isVisible(),false);assert.equal(await snowfall.locator('svg,i').count(),0,'Disabling removes both falling snow and the bank');
+ await page.evaluate(()=>showSection('about'));await page.evaluate(()=>showSection('general'));assert.equal(await snow.isChecked(),false,'Saved snow preference survives settings remount');
+ await snow.check();await page.evaluate(()=>snowPending.resolve());await snowfall.waitFor();
  await toggle.check();assert.equal(await toggle.isDisabled(),true);await release();await page.getByText('已开启，下次登录系统时生效。').waitFor();assert.equal(await toggle.isChecked(),true);
  await page.evaluate(()=>fail=true);await toggle.uncheck();await release();await page.getByText(/系统拒绝修改/).waitFor();assert.equal(await toggle.isChecked(),true,'Failed write reads back OS state');
  await page.evaluate(()=>{state={enabled:false,state:'blocked',reason:'已被系统禁用'};window.dispatchEvent(new Event('focus'));});await page.waitForFunction(()=>!document.querySelector('#login-startup').checked);
@@ -90,5 +121,6 @@ try{
  await page.waitForFunction(()=>!document.querySelector('#login-startup').disabled);await page.evaluate(()=>{holdReads=true;void settings.refresh();});await page.waitForFunction(()=>reads.length===1);
  await page.evaluate(()=>{settings.dispose();window.beforePaints=paints;window.beforeCalls=calls.length;reads.shift()();window.dispatchEvent(new Event('focus'));});
  await page.evaluate(()=>Promise.resolve());assert.equal(await page.evaluate(()=>paints),await page.evaluate(()=>beforePaints));assert.equal(await page.evaluate(()=>calls.length),await page.evaluate(()=>beforeCalls));assert.deepEqual(errors,[]);
- console.log('Application settings: shared brand asset, independent pending/errors, real DOM refresh, OS readback, stale migration, route/window lifetime, queued reads, dispose, three themes and two sizes passed.');
+ await page.evaluate(()=>shell.dispose());assert.equal(await snowfall.count(),0);await page.emulateMedia({reducedMotion:'no-preference'});assert.equal(await snowfall.count(),0,'Disposed shell cannot recreate decoration');
+ console.log('Application settings: winter dates, live snowfall, stable nodes, input passthrough, visibility/reduced motion, saved preference/failure, shared brand asset, OS readback, route lifetime, dispose, three themes and two sizes passed.');
 }catch(error){console.error(await page.evaluate(()=>({calls,state,settings:settings.state,html:document.querySelector('#layer-content').innerHTML})));throw error;}finally{await browser.close();await server.close();}

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 // Exercise the browser's native selection; a Range can intersect an unpainted iframe.
 export async function assertWorkbenchSelection(page, board, frame) {
   await page.evaluate(async()=>{
-    await Promise.all(document.getAnimations().map(a=>a.finished.catch(()=>{})));
+    await Promise.all(document.getAnimations().filter(a=>a.effect?.getComputedTiming().endTime!==Infinity).map(a=>a.finished.catch(()=>{})));
     await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
   });
   await board.locator('.component-tabs').first().focus();

@@ -1,6 +1,7 @@
 /* Establish layer order before any imported rule, including in production builds. */
 @layer base, components, themes;
 @import "./shell.css";
+@import "./winter-snow.css";
 @import "./workspaces.css";
 @import "./components.css";
 @import "./tab-strip.css";

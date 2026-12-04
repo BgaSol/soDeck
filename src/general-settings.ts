@@ -8,10 +8,11 @@ export interface StartupState {
   state: 'enabled' | 'disabled' | 'blocked' | 'stale' | 'unknown' | 'unavailable';
   reason: string | null;
 }
-interface PreferenceChange<T extends string> { saving: boolean; requested?: T; error: string }
+interface PreferenceChange<T> { saving: boolean; requested?: T; error: string }
 export interface GeneralSettingsState {
   language: PreferenceChange<LanguagePreference> & {saved:boolean};
   theme: PreferenceChange<string>;
+  snow: PreferenceChange<boolean>;
   close: PreferenceChange<'background' | 'exit'>;
   startup: { status?: StartupState; reading: boolean; saving: boolean; requested: boolean; error: string; readError: string; feedback: string };
 }
@@ -21,6 +22,7 @@ export class GeneralSettings {
   readonly state: GeneralSettingsState = {
     language: {saving:false,error:'',saved:false},
     theme: { saving: false, error: '' },
+    snow: { saving: false, error: '' },
     close: { saving: false, error: '' },
     startup: { reading: false, saving: false, requested: false, error: '', readError: '', feedback: '' },
   };
@@ -74,14 +76,15 @@ export class GeneralSettings {
   }
   retry() { this.state.startup.error = ''; return this.refresh(); }
   setTheme(theme: string) { return this.savePreference(this.state.theme, theme, () => core.theme(theme)); }
+  setSnowEnabled(enabled:boolean) { return this.savePreference(this.state.snow,enabled,()=>core.snowEnabled(enabled)); }
   setCloseBehavior(value: string) {
     if (value !== 'background' && value !== 'exit') return Promise.resolve();
     return this.savePreference(this.state.close, value, () => core.closeBehavior(value));
   }
-  private async savePreference<T extends string>(field: PreferenceChange<T>, value: T, write: () => Promise<void>) {
+  private async savePreference<T>(field: PreferenceChange<T>, value: T, write: () => Promise<void>) {
     if (this.disposed || !this.active || field.saving) return;
     const source = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
-    const focusId = source?.matches('[data-action="theme"],#close-behavior') ? source.id : '';
+    const focusId = source?.matches('[data-action="theme"],#close-behavior,#winter-snow') ? source.id : '';
     field.saving = true; field.requested = value; field.error = ''; this.notify();
     try { await write(); }
     catch (error) { field.error = String(error); }

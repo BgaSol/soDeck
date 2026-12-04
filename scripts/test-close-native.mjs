@@ -120,7 +120,7 @@ async function verifyPanelResize(workspace, terminalFrame, entry) {
   await until(async()=>(await width('left'))===280&&(await width('right'))===280,'Native baseline widths were not applied');
   const before=await board.evaluate(el=>({room:el.getBoundingClientRect().width-[...el.querySelectorAll('.workbench-rail')].reduce((n,r)=>n+r.getBoundingClientRect().width,0)-320,frames:[...el.querySelectorAll('iframe')].length}));
   await page.evaluate(()=>window.resizeFrames=[...document.querySelectorAll('.component-surface:not([hidden]) iframe')]);
-  const drag=async(side,delta)=>{await page.evaluate(()=>Promise.all(document.getAnimations().map(a=>a.finished.catch(()=>{}))));const handle=board.locator(`[data-resize="${side}"]`);const r=await handle.boundingBox();await page.mouse.move(r.x+4,r.y+80);await page.mouse.down();await page.mouse.move(r.x+4+delta,r.y+80,{steps:12});};
+  const drag=async(side,delta)=>{await page.evaluate(()=>Promise.all(document.getAnimations().filter(a=>a.effect?.getComputedTiming().endTime!==Infinity).map(a=>a.finished.catch(()=>{}))));const handle=board.locator(`[data-resize="${side}"]`);const r=await handle.boundingBox();await page.mouse.move(r.x+4,r.y+80);await page.mouse.down();await page.mouse.move(r.x+4+delta,r.y+80,{steps:12});};
   const target=Math.min(350,Math.floor(before.room)-280);
   await drag('left',70);await until(async()=>(await width('left'))===target,'Native preview did not follow the pointer');
   await invoke('workspace_activate',{id});
@@ -174,7 +174,7 @@ async function verifyWorkbench(workspace, terminal, marker, entry) {
     const tab = page.locator(`.component-tab[data-view="${terminal.viewId}"] [data-component-action="select"]`);
     await tab.waitFor();
     await until(()=>tab.getAttribute('aria-selected').then(value=>value==='true'),'Selected native tab did not render');
-    await page.evaluate(()=>Promise.all(document.getAnimations().map(animation=>animation.finished.catch(()=>{}))));
+    await page.evaluate(()=>Promise.all(document.getAnimations().filter(animation=>animation.effect?.getComputedTiming().endTime!==Infinity).map(animation=>animation.finished.catch(()=>{}))));
     await page.waitForFunction(view=>{const tab=document.querySelector('.component-tab[data-view="'+view+'"] [role=tab]');if(!tab)return false;const r=tab.getBoundingClientRect();return document.elementFromPoint(r.x+20,r.bottom-2)?.closest('.component-tab')?.dataset.view===view;},terminal.viewId);
     const visibleTabRect=()=>tab.evaluate(el=>{const r=el.getBoundingClientRect(),v=el.closest('.component-tab-list').getBoundingClientRect();const x=Math.max(r.left,v.left),right=Math.min(r.right,v.right);return {x,y:r.y,width:right-x,height:r.height};});
     const edge=await visibleTabRect();assert(edge.width>4,'Native source tab must have a visible hit region');
@@ -193,7 +193,7 @@ async function verifyWorkbench(workspace, terminal, marker, entry) {
     const frozenAfter=await invoke('component_ui',{operation:'snapshot',args:{}});
     assert.equal(frozenAfter.workspaces[id].host.groups[originalGroup].viewIds[0],terminal.viewId,'Frozen release must reorder to the requested native tab location');
     checks.push('native drag: iframe-boundary release/hover stays idle, final local point survives a different system cursor, repeated cleanup is harmless');
-    await page.evaluate(()=>Promise.all(document.getAnimations().map(animation=>animation.finished.catch(()=>{}))));
+    await page.evaluate(()=>Promise.all(document.getAnimations().filter(animation=>animation.effect?.getComputedTiming().endTime!==Infinity).map(animation=>animation.finished.catch(()=>{}))));
     await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
     const rect = await visibleTabRect();assert(rect.width>4,'Tear-out tab must remain visible');
     // Real system pointers require the native viewport and monitor DPI.
