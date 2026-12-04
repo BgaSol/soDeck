@@ -64,7 +64,8 @@ try {
   }
   if (plugin === "docker") {
     for(const file of ['logs-range.js','licenses/date-fns.LICENSE.md'])assert(fs.statSync(path.join(checked.root,'ui',file)).size>0);
-    for(const file of ["ports.js","port-presentation.js","sdk/state.js"])assert(fs.statSync(path.join(checked.root,"ui",file)).size>0);
+    for(const file of ["ports.js","sdk/state.js"])assert(fs.statSync(path.join(checked.root,"ui",file)).size>0);
+    if(fs.readFileSync(path.join(checked.root,'ui','ports.js'),'utf8').includes('./port-presentation.js'))assert(fs.statSync(path.join(checked.root,'ui','port-presentation.js')).size>0);
     assert.equal(manifest.ui.views.length,2);
     const browser=manifest.ui.views.find(view=>view.id==='browser');assert.equal(browser.defaultSide,'right');assert.equal(browser.defaultPinned,true);assert.equal(browser.openOnWorkspace,'none');
     {assert.deepEqual(manifest.ui.views.map(v=>v.id),['browser','logs']);assert.equal(manifest.ui.views.find(v=>v.id==='logs').entry,'ui/logs.html');}

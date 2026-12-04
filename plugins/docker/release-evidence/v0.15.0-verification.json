@@ -1,0 +1,167 @@
+{
+  "component": "sodeck.docker",
+  "version": "0.15.0",
+  "sourceCommit": "dff50fb32caf84bcf5920cfa4102bdaa5b3f8d88",
+  "packageRun": "https://github.com/BgaSol/soDeck/actions/runs/47307043777",
+  "release": null,
+  "published": false,
+  "verification": [
+    {
+      "id": "sodeck.docker",
+      "version": "0.15.0",
+      "target": "aarch64-apple-darwin",
+      "commit": "dff50fb32caf84bcf5920cfa4102bdaa5b3f8d88",
+      "sha256": "a0672f199d1b64e8a0f9a9135254d2dd1362145a191933082b588cacaefc9206",
+      "runId": "47307043777",
+      "toolCommit": "dff50fb32caf84bcf5920cfa4102bdaa5b3f8d88",
+      "passed": true,
+      "pluginIcons": [
+        "docker",
+        "log"
+      ],
+      "dataDirectory": {
+        "unicode": true,
+        "extended": false,
+        "length": 361
+      },
+      "localization": {
+        "independentResources": true,
+        "orderedProcessCallbacks": true,
+        "viewContextPreserved": true
+      },
+      "calls": [
+        "settings.get"
+      ]
+    },
+    {
+      "id": "sodeck.docker",
+      "version": "0.15.0",
+      "target": "aarch64-pc-windows-msvc",
+      "commit": "dff50fb32caf84bcf5920cfa4102bdaa5b3f8d88",
+      "sha256": "4926971be8ef01ff04e4a53ae04c6a9e07c89d674de8819e0e15efa8d7b7102e",
+      "runId": "47307043777",
+      "toolCommit": "dff50fb32caf84bcf5920cfa4102bdaa5b3f8d88",
+      "passed": true,
+      "pluginIcons": [
+        "docker",
+        "log"
+      ],
+      "dataDirectory": {
+        "unicode": true,
+        "extended": true,
+        "length": 353
+      },
+      "localization": {
+        "independentResources": true,
+        "orderedProcessCallbacks": true,
+        "viewContextPreserved": true
+      },
+      "calls": [
+        "settings.get"
+      ]
+    },
+    {
+      "id": "sodeck.docker",
+      "version": "0.15.0",
+      "target": "aarch64-unknown-linux-gnu",
+      "commit": "dff50fb32caf84bcf5920cfa4102bdaa5b3f8d88",
+      "sha256": "07bef7a1a1d147b77bf6e2c5ef33ed8dffb8d8bc2411020cf087d7cc69285122",
+      "runId": "47307043777",
+      "toolCommit": "dff50fb32caf84bcf5920cfa4102bdaa5b3f8d88",
+      "passed": true,
+      "pluginIcons": [
+        "docker",
+        "log"
+      ],
+      "dataDirectory": {
+        "unicode": true,
+        "extended": false,
+        "length": 317
+      },
+      "localization": {
+        "independentResources": true,
+        "orderedProcessCallbacks": true,
+        "viewContextPreserved": true
+      },
+      "calls": [
+        "settings.get"
+      ]
+    },
+    {
+      "id": "sodeck.docker",
+      "version": "0.15.0",
+      "target": "x86_64-pc-windows-msvc",
+      "commit": "dff50fb32caf84bcf5920cfa4102bdaa5b3f8d88",
+      "sha256": "7ca92e04180e51f009ea7da684e3599998151d31108a16022861ac51372517b3",
+      "runId": "47307043777",
+      "toolCommit": "dff50fb32caf84bcf5920cfa4102bdaa5b3f8d88",
+      "passed": true,
+      "pluginIcons": [
+        "docker",
+        "log"
+      ],
+      "dataDirectory": {
+        "unicode": true,
+        "extended": true,
+        "length": 353
+      },
+      "localization": {
+        "independentResources": true,
+        "orderedProcessCallbacks": true,
+        "viewContextPreserved": true
+      },
+      "calls": [
+        "settings.get"
+      ]
+    },
+    {
+      "id": "sodeck.docker",
+      "version": "0.15.0",
+      "target": "x86_64-unknown-linux-gnu",
+      "commit": "dff50fb32caf84bcf5920cfa4102bdaa5b3f8d88",
+      "sha256": "2e0bd0410069febb0232d4c71ced04f6190c1f94f2a982b78f598651ac3d62c5",
+      "runId": "47307043777",
+      "toolCommit": "dff50fb32caf84bcf5920cfa4102bdaa5b3f8d88",
+      "passed": true,
+      "pluginIcons": [
+        "docker",
+        "log"
+      ],
+      "dataDirectory": {
+        "unicode": true,
+        "extended": false,
+        "length": 317
+      },
+      "localization": {
+        "independentResources": true,
+        "orderedProcessCallbacks": true,
+        "viewContextPreserved": true
+      },
+      "calls": [
+        "settings.get"
+      ]
+    }
+  ],
+  "scope": [
+    "Five native platform architectures: actual archive architecture, resources, initialize, mount, dispose, exit"
+  ],
+  "remaining": [
+    "Real IPv6 publishing and rootless/non-loopback Engine combinations",
+    "Native WebView screen-reader, multi-window and mixed-DPI checks"
+  ],
+  "sourceChecks": {
+    "url": "https://github.com/BgaSol/soDeck/actions/runs/47307035208",
+    "sourceCommit": "dff50fb32caf84bcf5920cfa4102bdaa5b3f8d88",
+    "attempt": 2,
+    "conclusion": "success",
+    "retries": [
+      {
+        "job": "native-linux-aarch64",
+        "reason": "Unchanged native POSIX DNS controller test returned Timeout under concurrent load; rerunning only the failed job passed."
+      }
+    ],
+    "skipped": [
+      "netem"
+    ]
+  }
+}

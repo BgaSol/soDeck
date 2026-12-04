@@ -1,0 +1,163 @@
+{
+  "component": "sodeck.network-proxy",
+  "version": "0.10.0",
+  "sourceCommit": "dff50fb32caf84bcf5920cfa4102bdaa5b3f8d88",
+  "packageRun": "https://github.com/BgaSol/soDeck/actions/runs/47307050622",
+  "release": null,
+  "published": false,
+  "verification": [
+    {
+      "id": "sodeck.network-proxy",
+      "version": "0.10.0",
+      "target": "aarch64-apple-darwin",
+      "commit": "dff50fb32caf84bcf5920cfa4102bdaa5b3f8d88",
+      "sha256": "d6241c68e06e3db1a35f8cf0b06f2f6e734f17226399c9ca8fbb5b8c689c2361",
+      "runId": "47307050622",
+      "toolCommit": "dff50fb32caf84bcf5920cfa4102bdaa5b3f8d88",
+      "passed": true,
+      "pluginIcons": [
+        "network"
+      ],
+      "dataDirectory": {
+        "unicode": true,
+        "extended": false,
+        "length": 361
+      },
+      "localization": {
+        "independentResources": true,
+        "orderedProcessCallbacks": true,
+        "viewContextPreserved": true
+      },
+      "tunnelCommands": true,
+      "groupedTunnelCommands": true,
+      "calls": []
+    },
+    {
+      "id": "sodeck.network-proxy",
+      "version": "0.10.0",
+      "target": "aarch64-pc-windows-msvc",
+      "commit": "dff50fb32caf84bcf5920cfa4102bdaa5b3f8d88",
+      "sha256": "f80a3db854201516ea7d4fd80df912da9d765c637fa32ce02c3d14fb7ca10e6f",
+      "runId": "47307050622",
+      "toolCommit": "dff50fb32caf84bcf5920cfa4102bdaa5b3f8d88",
+      "passed": true,
+      "pluginIcons": [
+        "network"
+      ],
+      "dataDirectory": {
+        "unicode": true,
+        "extended": true,
+        "length": 353
+      },
+      "localization": {
+        "independentResources": true,
+        "orderedProcessCallbacks": true,
+        "viewContextPreserved": true
+      },
+      "tunnelCommands": true,
+      "groupedTunnelCommands": true,
+      "calls": []
+    },
+    {
+      "id": "sodeck.network-proxy",
+      "version": "0.10.0",
+      "target": "aarch64-unknown-linux-gnu",
+      "commit": "dff50fb32caf84bcf5920cfa4102bdaa5b3f8d88",
+      "sha256": "bd94ec486137f95befd896e863cd6d529e176f90a11aabb7597db84dac4aec70",
+      "runId": "47307050622",
+      "toolCommit": "dff50fb32caf84bcf5920cfa4102bdaa5b3f8d88",
+      "passed": true,
+      "pluginIcons": [
+        "network"
+      ],
+      "dataDirectory": {
+        "unicode": true,
+        "extended": false,
+        "length": 317
+      },
+      "localization": {
+        "independentResources": true,
+        "orderedProcessCallbacks": true,
+        "viewContextPreserved": true
+      },
+      "tunnelCommands": true,
+      "groupedTunnelCommands": true,
+      "calls": []
+    },
+    {
+      "id": "sodeck.network-proxy",
+      "version": "0.10.0",
+      "target": "x86_64-pc-windows-msvc",
+      "commit": "dff50fb32caf84bcf5920cfa4102bdaa5b3f8d88",
+      "sha256": "40c5e9750e964f43fe56cc775f7a7f55854b8e52dece42baf2cff4254491aac7",
+      "runId": "47307050622",
+      "toolCommit": "dff50fb32caf84bcf5920cfa4102bdaa5b3f8d88",
+      "passed": true,
+      "pluginIcons": [
+        "network"
+      ],
+      "dataDirectory": {
+        "unicode": true,
+        "extended": true,
+        "length": 353
+      },
+      "localization": {
+        "independentResources": true,
+        "orderedProcessCallbacks": true,
+        "viewContextPreserved": true
+      },
+      "tunnelCommands": true,
+      "groupedTunnelCommands": true,
+      "calls": []
+    },
+    {
+      "id": "sodeck.network-proxy",
+      "version": "0.10.0",
+      "target": "x86_64-unknown-linux-gnu",
+      "commit": "dff50fb32caf84bcf5920cfa4102bdaa5b3f8d88",
+      "sha256": "98a2d01c7320d1d7892eb17f9c19b797d935ec496fbb7a148fd79d0713943731",
+      "runId": "47307050622",
+      "toolCommit": "dff50fb32caf84bcf5920cfa4102bdaa5b3f8d88",
+      "passed": true,
+      "pluginIcons": [
+        "network"
+      ],
+      "dataDirectory": {
+        "unicode": true,
+        "extended": false,
+        "length": 317
+      },
+      "localization": {
+        "independentResources": true,
+        "orderedProcessCallbacks": true,
+        "viewContextPreserved": true
+      },
+      "tunnelCommands": true,
+      "groupedTunnelCommands": true,
+      "calls": []
+    }
+  ],
+  "scope": [
+    "Five native platform architectures: actual archive architecture, resources, initialize, mount, dispose, exit",
+    "Actual packaged v1/v2 commands, address selection, concurrent target reservation, cancellation, storage failure and local port cleanup"
+  ],
+  "remaining": [
+    "Real IPv6 publishing and rootless/non-loopback Engine combinations",
+    "Native WebView screen-reader, multi-window and mixed-DPI checks"
+  ],
+  "sourceChecks": {
+    "url": "https://github.com/BgaSol/soDeck/actions/runs/47307035208",
+    "sourceCommit": "dff50fb32caf84bcf5920cfa4102bdaa5b3f8d88",
+    "attempt": 2,
+    "conclusion": "success",
+    "retries": [
+      {
+        "job": "native-linux-aarch64",
+        "reason": "Unchanged native POSIX DNS controller test returned Timeout under concurrent load; rerunning only the failed job passed."
+      }
+    ],
+    "skipped": [
+      "netem"
+    ]
+  }
+}
