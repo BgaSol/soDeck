@@ -1,0 +1,1083 @@
+{
+  "component": "core",
+  "version": "2.16.1",
+  "source": "d9c5c7375301db2a4aa3173a474fb3e6b1c2f3b9",
+  "packageRun": {
+    "id": 47316705333,
+    "source": "d9c5c7375301db2a4aa3173a474fb3e6b1c2f3b9",
+    "url": "https://github.com/BgaSol/soDeck/actions/runs/47316705333",
+    "attempt": 2,
+    "conclusion": "success",
+    "jobs": [
+      {
+        "name": "windows-x86_64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/47316705333/job/144992957287",
+        "steps": [
+          {
+            "name": "Build installer",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "name": "verify-macos-aarch64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/47316705333/job/144992957300",
+        "steps": [
+          {
+            "name": "Verify actual native packages",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "name": "macos-aarch64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/47316705333/job/144992957629",
+        "steps": [
+          {
+            "name": "Build installer",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "name": "verify-linux-aarch64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/47316705333/job/144992958920",
+        "steps": [
+          {
+            "name": "Verify actual native packages",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "name": "verify-linux-x86_64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/47316705333/job/144992959242",
+        "steps": [
+          {
+            "name": "Verify actual native packages",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "name": "verify-windows-x86_64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/47316705333/job/144992959693",
+        "steps": [
+          {
+            "name": "Verify actual native packages",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "name": "verify-windows-aarch64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/47316705333/job/144992960129",
+        "steps": [
+          {
+            "name": "Verify actual native packages",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "name": "windows-aarch64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/47316705333/job/144993022528",
+        "steps": [
+          {
+            "name": "Build installer",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "name": "linux-aarch64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/47316705333/job/144993036072",
+        "steps": [
+          {
+            "name": "Build installer",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "name": "linux-x86_64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/47316705333/job/144993041032",
+        "steps": [
+          {
+            "name": "Build installer",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "name": "preflight",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/47316705333/job/144993042051",
+        "steps": []
+      },
+      {
+        "name": "metadata",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/47316705333/job/144993837083",
+        "steps": [
+          {
+            "name": "Bind results to the original package bytes",
+            "conclusion": "success"
+          },
+          {
+            "name": "Prepare verified manifest and optional draft",
+            "conclusion": "success"
+          }
+        ]
+      }
+    ]
+  },
+  "check": {
+    "id": 47316702805,
+    "source": "d9c5c7375301db2a4aa3173a474fb3e6b1c2f3b9",
+    "url": "https://github.com/BgaSol/soDeck/actions/runs/47316702805",
+    "attempt": 1,
+    "conclusion": "success",
+    "jobs": [
+      {
+        "name": "select",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/47316702805/job/144985765562",
+        "steps": []
+      },
+      {
+        "name": "browser",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/47316702805/job/144985925343",
+        "steps": [
+          {
+            "name": "Run npm run ci:test -- ui:test",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run npm run ci:test -- terminal:input:test",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Run npm run ci:test -- terminal:history:test",
+            "conclusion": "skipped"
+          }
+        ]
+      },
+      {
+        "name": "native-windows-aarch64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/47316702805/job/144985925412",
+        "steps": [
+          {
+            "name": "Shared plugin client source tests",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Native core source tests",
+            "conclusion": "success"
+          },
+          {
+            "name": "Native network plugin source tests",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Native files plugin source tests",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Native terminal plugin source tests",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Native system status plugin source tests",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Native Docker plugin source tests",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Native MCP plugin source tests",
+            "conclusion": "skipped"
+          }
+        ]
+      },
+      {
+        "name": "native-windows-x86_64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/47316702805/job/144985925507",
+        "steps": [
+          {
+            "name": "Shared plugin client source tests",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Native core source tests",
+            "conclusion": "success"
+          },
+          {
+            "name": "Native network plugin source tests",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Native files plugin source tests",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Native terminal plugin source tests",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Native system status plugin source tests",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Native Docker plugin source tests",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Native MCP plugin source tests",
+            "conclusion": "skipped"
+          }
+        ]
+      },
+      {
+        "name": "native-linux-x86_64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/47316702805/job/144985925518",
+        "steps": [
+          {
+            "name": "Shared plugin client source tests",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Native core source tests",
+            "conclusion": "success"
+          },
+          {
+            "name": "Native network plugin source tests",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Native files plugin source tests",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Native terminal plugin source tests",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Native system status plugin source tests",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Native Docker plugin source tests",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Native MCP plugin source tests",
+            "conclusion": "skipped"
+          }
+        ]
+      },
+      {
+        "name": "checks",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/47316702805/job/144985925597",
+        "steps": []
+      },
+      {
+        "name": "native-linux-aarch64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/47316702805/job/144985925629",
+        "steps": [
+          {
+            "name": "Shared plugin client source tests",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Native core source tests",
+            "conclusion": "success"
+          },
+          {
+            "name": "Native network plugin source tests",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Native files plugin source tests",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Native terminal plugin source tests",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Native system status plugin source tests",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Native Docker plugin source tests",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Native MCP plugin source tests",
+            "conclusion": "skipped"
+          }
+        ]
+      },
+      {
+        "name": "native-macos-aarch64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/47316702805/job/144985925649",
+        "steps": [
+          {
+            "name": "Shared plugin client source tests",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Native core source tests",
+            "conclusion": "success"
+          },
+          {
+            "name": "Native network plugin source tests",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Native files plugin source tests",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Native terminal plugin source tests",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Native system status plugin source tests",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Native Docker plugin source tests",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Native MCP plugin source tests",
+            "conclusion": "skipped"
+          }
+        ]
+      },
+      {
+        "name": "netem",
+        "conclusion": "skipped",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/47316702805/job/144985928060",
+        "steps": []
+      },
+      {
+        "name": "integration-${{ matrix.name }}",
+        "conclusion": "skipped",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/47316702805/job/144985928699",
+        "steps": []
+      },
+      {
+        "name": "desktop",
+        "conclusion": "skipped",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/47316702805/job/144985929014",
+        "steps": []
+      },
+      {
+        "name": "format",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/47316702805/job/144990444271",
+        "steps": [
+          {
+            "name": "Report executed and skipped checks; reject failed or missing selected jobs",
+            "conclusion": "success"
+          }
+        ]
+      }
+    ]
+  },
+  "reports": [
+    {
+      "id": "sodeck.core",
+      "version": "2.16.1",
+      "target": "x86_64-pc-windows-msvc",
+      "commit": "d9c5c7375301db2a4aa3173a474fb3e6b1c2f3b9",
+      "rpmRelease": "1",
+      "files": [
+        {
+          "name": "SoDeck_2.16.1_x64-setup.exe",
+          "size": 8554782,
+          "sha256": "f88955de0016b12f00edd0b730cb67aa1e476253e0ff996ffa64ce99d84e2c50"
+        },
+        {
+          "name": "SoDeck_2.16.1_x64-setup.exe.sig",
+          "size": 436,
+          "sha256": "100866f7136ddabdc2ecf2c031aee4187e49b70786207e26b19f16045bd7695b"
+        }
+      ],
+      "toolCommit": "d9c5c7375301db2a4aa3173a474fb3e6b1c2f3b9",
+      "passed": true,
+      "windowsInstallModes": [
+        {
+          "mode": "CurrentUser",
+          "hive": "HKCU",
+          "install": "C:\\Users\\runneradmin\\AppData\\Local\\Programs\\SoDeck",
+          "passed": true
+        },
+        {
+          "mode": "AllUsers",
+          "hive": "HKLM",
+          "install": "C:\\Program Files\\SoDeck",
+          "passed": true
+        }
+      ],
+      "pluginIconsNative": true,
+      "logsMessagesNative": true,
+      "workbenchSelectionNative": {
+        "styles": true,
+        "childText": true,
+        "childField": true,
+        "hostDiagnostic": true,
+        "input": "DOM selection; no physical pointer or clipboard"
+      },
+      "updatesNative": {
+        "discovery": true,
+        "readsDuringCommit": true,
+        "navigation": true,
+        "controlSettled": true,
+        "network": false,
+        "installer": false
+      },
+      "localizationNative": {
+        "initialLanguage": true,
+        "languages": [
+          "en",
+          "zh-CN"
+        ],
+        "windows": 2,
+        "retainedShell": true,
+        "systemPreference": true,
+        "physicalIme": false,
+        "touchBarHardware": false
+      },
+      "serverSharingNative": true,
+      "desktopShellNative": true,
+      "desktopStartupNative": true,
+      "loginRegistrationIoNative": true,
+      "loginRestartNative": true
+    },
+    {
+      "id": "sodeck.core",
+      "version": "2.16.1",
+      "target": "aarch64-pc-windows-msvc",
+      "commit": "d9c5c7375301db2a4aa3173a474fb3e6b1c2f3b9",
+      "rpmRelease": "1",
+      "files": [
+        {
+          "name": "SoDeck_2.16.1_arm64-setup.exe",
+          "size": 7441748,
+          "sha256": "b4353b6df49ff2dc3b772bffdb8de6b60f915e58df5283f42e4e232f1f0a3a87"
+        },
+        {
+          "name": "SoDeck_2.16.1_arm64-setup.exe.sig",
+          "size": 440,
+          "sha256": "784f4a8d91a7bf7728170d0a0c5d23f98fd55bda77768d2dde118a1607b3ec13"
+        }
+      ],
+      "toolCommit": "d9c5c7375301db2a4aa3173a474fb3e6b1c2f3b9",
+      "passed": true,
+      "windowsInstallModes": [
+        {
+          "mode": "CurrentUser",
+          "hive": "HKCU",
+          "install": "C:\\Users\\runneradmin\\AppData\\Local\\Programs\\SoDeck",
+          "passed": true
+        },
+        {
+          "mode": "AllUsers",
+          "hive": "HKLM",
+          "install": "C:\\Program Files\\SoDeck",
+          "passed": true
+        }
+      ],
+      "pluginIconsNative": true,
+      "logsMessagesNative": true,
+      "workbenchSelectionNative": {
+        "styles": true,
+        "childText": true,
+        "childField": true,
+        "hostDiagnostic": true,
+        "input": "DOM selection; no physical pointer or clipboard"
+      },
+      "updatesNative": {
+        "discovery": true,
+        "readsDuringCommit": true,
+        "navigation": true,
+        "controlSettled": true,
+        "network": false,
+        "installer": false
+      },
+      "localizationNative": {
+        "initialLanguage": true,
+        "languages": [
+          "en",
+          "zh-CN"
+        ],
+        "windows": 2,
+        "retainedShell": true,
+        "systemPreference": true,
+        "physicalIme": false,
+        "touchBarHardware": false
+      },
+      "serverSharingNative": true,
+      "desktopShellNative": true,
+      "desktopStartupNative": true,
+      "loginRegistrationIoNative": true,
+      "loginRestartNative": true
+    },
+    {
+      "id": "sodeck.core",
+      "version": "2.16.1",
+      "target": "x86_64-unknown-linux-gnu",
+      "commit": "d9c5c7375301db2a4aa3173a474fb3e6b1c2f3b9",
+      "rpmRelease": "1",
+      "files": [
+        {
+          "name": "SoDeck_2.16.1_amd64.deb",
+          "size": 12494578,
+          "sha256": "8e07422b7c9b36fb04f7c0aa1c651977d5f3d0e5b7c4c1c38d17462f13cf992a"
+        },
+        {
+          "name": "SoDeck_2.16.1_amd64.deb.sig",
+          "size": 432,
+          "sha256": "8c18243ee3c029654890b272fb88dcb227cc12bdd93c6908ac60212ecb5662e4"
+        },
+        {
+          "name": "SoDeck-2.16.1-1.x86_64.rpm",
+          "size": 12499317,
+          "sha256": "70b1dd3f84e76234781a78ebc33e65ad11244963f94a154cd302d2b5532b4f96"
+        },
+        {
+          "name": "SoDeck-2.16.1-1.x86_64.rpm.sig",
+          "size": 436,
+          "sha256": "2c826a75439c117a7290c397a89b514c97af5f595010a05afcf401ae82b23032"
+        },
+        {
+          "name": "SoDeck_2.16.1_amd64.AppImage",
+          "size": 89987576,
+          "sha256": "2831949aef8bf4d02262bb95c10747cee988652580cdd1054d64c2b99523613d"
+        },
+        {
+          "name": "SoDeck_2.16.1_amd64.AppImage.sig",
+          "size": 440,
+          "sha256": "04837e190cb72019d3f6bb0eeb7c22f676c6a0a100807b76589dbd7174e392d5"
+        }
+      ],
+      "toolCommit": "d9c5c7375301db2a4aa3173a474fb3e6b1c2f3b9",
+      "passed": true,
+      "rpm": {
+        "file": "SoDeck-2.16.1-1.x86_64.rpm",
+        "sha256": "70b1dd3f84e76234781a78ebc33e65ad11244963f94a154cd302d2b5532b4f96",
+        "target": "x86_64-unknown-linux-gnu",
+        "version": "2.16.1",
+        "release": "1",
+        "image": "registry.fedoraproject.org/fedora@sha256:60ab130c75f57f3e6d2120946f4d0ced31315877b2a7eaee2ee2da8a39d73fe1",
+        "fedora": "44",
+        "passed": true,
+        "requires": [
+          "libayatana-appindicator3.so.1()(64bit)",
+          "libgtk-3.so.0()(64bit)",
+          "libwebkit2gtk-4.1.so.0()(64bit)",
+          "rpmlib(CompressedFileNames) <= 3.0.4-1",
+          "rpmlib(FileDigests) <= 4.6.0-1",
+          "rpmlib(PayloadFilesHavePrefix) <= 4.0-1"
+        ],
+        "installed": true,
+        "linked": true,
+        "resources": true,
+        "launched": true,
+        "reinstalled": true,
+        "persisted": true,
+        "uninstalled": true,
+        "dataRetained": true
+      },
+      "pluginIconsNative": true,
+      "logsMessagesNative": true,
+      "workbenchSelectionNative": {
+        "styles": true,
+        "childText": true,
+        "childField": true,
+        "hostDiagnostic": true,
+        "input": "DOM selection; no physical pointer or clipboard"
+      },
+      "updatesNative": {
+        "discovery": true,
+        "readsDuringCommit": true,
+        "navigation": true,
+        "controlSettled": true,
+        "network": false,
+        "installer": false
+      },
+      "localizationNative": {
+        "initialLanguage": true,
+        "languages": [
+          "en",
+          "zh-CN"
+        ],
+        "windows": 2,
+        "retainedShell": true,
+        "systemPreference": true,
+        "physicalIme": false,
+        "touchBarHardware": false
+      },
+      "serverSharingNative": true,
+      "desktopShellNative": true,
+      "desktopStartupNative": true,
+      "loginRegistrationIoNative": true,
+      "loginRestartNative": true
+    },
+    {
+      "id": "sodeck.core",
+      "version": "2.16.1",
+      "target": "aarch64-unknown-linux-gnu",
+      "commit": "d9c5c7375301db2a4aa3173a474fb3e6b1c2f3b9",
+      "rpmRelease": "1",
+      "files": [
+        {
+          "name": "SoDeck_2.16.1_arm64.deb",
+          "size": 11617806,
+          "sha256": "a622561e94546f1c3b1c0b18ec2284de1bf4c7bc0b085bc30bdd6a951dc2b88d"
+        },
+        {
+          "name": "SoDeck_2.16.1_arm64.deb.sig",
+          "size": 432,
+          "sha256": "22acc0c3d91f2d9a73fdebf2ecb5a0d6f6948ea61bf8a0d762d9e1c72e93c209"
+        },
+        {
+          "name": "SoDeck-2.16.1-1.aarch64.rpm",
+          "size": 11623306,
+          "sha256": "5a7ee53f91a74c7a40f1eee9f716e6f914672b0dd2090efda1e17f708a95597f"
+        },
+        {
+          "name": "SoDeck-2.16.1-1.aarch64.rpm.sig",
+          "size": 436,
+          "sha256": "b4d6609a4d2e8db4d3125ed2a8b4fb4a88a3ed4fc6de6bf4f4c1ac721d198f07"
+        },
+        {
+          "name": "SoDeck_2.16.1_aarch64.AppImage",
+          "size": 87214600,
+          "sha256": "db3da8673bed9e09b27276f241c64e8539e1e6f27363325302752c5adb8c878a"
+        },
+        {
+          "name": "SoDeck_2.16.1_aarch64.AppImage.sig",
+          "size": 440,
+          "sha256": "7d89d147bf183927c17a243e59b6780a0e4d4fd196810f810f803ca6ecfe86ce"
+        }
+      ],
+      "toolCommit": "d9c5c7375301db2a4aa3173a474fb3e6b1c2f3b9",
+      "passed": true,
+      "rpm": {
+        "file": "SoDeck-2.16.1-1.aarch64.rpm",
+        "sha256": "5a7ee53f91a74c7a40f1eee9f716e6f914672b0dd2090efda1e17f708a95597f",
+        "target": "aarch64-unknown-linux-gnu",
+        "version": "2.16.1",
+        "release": "1",
+        "image": "registry.fedoraproject.org/fedora@sha256:137d3eb68f9eb500092733590e5989a0f3b6f2a14886b5c6dfb5c3d67dd4483d",
+        "fedora": "44",
+        "passed": true,
+        "requires": [
+          "libayatana-appindicator3.so.1()(64bit)",
+          "libgtk-3.so.0()(64bit)",
+          "libwebkit2gtk-4.1.so.0()(64bit)",
+          "rpmlib(CompressedFileNames) <= 3.0.4-1",
+          "rpmlib(FileDigests) <= 4.6.0-1",
+          "rpmlib(PayloadFilesHavePrefix) <= 4.0-1"
+        ],
+        "installed": true,
+        "linked": true,
+        "resources": true,
+        "launched": true,
+        "reinstalled": true,
+        "persisted": true,
+        "uninstalled": true,
+        "dataRetained": true
+      },
+      "pluginIconsNative": true,
+      "logsMessagesNative": true,
+      "workbenchSelectionNative": {
+        "styles": true,
+        "childText": true,
+        "childField": true,
+        "hostDiagnostic": true,
+        "input": "DOM selection; no physical pointer or clipboard"
+      },
+      "updatesNative": {
+        "discovery": true,
+        "readsDuringCommit": true,
+        "navigation": true,
+        "controlSettled": true,
+        "network": false,
+        "installer": false
+      },
+      "localizationNative": {
+        "initialLanguage": true,
+        "languages": [
+          "en",
+          "zh-CN"
+        ],
+        "windows": 2,
+        "retainedShell": true,
+        "systemPreference": true,
+        "physicalIme": false,
+        "touchBarHardware": false
+      },
+      "serverSharingNative": true,
+      "desktopShellNative": true,
+      "desktopStartupNative": true,
+      "loginRegistrationIoNative": true,
+      "loginRestartNative": true
+    },
+    {
+      "id": "sodeck.core",
+      "version": "2.16.1",
+      "target": "aarch64-apple-darwin",
+      "commit": "d9c5c7375301db2a4aa3173a474fb3e6b1c2f3b9",
+      "rpmRelease": "1",
+      "files": [
+        {
+          "name": "SoDeck_2.16.1_aarch64.dmg",
+          "size": 11153711,
+          "sha256": "3b98a9a3d65a1170f7e341accb7ef9d4ce97b4b9e35f47ca8b4b0ca24d77704d"
+        },
+        {
+          "name": "SoDeck_2.16.1_aarch64.app.tar.gz",
+          "size": 11450432,
+          "sha256": "f512ff02a406993b629f5c995dcec6a0f175d9eefbd0159af2ddbab8b17e6b52"
+        },
+        {
+          "name": "SoDeck_2.16.1_aarch64.app.tar.gz.sig",
+          "size": 424,
+          "sha256": "a0bcd9e440b9cecb9614989e67f0630423ad4a4b093d18cf8e32fd7f14b12717"
+        }
+      ],
+      "toolCommit": "d9c5c7375301db2a4aa3173a474fb3e6b1c2f3b9",
+      "passed": true,
+      "macosLoginServiceNative": true,
+      "macosBundleIdentityNative": true,
+      "pluginIconsNative": true,
+      "logsMessagesNative": true,
+      "workbenchSelectionNative": {
+        "styles": true,
+        "childText": true,
+        "childField": true,
+        "hostDiagnostic": true,
+        "input": "DOM selection; no physical pointer or clipboard"
+      },
+      "updatesNative": {
+        "discovery": true,
+        "readsDuringCommit": true,
+        "navigation": true,
+        "controlSettled": true,
+        "network": false,
+        "installer": false
+      },
+      "localizationNative": {
+        "initialLanguage": true,
+        "languages": [
+          "en",
+          "zh-CN"
+        ],
+        "windows": 2,
+        "retainedShell": true,
+        "systemPreference": true,
+        "physicalIme": false,
+        "touchBarHardware": false
+      },
+      "serverSharingNative": true,
+      "desktopShellNative": true,
+      "desktopStartupNative": true,
+      "loginRegistrationIoNative": true,
+      "loginRestartNative": true,
+      "macosApplicationPolicyNative": true
+    }
+  ],
+  "release": {
+    "id": 469025908,
+    "tag": "v2.16.1",
+    "url": "https://github.com/BgaSol/soDeck/releases/tag/v2.16.1",
+    "draft": false,
+    "publishedAt": "2026-12-04T10:49:30Z"
+  },
+  "latestCoreBefore": "v2.15.1",
+  "manifest": {
+    "id": "sodeck.core",
+    "version": "2.16.1",
+    "apiVersion": "2.3",
+    "notes": "# SoDeck 2.16.1\n\n新增可关闭的冬日飘雪：每年 11 月至次年 2 月，在窗口顶部显示稀疏雪花与薄积雪。\n\n- 在“设置 → 通用 → 外观 → 冬日飘雪”立即开关，核心保存偏好并同步各窗口，重启后保留。\n- 装饰不拦截鼠标和键盘，不进入插件页面；隐藏窗口释放雪花，“减少动态效果”保留静态积雪。\n- 设置保存等待读回新快照，避免旧快照短暂把开关、主题或关闭行为画回原值。\n- 保留三主题表现和保存失败反馈。未新增生产依赖，插件 API 保持 2.3。\n\n提供 Windows x86_64/ARM64、Linux x86_64/ARM64 和 macOS ARM64 的原生安装包及签名更新包。Docker 0.15.0 和网络隧道 0.10.0 提供新的端口分组与隧道复用，通过插件独立更新，核心安装包不包含业务插件。\n\n同源检查、五平台原生构建和实际包验收范围见 [版本记录](https://github.com/BgaSol/soDeck/blob/main/docs/releases/v2.16.1.md)。未发布的 2.16.0 候选在 UI 回归发现状态读回问题后由本版替代。尚未执行五平台雪花深度视觉、物理输入／混合 DPI、正式旧版安装升级或真实注销登录专项。\n",
+    "platforms": {
+      "x86_64-pc-windows-msvc": {
+        "url": "https://github.com/BgaSol/soDeck/releases/download/v2.16.1/SoDeck_2.16.1_x64-setup.exe",
+        "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTT0JaaTJOWDdGalVrTXFYY0U1Ym1uY2xxNU5MY01HbXM3ZkdsL1l3dEt2Y3RlQVBFeU9pQldic1cybWdXOURHSzY0RUhkVXIzVHFKVUhBdDJKYUlGTzRjM1o1TEZ0RlFrPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MzgwNTc5CWZpbGU6U29EZWNrXzIuMTYuMV94NjQtc2V0dXAuZXhlCXZlcnNpb246Mi4xNi4xCkNZdWk2RFRjdkc2T1FJbWlUd09RTVh5UDU3cnBCRU91ZktqNFo3YzNCOEljeXl4ODczZDRPQkEwd2k3MjFPYlNQcStsT1BpMnlPaTJOOG1haVpxRkRBPT0K"
+      },
+      "aarch64-pc-windows-msvc": {
+        "url": "https://github.com/BgaSol/soDeck/releases/download/v2.16.1/SoDeck_2.16.1_arm64-setup.exe",
+        "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTT0JaaTJOWDdGamFrSlh6c05hTWVpM3JtZVFDb0hlNXU1c3hScTU5ZjRaWTEwSEY5RVFyOW1kY3lOZzI1djNJZE14Z3laY2w4RThIOC9URWZmNFhVazlaL29mamJrdEFjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MzgwNTc0CWZpbGU6U29EZWNrXzIuMTYuMV9hcm02NC1zZXR1cC5leGUJdmVyc2lvbjoyLjE2LjEKaDR4NHlsRVRmdHV3NVNieGYvRXNJdHVrc0RiYjZqYVh1ZWZjcEdSQ1JKem1pUnJoSkhrRUpKMUtQR1lTd2Z3WkRQREtNTGFXd2hWYzhueVR3SWlxQUE9PQo="
+      },
+      "x86_64-unknown-linux-gnu": {
+        "url": "https://github.com/BgaSol/soDeck/releases/download/v2.16.1/SoDeck_2.16.1_amd64.AppImage",
+        "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTT0JaaTJOWDdGamE0dEdHZmNld1MxRnZUdGNOSStFV0xHSkU5NmQyOFNGTW1VWVNjS0MyOGJoTW1wekh3bWRqSFBTOVBvVTN6alRBbysvTEZpcjZ0U2tTU2c0NGU5ZFFRPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MzgwNTc4CWZpbGU6U29EZWNrXzIuMTYuMV9hbWQ2NC5BcHBJbWFnZQl2ZXJzaW9uOjIuMTYuMQpLUldvUXJHMHNWSW83Vi94VkFDQUdoNVNtK2daZU9ZVzhQQndqQ28vYk5tYTh3Q3MwK3dCVUpJY1dseHBJa1FlbEt4dlRWYkR4ZHcrWHVaaW8waE1EQT09Cg=="
+      },
+      "aarch64-unknown-linux-gnu": {
+        "url": "https://github.com/BgaSol/soDeck/releases/download/v2.16.1/SoDeck_2.16.1_aarch64.AppImage",
+        "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTT0JaaTJOWDdGalFOKzJWNjh5NEFCWVZRcUJkbzhucW0xSUdwdEQ0TThHVG5iZTNPVmNwdGNtTVpkRjFjOExUZE1BVE5WcTZlYk9XZWVnT2Rwdkc2VTZCdWRUOW9sVEFBPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MzgwNTQ4CWZpbGU6U29EZWNrXzIuMTYuMV9hYXJjaDY0LkFwcEltYWdlCXZlcnNpb246Mi4xNi4xCnhMOUo4U1pVM0FnVDdvM3luUGo3OTF2MGhNZ1o1c3M0U2JieTdOY3ByL3o4MTkrRlEzUU9QUzM5anlZeW1xMmg5bSt6bm0yVTVvRCtTUmlxMGFwVkFnPT0K"
+      },
+      "aarch64-apple-darwin": {
+        "url": "https://github.com/BgaSol/soDeck/releases/download/v2.16.1/SoDeck_2.16.1_aarch64.app.tar.gz",
+        "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTT0JaaTJOWDdGalZVVHA1cDVTYjVabk1qYThYL2xyeGU5NzFUZmNXWGoyV3llWXh5ZTZROEVzNlQvdkY4MU0weFhYVUp6L2NmSTR6UU01QUhIS2E4cEQxMkJVRDVmeUFFPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MzgwNDUzCWZpbGU6U29EZWNrLmFwcC50YXIuZ3oJdmVyc2lvbjoyLjE2LjEKTUQvdkpQdnBOaWdDR2phMDJGS0thNkNFUmNRSXEyQVhNcEV1dnkxeG55MUVWVHc2MDY1dVlyTDdHRFhnTXNkdVB0bjdiWUpiQUMwRUw3ekVYaVpVQXc9PQo="
+      }
+    }
+  },
+  "assets": [
+    {
+      "name": "core-update.json",
+      "size": 4342,
+      "sha256": "b6c1d273e32bec6e7e947e29f79bed3bbaad086d62b4e39664d33da8ad706902",
+      "id": 831715610,
+      "url": "https://github.com/BgaSol/soDeck/releases/download/v2.16.1/core-update.json",
+      "anonymous": true
+    },
+    {
+      "name": "SoDeck_2.16.1_aarch64.app.tar.gz",
+      "size": 11450432,
+      "sha256": "f512ff02a406993b629f5c995dcec6a0f175d9eefbd0159af2ddbab8b17e6b52",
+      "id": 831710394,
+      "url": "https://github.com/BgaSol/soDeck/releases/download/v2.16.1/SoDeck_2.16.1_aarch64.app.tar.gz",
+      "anonymous": true
+    },
+    {
+      "name": "SoDeck_2.16.1_aarch64.app.tar.gz.sig",
+      "size": 424,
+      "sha256": "a0bcd9e440b9cecb9614989e67f0630423ad4a4b093d18cf8e32fd7f14b12717",
+      "id": 831710497,
+      "url": "https://github.com/BgaSol/soDeck/releases/download/v2.16.1/SoDeck_2.16.1_aarch64.app.tar.gz.sig",
+      "anonymous": true
+    },
+    {
+      "name": "SoDeck_2.16.1_aarch64.AppImage",
+      "size": 87214600,
+      "sha256": "db3da8673bed9e09b27276f241c64e8539e1e6f27363325302752c5adb8c878a",
+      "id": 831710982,
+      "url": "https://github.com/BgaSol/soDeck/releases/download/v2.16.1/SoDeck_2.16.1_aarch64.AppImage",
+      "anonymous": true
+    },
+    {
+      "name": "SoDeck_2.16.1_aarch64.AppImage.sig",
+      "size": 440,
+      "sha256": "7d89d147bf183927c17a243e59b6780a0e4d4fd196810f810f803ca6ecfe86ce",
+      "id": 831711227,
+      "url": "https://github.com/BgaSol/soDeck/releases/download/v2.16.1/SoDeck_2.16.1_aarch64.AppImage.sig",
+      "anonymous": true
+    },
+    {
+      "name": "SoDeck_2.16.1_aarch64.dmg",
+      "size": 11153711,
+      "sha256": "3b98a9a3d65a1170f7e341accb7ef9d4ce97b4b9e35f47ca8b4b0ca24d77704d",
+      "id": 831710314,
+      "url": "https://github.com/BgaSol/soDeck/releases/download/v2.16.1/SoDeck_2.16.1_aarch64.dmg",
+      "anonymous": true
+    },
+    {
+      "name": "SoDeck_2.16.1_amd64.AppImage",
+      "size": 89987576,
+      "sha256": "2831949aef8bf4d02262bb95c10747cee988652580cdd1054d64c2b99523613d",
+      "id": 831711584,
+      "url": "https://github.com/BgaSol/soDeck/releases/download/v2.16.1/SoDeck_2.16.1_amd64.AppImage",
+      "anonymous": true
+    },
+    {
+      "name": "SoDeck_2.16.1_amd64.AppImage.sig",
+      "size": 440,
+      "sha256": "04837e190cb72019d3f6bb0eeb7c22f676c6a0a100807b76589dbd7174e392d5",
+      "id": 831711780,
+      "url": "https://github.com/BgaSol/soDeck/releases/download/v2.16.1/SoDeck_2.16.1_amd64.AppImage.sig",
+      "anonymous": true
+    },
+    {
+      "name": "SoDeck_2.16.1_amd64.deb",
+      "size": 12494578,
+      "sha256": "8e07422b7c9b36fb04f7c0aa1c651977d5f3d0e5b7c4c1c38d17462f13cf992a",
+      "id": 831711372,
+      "url": "https://github.com/BgaSol/soDeck/releases/download/v2.16.1/SoDeck_2.16.1_amd64.deb",
+      "anonymous": true
+    },
+    {
+      "name": "SoDeck_2.16.1_amd64.deb.sig",
+      "size": 432,
+      "sha256": "8c18243ee3c029654890b272fb88dcb227cc12bdd93c6908ac60212ecb5662e4",
+      "id": 831711437,
+      "url": "https://github.com/BgaSol/soDeck/releases/download/v2.16.1/SoDeck_2.16.1_amd64.deb.sig",
+      "anonymous": true
+    },
+    {
+      "name": "SoDeck_2.16.1_arm64-setup.exe",
+      "size": 7441748,
+      "sha256": "b4353b6df49ff2dc3b772bffdb8de6b60f915e58df5283f42e4e232f1f0a3a87",
+      "id": 831710541,
+      "url": "https://github.com/BgaSol/soDeck/releases/download/v2.16.1/SoDeck_2.16.1_arm64-setup.exe",
+      "anonymous": true
+    },
+    {
+      "name": "SoDeck_2.16.1_arm64-setup.exe.sig",
+      "size": 440,
+      "sha256": "784f4a8d91a7bf7728170d0a0c5d23f98fd55bda77768d2dde118a1607b3ec13",
+      "id": 831710661,
+      "url": "https://github.com/BgaSol/soDeck/releases/download/v2.16.1/SoDeck_2.16.1_arm64-setup.exe.sig",
+      "anonymous": true
+    },
+    {
+      "name": "SoDeck_2.16.1_arm64.deb",
+      "size": 11617806,
+      "sha256": "a622561e94546f1c3b1c0b18ec2284de1bf4c7bc0b085bc30bdd6a951dc2b88d",
+      "id": 831710700,
+      "url": "https://github.com/BgaSol/soDeck/releases/download/v2.16.1/SoDeck_2.16.1_arm64.deb",
+      "anonymous": true
+    },
+    {
+      "name": "SoDeck_2.16.1_arm64.deb.sig",
+      "size": 432,
+      "sha256": "22acc0c3d91f2d9a73fdebf2ecb5a0d6f6948ea61bf8a0d762d9e1c72e93c209",
+      "id": 831710782,
+      "url": "https://github.com/BgaSol/soDeck/releases/download/v2.16.1/SoDeck_2.16.1_arm64.deb.sig",
+      "anonymous": true
+    },
+    {
+      "name": "SoDeck_2.16.1_x64-setup.exe",
+      "size": 8554782,
+      "sha256": "f88955de0016b12f00edd0b730cb67aa1e476253e0ff996ffa64ce99d84e2c50",
+      "id": 831711258,
+      "url": "https://github.com/BgaSol/soDeck/releases/download/v2.16.1/SoDeck_2.16.1_x64-setup.exe",
+      "anonymous": true
+    },
+    {
+      "name": "SoDeck_2.16.1_x64-setup.exe.sig",
+      "size": 436,
+      "sha256": "100866f7136ddabdc2ecf2c031aee4187e49b70786207e26b19f16045bd7695b",
+      "id": 831711320,
+      "url": "https://github.com/BgaSol/soDeck/releases/download/v2.16.1/SoDeck_2.16.1_x64-setup.exe.sig",
+      "anonymous": true
+    },
+    {
+      "name": "SoDeck-2.16.1-1.aarch64.rpm",
+      "size": 11623306,
+      "sha256": "5a7ee53f91a74c7a40f1eee9f716e6f914672b0dd2090efda1e17f708a95597f",
+      "id": 831710849,
+      "url": "https://github.com/BgaSol/soDeck/releases/download/v2.16.1/SoDeck-2.16.1-1.aarch64.rpm",
+      "anonymous": true
+    },
+    {
+      "name": "SoDeck-2.16.1-1.aarch64.rpm.sig",
+      "size": 436,
+      "sha256": "b4d6609a4d2e8db4d3125ed2a8b4fb4a88a3ed4fc6de6bf4f4c1ac721d198f07",
+      "id": 831710925,
+      "url": "https://github.com/BgaSol/soDeck/releases/download/v2.16.1/SoDeck-2.16.1-1.aarch64.rpm.sig",
+      "anonymous": true
+    },
+    {
+      "name": "SoDeck-2.16.1-1.x86_64.rpm",
+      "size": 12499317,
+      "sha256": "70b1dd3f84e76234781a78ebc33e65ad11244963f94a154cd302d2b5532b4f96",
+      "id": 831711476,
+      "url": "https://github.com/BgaSol/soDeck/releases/download/v2.16.1/SoDeck-2.16.1-1.x86_64.rpm",
+      "anonymous": true
+    },
+    {
+      "name": "SoDeck-2.16.1-1.x86_64.rpm.sig",
+      "size": 436,
+      "sha256": "2c826a75439c117a7290c397a89b514c97af5f595010a05afcf401ae82b23032",
+      "id": 831711528,
+      "url": "https://github.com/BgaSol/soDeck/releases/download/v2.16.1/SoDeck-2.16.1-1.x86_64.rpm.sig",
+      "anonymous": true
+    }
+  ],
+  "scope": [
+    "Same-source selected checks",
+    "Five native builds and signed updater packages",
+    "Actual EXE/DEB/RPM/AppImage/DMG/updater archive verification, data reopen and exit"
+  ],
+  "limitations": [
+    "No five-platform deep native snowfall visual/device tests",
+    "No formal old-version installed upgrade, physical IME/screen reader/mixed DPI, real logout/login, or netem"
+  ],
+  "local": {
+    "typeAndFormat": "passed",
+    "scripts": 308,
+    "coreTestsPassed": 448,
+    "coreTestsIgnored": 22,
+    "delayedReadbackRegression": "Failed on old implementation, passed after the fix",
+    "shellNavigation": "passed",
+    "productionUiChecks": 24
+  },
+  "supersededCandidate": {
+    "version": "2.16.0",
+    "source": "bb06ee4d8313d29a79c2c1e9ade3654c52402d33",
+    "run": "https://github.com/BgaSol/soDeck/actions/runs/47312465681",
+    "check": "https://github.com/BgaSol/soDeck/actions/runs/47312461741",
+    "published": false,
+    "reason": "Production UI click exposed a saved snow switch briefly reverting to the old snapshot; controlled readback regression reproduced it. Shell completion now waits through queued fresh application reads.",
+    "interruptions": "Initial Check was cancelled by a later evidence push; attempt 2 exposed the checkbox failure; attempt 3 was superseded by the fixed candidate.",
+    "draftAndTagRemoved": true
+  },
+  "retries": [
+    {
+      "runId": 47316705333,
+      "attempt": 1,
+      "job": "verify-macos-aarch64",
+      "error": "Second open did not show the original main window; macOS rejected application presentation policy",
+      "sourceAndPackagesUnchanged": true,
+      "recovery": "Reran only the failed macOS verification and dependent metadata",
+      "failedReport": {
+        "id": "sodeck.core",
+        "version": "2.16.1",
+        "target": "aarch64-apple-darwin",
+        "commit": "d9c5c7375301db2a4aa3173a474fb3e6b1c2f3b9",
+        "rpmRelease": "1",
+        "files": [
+          {
+            "name": "SoDeck_2.16.1_aarch64.dmg",
+            "size": 11153711,
+            "sha256": "3b98a9a3d65a1170f7e341accb7ef9d4ce97b4b9e35f47ca8b4b0ca24d77704d"
+          },
+          {
+            "name": "SoDeck_2.16.1_aarch64.app.tar.gz",
+            "size": 11450432,
+            "sha256": "f512ff02a406993b629f5c995dcec6a0f175d9eefbd0159af2ddbab8b17e6b52"
+          },
+          {
+            "name": "SoDeck_2.16.1_aarch64.app.tar.gz.sig",
+            "size": 424,
+            "sha256": "a0bcd9e440b9cecb9614989e67f0630423ad4a4b093d18cf8e32fd7f14b12717"
+          }
+        ],
+        "toolCommit": "d9c5c7375301db2a4aa3173a474fb3e6b1c2f3b9",
+        "passed": false,
+        "error": "AssertionError [ERR_ASSERTION]: /Users/runner/hostedtoolcache/node/24.22.0/arm64/bin/node failed: 1/null\n\n1 !== 0\n\n    at run (file:///Users/runner/work/soDeck/soDeck/scripts/test-core-package.mjs:19:10)\n    at smoke (file:///Users/runner/work/soDeck/soDeck/scripts/test-core-package.mjs:31:10)\n    at file:///Users/runner/work/soDeck/soDeck/scripts/test-core-package.mjs:86:52\n    at ModuleJob.run (node:internal/modules/esm/module_job:561:25)\n    at async node:internal/modules/esm/loader:647:26\n    at async asyncRunEntryPointWithESMLoader (node:internal/modules/run_main:101:5)"
+      }
+    }
+  ],
+  "publicValidation": {
+    "verifiedAt": "2026-12-04T10:51:05.969Z",
+    "anonymous": true,
+    "assetCount": 20,
+    "latestCoreTag": "v2.16.1"
+  }
+}
