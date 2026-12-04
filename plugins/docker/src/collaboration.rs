@@ -1,8 +1,4 @@
-use crate::{
-    cli,
-    connection::Snapshot,
-    ports::{self, Binding},
-};
+use crate::{cli, connection::Snapshot};
 use serde_json::{json, Value};
 use sodeck_plugin_client::{commands::Ticket, Client};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,34 +84,10 @@ pub fn prepare(
                 json!({"version":1,"title":crate::localization::in_language(language,"collaboration.terminalTitle",json!({"name":crate::commands::text(container["Name"].as_str().unwrap_or("Docker").trim_start_matches('/'),100)}),"{name} · 容器"),"launch":{"kind":"command","command":prepared.terminal_command()?},"directoryIntegration":"off"}),
             )
         }
-        Kind::Tunnel => {
-            let binding: Binding =
-                serde_json::from_value(input["binding"].clone()).map_err(|_| {
-                    crate::localization::in_language(
-                        language,
-                        "collaboration.bindingInvalid",
-                        serde_json::json!({}),
-                        "端口绑定身份无效",
-                    )
-                })?;
-            let destination = ports::verify(language, container, &binding)?;
-            let name = format!(
-                "Docker · {} · {}/tcp → {}",
-                container["Name"]
-                    .as_str()
-                    .unwrap_or("Docker")
-                    .trim_start_matches('/'),
-                binding.container_port,
-                binding.host_port
-            )
-            .chars()
-            .take(128)
-            .collect::<String>();
-            (
-                "network.tcpForward.ensure.v1",
-                json!({"version":1,"target":destination,"suggestedName":name,"selectedRule":input["selectedRule"]}),
-            )
-        }
+        Kind::Tunnel => (
+            "network.tcpForward.ensure.v2",
+            crate::port_tunnels::prepare(language, container, input)?,
+        ),
     };
     Ok(Ticket::new(
         context.clone(),

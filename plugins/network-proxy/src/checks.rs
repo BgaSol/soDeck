@@ -20,8 +20,24 @@ pub fn check(
     rule: &Value,
     target: &Value,
 ) -> Result<Value, NetworkFailure> {
+    check_until(
+        c,
+        listener,
+        snapshot,
+        rule,
+        target,
+        Instant::now() + Duration::from_secs(11),
+    )
+}
+pub(crate) fn check_until(
+    c: &Client,
+    listener: &str,
+    snapshot: &Value,
+    rule: &Value,
+    target: &Value,
+    deadline: Instant,
+) -> Result<Value, NetworkFailure> {
     let language = || c.locale().language;
-    let began = Instant::now();
     if rule["type"] == "tcpForward" {
         let probe = format!(
             "check-{}",
@@ -43,7 +59,7 @@ pub fn check(
         })
         .and_then(|params| c.request(api::call::ListenerProbe(params)))
         .map_err(|error| failure::rpc(language(), error))?;
-        while began.elapsed() < Duration::from_secs(11) {
+        while Instant::now() < deadline {
             let s = c
                 .request(api::call::ListenerSnapshot(api::Listener {
                     listener_id: listener.to_string(),

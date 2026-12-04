@@ -60,6 +60,7 @@ pub struct App {
     pub checks: HashMap<String, Value>,
     pub sequence: u64,
     pub write_view: Option<String>,
+    pub creation: Option<crate::target_selection::Creation>,
 }
 pub fn name(rule: &Rule) -> String {
     name_localized(
@@ -117,6 +118,27 @@ impl App {
         id: &str,
         language: sodeck_plugin_client::protocol::localization::Language,
     ) -> Result<(), String> {
+        let rule = self
+            .rules
+            .items
+            .iter()
+            .find(|r| r.id == id && self.views.get(view).is_some_and(|v| r.server == v.server))
+            .ok_or(crate::localization::text(
+                language,
+                "runtime.missingRule",
+                &json!({}),
+                "规则不存在",
+            ))?
+            .clone();
+        self.start_rule(view, rule, language)
+    }
+    pub(crate) fn start_rule(
+        &mut self,
+        view: &str,
+        rule: Rule,
+        language: sodeck_plugin_client::protocol::localization::Language,
+    ) -> Result<(), String> {
+        let id = rule.id.clone();
         let v = self.views.get(view).ok_or(crate::localization::text(
             language,
             "runtime.workspaceClosed",
@@ -132,7 +154,7 @@ impl App {
             )
             .into());
         }
-        if self.runs.get(id).is_some_and(|r| {
+        if self.runs.get(&id).is_some_and(|r| {
             r.snapshot["cleanupComplete"] != true || !r.released || r.query_error.is_some()
         }) {
             return Err(crate::localization::text(
@@ -154,18 +176,6 @@ impl App {
             )
             .into());
         }
-        let rule = self
-            .rules
-            .items
-            .iter()
-            .find(|r| r.id == id && r.server == v.server)
-            .ok_or(crate::localization::text(
-                language,
-                "runtime.missingRule",
-                &json!({}),
-                "规则不存在",
-            ))?
-            .clone();
         self.sequence = self
             .sequence
             .checked_add(1)
@@ -177,7 +187,7 @@ impl App {
             ))?;
         let request = json!({"viewId":view,"expectedContext":v.context,"operationId":format!("{id}/{}",self.sequence),"sequence":self.sequence.to_string(),"bind":rule.value()["bind"]});
         self.runs.insert(
-            id.into(),
+            id.clone(),
             Run {
                 rule,
                 view: view.into(),
@@ -194,7 +204,7 @@ impl App {
                 clients: HashMap::new(),
             },
         );
-        self.checks.remove(id);
+        self.checks.remove(&id);
         Ok(())
     }
     pub fn stop(&mut self, id: &str) -> Result<(), String> {
@@ -661,6 +671,7 @@ mod tests {
             checks: (0..21)
                 .map(|i| (format!("rule-{i}"), json!({"ok":true})))
                 .collect(),
+            creation: None,
             sequence: 0,
             write_view: None,
         };

@@ -230,5 +230,12 @@
   "runtime.targetMissing": "The TCP rule has no target",
   "runtime.negotiationResponse": "The negotiation response is invalid",
   "params.listener": "The listener request parameters are invalid",
-  "params.listenerCreate": "The listener creation parameters are invalid"
+  "params.listenerCreate": "The listener creation parameters are invalid",
+  "selection.busy": "changeBusy: A tunnel address is being selected. Wait for the original request.",
+  "selection.invalid": "invalidParams: Provide one literal target, or two targets from different IP families using the same port.",
+  "selection.timeout": "tunnelStateUnknown: Address selection timed out. Query the original request.",
+  "selection.cancelled": "cancelled: Address selection was cancelled.",
+  "selection.cleaning": "Cleaning up the temporary address check…",
+  "selection.checking": "Selecting an address for the new tunnel…",
+  "selection.cancel": "Cancel check"
 }

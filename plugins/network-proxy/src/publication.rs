@@ -112,20 +112,20 @@ pub fn start(service: Arc<Service>, client: Client, receive: Receiver<()>) {
                     });
                     (rule.id.clone(),json!({"version":1,"rule":Rule::value(rule),"run":run,"check":a.checks.get(&rule.id).map(summary)}))
                 }).collect::<Vec<_>>();
-                (id.clone(),v.context.clone(),a.rules.error.clone(),rows)
+                (id.clone(),v.context.clone(),a.rules.error.clone(),rows,a.creation.as_ref().filter(|s|s.context==v.context).map(|s|s.summary()))
             }).collect::<Vec<_>>()
             };
             let live = plans
                 .iter()
-                .map(|(view, context, _, _)| json!([context, view]).to_string())
+                .map(|(view, context, _, _, _)| json!([context, view]).to_string())
                 .collect::<Vec<_>>();
             cache.retain(|key, _| {
                 serde_json::from_str::<Value>(key)
                     .ok()
                     .is_some_and(|v| live.contains(&json!([v[0], v[1]]).to_string()))
             });
-            for (view, context, error, rows) in plans {
-                let status = |state: &str| json!({"version":1,"ready":true,"publishState":state,"storageError":error,"observedAt":heartbeat});
+            for (view, context, error, rows, creation) in plans {
+                let status = |state: &str| json!({"version":1,"ready":true,"publishState":state,"storageError":error,"observedAt":heartbeat,"capabilities":{"tcpEnsure":[1,2],"ruleCheck":[1]},"creation":creation});
                 let keys = rows.iter().map(|(id, _)| id.clone()).collect::<Vec<_>>();
                 let mut synced = true;
                 for (id, value) in rows {

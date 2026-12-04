@@ -7,6 +7,7 @@ mod compose;
 mod connection;
 mod logs;
 mod object;
+mod port_tunnels;
 mod ports;
 mod pulls;
 mod refresh;

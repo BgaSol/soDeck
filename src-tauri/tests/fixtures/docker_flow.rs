@@ -38,7 +38,7 @@ async fn openssh_docker_plugin() {
             let current=f.core.ui_event("main",token,json!({"action":"snapshot"})).unwrap();
             data["expectedContext"]=current["context"].clone();data["scopeEpoch"]=current["scopeEpoch"].clone();data["engineId"]=current["engine"]["id"].clone();data["endpoint"]=current["endpoint"].clone();
         }
-        f.core.ui_event("main", token, data.clone()).unwrap_or_else(|error|panic!("{data}: {error}")) };
+        f.core.ui_event("main", token, data.clone()).unwrap_or_else(|error|panic!("{data}: {error}; snapshot: {:?}",f.core.ui_event("main",token,json!({"action":"snapshot"})))) };
     async fn idle(f: &Fixture, token: &str) -> Value {
         let end = std::time::Instant::now() + Duration::from_secs(150);
         loop {
@@ -91,8 +91,8 @@ async fn openssh_docker_plugin() {
             assert!(std::time::Instant::now()<deadline);tokio::time::sleep(Duration::from_millis(50)).await;
         }
         let ports=event(detail,json!({"action":"browser.collection","resource":{"kind":"container","id":id},"collection":"ports","observationRevision":observation["observationRevision"],"limit":20,"offset":0}));
-        let binding=ports["rows"].as_array().unwrap().iter().find(|r|r["binding"]["containerPort"]==8080&&r["binding"]["protocol"]=="tcp").expect("actual HTTP publish binding")["binding"].clone();
-        let input=json!({"action":"tunnel.create","requestId":"docker-port-once","binding":binding,"selectedRule":null,"id":id,"expectedContext":context,"engineId":browser["engine"]["id"],"endpoint":browser["endpoint"]});
+        let group=ports["rows"].as_array().unwrap().iter().find(|r|r["containerPort"]=="8080/tcp").expect("actual HTTP publish group");
+        let input=json!({"action":"tunnel.create","requestId":"docker-port-once","groupKey":group["key"],"expectedBindings":group["bindings"],"observationRevision":observation["observationRevision"],"selectedRule":null,"id":id,"expectedContext":context,"engineId":browser["engine"]["id"],"endpoint":browser["endpoint"]});
         event(detail,input.clone());event(detail,input.clone());
         let deadline=std::time::Instant::now()+Duration::from_secs(30);
         let receipt=loop{let s=event(detail,json!({"action":"snapshot"}));if s["tunnel"]["status"]!="pending"{break s["tunnel"].clone();}assert!(std::time::Instant::now()<deadline,"{s}");tokio::time::sleep(Duration::from_millis(50)).await;};
@@ -109,7 +109,7 @@ async fn openssh_docker_plugin() {
         tunnel_http(&f,address).await;
         let before=f.core.ui_snapshot("main").unwrap();
         let manager=before["workspaces"].as_object().unwrap().values().flat_map(|w|w["views"].as_array().unwrap()).find(|v|v["definitionKey"]=="sodeck.network-proxy:manager").unwrap();assert_eq!(manager["uiRequested"],false,"Creating a tunnel must not display its sidebar");
-        event(detail,json!({"action":"tunnel.create","requestId":"docker-port-reuse","binding":binding,"selectedRule":null,"id":id,"expectedContext":context,"engineId":browser["engine"]["id"],"endpoint":browser["endpoint"]}));
+        event(detail,json!({"action":"tunnel.create","requestId":"docker-port-reuse","groupKey":group["key"],"expectedBindings":group["bindings"],"observationRevision":observation["observationRevision"],"selectedRule":null,"id":id,"expectedContext":context,"engineId":browser["engine"]["id"],"endpoint":browser["endpoint"]}));
         let deadline=std::time::Instant::now()+Duration::from_secs(20);
         loop{let s=event(detail,json!({"action":"snapshot"}));if s["tunnel"]["status"]=="completed"{assert_eq!(s["tunnel"]["result"]["ruleId"],rule_id);assert_eq!(s["tunnel"]["result"]["disposition"],"reused");break;}assert!(std::time::Instant::now()<deadline,"{s}");tokio::time::sleep(Duration::from_millis(50)).await;}
         tunnel_http(&f,address).await;

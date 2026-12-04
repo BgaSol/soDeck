@@ -78,6 +78,10 @@ pub fn handle(
         .into());
     }
     let d = &p["data"];
+    if d["action"] == "cancelSelection" {
+        crate::target_selection::cancel(service, id);
+        return service.response(id);
+    }
     let action = d["action"].as_str().ok_or(crate::localization::text(
         client.locale().language,
         "params.action",

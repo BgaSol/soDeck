@@ -98,7 +98,9 @@
   "commands": {
     "handlers": [
       "network.tcpForward.ensure.v1",
-      "network.rule.reveal.v1"
+      "network.tcpForward.ensure.v2",
+      "network.rule.reveal.v1",
+      "network.rule.check.v1"
     ]
   },
   "icons": {

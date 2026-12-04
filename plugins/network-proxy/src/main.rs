@@ -7,6 +7,7 @@ mod rules;
 mod runtime;
 mod service;
 mod socks5;
+mod target_selection;
 mod ui;
 use serde_json::json;
 use std::sync::{Arc, Mutex};

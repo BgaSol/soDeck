@@ -14,7 +14,7 @@ export class ResourceDetails {
   constructor(root, callbacks) {
     this.root = root;
     this.callbacks = callbacks;
-    this.data = new ResourceDetailsData(callbacks.request, () => {this.render();callbacks.status?.(this.data.error||this.data.errors.get(this.data.tab)||this.snapshot?.detail?.error||'');});
+    this.data = new ResourceDetailsData(input=>callbacks.request(input.action==='browser.object'?{...input,portKeys:(this.ports?.navigation().selected||[]).map(([key])=>key)}:input), () => {this.render();callbacks.status?.(this.data.error||this.data.errors.get(this.data.tab)||this.snapshot?.detail?.error||'');});
     root.innerHTML = `<div class="details-actions"><div data-action-group="read"></div><div data-action-group="maintain"></div></div>
       <div class="details-tabs" role="tablist" aria-label="${htmlT("ui.container.details",{},"容器详情")}">${['overview','ports','mounts','networks'].map(tab => `<button type="button" role="tab" id="docker-details-${tab}-tab" aria-controls="docker-details-${tab}" aria-selected="${tab==='overview'}" tabindex="${tab==='overview'?0:-1}" data-details-tab="${tab}"><span>${tab==='overview'?t("ui.overview",{},"概览"):labels[tab]}</span>${tab==='overview'?'':' <span class="details-tab-count">—</span>'}</button>`).join('')}</div>
       <p class="details-observation" role="status" hidden></p>
@@ -31,7 +31,7 @@ export class ResourceDetails {
     this.portRoot.id = 'port-tunnels';
     this.portRoot.setAttribute('aria-label', t("ui.container.port.tunnels",{},"容器端口隧道"));
     root.querySelector('[data-collection=ports] .details-items').append(this.portRoot);
-    this.ports = new PortController(this.portRoot, data => callbacks.send({...data, scopeEpoch:this.snapshot.scopeEpoch}), callbacks.copy);
+    this.ports = new PortController(this.portRoot, data => callbacks.send({...data, scopeEpoch:this.snapshot.scopeEpoch}), callbacks.copy,()=>this.callbacks.navigation(this.navigation()));
     root.addEventListener('click', event => {
       const button = event.target.closest('button');
       if (!button || button.disabled || !this.ready) return;
@@ -59,7 +59,7 @@ export class ResourceDetails {
   mount(node, snapshot, mount, navigation) {
     this.node = node;this.snapshot = snapshot;
     this.container = node.resource.kind === 'container';
-    this.data.mount(node, snapshot, navigation);this.ports.mount(mount);
+    this.data.mount(node, snapshot, navigation);this.ports.mount(mount,navigation);
     this.root.querySelector('.details-tabs').hidden = !this.container;
     for (const panel of this.root.querySelectorAll('[role=tabpanel]')) {
       if (!this.container) { panel.removeAttribute('role');panel.removeAttribute('aria-labelledby'); }
@@ -77,7 +77,7 @@ export class ResourceDetails {
   refresh() { return this.data.sync(); }
   hasSelection() {const selection=this.root.ownerDocument.getSelection(),panels=this.root.querySelector('.details-panels');return !!selection&&!selection.isCollapsed&&selection.rangeCount>0&&selection.getRangeAt(0).intersectsNode(panels);}
   localize(){this.root.querySelector('[data-inline-action=return-list]').textContent=t('ui.return.resource.list',{},'返回资源列表');this.root.querySelector('[data-inline-action=cancel-wait]').textContent=t('ui.cancel.wait',{},'取消等待');this.root.querySelector('.details-tabs').setAttribute('aria-label',t('ui.container.details',{},'容器详情'));for(const tab of this.root.querySelectorAll('[data-details-tab]'))tab.firstElementChild.textContent=tab.dataset.detailsTab==='overview'?t('ui.overview',{},'概览'):labels[tab.dataset.detailsTab];this.root.querySelector('.details-more summary').textContent=t('ui.more.information',{},'更多信息');this.root.querySelector('[data-inline-action=query-tunnel]').textContent=t('ui.query.original.request',{},'查询原请求');for(const section of this.root.querySelectorAll('[data-collection]'))section.querySelector('.details-collection-title').textContent=labels[section.dataset.collection];this.portRoot.setAttribute('aria-label',t('ui.container.port.tunnels',{},'容器端口隧道'));this.render();}
-  navigation() { return this.data.navigation(); }
+  navigation() { return {...this.data.navigation(),portState:this.ports.navigation()}; }
   attachConfirmation(panel) { this.root.querySelector('.details-confirmation').append(panel); }
   selectTab(tab) { if (this.ready && this.data.select(tab)) this.changedNavigation(); }
   changedNavigation() {
@@ -86,7 +86,7 @@ export class ResourceDetails {
   portSnapshot() {
     const receipt=this.snapshot.tunnel, own=receipt?.containerId===this.node.resource.id;
     return {...this.snapshot, state:this.data.pageCurrent('ports') && !['failed','stale'].includes(this.snapshot.detail?.phase)?this.snapshot.state:'stale', containerId:this.node.resource.id,
-      status:this.data.observation?.info?.status||this.node.status, blockingTunnel:!own&&['pending','unknown'].includes(receipt?.status), tunnel:own?receipt:null};
+      observationRevision:this.data.page('ports')?.observationRevision,portsPartial:this.data.page('ports')?.partial===true,missingPortKeys:this.data.observation?.missingPortKeys||[],portsLoaded:!!this.data.page('ports'),portsError:this.data.errors.get('ports')||this.data.error,status:this.data.observation?.info?.status||this.node.status, blockingTunnel:!own&&['pending','unknown'].includes(receipt?.status), tunnel:own?receipt:null};
   }
   syncPorts() {
     if (!this.node) return;
@@ -104,7 +104,7 @@ export class ResourceDetails {
       tab.setAttribute('aria-selected',String(selected));tab.tabIndex=selected?0:-1;tab.disabled=!this.ready;
       const count=tab.querySelector('.details-tab-count');
       const shownPage=selected&&this.data.page(tab.dataset.detailsTab);
-      if (count) count.textContent=(shownPage?.observation?.info||info)?.counts?.[tab.dataset.detailsTab]??'—';
+      if (count) {const source=shownPage?.observation?.info||info;count.textContent=(source?.counts?.[tab.dataset.detailsTab]??'—')+(source?.collectionPartial?.[tab.dataset.detailsTab]?'+':'');}
       this.root.querySelector('#'+tab.getAttribute('aria-controls')).hidden=this.container&&!selected || !this.container&&tab.dataset.detailsTab!=='overview';
     }
     if(this.hasSelection()){this.deferred=true;this.syncPorts();this.renderFeedback();return;}
@@ -149,7 +149,7 @@ export class ResourceDetails {
     }
     const offset=page?.offset||0;
     const disabled=this.data.pageCurrent(name)?'':'disabled';
-    this.region.update(section.querySelector('.details-pager'),page?`${offset?`<button type="button" data-details-page="previous" data-collection="${name}" ${disabled}>${htmlT("ui.previous.page",{},"上一页")}</button>`:''}${page.nextOffset!=null||offset?`<span>${offset+1}–${offset+page.rows.length} / ${page.total}</span>`:''}${page.nextOffset!=null?`<button type="button" data-details-page="next" data-collection="${name}" ${disabled}>${htmlT("ui.more",{},"更多")}</button>`:''}`:'',false);
+    this.region.update(section.querySelector('.details-pager'),page?`${offset?`<button type="button" data-details-page="previous" data-collection="${name}" ${disabled}>${htmlT("ui.previous.page",{},"上一页")}</button>`:''}${page.nextOffset!=null||offset?`<span>${offset+1}–${offset+page.rows.length} / ${page.total}${page.partial?'+':''}</span>`:''}${page.nextOffset!=null?`<button type="button" data-details-page="next" data-collection="${name}" ${disabled}>${htmlT("ui.more",{},"更多")}</button>`:''}`:'',false);
   }
   renderFeedback() {
     const n=this.node, feedback=[], op=this.snapshot.operation, terminal=this.snapshot.terminal, tunnel=this.snapshot.tunnel;

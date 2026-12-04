@@ -7,12 +7,12 @@ import net from 'node:net';
 import {pluginPeer} from './plugin-peer.mjs';
 import {until} from './docker-process.mjs';
 
-export async function verifyNetworkCommands(executable){
+export async function verifyNetworkCommands(executable,{requireGrouped=false}={}){
   const directory=fs.mkdtempSync(path.join(os.tmpdir(),'sodeck-network-commands-'));
   const context={workspaceId:'commands',serverId:'server',connectionId:'connected',generation:1};
-  const records=new Map(),listeners=new Map(),probes=new Set();let creates=0,lostPut=false,loseCreate=true,failLookup=false;
+  const records=new Map(),listeners=new Map(),probes=new Map();let selectionMode='success',holdCleanup=false;let creates=0,lostPut=false,loseCreate=true,failLookup=false;
   const key=p=>JSON.stringify([p.viewId,p.expectedContext,p.topic,p.key]);
-  const snapshot=entry=>({state:'observed',listenerId:entry.id,cleanupComplete:entry.closed,snapshot:{state:entry.closed?'closed':'running',cleanupComplete:entry.closed,address:entry.address,clients:[...probes].map(probeId=>({id:'probe-client',probeId,target:{state:'relaying'}}))}});
+  const snapshot=entry=>({state:'observed',listenerId:entry.id,cleanupComplete:entry.closed,snapshot:{state:entry.closed?'closed':'running',cleanupComplete:entry.closed,address:entry.address,clients:[...probes].filter(([,v])=>v===entry.id).map(([probeId])=>({id:entry.id+'@probe:'+probeId,probeId,target:{state:entry.probeFailure?'failed':'relaying'}}))}});
   const peer=pluginPeer(executable,async(method,p)=>{
     if(['logging.write','messages.publish','net.stream.close'].includes(method))return {};
     if(method==='state.put'){
@@ -25,14 +25,15 @@ export async function verifyNetworkCommands(executable){
     if(method==='net.poll')return {items:[]};
     if(method==='net.listener.create'){
       creates++;const socket=net.createServer();await new Promise(resolve=>socket.listen(p.bind.port,p.bind.host,resolve));
-      const entry={id:'listener-'+creates,operation:p.operationId,socket,closed:false,address:{host:p.bind.host,port:socket.address().port}};listeners.set(p.operationId,entry);
+      const entry={id:'listener-'+creates,operation:p.operationId,socket,closed:false,probeFailure:p.operationId.startsWith('probe-')&&(selectionMode==='bothFail'||selectionMode==='unknown'||selectionMode==='alternative'&&/-0\//.test(p.operationId)),address:{host:p.bind.host,port:socket.address().port}};listeners.set(p.operationId,entry);
       if(loseCreate){loseCreate=false;throw new Error('create committed but reply lost');}return snapshot(entry);
     }
     if(method==='net.listener.lookup'){if(failLookup)throw new Error('lookup lost');return snapshot(listeners.get(p.operationId));}
-    if(method==='net.listener.cancel'){const entry=listeners.get(p.operationId);if(entry&&!entry.closed){await new Promise(resolve=>entry.socket.close(resolve));entry.closed=true;}return snapshot(entry);}
+    if(method==='net.listener.cancel'){const entry=listeners.get(p.operationId);if(!entry)return {state:'retired',cleanupComplete:true};if(entry&&!entry.closed&&!holdCleanup){await new Promise(resolve=>entry.socket.close(resolve));entry.closed=true;}return snapshot(entry);}
     if(method==='net.listener.release')return {released:true};
-    if(method==='net.listener.probe'){probes.add(p.operationId);return {};}
+    if(method==='net.listener.probe'){probes.set(p.operationId,p.listenerId);return {};}
     if(method==='net.listener.snapshot')return snapshot([...listeners.values()].find(e=>e.id===p.listenerId)).snapshot;
+    if(method==='net.stream.status')return {state:'failed',failure:{code:selectionMode==='unknown'?'unknown':'targetConnectFailed',stage:selectionMode==='unknown'?'negotiation':'targetConnect',message:'Target failed',hint:null,diagnostic:null}};
     if(method==='ui.openView')return {viewId:'manager'};
     throw new Error('Unexpected network command RPC: '+method);
   });
@@ -45,7 +46,10 @@ export async function verifyNetworkCommands(executable){
   const save=async rule=>{const edit=await event({action:'edit.begin',rule});await event({action:'draft',rule,draftRevision:edit.data.draftRevision});await event({action:'save'});};
   try{
     const initialized=await peer.initialize({dataDirectory:directory,capabilities:['net.tcp.v1','net.listenerLifecycle.v1','ui.dialog.v1','commands.v1','sharedState.v1','ui.background.v1','ui.openView.v1']});
-    assert.deepEqual(initialized.commandHandlers,['network.tcpForward.ensure.v1','network.rule.reveal.v1']);
+    assert(initialized.commandHandlers.includes('network.tcpForward.ensure.v1'));
+    const grouped=initialized.commandHandlers.includes('network.tcpForward.ensure.v2');
+    if(requireGrouped)assert(grouped,'The manifest requires grouped TCP commands');
+    if(grouped)assert(initialized.commandHandlers.includes('network.rule.check.v1'));
     await assert.rejects(ensure(),/managerNotReady/);
     await request('ui.createView','manager',{viewType:'manager'});
     const first=await ensure();assert.equal(first.outcome,'accepted');assert.equal(first.disposition,'created');assert.equal(first.viewId,undefined);
@@ -78,6 +82,36 @@ export async function verifyNetworkCommands(executable){
     const count=(await catalog()).total;
     const blocked=path.join(directory,'network-rules.json');blockTarget(blocked);await assert.rejects(ensure({host:'127.0.0.1',port:7070}),/storageUnavailable/);restoreTarget(blocked);assert.equal((await catalog()).total,count);
     await request('ui.disposeView','manager');await until(async()=>[...listeners.values()].every(e=>e.closed),Boolean);
+    if(grouped){
+      // Reopen a manager to verify v2 after the v1 lifecycle has fully stopped.
+      await request('ui.createView','manager',{viewType:'manager'});await until(catalog,c=>c.rules.every(r=>!r.run||r.run.canStart));
+      const ensureGroup=(port,selectedRule=null)=>peer.request('commands.handle',{commandId:'group-'+(++command),name:'network.tcpForward.ensure.v2',context,payload:{version:2,targets:[{host:'127.0.0.1',port},{host:'::1',port}],suggestedName:'Docker · grouped',selectedRule}});
+      const ipv6={...renamed,id:'ipv6-existing',revision:0,target:{host:'::1',port:7071}};await save(ipv6);
+      const countBefore=(await catalog()).total;
+      const reuse6=await ensureGroup(7071);assert.equal(reuse6.ruleId,'ipv6-existing');assert.equal((await catalog()).total,countBefore);
+      await until(()=>row(reuse6.ruleId),r=>r.run?.snapshot.state==='running');
+      const v6row=await row(reuse6.ruleId),operation=[...listeners.values()].find(e=>!e.closed&&e.operation.startsWith(reuse6.ruleId+'/')).operation;
+      const checked=await peer.request('commands.handle',{commandId:'check-v6',name:'network.rule.check.v1',context,payload:{version:1,ruleId:reuse6.ruleId,ruleRevision:v6row.rule.revision,runId:operation}});assert(['started','joined'].includes(checked.disposition));
+      selectionMode='alternative';holdCleanup=true;const before=creates;
+      const selecting=ensureGroup(7072);selecting.catch(()=>{});
+      await until(()=>request('ui.getView','manager'),r=>r.data.creation?.phase==='closingProbe');
+      assert.equal(creates,before+1,'No alternative listener may start before primary cleanup');
+      await assert.rejects(ensure({host:'::1',port:7072}),/changeBusy/);
+      await assert.rejects(ensureGroup(7072),/changeBusy/);
+      const draft={...renamed,id:'intersecting',revision:0,target:{host:'::1',port:7072}};
+      await assert.rejects(save(draft),/changeBusy/);const current=await request('ui.getView','manager');await event({action:'edit.cancel',draftRevision:current.data.draftRevision});
+      holdCleanup=false;const fallback=await selecting;
+      assert.equal(fallback.outcome,'accepted');assert.equal((await row(fallback.ruleId)).rule.target.host,'::1');assert.equal((await catalog()).total,countBefore+1);await until(()=>row(fallback.ruleId),r=>r.run?.snapshot.state==='running');assert.equal(creates,before+3);
+      assert([...listeners.values()].filter(e=>e.operation.startsWith('probe-')).every(e=>e.closed));
+      selectionMode='bothFail';const failed=await ensureGroup(7073);assert.equal((await row(failed.ruleId)).rule.target.host,'127.0.0.1');assert.equal((await catalog()).total,countBefore+2);await until(()=>row(failed.ruleId),r=>r.run?.snapshot.state==='running');
+      selectionMode='unknown';const unknownBefore=creates;await assert.rejects(ensureGroup(7074),/tunnelStateUnknown/);assert.equal(creates,unknownBefore+1);assert.equal((await catalog()).total,countBefore+2);
+      selectionMode='alternative';holdCleanup=true;const cancelled=ensureGroup(7075);cancelled.catch(()=>{});
+      await until(()=>request('ui.getView','manager'),r=>r.data.creation?.phase==='closingProbe');
+      await event({action:'cancelSelection'});assert.equal((await request('ui.getView','manager')).data.creation.cancelled,true);
+      holdCleanup=false;await assert.rejects(cancelled,/cancelled/);assert.equal((await catalog()).total,countBefore+2);
+      for(const entry of [...listeners.values()].filter(e=>e.operation.startsWith('probe-'))){assert(entry.closed);const socket=net.createServer();await new Promise(resolve=>socket.listen(entry.address.port,entry.address.host,resolve));await new Promise(resolve=>socket.close(resolve));}
+      await request('ui.disposeView','manager');await until(async()=>[...listeners.values()].every(e=>e.closed),Boolean);
+    }
     await peer.close();assert.equal(peer.child.exitCode,0);
     console.log('Network commands: background ownership, target reuse/concurrency, lost create/put, configuration revisions, selection, reveal, checks, storage failure and actual listener cleanup passed.');
   }finally{

@@ -728,5 +728,22 @@
   "ui.automatic.refresh.paused": "自动刷新已暂停",
   "tree.resourceGone": "已不存在",
   "ui.return.resource.list": "返回资源列表",
-  "ui.resource.no.longer.exists": "该资源已不存在 · 显示上次数据"
+  "ui.resource.no.longer.exists": "该资源已不存在 · 显示上次数据",
+  "ports.tryAlternative": "正在尝试另一发布地址…",
+  "ports.selectionChanged": "原隧道已变化，请重新选择",
+  "ports.started": "隧道已启动",
+  "ports.copyAddress": "复制地址",
+  "ports.details": "详情",
+  "ports.publishedAddresses": "发布地址",
+  "ports.remoteTarget": "远端目标",
+  "ports.checkAgain": "重新检查",
+  "ports.fixedTarget": "隧道固定连接服务器端口，容器重建后请核对映射。",
+  "ports.localAddress": "本机地址",
+  "ports.mappingChanged": "原隧道对应的发布地址已变化",
+  "ports.empty": "此容器没有声明或发布端口",
+  "ports.partial": "仅显示部分端口，数字为已保留的完整映射。",
+  "ports.upgradeNetwork": "请升级网络隧道插件以使用新版端口快捷操作。",
+  "ports.direction": "服务器端口 → 容器端口",
+  "ports.copyFailed": "复制失败，可手动复制",
+  "ports.useCurrent": "使用当前映射"
 }

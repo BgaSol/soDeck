@@ -16,9 +16,11 @@ use std::{
 };
 
 pub struct Service {
-    language: Box<dyn Fn() -> sodeck_plugin_client::protocol::localization::Language + Send + Sync>,
+    pub(crate) language:
+        Box<dyn Fn() -> sodeck_plugin_client::protocol::localization::Language + Send + Sync>,
     pub state: Arc<Mutex<App>>,
-    changes: Mutex<()>,
+    pub(crate) changes: Mutex<()>,
+    pub(crate) selection_changed: std::sync::Condvar,
     wake: SyncSender<()>,
 }
 pub fn now() -> u64 {
@@ -38,10 +40,12 @@ impl Service {
                 views: HashMap::new(),
                 runs: HashMap::new(),
                 checks: HashMap::new(),
+                creation: None,
                 sequence: 0,
                 write_view: None,
             })),
             changes: Mutex::new(()),
+            selection_changed: std::sync::Condvar::new(),
             wake,
         });
         let worker = service.clone();
@@ -58,6 +62,7 @@ impl Service {
         service
     }
     pub fn changed(&self) {
+        self.selection_changed.notify_all();
         let _ = self.wake.try_send(());
     }
     pub fn response(&self, id: &str) -> Result<Value, String> {
@@ -69,7 +74,7 @@ impl Service {
             "视图已关闭",
         ))?;
         Ok(
-            json!({"data":{"kind":v.kind,"draft":v.draft,"draftRevision":v.draft_revision.to_string(),"navigation":v.navigation,"navigationRevision":v.navigation_revision.to_string(),"dirty":v.dirty,"writePending":a.write_view.as_deref()==Some(id),"catalog":a.snapshot(&v.server,v.navigation["offset"].as_u64().unwrap_or(0) as usize)},"metadata":{"dirty":v.dirty,"busy":a.write_view.as_deref()==Some(id)}}),
+            json!({"data":{"kind":v.kind,"draft":v.draft,"draftRevision":v.draft_revision.to_string(),"navigation":v.navigation,"navigationRevision":v.navigation_revision.to_string(),"dirty":v.dirty,"writePending":a.write_view.as_deref()==Some(id),"catalog":a.snapshot(&v.server,v.navigation["offset"].as_u64().unwrap_or(0) as usize),"creation":a.creation.as_ref().filter(|s|s.context==v.context).map(|s|s.summary())},"metadata":{"dirty":v.dirty,"busy":a.write_view.as_deref()==Some(id)}}),
         )
     }
     pub fn rule_for(&self, view: &str, id: &str) -> Result<Rule, String> {
@@ -307,6 +312,22 @@ impl Service {
                     &json!({}),
                     "导航序号已用尽",
                 ))?;
+            let mut targets = vec![];
+            if let Ok(target) =
+                crate::rules::Target::parse_localized(&v.draft["target"], (self.language)())
+            {
+                targets.push(target);
+            }
+            if let Some(target) = a
+                .rules
+                .items
+                .iter()
+                .find(|r| v.draft["id"] == r.id)
+                .and_then(|r| r.target())
+            {
+                targets.push(target.clone());
+            }
+            crate::target_selection::guard(&a, &v.context, &targets, None, (self.language)())?;
             let values = (
                 a.rules.clone(),
                 v.server.clone(),
@@ -410,10 +431,26 @@ impl Service {
                 "changeBusy：已有规则变更正在保存，请稍后重试",
             )
         })?;
-        self.state
-            .lock()
-            .unwrap()
-            .start(view, id, (self.language)())?;
+        {
+            let mut a = self.state.lock().unwrap();
+            let context = a.views.get(view).ok_or("viewClosed")?.context.clone();
+            if let Some(target) = a
+                .rules
+                .items
+                .iter()
+                .find(|r| r.id == id)
+                .and_then(|r| r.target())
+            {
+                crate::target_selection::guard(
+                    &a,
+                    &context,
+                    std::slice::from_ref(target),
+                    None,
+                    (self.language)(),
+                )?;
+            }
+            a.start(view, id, (self.language)())?;
+        }
         self.changed();
         Ok(())
     }
@@ -543,6 +580,7 @@ impl Service {
         }
     }
     pub fn dispose(&self, id: &str) {
+        crate::target_selection::cancel(self, id);
         let mut a = self.state.lock().unwrap();
         for r in a.runs.values_mut().filter(|r| r.view == id) {
             r.stop_requested = true;
@@ -553,6 +591,16 @@ impl Service {
         self.changed();
     }
     pub fn context(&self, id: &str, context: &Value) {
+        if self
+            .state
+            .lock()
+            .unwrap()
+            .views
+            .get(id)
+            .is_some_and(|v| !context.is_null() && v.context != *context)
+        {
+            crate::target_selection::cancel(self, id);
+        }
         let mut a = self.state.lock().unwrap();
         if a.views
             .get(id)
@@ -575,6 +623,27 @@ impl Service {
         name: &str,
         selected: &Value,
     ) -> Result<Value, String> {
+        self.ensure_targets(
+            context,
+            std::slice::from_ref(&target),
+            name,
+            selected,
+            None,
+            None,
+            false,
+        )
+    }
+    pub(crate) fn ensure_targets(
+        &self,
+        context: &Value,
+        targets: &[crate::rules::Target],
+        name: &str,
+        selected: &Value,
+        preferred: Option<crate::rules::Target>,
+        owner: Option<&str>,
+        group: bool,
+    ) -> Result<Value, String> {
+        let target = preferred.unwrap_or_else(|| targets[0].clone());
         let _gate = self.changes.try_lock().map_err(|_| {
             crate::localization::text(
                 (self.language)(),
@@ -596,13 +665,31 @@ impl Service {
                     &json!({}),
                     "managerNotReady：网络隧道后台尚未就绪",
                 ))?;
-            let decision = crate::commands::decide_localized(
-                (self.language)(),
-                &a,
-                context,
-                &target,
-                selected,
-            )?;
+            crate::target_selection::guard(&a, context, targets, owner, (self.language)())?;
+            if a.creation
+                .as_ref()
+                .is_some_and(|s| Some(s.command.as_str()) == owner && s.cancelled)
+            {
+                return Err(crate::target_selection::busy((self.language)()));
+            }
+            let decision = if group {
+                crate::commands::decide_targets(
+                    (self.language)(),
+                    &a,
+                    context,
+                    targets,
+                    selected,
+                    true,
+                )?
+            } else {
+                crate::commands::decide_localized(
+                    (self.language)(),
+                    &a,
+                    context,
+                    &target,
+                    selected,
+                )?
+            };
             match decision {
                 crate::commands::Decision::Select(count) => {
                     return Ok(
@@ -629,6 +716,9 @@ impl Service {
                     return Ok(crate::commands::accepted(&a, &id, disposition));
                 }
                 crate::commands::Decision::Create => {}
+            }
+            if a.creation.is_some() && owner.is_none() {
+                return Err(crate::target_selection::busy((self.language)()));
             }
             if let Some(e) = &a.rules.error {
                 return Err(format!("storageUnavailable：{e}"));
@@ -702,6 +792,7 @@ mod editor_tests {
                 rules: Rules::open(directory),
                 runs: HashMap::new(),
                 checks: HashMap::new(),
+                creation: None,
                 sequence: 0,
                 write_view: None,
                 views: HashMap::from([(
@@ -720,6 +811,7 @@ mod editor_tests {
                 )]),
             })),
             changes: Mutex::new(()),
+            selection_changed: std::sync::Condvar::new(),
             wake,
         }
     }

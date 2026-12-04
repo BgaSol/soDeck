@@ -3,7 +3,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 // Only fields used by the inline resource view leave this projection.
-pub const CONTAINER: &str = r#"{"Id":{{json .Id}},"Image":{{json .Image}},"Config":{"Image":{{json .Config.Image}}},"State":{{json .State}},"HostConfig":{"RestartPolicy":{{json .HostConfig.RestartPolicy}}},"Mounts":{{json .Mounts}},"NetworkSettings":{{json .NetworkSettings}}}"#;
+pub const CONTAINER: &str = r#"{"Id":{{json .Id}},"Image":{{json .Image}},"Config":{"Image":{{json .Config.Image}},"ExposedPorts":{{json .Config.ExposedPorts}}},"State":{{json .State}},"HostConfig":{"RestartPolicy":{{json .HostConfig.RestartPolicy}}},"Mounts":{{json .Mounts}},"NetworkSettings":{{json .NetworkSettings}}}"#;
 
 #[derive(Clone, Serialize, PartialEq)]
 #[serde(tag = "kind", rename_all = "lowercase")]
@@ -111,7 +111,7 @@ impl ObjectInfo {
                 networks,
                 partial,
             } => {
-                json!({"kind":"container","image":image,"imageId":image_id,"status":status,"health":health,"started":started,"finished":finished,"exitCode":exit_code,"restart":restart,"counts":{"ports":ports["rows"].as_array().map_or(0,Vec::len),"mounts":mounts.len(),"networks":networks.len()},"partial":*partial||ports["partial"]==true})
+                json!({"kind":"container","image":image,"imageId":image_id,"status":status,"health":health,"started":started,"finished":finished,"exitCode":exit_code,"restart":restart,"counts":{"ports":ports["rows"].as_array().map_or(0,Vec::len),"mounts":mounts.len(),"networks":networks.len()},"collectionPartial":{"ports":ports["partial"]},"partial":*partial||ports["partial"]==true})
             }
             Self::Image {
                 size,
@@ -204,7 +204,7 @@ mod tests {
                 sodeck_plugin_client::protocol::localization::Language::ZhCn,
                 "ports"
             )
-            .unwrap()[0]["target"]["port"],
+            .unwrap()[0]["targets"][0]["port"],
             18080
         );
         assert!(!serde_json::to_string(&info).unwrap().contains("secret"));

@@ -5,7 +5,6 @@ use crate::{
     commands,
     connection::{self, Config, EngineOs, Snapshot, Target},
     object::ObjectInfo,
-    ports,
     refresh::RefreshState,
     resources::{self, Kind, ResourceRef},
 };
@@ -1006,8 +1005,37 @@ impl App {
                 shown.push(alias);
             }
             let relation = b.objects.get(&resource.key());
+            let mut missing_port_keys = Vec::new();
+            if let Some(keys) = d.get("portKeys") {
+                let keys = keys.as_array().filter(|a| a.len() <= 100).ok_or_else(|| {
+                    tr("runtime.invalid.port.binding.identity", "端口绑定身份无效")
+                })?;
+                if serde_json::to_vec(keys).map_err(|e| e.to_string())?.len() > 8192 {
+                    return Err(tr(
+                        "runtime.invalid.port.binding.identity",
+                        "端口绑定身份无效",
+                    ));
+                }
+                if let Some(info) = relation
+                    .filter(|o| o.usable())
+                    .and_then(|o| o.info.as_ref())
+                    .filter(|o| o.summary()["collectionPartial"]["ports"] != true)
+                {
+                    if let Ok(groups) = info.collection(language, "ports") {
+                        for key in keys {
+                            let key = key.as_str().filter(|v| v.len() <= 512).ok_or_else(|| {
+                                tr("runtime.invalid.port.binding.identity", "端口绑定身份无效")
+                            })?;
+                            if !groups.iter().any(|g| g["key"] == key) {
+                                missing_port_keys.push(key.to_string());
+                            }
+                        }
+                    }
+                }
+            }
+
             return Ok(
-                json!({"resource":resource,"revision":b.indexes[&resource.kind].revision.to_string(),"complete":b.indexes[&resource.kind].complete,"aliases":shown,"aliasesTotal":aliases.len(),"aliasesTruncated":shown.len()<aliases.len(),"relation":relation.map(|r|json!({"phase":r.phase,"complete":r.complete,"count":r.items.len()})),"scopeEpoch":v.epoch.to_string(),"observationRevision":relation.filter(|r|r.revision>0).map(|r|r.revision.to_string()),"info":relation.and_then(|r|r.info.as_ref()).map(ObjectInfo::summary),"stats":relation.map(|r|&r.stats),"error":relation.and_then(|r|r.error.as_ref())}),
+                json!({"resource":resource,"missingPortKeys":missing_port_keys,"revision":b.indexes[&resource.kind].revision.to_string(),"complete":b.indexes[&resource.kind].complete,"aliases":shown,"aliasesTotal":aliases.len(),"aliasesTruncated":shown.len()<aliases.len(),"relation":relation.map(|r|json!({"phase":r.phase,"complete":r.complete,"count":r.items.len()})),"scopeEpoch":v.epoch.to_string(),"observationRevision":relation.filter(|r|r.revision>0).map(|r|r.revision.to_string()),"info":relation.and_then(|r|r.info.as_ref()).map(ObjectInfo::summary),"stats":relation.map(|r|&r.stats),"error":relation.and_then(|r|r.error.as_ref())}),
             );
         }
         if action == "browser.collection" {
@@ -1037,6 +1065,12 @@ impl App {
                     .collection(language, name)?
             };
             let mut result = page(&json!(rows), d["offset"].as_u64().unwrap_or(0) as usize, 5);
+            result["partial"] = object
+                .info
+                .as_ref()
+                .map(|info| info.summary()["collectionPartial"][name] == true)
+                .unwrap_or(false)
+                .into();
             result["resource"] = json!(resource);
             result["scopeEpoch"] = json!(v.epoch.to_string());
             result["observationRevision"] = json!(object.revision.to_string());
@@ -1276,9 +1310,6 @@ impl App {
                 )
                 .into());
             }
-            let binding: ports::Binding = serde_json::from_value(d["binding"].clone())
-                .map_err(|_| tr("runtime.invalid.port.binding.identity", "端口绑定身份无效"))?;
-            binding.target(language)?;
             if !v
                 .browser
                 .as_ref()
@@ -1286,10 +1317,10 @@ impl App {
                     b.objects
                         .get(&format!("container:{}", input["id"].as_str().unwrap()))
                 })
-                .filter(|o| o.usable())
+                .filter(|o| o.usable() && d["observationRevision"] == o.revision.to_string())
                 .and_then(|o| o.info.as_ref())
                 .and_then(|info| info.collection(language, "ports").ok())
-                .is_some_and(|rows| rows.iter().any(|row| row["binding"] == d["binding"]))
+                .is_some_and(|rows| rows.iter().any(|row| crate::port_tunnels::matches(row, d)))
             {
                 return Err(tr(
                     "runtime.port.binding.changed.refresh.to.retry",
@@ -1297,13 +1328,15 @@ impl App {
                 )
                 .into());
             }
-        } else if d["action"] != "tunnel.reveal" || !d["revealRule"].is_string() {
+        } else if !(d["action"] == "tunnel.reveal" && d["revealRule"].is_string()
+            || d["action"] == "tunnel.check" && d["checkRule"].is_object())
+        {
             return Err(tr("runtime.unknown.port.tunnel.action", "未知端口隧道操作").into());
         }
         self.check_scope(id, d)?;
         let v = self.views.get_mut(id).unwrap();
         v.tunnel.input = d.clone();
-        v.tunnel.receipt = json!({"status":"pending","containerId":d["id"],"binding":d["binding"],"message":tr("runtime.checking.ports.and.requesting.a.network.tunnel","核对端口并请求网络隧道")});
+        v.tunnel.receipt = json!({"status":"pending","containerId":d["id"],"groupKey":d["groupKey"],"message":tr("runtime.checking.ports.and.requesting.a.network.tunnel","核对端口并请求网络隧道")});
         if let Err(error) = self.enqueue_target(id, "tunnel", Some(d)) {
             self.views.get_mut(id).unwrap().tunnel.clear();
             return Err(error);
@@ -2292,52 +2325,64 @@ fn collaboration_request(app: &Shared, job: &Job, client: &Client) -> Result<Val
         if !work.submit {
             return Err(tr("runtime.collaboration.ticket.expired", "协作票据已失效").into());
         }
-        let ticket =
-            if work.kind == CommandKind::Tunnel && work.intent.input["revealRule"].is_string() {
-                sodeck_plugin_client::commands::Ticket::new(
-                    job.context.clone(),
-                    &job.view,
-                    work.intent.input["requestId"]
-                        .as_str()
-                        .ok_or(tr("runtime.missing.request.id", "缺少请求 ID"))?,
-                    "network.rule.reveal.v1",
-                    json!({"version":1,"ruleId":work.intent.input["revealRule"]}),
-                )
-            } else {
-                let info = commands::object(
-                    language,
-                    &checked(
-                        client,
-                        execute(
-                            app,
-                            job,
-                            client,
-                            &["info", "--format", "{{json .}}"],
-                            256 * 1024,
-                        )?,
-                    )?,
-                )?;
-                if info["ID"] != job.engine {
-                    return Err(tr(
-                        "runtime.engine.changed.select.the.container.again.in.the.resource.tree",
-                        "Engine 已改变，请从资源树重新选择容器",
-                    )
-                    .into());
-                }
-                let container = inspect(app, job, client)?;
-                collaboration::prepare(
+        let ticket = if work.kind == CommandKind::Tunnel
+            && (work.intent.input["revealRule"].is_string()
+                || work.intent.input["checkRule"].is_object())
+        {
+            sodeck_plugin_client::commands::Ticket::new(
+                job.context.clone(),
+                &job.view,
+                work.intent.input["requestId"]
+                    .as_str()
+                    .ok_or(tr("runtime.missing.request.id", "缺少请求 ID"))?,
+                if work.intent.input["checkRule"].is_object() {
+                    "network.rule.check.v1"
+                } else {
+                    "network.rule.reveal.v1"
+                },
+                if work.intent.input["checkRule"].is_object() {
+                    let mut payload = work.intent.input["checkRule"].clone();
+                    payload["version"] = json!(1);
+                    payload
+                } else {
+                    json!({"version":1,"ruleId":work.intent.input["revealRule"]})
+                },
+            )
+        } else {
+            let info = commands::object(
+                language,
+                &checked(
                     client,
-                    &job.view,
-                    &job.context,
-                    job.target.as_ref().ok_or(tr(
-                        "runtime.docker.connection.has.not.been.detected",
-                        "Docker 连接尚未识别",
-                    ))?,
-                    &container,
-                    work.kind,
-                    &work.intent.input,
-                )?
-            };
+                    execute(
+                        app,
+                        job,
+                        client,
+                        &["info", "--format", "{{json .}}"],
+                        256 * 1024,
+                    )?,
+                )?,
+            )?;
+            if info["ID"] != job.engine {
+                return Err(tr(
+                    "runtime.engine.changed.select.the.container.again.in.the.resource.tree",
+                    "Engine 已改变，请从资源树重新选择容器",
+                )
+                .into());
+            }
+            let container = inspect(app, job, client)?;
+            collaboration::prepare(
+                client,
+                &job.view,
+                &job.context,
+                job.target.as_ref().ok_or(tr(
+                    "runtime.docker.connection.has.not.been.detected",
+                    "Docker 连接尚未识别",
+                ))?,
+                &container,
+                work.kind,
+                &work.intent.input,
+            )?
+        };
         let mut a = app.lock().unwrap();
         let v = a
             .views
@@ -3419,6 +3464,7 @@ pub fn start(app: Shared, client: Client) {
                             |message| json!({"status":"failed","error":{"message":message}}),
                         );
                         receipt["containerId"] = intent.input["id"].clone();
+                        receipt["groupKey"] = intent.input["groupKey"].clone();
                         receipt["name"] = intent.receipt["name"].clone();
                         intent.receipt = receipt;
                         if !intent.unresolved() {

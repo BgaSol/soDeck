@@ -1,0 +1,444 @@
+{
+  "targets": [
+    {
+      "host": "127.0.0.1",
+      "port": 8080
+    },
+    {
+      "host": "::1",
+      "port": 8080
+    }
+  ],
+  "cases": [
+    {
+      "name": "existing IPv6 is reused",
+      "records": [
+        {
+          "rule": {
+            "id": "v6",
+            "serverId": "s",
+            "revision": 1,
+            "name": "v6",
+            "type": "tcpForward",
+            "bind": {
+              "host": "127.0.0.1",
+              "port": 0
+            },
+            "target": {
+              "host": "::1",
+              "port": 8080
+            }
+          },
+          "run": null
+        }
+      ],
+      "expected": [
+        "v6"
+      ]
+    },
+    {
+      "name": "running IPv6 precedes stopped IPv4",
+      "records": [
+        {
+          "rule": {
+            "id": "v4",
+            "serverId": "s",
+            "revision": 1,
+            "name": "v4",
+            "type": "tcpForward",
+            "bind": {
+              "host": "127.0.0.1",
+              "port": 0
+            },
+            "target": {
+              "host": "127.0.0.1",
+              "port": 8080
+            }
+          },
+          "run": null
+        },
+        {
+          "rule": {
+            "id": "v6",
+            "serverId": "s",
+            "revision": 1,
+            "name": "v6",
+            "type": "tcpForward",
+            "bind": {
+              "host": "127.0.0.1",
+              "port": 0
+            },
+            "target": {
+              "host": "::1",
+              "port": 8080
+            }
+          },
+          "run": {
+            "rule": {
+              "type": "tcpForward",
+              "bind": {
+                "host": "127.0.0.1",
+                "port": 0
+              },
+              "target": {
+                "host": "::1",
+                "port": 8080
+              }
+            },
+            "runId": "run",
+            "canStart": false,
+            "ownedElsewhere": false,
+            "queryError": null,
+            "stopRequested": false,
+            "observedAt": 10000,
+            "snapshot": {
+              "state": "running",
+              "address": {
+                "host": "127.0.0.1",
+                "port": 4567
+              }
+            }
+          }
+        }
+      ],
+      "expected": [
+        "v6"
+      ]
+    },
+    {
+      "name": "two stopped targets require selection",
+      "records": [
+        {
+          "rule": {
+            "id": "v4",
+            "serverId": "s",
+            "revision": 1,
+            "name": "v4",
+            "type": "tcpForward",
+            "bind": {
+              "host": "127.0.0.1",
+              "port": 0
+            },
+            "target": {
+              "host": "127.0.0.1",
+              "port": 8080
+            }
+          },
+          "run": null
+        },
+        {
+          "rule": {
+            "id": "v6",
+            "serverId": "s",
+            "revision": 1,
+            "name": "v6",
+            "type": "tcpForward",
+            "bind": {
+              "host": "127.0.0.1",
+              "port": 0
+            },
+            "target": {
+              "host": "::1",
+              "port": 8080
+            }
+          },
+          "run": null
+        }
+      ],
+      "expected": [
+        "v4",
+        "v6"
+      ]
+    },
+    {
+      "name": "explicit choice remains stable",
+      "records": [
+        {
+          "rule": {
+            "id": "v4",
+            "serverId": "s",
+            "revision": 1,
+            "name": "v4",
+            "type": "tcpForward",
+            "bind": {
+              "host": "127.0.0.1",
+              "port": 0
+            },
+            "target": {
+              "host": "127.0.0.1",
+              "port": 8080
+            }
+          },
+          "run": null
+        },
+        {
+          "rule": {
+            "id": "v6",
+            "serverId": "s",
+            "revision": 1,
+            "name": "v6",
+            "type": "tcpForward",
+            "bind": {
+              "host": "127.0.0.1",
+              "port": 0
+            },
+            "target": {
+              "host": "::1",
+              "port": 8080
+            }
+          },
+          "run": {
+            "rule": {
+              "type": "tcpForward",
+              "bind": {
+                "host": "127.0.0.1",
+                "port": 0
+              },
+              "target": {
+                "host": "::1",
+                "port": 8080
+              }
+            },
+            "runId": "run",
+            "canStart": false,
+            "ownedElsewhere": false,
+            "queryError": null,
+            "stopRequested": false,
+            "observedAt": 10000,
+            "snapshot": {
+              "state": "running",
+              "address": {
+                "host": "127.0.0.1",
+                "port": 4567
+              }
+            }
+          }
+        }
+      ],
+      "selected": "v4",
+      "expected": [
+        "v6"
+      ],
+      "use": "v4"
+    },
+    {
+      "name": "unknown candidate blocks writes but preserves copy",
+      "records": [
+        {
+          "rule": {
+            "id": "v4",
+            "serverId": "s",
+            "revision": 1,
+            "name": "v4",
+            "type": "tcpForward",
+            "bind": {
+              "host": "127.0.0.1",
+              "port": 0
+            },
+            "target": {
+              "host": "127.0.0.1",
+              "port": 8080
+            }
+          },
+          "run": {
+            "rule": {
+              "type": "tcpForward",
+              "bind": {
+                "host": "127.0.0.1",
+                "port": 0
+              },
+              "target": {
+                "host": "127.0.0.1",
+                "port": 8080
+              }
+            },
+            "runId": "run",
+            "canStart": false,
+            "ownedElsewhere": false,
+            "queryError": "unknown",
+            "stopRequested": false,
+            "observedAt": 10000,
+            "snapshot": {
+              "state": "running",
+              "address": {
+                "host": "127.0.0.1",
+                "port": 4567
+              }
+            }
+          }
+        },
+        {
+          "rule": {
+            "id": "v6",
+            "serverId": "s",
+            "revision": 1,
+            "name": "v6",
+            "type": "tcpForward",
+            "bind": {
+              "host": "127.0.0.1",
+              "port": 0
+            },
+            "target": {
+              "host": "::1",
+              "port": 8080
+            }
+          },
+          "run": {
+            "rule": {
+              "type": "tcpForward",
+              "bind": {
+                "host": "127.0.0.1",
+                "port": 0
+              },
+              "target": {
+                "host": "::1",
+                "port": 8080
+              }
+            },
+            "runId": "run",
+            "canStart": false,
+            "ownedElsewhere": false,
+            "queryError": null,
+            "stopRequested": false,
+            "observedAt": 10000,
+            "snapshot": {
+              "state": "running",
+              "address": {
+                "host": "127.0.0.1",
+                "port": 4567
+              }
+            }
+          }
+        }
+      ],
+      "expected": [
+        "v6"
+      ],
+      "blocked": true
+    },
+    {
+      "name": "foreign context blocks writes",
+      "records": [
+        {
+          "rule": {
+            "id": "v6",
+            "serverId": "s",
+            "revision": 1,
+            "name": "v6",
+            "type": "tcpForward",
+            "bind": {
+              "host": "127.0.0.1",
+              "port": 0
+            },
+            "target": {
+              "host": "::1",
+              "port": 8080
+            }
+          },
+          "run": {
+            "rule": {
+              "type": "tcpForward",
+              "bind": {
+                "host": "127.0.0.1",
+                "port": 0
+              },
+              "target": {
+                "host": "::1",
+                "port": 8080
+              }
+            },
+            "runId": "run",
+            "canStart": false,
+            "ownedElsewhere": true,
+            "queryError": null,
+            "stopRequested": false,
+            "observedAt": 10000,
+            "snapshot": {
+              "state": "running",
+              "address": {
+                "host": "127.0.0.1",
+                "port": 4567
+              }
+            }
+          }
+        }
+      ],
+      "expected": [],
+      "blocked": true
+    },
+    {
+      "name": "stopping is not startable",
+      "records": [
+        {
+          "rule": {
+            "id": "v6",
+            "serverId": "s",
+            "revision": 1,
+            "name": "v6",
+            "type": "tcpForward",
+            "bind": {
+              "host": "127.0.0.1",
+              "port": 0
+            },
+            "target": {
+              "host": "::1",
+              "port": 8080
+            }
+          },
+          "run": {
+            "rule": {
+              "type": "tcpForward",
+              "bind": {
+                "host": "127.0.0.1",
+                "port": 0
+              },
+              "target": {
+                "host": "::1",
+                "port": 8080
+              }
+            },
+            "runId": "run",
+            "canStart": false,
+            "ownedElsewhere": false,
+            "queryError": null,
+            "stopRequested": true,
+            "observedAt": 10000,
+            "snapshot": {
+              "state": "running",
+              "address": {
+                "host": "127.0.0.1",
+                "port": 4567
+              }
+            }
+          }
+        }
+      ],
+      "expected": [],
+      "blocked": true
+    },
+    {
+      "name": "non-loopback is independent",
+      "records": [
+        {
+          "rule": {
+            "id": "public",
+            "serverId": "s",
+            "revision": 1,
+            "name": "public",
+            "type": "tcpForward",
+            "bind": {
+              "host": "0.0.0.0",
+              "port": 0
+            },
+            "target": {
+              "host": "127.0.0.1",
+              "port": 8080
+            }
+          },
+          "run": null
+        }
+      ],
+      "expected": []
+    }
+  ]
+}

@@ -3,7 +3,12 @@ use serde_json::{json, Value};
 use sodeck_plugin_client::protocol::requests as api;
 use sodeck_plugin_client::{Client, RpcError};
 use std::sync::Arc;
-pub const HANDLERS: &[&str] = &["network.tcpForward.ensure.v1", "network.rule.reveal.v1"];
+pub const HANDLERS: &[&str] = &[
+    "network.tcpForward.ensure.v1",
+    "network.tcpForward.ensure.v2",
+    "network.rule.reveal.v1",
+    "network.rule.check.v1",
+];
 #[derive(Debug)]
 pub enum Decision {
     Create,
@@ -16,6 +21,23 @@ pub fn decide_localized(
     context: &Value,
     target: &Target,
     selected: &Value,
+) -> Result<Decision, String> {
+    decide_targets(
+        language,
+        a,
+        context,
+        std::slice::from_ref(target),
+        selected,
+        false,
+    )
+}
+pub fn decide_targets(
+    language: sodeck_plugin_client::protocol::localization::Language,
+    a: &App,
+    context: &Value,
+    targets: &[Target],
+    selected: &Value,
+    sticky: bool,
 ) -> Result<Decision, String> {
     let server = context["serverId"]
         .as_str()
@@ -32,9 +54,11 @@ pub fn decide_localized(
         let active = a.runs.get(&rule.id).filter(|r| {
             r.snapshot["cleanupComplete"] != true || !r.released || r.query_error.is_some()
         });
-        let saved_match = rule.target() == Some(target) && rule.bind.host.is_loopback();
-        let runtime_match = active
-            .is_some_and(|r| r.rule.target() == Some(target) && r.rule.bind.host.is_loopback());
+        let saved_match =
+            rule.target().is_some_and(|t| targets.contains(t)) && rule.bind.host.is_loopback();
+        let runtime_match = active.is_some_and(|r| {
+            r.rule.target().is_some_and(|t| targets.contains(t)) && r.rule.bind.host.is_loopback()
+        });
         if !saved_match && !runtime_match {
             continue;
         }
@@ -86,6 +110,22 @@ pub fn decide_localized(
             stopped.push(rule);
         }
     }
+    if sticky && !selected.is_null() {
+        let rule = running
+            .iter()
+            .chain(starting.iter())
+            .chain(stopped.iter())
+            .find(|r| selected["id"] == r.id && selected["revision"].as_u64() == Some(r.revision))
+            .ok_or_else(|| {
+                crate::localization::text(
+                    language,
+                    "command.selectionChanged",
+                    &json!({}),
+                    "ruleConflict：所选规则已变化，请重新选择",
+                )
+            })?;
+        return Ok(Decision::Use(rule.id.clone()));
+    }
     let candidates = if !running.is_empty() {
         running
     } else if !starting.is_empty() {
@@ -130,7 +170,8 @@ pub fn error(message: String) -> RpcError {
 }
 pub fn handle(service: &Arc<Service>, client: &Client, p: &Value) -> Result<Value, RpcError> {
     let payload = &p["payload"];
-    if payload["version"] != 1 {
+    let group = p["name"] == "network.tcpForward.ensure.v2";
+    if payload["version"] != if group { 2 } else { 1 } {
         return Err(error(
             crate::localization::text(
                 client.locale().language,
@@ -142,9 +183,19 @@ pub fn handle(service: &Arc<Service>, client: &Client, p: &Value) -> Result<Valu
         ));
     }
     match p["name"].as_str() {
-        Some("network.tcpForward.ensure.v1") => {
-            let target = Target::literal_localized(&payload["target"], client.locale().language)
-                .map_err(|e| error(format!("invalidParams：{e}")))?;
+        Some("network.tcpForward.ensure.v1" | "network.tcpForward.ensure.v2") => {
+            let targets = if group {
+                crate::target_selection::parse_targets(
+                    &payload["targets"],
+                    client.locale().language,
+                )
+                .map_err(error)?
+            } else {
+                vec![
+                    Target::literal_localized(&payload["target"], client.locale().language)
+                        .map_err(|e| error(format!("invalidParams：{e}")))?,
+                ]
+            };
             let name = payload["suggestedName"]
                 .as_str()
                 .filter(|s| s.chars().count() <= 128 && !s.chars().any(char::is_control))
@@ -173,9 +224,71 @@ pub fn handle(service: &Arc<Service>, client: &Client, p: &Value) -> Result<Valu
                     .into(),
                 ));
             }
-            service
-                .ensure(&p["context"], target, name, selected)
+            if group {
+                crate::target_selection::ensure(
+                    service,
+                    client,
+                    &p["context"],
+                    &targets,
+                    name,
+                    selected,
+                    p["commandId"]
+                        .as_str()
+                        .ok_or_else(|| error("invalidParams: commandId".into()))?,
+                )
+                .map(|mut result| {
+                    result["version"] = json!(2);
+                    result
+                })
                 .map_err(error)
+            } else {
+                service
+                    .ensure(&p["context"], targets[0].clone(), name, selected)
+                    .map_err(error)
+            }
+        }
+        Some("network.rule.check.v1") => {
+            let view = {
+                let a = service.state.lock().unwrap();
+                let id = payload["ruleId"]
+                    .as_str()
+                    .ok_or_else(|| error("invalidParams: ruleId".into()))?;
+                let rule =
+                    a.rules.items.iter().find(|r| {
+                        r.id == id && payload["ruleRevision"].as_u64() == Some(r.revision)
+                    });
+                let run = a.runs.get(id).filter(|r| {
+                    r.request["expectedContext"] == p["context"]
+                        && r.request["operationId"] == payload["runId"]
+                        && r.snapshot["state"] == "running"
+                        && !r.stop_requested
+                        && r.query_error.is_none()
+                });
+                if rule.is_none()
+                    || run.is_none()
+                    || !rule.unwrap().same_runtime(&run.unwrap().rule)
+                {
+                    return Err(error(crate::localization::text(
+                        client.locale().language,
+                        "command.selectionChanged",
+                        &json!({}),
+                        "ruleConflict：所选规则已变化，请重新选择",
+                    )));
+                }
+                if a.checks.get(id).is_some_and(|v| v["checking"] == true) {
+                    return Ok(json!({"version":1,"disposition":"joined"}));
+                }
+                run.unwrap().view.clone()
+            };
+            service
+                .check(
+                    client,
+                    &view,
+                    payload["ruleId"].as_str().unwrap(),
+                    Value::Null,
+                )
+                .map_err(error)?;
+            Ok(json!({"version":1,"disposition":"started"}))
         }
         Some("network.rule.reveal.v1") => {
             let id = payload["ruleId"].as_str().ok_or_else(|| {
@@ -245,6 +358,70 @@ pub fn handle(service: &Arc<Service>, client: &Client, p: &Value) -> Result<Valu
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn grouped_candidates_share_the_ui_scenarios() {
+        let fixture: Value = serde_json::from_str(include_str!(
+            "../../../scripts/fixtures/docker-tunnel-candidates.json"
+        ))
+        .unwrap();
+        for case in fixture["cases"].as_array().unwrap() {
+            let (mut a, c, _) = setup();
+            a.rules.items.clear();
+            for row in case["records"].as_array().unwrap() {
+                let rule = Rule::parse(&row["rule"]).unwrap();
+                let id = rule.id.clone();
+                a.rules.items.push(rule);
+                if row["run"].is_object() {
+                    a.start(
+                        "manager",
+                        &id,
+                        sodeck_plugin_client::protocol::localization::Language::ZhCn,
+                    )
+                    .unwrap();
+                    let r = a.runs.get_mut(&id).unwrap();
+                    r.listener = "listener".into();
+                    r.snapshot = row["run"]["snapshot"].clone();
+                    r.stop_requested = row["run"]["stopRequested"] == true;
+                    r.query_error = row["run"]["queryError"].as_str().map(str::to_owned);
+                    if row["run"]["ownedElsewhere"] == true {
+                        r.request["expectedContext"]["generation"] = json!(2);
+                    }
+                }
+            }
+            let targets = crate::target_selection::parse_targets(
+                &fixture["targets"],
+                sodeck_plugin_client::protocol::localization::Language::ZhCn,
+            )
+            .unwrap();
+            let selection = case["selected"]
+                .as_str()
+                .map(|id| json!({"id":id,"revision":1}))
+                .unwrap_or(Value::Null);
+            let result = super::decide_targets(
+                sodeck_plugin_client::protocol::localization::Language::ZhCn,
+                &a,
+                &c,
+                &targets,
+                &selection,
+                true,
+            );
+            if case["blocked"] == true {
+                assert!(result.is_err(), "{}", case["name"]);
+                continue;
+            }
+            match result.unwrap() {
+                Decision::Create => assert!(case["expected"].as_array().unwrap().is_empty()),
+                Decision::Select(n) => assert_eq!(n, case["expected"].as_array().unwrap().len()),
+                Decision::Use(id) => assert_eq!(
+                    id,
+                    case["use"]
+                        .as_str()
+                        .or_else(|| case["expected"][0].as_str())
+                        .unwrap()
+                ),
+            }
+        }
+    }
     fn decide(
         a: &App,
         context: &Value,
@@ -292,6 +469,7 @@ mod tests {
                 views,
                 runs: HashMap::new(),
                 checks: HashMap::new(),
+                creation: None,
                 sequence: 0,
                 write_view: None,
             },

@@ -224,5 +224,12 @@
   "runtime.targetMissing": "TCP 规则缺少目标",
   "runtime.negotiationResponse": "协商响应无效",
   "params.listener": "监听请求参数无效",
-  "params.listenerCreate": "监听创建参数无效"
+  "params.listenerCreate": "监听创建参数无效",
+  "selection.busy": "changeBusy：正在选择隧道地址，请等待原请求完成",
+  "selection.invalid": "invalidParams：需要一个或两个不同地址族、相同端口的明确目标",
+  "selection.timeout": "tunnelStateUnknown：地址检查超时，请查询原请求",
+  "selection.cancelled": "cancelled：地址检查已取消",
+  "selection.cleaning": "正在清理临时地址检查…",
+  "selection.checking": "正在为新隧道选择地址…",
+  "selection.cancel": "取消检查"
 }

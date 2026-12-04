@@ -64,7 +64,7 @@ try {
   }
   if (plugin === "docker") {
     for(const file of ['logs-range.js','licenses/date-fns.LICENSE.md'])assert(fs.statSync(path.join(checked.root,'ui',file)).size>0);
-    for(const file of ["ports.js","sdk/state.js"])assert(fs.statSync(path.join(checked.root,"ui",file)).size>0);
+    for(const file of ["ports.js","port-presentation.js","sdk/state.js"])assert(fs.statSync(path.join(checked.root,"ui",file)).size>0);
     assert.equal(manifest.ui.views.length,2);
     const browser=manifest.ui.views.find(view=>view.id==='browser');assert.equal(browser.defaultSide,'right');assert.equal(browser.defaultPinned,true);assert.equal(browser.openOnWorkspace,'none');
     {assert.deepEqual(manifest.ui.views.map(v=>v.id),['browser','logs']);assert.equal(manifest.ui.views.find(v=>v.id==='logs').entry,'ui/logs.html');}
@@ -157,7 +157,7 @@ try {
       report.mcpConnections=true;
     }
   }
-  if(plugin==='network-proxy'&&manifest.commands?.handlers.includes('network.tcpForward.ensure.v1')){const {verifyNetworkCommands}=await import('./test-network-commands.mjs');await verifyNetworkCommands(path.join(checked.root,manifest.entry));report.tunnelCommands=true;}
+  if(plugin==='network-proxy'&&manifest.commands?.handlers.includes('network.tcpForward.ensure.v1')){const {verifyNetworkCommands}=await import('./test-network-commands.mjs');await verifyNetworkCommands(path.join(checked.root,manifest.entry),{requireGrouped:manifest.commands.handlers.includes('network.tcpForward.ensure.v2')});report.tunnelCommands=true;report.groupedTunnelCommands=manifest.commands.handlers.includes('network.tcpForward.ensure.v2');}
   assert.equal(sha256(path.join(input, metadata.file)), metadata.sha256);
   Object.assign(report, { passed: true, calls });
   console.log(`${plugin}: actual ${target} archive initialized, mounted, disposed and exited`);

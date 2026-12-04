@@ -758,5 +758,22 @@
   "ui.automatic.refresh.paused": "Auto-refresh paused",
   "tree.resourceGone": "No longer exists",
   "ui.return.resource.list": "Return to resources",
-  "ui.resource.no.longer.exists": "Resource no longer exists · showing previous data"
+  "ui.resource.no.longer.exists": "Resource no longer exists · showing previous data",
+  "ports.tryAlternative": "Trying the other published address…",
+  "ports.selectionChanged": "The previous tunnel changed. Select a tunnel again.",
+  "ports.started": "Tunnel started",
+  "ports.copyAddress": "Copy address",
+  "ports.details": "Details",
+  "ports.publishedAddresses": "Published addresses",
+  "ports.remoteTarget": "Remote target",
+  "ports.checkAgain": "Check again",
+  "ports.fixedTarget": "The tunnel uses a fixed server endpoint. Review the mapping after recreating the container.",
+  "ports.localAddress": "Local address",
+  "ports.mappingChanged": "The published address used by the previous tunnel changed.",
+  "ports.empty": "This container has no declared or published ports.",
+  "ports.partial": "Only some ports are shown. Counts refer to complete retained mappings.",
+  "ports.upgradeNetwork": "Update Network tunnels to use the new port shortcuts.",
+  "ports.direction": "Server port → Container port",
+  "ports.copyFailed": "Copy failed. Select and copy the address manually.",
+  "ports.useCurrent": "Use current mapping"
 }

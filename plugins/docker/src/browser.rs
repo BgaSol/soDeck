@@ -988,10 +988,20 @@ pub fn navigation(
                         offsets.insert(name.into(), json!(offset));
                         previous.insert(name.into(), json!(history));
                     }
+                    if let Some(port_state) = inline.get("portState") {
+                        crate::port_tunnels::validate_navigation(port_state).map_err(|_| {
+                            crate::localization::in_language(
+                                language,
+                                "browser.detailPaging",
+                                json!({}),
+                                "详情分页状态无效",
+                            )
+                        })?;
+                    }
                     inline["offsets"] = json!(offsets);
                     inline["previousOffsets"] = json!(previous);
                 } else {
-                    for field in ["tab", "offsets", "previousOffsets"] {
+                    for field in ["tab", "offsets", "previousOffsets", "portState"] {
                         inline.as_object_mut().unwrap().remove(field);
                     }
                 }

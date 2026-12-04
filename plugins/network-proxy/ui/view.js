@@ -12,6 +12,7 @@
   function tokens(values){for(const [name,value]of Object.entries(values||{})){if(name==='color-scheme')document.documentElement.style.colorScheme=value;else document.documentElement.style.setProperty('--'+name,value);}}
   function accept(data,order,{editor=false}={}){
     if(order<acceptedOrder)return;acceptedOrder=order;
+    if(Object.hasOwn(data,'creation'))ui.creation=data.creation;
     if(data.catalog){
       for(const row of data.catalog.rules){const old=ui.catalog.rules.find(r=>r.rule.id===row.rule.id);if(!P.ready(row)||old?.run?.snapshot?.listenerId!==row.run?.snapshot?.listenerId){ui.copied.delete(row.rule.id);ui.feedback.delete(row.rule.id);}}
       ui.catalog=data.catalog;
@@ -82,6 +83,7 @@
     if(id&&!row)return;
     if(action!=='delete')ui.deleteConfirm=null;
     if(action==='expand'){await navigate(ui.selected===id?null:id);return;}
+    if(action==='cancelSelection'){await mutation({action:'cancelSelection'});paint();return;}
     if(action==='previous'||action==='next'){await navigate(null,Math.max(0,(ui.catalog.offset||0)+(action==='next'?20:-20)));return;}
     if(action==='resume-edit'){await resumeEdit();return;}
     if(action==='create'){

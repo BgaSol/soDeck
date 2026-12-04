@@ -58,7 +58,7 @@ peer=pluginPeer(path.join(root,manifest.entry),withProcessFacts(async(method,p)=
   if(method==='commands.resolve')return {available:true};
   if(method==='commands.submit'){
     submissions.push(p);let receipt=tickets.get(p.requestId);
-    if(!receipt){receipt={...(p.name==='network.tcpForward.ensure.v1'?{result:{version:1,outcome:tunnelOutcome,disposition:'created',ruleId:'rule',runId:'run',state:'starting'}}:{}),status:'pending',commandId:'command-'+p.requestId,viewId:'terminal-'+p.requestId};tickets.set(p.requestId,receipt);}
+    if(!receipt){receipt={...(p.name==='network.tcpForward.ensure.v2'?{result:{version:1,outcome:tunnelOutcome,disposition:'created',ruleId:'rule',runId:'run',state:'starting'}}:{}),status:'pending',commandId:'command-'+p.requestId,viewId:'terminal-'+p.requestId};tickets.set(p.requestId,receipt);}
     if(loseCommandReceipt){loseCommandReceipt=false;throw Object.assign(new Error('lost command receipt'),{code:-32003,data:{dispatch:'unknown'}});}
     return receipt;
   }
@@ -144,13 +144,13 @@ try{
   assert.equal(mountsPage.rows.length,5);assert.equal(mountsPage.nextOffset,5);
   inspect.Mounts=originalMounts;
   const ports=(await request('ui.event','detail',{data:{action:'browser.collection',resource:{kind:'container',id},collection:'ports',observationRevision:pagedObservation.observationRevision,offset:0}})).data;
-  assert.equal(ports.rows.length,2);assert.deepEqual(ports.rows.map(r=>r.target.host),['127.0.0.1','::1']);
-  const tunnel={action:'tunnel.create',requestId:'tunnel-once',binding:ports.rows[0].binding,selectedRule:null,expectedContext:context,engineId:'engine',endpoint:terminalResult.endpoint};
+  assert.equal(ports.rows.length,1);assert.equal(pagedObservation.info.counts.ports,1);assert.deepEqual(ports.rows[0].targets.map(t=>t.host),['127.0.0.1','::1']);
+  const tunnel={action:'tunnel.create',requestId:'tunnel-once',groupKey:ports.rows[0].key,expectedBindings:ports.rows[0].bindings,observationRevision:pagedObservation.observationRevision,selectedRule:null,expectedContext:context,engineId:'engine',endpoint:terminalResult.endpoint};
   loseCommandReceipt=true;const tunnelBefore=submissions.length;
   await request('ui.event','detail',{data:tunnel});await request('ui.event','detail',{data:tunnel});
   const tunnelResult=await until(()=>state('detail'),s=>s.tunnel?.status==='completed');
-  assert.equal(tunnelResult.tunnel.result.ruleId,'rule');assert.equal(submissions.length,tunnelBefore+1);assert.equal(submissions.at(-1).name,'network.tcpForward.ensure.v1');assert.deepEqual(submissions.at(-1).payload.target,{host:'127.0.0.1',port:8080});
-  await assert.rejects(request('ui.event','detail',{data:{...tunnel,binding:ports.rows[1].binding}}),/相同请求参数不同/);
+  assert.equal(tunnelResult.tunnel.result.ruleId,'rule');assert.equal(submissions.length,tunnelBefore+1);assert.equal(submissions.at(-1).name,'network.tcpForward.ensure.v2');assert.deepEqual(submissions.at(-1).payload.targets,[{host:'127.0.0.1',port:8080},{host:'::1',port:8080}]);
+  await assert.rejects(request('ui.event','detail',{data:{...tunnel,expectedBindings:ports.rows[0].bindings.slice(0,1)}}),/相同请求参数不同/);
   inspect.NetworkSettings.Ports['80/tcp']=[];
   await request('ui.event','detail',{data:{...tunnel,requestId:'tunnel-stale'}});
   const stale=await until(()=>state('detail'),s=>s.tunnel?.status==='failed');assert.match(stale.tunnel.error.message,/端口绑定已变化/);assert.equal(submissions.length,tunnelBefore+1,'Changed binding must not submit a tunnel command');

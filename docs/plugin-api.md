@@ -266,6 +266,8 @@ loginShell 缺省目录策略在创建时读取设置，允许 auto/manual/off�
 | 命令 | payload | 结果 |
 | --- | --- | --- |
 | `network.tcpForward.ensure.v1` | `{version:1,target:{host,port},suggestedName,selectedRule:null或{id,revision}}` | `{version:1,outcome,disposition?,ruleId?,ruleRevision?,runId?,state?,candidateCount?,target?,reasonCode?,message?}` |
+| `network.tcpForward.ensure.v2` | `{version:2,targets:[{host,port}],suggestedName,selectedRule:null或{id,revision}}` | v1 相同 outcome 字段，version=2；整组匹配并在全新双目标时选择固定目标 |
+| `network.rule.check.v1` | `{version:1,ruleId,ruleRevision,runId}` | `{version:1,disposition:"started"或"joined"}`；核对当前 Context、修订及实际运行配置，结果经共享 check 发布 |
 | `network.rule.reveal.v1` | `{version:1,ruleId}` | 核心已关联的 `{viewId,closed?}`，定位本插件 manager 与规则分页；不修改编辑草稿或移动跨窗单例 |
 
 ensure 的 target.host 必须是明确 IPv4／IPv6，拒绝通配、组播和无效地址；port 为 1–65535。suggestedName 为字符串，最多 128 字符，不含控制字符；selectedRule 非空时 id 为字符串、revision 为 u64。已知字段类型错误或未知 version 拒绝，未知可选字段忽略；payload／结果沿用 16 KiB 限制。服务器与完整 Context 从核心信封取得，调用方不传凭据或自报来源身份。
@@ -280,12 +282,18 @@ outcome 为：
 
 无副作用拒绝使用错误 code/message，包括 invalidParams、managerNotReady、changeBusy、ruleConflict、tunnelBusy、tunnelStateUnknown、storageUnavailable、resourceLimit，其他处理失败使用 handlerError。变更门繁忙时明确拒绝，不排无限等待任务；停止与关闭标记不等待磁盘。通信超时查询原 Ticket，结果未知不换编号自动补执行。核心尚未分发的请求可随来源关闭撤销；处理者已接收办理后，不承诺关闭来源能够回滚副作用。
 
+ensure.v2 的 targets 为 1–2 个规范化明确 IP，两个目标必须使用不同地址族和相同端口；先后顺序只决定全新规则的首选目标，不写入普通规则的运行配置。调用方负责确定它们属于同一业务映射。整组按运行、启动中、停止优先匹配；有效的显式选择保持稳定。组内阻塞项拒绝新建／启动。没有已有候选时才检查地址，临时 Run 沿用核心 listener/probe/TCP 流和真实释放；每目标主动检查最多约 11 秒，总主动选择预算 25 秒，未知 RPC 和实际清理可以更久。结果未知不能继续选择或释放预留。两个目标都明确失败则正常保存首选目标。已有规则不做地址切换，v1 保留原有行为。
+
+check.v1 的 runId 为当前 Run 的 opaque 身份，不是核心资源句柄；只允许当前 Context 的运行入口，保存配置与运行配置不一致、停止中、状态未知或修订变化时拒绝。已在检查同一 Run 返回 joined；不创建监听、不改目标。
+
 网络 manager 使用共享状态发布两个 topic，完整 producer 由核心绑定；消费者同时核对 Context、pluginId、pluginInstanceId、viewId，不能只用 ruleId 认领其他来源。读取／订阅不启动或检查隧道：
 
 | topic／key | value |
 | --- | --- |
-| `network.tunnelService.v1`／current | `{version:1,ready:true,publishState:"synced"或"limited",storageError:null或string,observedAt}` |
+| `network.tunnelService.v1`／current | `{version:1,ready:true,publishState:"synced"或"limited",storageError:null或string,observedAt,capabilities?,creation?}` |
 | `network.tunnelRules.v1`／ruleId | `{version:1,rule,run:null或{runId,ruleRevision,rule,ownedElsewhere,canStart,released,stopRequested,queryError,observedAt,snapshot:{state,cleanupComplete,address,error,failure?},lastError?},check:null或{checking,listenerId,runId,observedAt?,target?,ok?,message?,failure?}}` |
+
+服务的可选 capabilities 为 `{tcpEnsure:[1,2],ruleCheck:[1]}`；旧生产者缺省不代表支持新命令。creation 为 null 或当前 Context 的 `{commandId,phase,targets,cancelled}`，phase 为 checkingPrimary/checkingAlternative/closingProbe/committing，只表达临时选择进度。最终规则仍从 rules topic 观察；不把临时入口发布为普通规则。消费者按原命令 commandId 关联，其他来源不能接管请求。
 
 rule 是网络插件既有 schema 1 的普通规则配置。run.rule 固定启动配置，与当前保存配置分别表达；runId 是 opaque 关联标识，不是核心资源操作凭证。其他 Context 持有时 ownedElsewhere=true、address=null。snapshot.error 与 queryError 只提供有界说明。failure 摘要保留 code/stage/message/hint，lastError 为最近一次普通客户端失败的 {message,failure,target,observedAt}；共享投影不含 diagnostic、客户端流、凭据或完整网络路径。TCP probe 失败只进入原 Run 的 check，最近客户端失败是独立历史观测。日期时间为 Unix 毫秒，生产者每约 5 秒更新服务 observedAt；消费者超过 15 秒没有有效服务观测，或具体 Run 观测过期时停止把入口当作当前可用事实。
 
