@@ -4,7 +4,7 @@
 - 创建前重读 Engine、容器与组成员，整组复用已有 IPv6／IPv4 隧道；支持详情、实际本机地址复制、按 Run 重新检查和选择恢复。
 - 读取投影补充 ExposedPorts；不同服务器端口、协议和指定 IP 不合并。新版快捷创建依赖网络隧道 ensure.v2，旧入口可以继续复制。
 
-核心 API 保持 2.3，未增加生产依赖。源码已实现，本次仅合并 main，不创建或发布 Release。包来源提交为 [dff50fb](https://github.com/BgaSol/soDeck/commit/dff50fb32caf84bcf5920cfa4102bdaa5b3f8d88)。[原始五平台打包与验收运行](https://github.com/BgaSol/soDeck/actions/runs/47307043777)已完成 Windows x86_64/ARM64、Linux x86_64/ARM64、macOS ARM64 原生构建，以及实际归档程序的架构、资源、初始化、挂载、释放和退出验证；网络包同时执行 v1/v2、地址备选、目标预留、取消、保存失败与临时端口清理回归。完整平台报告和 SHA-256 保存在 [验证记录](release-evidence/v0.15.0-verification.json)，Release 为 null，未发布。
+核心 API 保持 2.3，要求核心 2.15.0 或更高版本；新版快捷创建配合网络隧道 0.10.0，更新插件后重启生效，未增加生产依赖。2026-12-04 已正式发行 [docker 0.15.0](https://github.com/BgaSol/soDeck/releases/tag/plugin-docker-v0.15.0)，显式保持非 Latest。包来源提交为 [dff50fb](https://github.com/BgaSol/soDeck/commit/dff50fb32caf84bcf5920cfa4102bdaa5b3f8d88)。[原始五平台打包与验收运行](https://github.com/BgaSol/soDeck/actions/runs/47307043777)已完成 Windows x86_64/ARM64、Linux x86_64/ARM64、macOS ARM64 原生构建，以及实际归档程序的架构、资源、初始化、挂载、释放和退出验证。直接复用同一份已验收的五个归档，更新说明与清单 notes 后准备草稿并发布，没有重新编译；六个公开附件均匿名完整下载，大小／SHA-256 与原包、五平台更新清单一致。完整平台报告、来源检查与公开摘要保存在同一份[验证记录](release-evidence/v0.15.0-verification.json)。
 
 本机 Windows OpenSSH／Docker Desktop 29.9.2 Linux Engine 的整套实际流程通过，包含创建、HTTP 字节传输、复用、关闭来源和资源释放；首次环境文件占用及一次维护阶段旧观察拒绝保留为失败，不计入通过结果。三种受控远端组合的插件进程和三主题／窄面板浏览器回归通过。旧版 Docker 0.14.1 的原始 Windows 归档也以当前工具复验通过，新增资源仅在包实际引用时要求，历史包不要求新文件。本次[源码与集成检查](https://github.com/BgaSol/soDeck/actions/runs/47307035208)已通过，包含两插件五平台源码、完整浏览器／Windows 桌面回归和 Linux 两架构网络／Linux 业务集成。Linux ARM64 首次执行中未改动的核心 DNS 控制器用例超时，原任务单独重跑通过；不将首次失败记为通过。netem 未选，真实设备专项未执行。真实 IPv6 发布、rootless／指定网卡和原生设备专项仍见 [剩余验收](../../docs/plans/docker-port-tunnels.md)；受控核心和实际包启动不替代这些远端／设备环境。
 
