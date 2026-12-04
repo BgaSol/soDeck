@@ -21,12 +21,12 @@ export class PortController {
     this.dispose();this.region=new SoDeckDOM.DomRegion(this.root);this.events=new AbortController();
     this.root.ownerDocument.addEventListener('selectionchange',()=>{if(this.deferred){this.deferred=false;this.render();}},{signal:this.events.signal});
     const identity=JSON.stringify([mount.context,mount.viewId]);
-    if(identity!==this.identity){this.selected.clear();this.expanded.clear();this.messages.clear();this.history.clear();this.identity=identity;}
+    if(identity!==this.identity){this.selected.clear();this.expanded.clear();this.messages.clear();this.copiedUntil.clear();this.history.clear();this.identity=identity;}
     this.mountData=mount;this.inputEnabled=false;this.show=false;this.rows=[];this.snapshot=null;this.root.hidden=true;
   }
   update(rows,snapshot,show) {
     const identity=JSON.stringify([snapshot?.context,snapshot?.engine?.id,snapshot?.endpoint,snapshot?.containerId]);
-    if(this.objectIdentity!==identity){this.selected.clear();this.expanded.clear();this.messages.clear();this.history.clear();this.objectIdentity=identity;this.rows=[];
+    if(this.objectIdentity!==identity){this.selected.clear();this.expanded.clear();this.messages.clear();this.copiedUntil.clear();this.history.clear();this.objectIdentity=identity;this.rows=[];
     }
     if(this.restored){this.selected=new Map(this.restored.selected||[]);this.expanded=new Set(this.restored.expanded||[]);this.history=new Map(this.restored.history||[]);this.restored=null;}
     for(const row of this.rows)if(row.targets?.length&&(!this.selected.has(row.key)||!this.history.has(row.key)))this.history.set(row.key,row.targets);
@@ -59,11 +59,11 @@ export class PortController {
     }
     return state;
   }
-  notice(message,key){this.messages.set(key||'',message||'');this.render();}
+  notice(message,key){this.copiedUntil.delete(key||'');this.messages.set(key||'',message||'');this.render();}
   state(row) {return present(row,this.records,this.selected.get(row.key),this.available()&&this.inputEnabled);}
   render() {
     if(!this.show||!this.snapshot)return;
-    for(const [key,until]of this.copiedUntil)if(Date.now()>=until){if(this.messages.get(key)===t('ui.endpoint.copied',{},'入口已复制'))this.messages.delete(key);this.copiedUntil.delete(key);}
+    for(const [key,until]of this.copiedUntil)if(Date.now()>=until){this.messages.delete(key);this.copiedUntil.delete(key);}
     const ready=this.available()&&this.inputEnabled,intent=this.snapshot.tunnel;
     const waiting=this.snapshot.blockingTunnel||['pending','unknown'].includes(intent?.status);
     const writable=this.snapshot.state==='ready'&&this.snapshot.status==='running'&&!this.snapshot.busy;
@@ -75,7 +75,8 @@ export class PortController {
     const content=this.rows.map(row=>{
       const p=this.state(row),{match,selected,run,running,canCopy,choices}=p;
       if(selected&&!this.selected.has(row.key))this.selected.set(row.key,selected.rule.id);
-      const common=`data-port-key="${escape(row.key)}"`;
+      const labelId='port-label-'+encodeURIComponent(row.key);
+      const common=`data-port-key="${escape(row.key)}" aria-describedby="${escape(labelId)}"`;
       const supported=this.capable('tcpEnsure',2);
       const reason=(row.reasonCode?t(row.reasonCode,{},row.reason||''):row.reason)||match.reason||(p.selectionLost?t('ports.selectionChanged',{},'原隧道已变化，请重新选择'):'')||(!writable?t('ui.container.is.not.running.or.port.information.needs.refreshing',{},'容器未运行或端口信息待刷新'):'');
       let status=selected?run?.queryError?t('ui.state.unconfirmed',{},'状态待确认'):run?.stopRequested?t('ui.stopping',{},'正在停止'):running?t('ports.started',{},'隧道已启动'):run?.snapshot?.state==='starting'?t('ui.starting.2',{},'正在启动'):t('ui.saved.not.running',{},'已保存，未运行'):'';
@@ -97,7 +98,7 @@ export class PortController {
       if(p.selectionLost&&!choices.length)actions+=`<button type="button" class="flat" data-port-action="forget" ${common}>${htmlT('ports.useCurrent',{},'使用当前映射')}</button>`;
       const known=selected||match.blocked;
       const details=this.expanded.has(row.key)?`<div class="port-detail"><div>${htmlT('ports.publishedAddresses',{},'发布地址')}：${(row.bindings||[]).map(b=>`<code>${escape(address({host:b.hostIp,port:b.hostPort}))}</code>`).join(' · ')}</div>${selected?`<div>${htmlT('ports.remoteTarget',{},'远端目标')}：<code>${escape(address(run?.rule?.target||selected.rule.target))}</code></div>`:''}${selected?.check?.observedAt&&selected.check.runId===run?.runId?`<div>${escape(new Date(selected.check.observedAt).toLocaleString())}</div>`:''}<div class="port-actions">${canCopy&&this.capable('ruleCheck',1)?`<button type="button" data-port-action="check" ${common} ${waiting||selected?.check?.checking?'disabled':''}>${htmlT('ports.checkAgain',{},'重新检查')}</button>`:''}${known?`<button type="button" data-port-action="reveal" ${common} ${waiting?'disabled':''}>${htmlT('ui.view.tunnel',{},'查看隧道')}</button>`:''}</div>${known?`<p>${htmlT('ports.fixedTarget',{},'隧道固定连接服务器端口，容器重建后请核对映射。')}</p>`:''}</div>`:'';
-      return `<li class="port-row" data-dom-key="port:${escape(row.key)}"><div class="port-line"><code>${escape(target)} → <strong>${escape(portLabel)}</strong></code><span class="port-actions">${actions}</span></div>${canCopy?`<div class="port-state">${htmlT('ports.localAddress',{},'本机地址')} <code class="port-entry">${escape(p.entry)}</code></div>`:''}<div class="port-state">${escape(status)}</div>${reason||message||changed?`<div class="port-feedback" role="status">${escape(message||reason||t('ports.mappingChanged',{},'原隧道对应的发布地址已变化'))}</div>`:''}${choice}${details}</li>`;
+      return `<li class="port-row" data-dom-key="port:${escape(row.key)}"><div class="port-line"><code id="${escape(labelId)}">${escape(target)} → <strong>${escape(portLabel)}</strong></code><span class="port-actions">${actions}</span></div>${canCopy?`<div class="port-state">${htmlT('ports.localAddress',{},'本机地址')} <code class="port-entry">${escape(p.entry)}</code></div>`:''}<div class="port-state">${escape(status)}</div>${reason||message||changed?`<div class="port-feedback" role="status">${escape(message||reason||t('ports.mappingChanged',{},'原隧道对应的发布地址已变化'))}</div>`:''}${choice}${details}</li>`;
     }).join('');
     const selection=this.root.ownerDocument.getSelection();
     if(selection&&!selection.isCollapsed&&selection.rangeCount&&selection.getRangeAt(0).intersectsNode(this.root)){this.deferred=true;return;}

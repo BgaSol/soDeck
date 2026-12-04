@@ -177,7 +177,7 @@ pub fn ensure(
                     "checkingAlternative"
                 };
                 s.run = Some(id.clone());
-                a.start_rule(&manager, rule.clone(), language)?;
+                a.start_rule(&manager, rule.clone(), language, true)?;
             }
             service.changed();
             let attempt = (|| {

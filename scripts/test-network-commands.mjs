@@ -10,11 +10,13 @@ import {until} from './docker-process.mjs';
 export async function verifyNetworkCommands(executable,{requireGrouped=false}={}){
   const directory=fs.mkdtempSync(path.join(os.tmpdir(),'sodeck-network-commands-'));
   const context={workspaceId:'commands',serverId:'server',connectionId:'connected',generation:1};
-  const records=new Map(),listeners=new Map(),probes=new Map();let selectionMode='success',holdCleanup=false;let creates=0,lostPut=false,loseCreate=true,failLookup=false;
+  const records=new Map(),listeners=new Map(),probes=new Map();let selectionMode='success',holdCleanup=false,unexpectedOpens=0;const rejectedPeers=new Set();let creates=0,lostPut=false,loseCreate=true,failLookup=false;
   const key=p=>JSON.stringify([p.viewId,p.expectedContext,p.topic,p.key]);
   const snapshot=entry=>({state:'observed',listenerId:entry.id,cleanupComplete:entry.closed,snapshot:{state:entry.closed?'closed':'running',cleanupComplete:entry.closed,address:entry.address,clients:[...probes].filter(([,v])=>v===entry.id).map(([probeId])=>({id:entry.id+'@probe:'+probeId,probeId,target:{state:entry.probeFailure?'failed':'relaying'}}))}});
   const peer=pluginPeer(executable,async(method,p)=>{
-    if(['logging.write','messages.publish','net.stream.close'].includes(method))return {};
+    if(method==='net.stream.close'){rejectedPeers.add(p.id);return {};}
+    if(method==='net.tcp.open'){unexpectedOpens++;throw new Error('Temporary listeners may only forward tagged probes');}
+    if(['logging.write','messages.publish'].includes(method))return {};
     if(method==='state.put'){
       const old=records.get(key(p));if((old?.revision||'0')!==p.expectedRevision)throw new Error('revisionConflict');
       const value={revision:String(BigInt(old?.revision||'0')+1n),value:p.value,present:true};records.set(key(p),value);
@@ -22,7 +24,7 @@ export async function verifyNetworkCommands(executable,{requireGrouped=false}={}
     }
     if(method==='state.get')return {record:records.get(key(p))||{revision:'0',present:false}};
     if(method==='state.remove'){const old=records.get(key(p));if(old?.revision!==p.expectedRevision)throw new Error('revisionConflict');records.delete(key(p));return {};}
-    if(method==='net.poll')return {items:[]};
+    if(method==='net.poll'){const entries=[...listeners.values()].filter(e=>e.operation.startsWith('probe-')&&!e.closed&&!e.injected);for(const e of entries)e.injected=true;return {items:entries.map(e=>({listenerId:e.id,streamId:'ordinary-'+e.id}))};}
     if(method==='net.listener.create'){
       creates++;const socket=net.createServer();await new Promise(resolve=>socket.listen(p.bind.port,p.bind.host,resolve));
       const entry={id:'listener-'+creates,operation:p.operationId,socket,closed:false,probeFailure:p.operationId.startsWith('probe-')&&(selectionMode==='bothFail'||selectionMode==='unknown'||selectionMode==='alternative'&&/-0\//.test(p.operationId)),address:{host:p.bind.host,port:socket.address().port}};listeners.set(p.operationId,entry);
@@ -109,7 +111,9 @@ export async function verifyNetworkCommands(executable,{requireGrouped=false}={}
       await until(()=>request('ui.getView','manager'),r=>r.data.creation?.phase==='closingProbe');
       await event({action:'cancelSelection'});assert.equal((await request('ui.getView','manager')).data.creation.cancelled,true);
       holdCleanup=false;await assert.rejects(cancelled,/cancelled/);assert.equal((await catalog()).total,countBefore+2);
-      for(const entry of [...listeners.values()].filter(e=>e.operation.startsWith('probe-'))){assert(entry.closed);const socket=net.createServer();await new Promise(resolve=>socket.listen(entry.address.port,entry.address.host,resolve));await new Promise(resolve=>socket.close(resolve));}
+      selectionMode='success';blockTarget(blocked);await assert.rejects(ensureGroup(7076),/storageUnavailable/);restoreTarget(blocked);assert.equal((await catalog()).total,countBefore+2);assert.equal((await request('ui.getView','manager')).data.creation,null);
+      assert.equal(unexpectedOpens,0,'An ordinary local client must not reach a provisional target');
+      for(const entry of [...listeners.values()].filter(e=>e.operation.startsWith('probe-'))){assert(entry.closed);if(entry.injected)assert(rejectedPeers.has('ordinary-'+entry.id));const socket=net.createServer();await new Promise(resolve=>socket.listen(entry.address.port,entry.address.host,resolve));await new Promise(resolve=>socket.close(resolve));}
       await request('ui.disposeView','manager');await until(async()=>[...listeners.values()].every(e=>e.closed),Boolean);
     }
     await peer.close();assert.equal(peer.child.exitCode,0);

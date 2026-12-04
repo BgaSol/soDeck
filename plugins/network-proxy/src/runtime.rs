@@ -39,6 +39,7 @@ pub struct Run {
     pub snapshot: Value,
     pub request: Value,
     pub auto_check: bool,
+    probe_only: bool,
     pub stop_requested: bool,
     pub query_error: Option<String>,
     pub observed_at: Option<u64>,
@@ -130,13 +131,14 @@ impl App {
                 "规则不存在",
             ))?
             .clone();
-        self.start_rule(view, rule, language)
+        self.start_rule(view, rule, language, false)
     }
     pub(crate) fn start_rule(
         &mut self,
         view: &str,
         rule: Rule,
         language: sodeck_plugin_client::protocol::localization::Language,
+        probe_only: bool,
     ) -> Result<(), String> {
         let id = rule.id.clone();
         let v = self.views.get(view).ok_or(crate::localization::text(
@@ -196,6 +198,7 @@ impl App {
                 request,
                 stop_requested: false,
                 auto_check: false,
+                probe_only,
                 query_error: None,
                 observed_at: None,
                 sent: false,
@@ -324,7 +327,7 @@ pub fn tick(shared: &std::sync::Arc<std::sync::Mutex<App>>, c: &Client) {
             }
             Err(e) => r.query_error = Some(e.message),
         }
-        let notification=(!was_failed&&r.snapshot["state"]=="failed"&&!r.stop_requested).then(||json!({"title":crate::localization::text(c.locale().language,"runtime.interrupted",&json!({}),"网络隧道已中断"),"body":format!("{}：{}",name_localized(&r.rule,c.locale().language),r.snapshot["error"]["message"].as_str().unwrap_or(&crate::localization::text(c.locale().language,"runtime.disconnected",&json!({}),"连接已断开"))),"level":"warning","notify":true,"dedupeKey":format!("tunnel-{}",r.rule.server)}));
+        let notification=(!r.probe_only&&!was_failed&&r.snapshot["state"]=="failed"&&!r.stop_requested).then(||json!({"title":crate::localization::text(c.locale().language,"runtime.interrupted",&json!({}),"网络隧道已中断"),"body":format!("{}：{}",name_localized(&r.rule,c.locale().language),r.snapshot["error"]["message"].as_str().unwrap_or(&crate::localization::text(c.locale().language,"runtime.disconnected",&json!({}),"连接已断开"))),"level":"warning","notify":true,"dedupeKey":format!("tunnel-{}",r.rule.server)}));
         drop(state);
         if let Some(message) = notification {
             let _ = serde_json::from_value::<api::Message>(message)
@@ -378,7 +381,7 @@ pub fn tick(shared: &std::sync::Arc<std::sync::Mutex<App>>, c: &Client) {
                         && !r.stop_requested
                         && r.query_error.is_none()
                 }) {
-                    if r.clients.len() < 16 {
+                    if r.clients.len() < 16 && (!r.probe_only || id.contains("@probe:")) {
                         r.clients.entry(id.into()).or_insert(Peer {
                             socks: if matches!(r.rule.kind, Kind::Socks5) {
                                 Some(Socks::default())
