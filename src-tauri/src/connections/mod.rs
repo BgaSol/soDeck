@@ -800,6 +800,12 @@ impl AppCore {
         }
         let workbench = self.workbench_state();
         let w = &workbench.workspaces;
+        // Keep the expected identity check in the same critical section as the retry snapshot.
+        // A workspace can close between the earlier duplicate-attempt check and this lock.
+        if let Some(context) = expected {
+            w.validate_owned(window, context)
+                .map_err(|message| Error::new("workspaceChanged", message))?;
+        }
         w.projection(window)
             .map_err(|e| Error::new("noWindow", e))?;
         if let Some(existing) = w.by_server(server) {

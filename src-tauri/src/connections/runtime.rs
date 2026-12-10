@@ -147,13 +147,14 @@ pub(super) async fn run(a: Arc<Attempt>, profile: Profile, keys: Arc<host_keys::
     }
     if let Some(record) = &record {
         let message = format!(
-            "{} · {} · {}",
+            "{} · {} · {} · {}",
             a.text("sessionEnded", &serde_json::json!({}), "远程会话已结束"),
+            record.target.name,
             record.target.endpoint,
             record.summary
         );
         core.log(None, if record.intentional {"info"} else {"warn"}, &message,
-            Some(serde_json::json!({"serverId":view.server_id,"attemptId":view.attempt_id,"stage":view.stage,"code":view.error.as_ref().map(|e|&e.code),"reason":record.reason,"detectedAt":record.detected_at})));
+            Some(serde_json::json!({"serverId":view.server_id,"attemptId":view.attempt_id,"stage":view.stage,"code":view.error.as_ref().map(|e|&e.code),"reason":record.reason,"detectedAt":record.detected_at,"diagnostic":record.diagnostic})));
         if !record.intentional {
             let title = a.text(
                 "end.messageTitle",

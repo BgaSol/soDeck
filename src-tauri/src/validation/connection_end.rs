@@ -30,9 +30,6 @@ pub(super) fn verify(
         });
     handle.unlisten(listener);
     let result: serde_json::Value = serde_json::from_str(&result?).map_err(|e| e.to_string())?;
-    if result["ok"] != true {
-        return Err(format!("连接详情原生验收失败：{}", result["error"]));
-    }
     std::fs::write(
         core.snapshot()
             .data_directory
@@ -40,5 +37,9 @@ pub(super) fn verify(
         serde_json::to_vec_pretty(&json!({"result":result,"record":record}))
             .map_err(|e| e.to_string())?,
     )
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string())?;
+    if result["ok"] != true {
+        return Err(format!("连接详情原生验收失败：{}", result["error"]));
+    }
+    Ok(())
 }
