@@ -114,7 +114,7 @@ SSH 保活间隔 30 秒，连续 3 次未响应后断开。SOCKS5 上游支持�
 
 诊断包含核心版本、连接地址/路线、检测时间、错误种类及实际取得的系统/协议代码；不采集密码、私钥、认证请求、终端正文或完整配置。远端主动断开说明标为技术原文并按纯文本清理控制字符、限长，远端自由文本的内容由远端决定。长路线/技术内容省略会标明，剪贴板失败可重试或手动选择复制。日志/消息写盘失败不阻塞连接清理，当前详情仍可读取。
 
-本功能提供结束事实和排查依据，不主动探测 VPN/中转、抓包或登录服务器，不自动重连、恢复终端/文件任务或重放远端操作。旧版仅有 `connectionLost` 的历史无法补造原因。SSH 结束通知缺失或在有界收尾内未到达时保留已有 I/O 证据，仍不足则明确未知；进程被强制结束、崩溃或断电时不在下次启动伪造原因。当前源码已实现，发行与剩余原生验收见[连接断线专项](../plans/connection-disconnect-reasons.md)。
+本功能提供结束事实和排查依据，不主动探测 VPN/中转、抓包或登录服务器，不自动重连、恢复终端/文件任务或重放远端操作。旧版仅有 `connectionLost` 的历史无法补造原因。SSH 结束通知缺失或在有界收尾内未到达时保留已有 I/O 证据，仍不足则明确未知；进程被强制结束、崩溃或断电时不在下次启动伪造原因。本节描述尚未发行的当前源码行为，已发行范围见[版本记录](../releases/)。
 
 ## 流量与资源
 
@@ -135,6 +135,7 @@ SSH 保活间隔 30 秒，连续 3 次未响应后断开。SOCKS5 上游支持�
 - 资料与建链：[servers.rs](../../src-tauri/src/servers.rs)、[connection_profile.rs](../../src-tauri/src/servers/connection_profile.rs)、[connections](../../src-tauri/src/connections/mod.rs)、[route.rs](../../src-tauri/src/connections/route.rs)、[ssh.rs](../../src-tauri/src/connections/ssh.rs)、[host_keys.rs](../../src-tauri/src/connections/host_keys.rs)。
 - 界面：[servers.ts](../../src/servers.ts)、[连接树](../../src/connection-tree.ts)、[connections.ts](../../src/connections.ts)、[server-picker.ts](../../src/server-picker.ts)。
 - 回归：[资料与原子标签保存](../../src-tauri/tests/servers.rs)、[连接服务](../../src-tauri/tests/connections.rs)、[树模型](../../scripts/connection-tree.test.mjs)、[标签草稿](../../scripts/server-tags.test.mjs)、[目录 UI](../../scripts/test-server-ui.mjs)、[连接 UI](../../scripts/test-connection-ui.mjs)、[正式前端](../../scripts/test-production-ui.mjs)、[真实 OpenSSH](../../scripts/test-openssh.mjs)。覆盖混合链、直接筛选、状态保留、原子保存、远端 DNS、凭据提交、指纹、取消、代次隔离及真实会话。
+- 断开原因：[结束事实单元测试](../../src-tauri/src/connections/termination.rs)覆盖停止顺序、未知降级、迟到回调及诊断预算；[传输与生命周期集成](../../src-tauri/tests/fixtures/connection_termination.rs)覆盖真实 EOF/重置/保活超时、SSH 中转、双 SOCKS 路线、失败重连、过期动作、写盘失败和记录回收。[详情 UI](../../scripts/test-connection-end-ui.mjs)由连接 UI 入口执行，覆盖键盘、语言、三主题、窄窗口、复制重试及原阅读 DOM；实际包 OpenSSH 入口同时验证[原生详情](../../src-tauri/src/validation/connection_end.rs)。UI 边界故障使用受控输入，真实传输传播由核心集成验证。
 - 运行方法和原生包验证边界见[开发指南](../development.md)。生产服务器、各类外部 SSH 实现和所有认证配置不因夹具通过而视为已验证。
 
 ## 操作反馈
