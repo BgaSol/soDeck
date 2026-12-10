@@ -8,7 +8,7 @@ import { enterMotion } from './motion.js';
 import { applyTheme } from './theme';
 import {withLanguageUpdate} from './dom-update';
 import { updateDOM } from './dom-update';
-import { WinterSnow } from './winter-snow';
+import { WeatherAmbience } from './weather-ambience';
 
 export const consolePages = [
   ['connections', '服务器连接', 'server'], ['plugins', '插件', 'plug'],
@@ -46,7 +46,7 @@ export class Shell {
   readonly pickerButton: HTMLButtonElement;
   readonly page: HTMLElement;
   private readonly settingsNavigation: HTMLElement;
-  private readonly snow: WinterSnow;
+  private readonly weather: WeatherAmbience;
   constructor(readonly root: HTMLElement, private main: boolean) {
     this.route = main ? {kind:'console',page:'connections'} : {kind:'workbench'};
     root.innerHTML = `<header class="topbar" data-tauri-drag-region="deep"><button id="catalog-tab" aria-label="${ht("shell.sodeck.console",{},"SoDeck 管理台")}" aria-selected="true">${icon('grid')}<span>SoDeck</span></button><div class="tab-navigation"><div class="server-tabs" id="server-tabs" role="tablist" aria-label="${ht("shell.server.workspaces",{},"服务器工作区")}"></div>${tabControls(tr('shell.tabs',{},'服务器标签'),'shell.tabs')}</div><button id="new-workspace" class="sd-icon" aria-label="${main ? tr("shell.connect.to.server",{},"连接服务器") : tr("shell.choose.server",{},"选择服务器")}" title="${main ? tr("shell.connect.to.server",{},"连接服务器") : tr("shell.choose.server",{},"选择服务器")}" ${main ? '' : 'aria-haspopup="dialog" aria-expanded="false"'}>${icon('plus')}</button><div id="drag-region" class="drag-region" aria-hidden="true"></div><nav class="global-tools" aria-label="${ht("shell.application.tools",{},"应用工具")}">${b('updates','<span id="update-notice-label"></span>','download','icon-label','id="updates-button" hidden')}${b('messages',`<span id="message-count">${ht("shell.messages",{},"消息")}</span>`,'bell','icon-label','id="messages-button"')}${b('settings',tr("shell.settings",{},"设置"),'settings','icon-label','id="settings-button"')}</nav><div id="window-controls" class="window-controls">${b('minimize','','minus','',`aria-label="${ht("shell.minimize",{},"最小化")}"`)}${b('maximize','','maximize','',`id="maximize-button" aria-label="${ht("shell.maximize.or.restore",{},"最大化或还原")}"`)}${b('close-window','','close','close-window',`aria-label="${ht("shell.close.window",{},"关闭窗口")}"`)}</div></header><main class="workspace" id="server-workspace"><section id="management-console" class="management-console"><nav class="console-nav" aria-label="${ht("shell.console.2",{},"管理台")}">${consolePages.map(([id,label,symbol])=>`<button data-console-page="${id}" title="${e(tr('shell.'+id,{},label))}" ${id === 'settings' ? 'aria-controls="console-settings-nav" aria-expanded="false"' : ''}>${icon(symbol)}<span>${e(tr('shell.'+id,{},label))}</span>${id === 'updates' ? '<span id="console-update-count" class="console-nav-badge" hidden></span>' : id === 'messages' ? '<span id="console-message-count" class="console-nav-badge" hidden></span>' : ''}</button>${id === 'settings' ? `<ul id="console-settings-nav" class="console-settings-nav" aria-label="${ht("shell.settings.categories",{},"设置分类")}" hidden></ul>` : ''}`).join('')}<button id="return-workbench" class="sd-quiet" hidden>${icon('chevron-left')}<span>${ht("shell.back.to.workbench",{},"返回工作台")}</span></button></nav><div class="console-main"><div id="server-catalog"></div><section id="console-page" class="console-page" hidden><p id="layer-error" role="status" class="error-box" hidden></p><div id="layer-content" class="layer-content"></div></section></div></section><div id="workspace-content" hidden></div></main><footer id="shell-status" class="shell-status sd-edge-top"></footer><div id="toasts" class="toasts" aria-live="polite"></div>`;
@@ -56,7 +56,7 @@ export class Shell {
     this.pickerButton=root.querySelector('#new-workspace')!;
     this.page=root.querySelector('#console-page')!;
     this.settingsNavigation=root.querySelector('#console-settings-nav')!;
-    this.snow=new WinterSnow(root);
+    this.weather=new WeatherAmbience(root);
     root.querySelector('#catalog-tab')!.addEventListener('click',()=>this.showConsole());
     root.querySelector('#return-workbench')!.addEventListener('click',()=>this.showWorkbench());
     root.querySelector('.console-nav')!.addEventListener('click',event=>{
@@ -96,7 +96,7 @@ export class Shell {
   }
   get navigationRevision() { return this.revision; }
   get visibleConsolePage(): ConsolePage | null { return this.windowVisible && this.route.kind === 'console' ? this.route.page : null; }
-  private syncVisibility(){this.snow.configure(!!this.snapshot&&(this.snapshot.preferences.snowEnabled??true),this.windowVisible);this.workspaces?.setHostVisible(this.windowVisible&&this.route.kind==='workbench');this.onConsoleVisibility?.(this.visibleConsolePage);}
+  private syncVisibility(){this.weather.configure(this.snapshot?.weather,this.windowVisible);this.workspaces?.setHostVisible(this.windowVisible&&this.route.kind==='workbench');this.onConsoleVisibility?.(this.visibleConsolePage);}
   takeStartupPage(snapshot: Snapshot): ConsolePage | null {
     if (this.startupApplied) return null;
     this.startupApplied = true;
@@ -137,7 +137,7 @@ export class Shell {
       if(this.disposed)return;
       if(application.locale)acceptLocale(application.locale);
       application.network=this.network;this.snapshot=application;applyTheme(application.preferences.theme);
-      this.snow.configure(application.preferences.snowEnabled??true,this.windowVisible);
+      this.weather.configure(application.weather,this.windowVisible);
     });
     this.readPart(tr("shell.update.state",{},"更新状态"), async () => {
       const updates = await core.updates();
@@ -178,7 +178,7 @@ export class Shell {
     this.root.querySelector('#message-count')!.textContent=tr('shell.messages');
   }
   private setBlocked(blocked:boolean) {for(const selector of ['.topbar','#management-console','#shell-status'])this.root.querySelector<HTMLElement>(selector)!.inert=blocked;}
-  dispose(){this.disposed=true;this.snow.dispose();this.localeUnsubscribe();}
+  dispose(){this.disposed=true;this.weather.dispose();this.localeUnsubscribe();}
 }
 
 import { invoke } from '@tauri-apps/api/core';

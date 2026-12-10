@@ -107,6 +107,7 @@ try {
   report.localizationNative = {initialLanguage:true,languages:['en','zh-CN'],windows:2,retainedShell:true,systemPreference:true,physicalIme:false,touchBarHardware:false};
   report.serverSharingNative = true;
   report.desktopShellNative = true;
+  report.weatherAmbienceNative = {kinds:7,themes:3,windows:2,actualAnimation:true,visibility:true,publicNetwork:false};
   report.desktopStartupNative = true;
   report.loginRegistrationIoNative = true;
   report.loginRestartNative = true;

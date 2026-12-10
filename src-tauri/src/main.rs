@@ -808,8 +808,8 @@ fn set_theme(app: State<Application>, theme: String) -> Result<(), String> {
     app.core.set_theme(&theme)
 }
 #[tauri::command]
-fn set_snow_enabled(app: State<Application>, enabled: bool) -> Result<(), String> {
-    app.core.set_snow_enabled(enabled)
+fn set_weather_ambience_enabled(app: State<Application>, enabled: bool) -> Result<(), String> {
+    app.core.set_weather_ambience_enabled(enabled)
 }
 #[tauri::command]
 fn get_locale(app: State<Application>) -> sodeck::localization::LocaleState {
@@ -921,6 +921,7 @@ fn frontend_ready(handle: tauri::AppHandle, window: tauri::WebviewWindow, app: S
                 sodeck::login_startup::verify_native(&core.snapshot().data_directory)?;
                 sodeck::desktop_startup::verify_native(&handle, &core)?;
                 DesktopShell::verify_native(&handle)?;
+                sodeck::validation::weather_roundtrip(&handle, &core)?;
                 let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
                 while !handle.state::<Application>().updates.initialized() {
                     if std::time::Instant::now() >= deadline {
@@ -975,7 +976,7 @@ fn frontend_ready(handle: tauri::AppHandle, window: tauri::WebviewWindow, app: S
         let result = validation.and(stopped);
         if result.is_ok() {
             let status = core.snapshot();
-            let report = serde_json::json!({"completed":true,"pid":std::process::id(),"workspaceNative":!package_only,"packageNative":true,"localizationMainWebViewNative":package_only,"localizationMultiWindowNative":package_only,"pluginIconsNative":package_only,"logsMessagesNative":package_only,"workbenchSelectionNative":package_only,"updatesNative":package_only,"serverSharingNative":package_only,"desktopShellNative":package_only,"desktopStartupNative":package_only,"loginRegistrationIoNative":package_only,"loginRestartNative":restart_probe,"macosApplicationPolicyNative":package_only && cfg!(target_os = "macos"),"sshNative":ssh_test_requested,"clipboardNative":clipboard_test_requested,"desktopFilesNative":desktop_files_requested,"desktopOpenNative":desktop_open_requested,"version":status.version,"target":status.target});
+            let report = serde_json::json!({"completed":true,"pid":std::process::id(),"workspaceNative":!package_only,"packageNative":true,"localizationMainWebViewNative":package_only,"localizationMultiWindowNative":package_only,"pluginIconsNative":package_only,"logsMessagesNative":package_only,"workbenchSelectionNative":package_only,"updatesNative":package_only,"serverSharingNative":package_only,"desktopShellNative":package_only,"weatherAmbienceNative":package_only,"desktopStartupNative":package_only,"loginRegistrationIoNative":package_only,"loginRestartNative":restart_probe,"macosApplicationPolicyNative":package_only && cfg!(target_os = "macos"),"sshNative":ssh_test_requested,"clipboardNative":clipboard_test_requested,"desktopFilesNative":desktop_files_requested,"desktopOpenNative":desktop_open_requested,"version":status.version,"target":status.target});
             let _ = std::fs::write(
                 status.data_directory.join("smoke-result.json"),
                 report.to_string(),
@@ -1100,6 +1101,7 @@ fn run() -> Result<(), String> {
             app.manage(DesktopWindows::new(core.clone()));
             app.manage(sodeck::touchbar::TouchBar::default());
             app.manage(DesktopShell::new(core.clone(), updates.clone()));
+            if !smoke && !interactive_test { sodeck::weather::Weather::start(&core); }
             DesktopShell::attach_finalizer(app.handle(), &core);
             if let Err(error) = app.state::<DesktopShell>().install(app.handle()) {
                 app.state::<DesktopShell>().report(app.handle(), core.text("desktop.tray.createFailed", &serde_json::json!({"error":error}), "系统托盘创建失败：{error}"));
@@ -1159,6 +1161,7 @@ fn run() -> Result<(), String> {
                     });
                 }
                 shell.reconcile(window.app_handle());
+                DesktopShell::changed(window.app_handle());
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -1206,7 +1209,7 @@ fn run() -> Result<(), String> {
             check_update,
             forget_plugin,
             set_theme,
-            set_snow_enabled,
+            set_weather_ambience_enabled,
             get_locale, set_language,
             read_logs,
             read_messages,

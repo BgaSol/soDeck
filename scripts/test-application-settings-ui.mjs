@@ -10,7 +10,7 @@ await page.clock.setFixedTime(new Date('2026-12-04T12:00:00+08:00'));
 await page.route(url,route=>route.fulfill({contentType:'text/html; charset=utf-8',body:`<html><head><meta charset="utf-8"><link rel="stylesheet" href="/style.css"></head><body><div id="app"></div><script type="module">import {acceptLocale as fixtureLocale} from '/localization.ts';fixtureLocale({preference:'zh-CN',language:'zh-CN',revision:'1'});
 import {GeneralSettings} from '/general-settings.ts';import {settings as settingsView,settingsNavigation} from '/settings-views.ts';import {updateDOM} from '/dom-update.ts';import {Shell} from '/shell.ts';
 window.calls=[];window.state={enabled:false,state:'disabled',reason:null};window.os='windows';window.pending=null;window.fail=false;window.holdReads=false;window.reads=[];window.readFail=false;window.holdTheme=false;window.paints=0;window.holdSnapshots=false;window.snapshotReads=[];
-window.snapshot={os,preferences:{theme:'system',closeBehavior:'background'},version:'test',target:'test',dataDirectory:'data',logDirectory:'logs'};
+window.snapshot={os,weather:{revision:1,enabled:true,status:'ready',visual:{kind:'snow',intensity:3,isDay:false,wind:.2,mixed:false},expiresAt:Date.now()+7200000,cacheProblem:null},preferences:{theme:'system',weatherAmbienceEnabled:true,closeBehavior:'background'},version:'test',target:'test',dataDirectory:'data',logDirectory:'logs'};
 window.__TAURI_INTERNALS__={invoke:async(command,args)=>{
  calls.push({command,args});
  if(command==='snapshot'){const value=structuredClone(snapshot);if(holdSnapshots)await new Promise(resolve=>snapshotReads.push(resolve));return value;}
@@ -19,7 +19,7 @@ window.__TAURI_INTERNALS__={invoke:async(command,args)=>{
  if(command==='login_startup_state'){const value=structuredClone(state);if(holdReads)await new Promise(resolve=>reads.push(resolve));if(readFail)throw Error('无法读取登录项');return value;}
  if(command==='set_close_behavior'){await new Promise((resolve,reject)=>window.closePending={resolve,reject});snapshot.preferences.closeBehavior=args.behavior;return;}
  if(command==='set_theme'){if(holdTheme)await new Promise((resolve,reject)=>window.themePending={resolve,reject});snapshot.preferences.theme=args.theme;return;}
- if(command==='set_snow_enabled'){await new Promise((resolve,reject)=>window.snowPending={resolve,reject});snapshot.preferences.snowEnabled=args.enabled;return;}
+ if(command==='set_weather_ambience_enabled'){await new Promise((resolve,reject)=>window.weatherPending={resolve,reject});snapshot.preferences.weatherAmbienceEnabled=args.enabled;snapshot.weather.enabled=args.enabled;snapshot.weather.revision++;return;}
  if(command==='set_login_startup'){await new Promise(resolve=>pending=resolve);if(fail){fail=false;throw Error('系统拒绝修改');}state={enabled:args.enabled,state:args.enabled?'enabled':'disabled',reason:null};return structuredClone(state);}
  throw Error(command);
 }};
@@ -29,7 +29,7 @@ window.section='general';window.paint=()=>{paints++;shell.updateSettingsNavigati
 window.settings=new GeneralSettings(paint,async()=>{await shell.read();paint();});shell.onRead=()=>paint();
 shell.onPage=()=>{document.querySelector('#layer-content').className='layer-content settings-content';paint();};shell.onConsoleVisibility=page=>settings.mount(page==='settings'&&section==='general');
 window.showSection=next=>{section=next;shell.navigate('settings');settings.mount(shell.visibleConsolePage==='settings'&&section==='general');};
-document.addEventListener('change',event=>{if(event.target.id==='winter-snow')void settings.setSnowEnabled(event.target.checked);if(event.target.id==='login-startup')void settings.setLoginStartup(event.target.checked);if(event.target.id==='close-behavior')void settings.setCloseBehavior(event.target.value);});
+document.addEventListener('change',event=>{if(event.target.id==='weather-ambience')void settings.setWeatherAmbienceEnabled(event.target.checked);if(event.target.id==='login-startup')void settings.setLoginStartup(event.target.checked);if(event.target.id==='close-behavior')void settings.setCloseBehavior(event.target.value);});
 document.addEventListener('click',event=>{const button=event.target.closest('[data-action]');if(!button)return;const action=button.dataset.action;if(action==='login-startup-retry')void settings.retry();if(action==='login-startup-update')void settings.updateLoginStartup();if(action==='theme')void settings.setTheme(button.dataset.id);if(action==='section')showSection(button.dataset.id);});
 showSection('general');window.ready=true;
 </script></body></html>`}));
@@ -44,36 +44,44 @@ try{
  assert.equal(logoResponse.status(),200);assert.deepEqual(await logoResponse.body(),fs.readFileSync('src-tauri/icons/icon.png'),'Application and installer share the same brand asset');
  await page.evaluate(()=>showSection('general'));
  await page.waitForFunction(()=>!document.querySelector('#login-startup').disabled);assert.equal(await toggle.isChecked(),false);
- const snowfall=page.locator('.winter-snow');await snowfall.waitFor();assert.equal(await snowfall.locator('i').count(),32);
+ const snowfall=page.locator('.weather-ambience');await snowfall.waitFor();assert.equal(await snowfall.locator('.weather-flake').count(),32);
  assert.equal(await snowfall.getAttribute('aria-hidden'),'true');assert.equal(await snowfall.evaluate(n=>getComputedStyle(n).pointerEvents),'none');
  assert.equal(await page.evaluate(()=>!!document.elementFromPoint(40,41)?.closest('#catalog-tab')),true,'Snow and accumulation do not intercept header input');
- const falling=await snowfall.locator('i').nth(10).evaluate(n=>getComputedStyle(n).transform);await page.waitForTimeout(180);
- assert.notEqual(await snowfall.locator('i').nth(10).evaluate(n=>getComputedStyle(n).transform),falling,'Snow actually falls');
- await page.evaluate(()=>{window.firstFlake=document.querySelector('.winter-snow i');shell.read();});await page.waitForTimeout(20);
- assert.equal(await page.evaluate(()=>firstFlake===document.querySelector('.winter-snow i')),true,'Snapshot refresh does not restart snowfall');
- for(const [date,visible]of [['2027-03-01',false],['2026-10-31',false],['2026-11-01',true],['2027-02-28',true],['2026-12-04',true]]){
-  await page.clock.setFixedTime(new Date(date+'T12:00:00+08:00'));await page.evaluate(()=>shell.read());await page.waitForFunction(visible=>!document.querySelector('.winter-snow').hidden===visible,visible);
+ const falling=await snowfall.locator('.weather-flake:visible').nth(3).evaluate(n=>getComputedStyle(n).transform);await page.waitForTimeout(180);
+ assert.notEqual(await snowfall.locator('.weather-flake:visible').nth(3).evaluate(n=>getComputedStyle(n).transform),falling,'Snow actually falls');
+ await page.evaluate(()=>{window.firstFlake=document.querySelector('.weather-ambience .weather-flake');shell.read();});await page.waitForTimeout(20);
+ assert.equal(await page.evaluate(()=>firstFlake===document.querySelector('.weather-ambience .weather-flake')),true,'Snapshot refresh does not restart snowfall');
+ fs.mkdirSync('artifacts/weather-ambience',{recursive:true});await page.setViewportSize({width:1100,height:720});
+ for(const kind of ['clear','cloudy','overcast','fog','rain','storm','snow']) {
+  await page.evaluate(kind=>{snapshot.weather.visual.kind=kind;snapshot.weather.revision++;shell.read();},kind);await page.waitForFunction(kind=>document.querySelector('.weather-ambience').dataset.kind===kind,kind);
+  await page.screenshot({path:'artifacts/weather-ambience/'+kind+'.png'});
  }
- await page.evaluate(()=>shell.setWindowVisible(false));assert.equal(await snowfall.locator('i').count(),0,'Hidden native window releases snow');
- await page.evaluate(()=>shell.setWindowVisible(true));await snowfall.waitFor();assert.equal(await snowfall.locator('i').count(),32);
- await page.evaluate(()=>{Object.defineProperty(document,'hidden',{configurable:true,value:true});document.dispatchEvent(new Event('visibilitychange'));});assert.equal(await snowfall.locator('i').count(),0);
+ await page.setViewportSize({width:720,height:480});
+ await page.evaluate(()=>{snapshot.weather.visual.mixed=true;snapshot.weather.revision++;shell.read();});
+ await page.waitForFunction(()=>document.querySelectorAll('.weather-drop').length>0);
+ assert.ok(await snowfall.locator('.weather-flake').count()>0,'Mixed snow keeps snow and rain');
+ await page.evaluate(()=>{snapshot.weather.visual.mixed=false;snapshot.weather.revision++;shell.read();});
+ await page.waitForFunction(()=>document.querySelectorAll('.weather-drop').length===0);
+ await page.evaluate(()=>shell.setWindowVisible(false));assert.equal(await snowfall.locator('.weather-flake').count(),0,'Hidden native window releases snow');
+ await page.evaluate(()=>shell.setWindowVisible(true));await snowfall.waitFor();assert.equal(await snowfall.locator('.weather-flake').count(),32);
+ await page.evaluate(()=>{Object.defineProperty(document,'hidden',{configurable:true,value:true});document.dispatchEvent(new Event('visibilitychange'));});assert.equal(await snowfall.locator('.weather-flake').count(),0);
  await page.evaluate(()=>{delete document.hidden;document.dispatchEvent(new Event('visibilitychange'));});await snowfall.waitFor();
- await page.emulateMedia({reducedMotion:'reduce'});await page.waitForFunction(()=>document.querySelector('.winter-snow').classList.contains('is-still'));
- assert.equal(await snowfall.locator('i').first().evaluate(n=>getComputedStyle(n).animationName),'none');assert.equal(await snowfall.locator('svg').isVisible(),true);
- await page.emulateMedia({reducedMotion:'no-preference'});await page.waitForFunction(()=>!document.querySelector('.winter-snow').classList.contains('is-still'));
- const snow=page.getByRole('switch',{name:'冬日飘雪'});assert.equal(await snow.isChecked(),true);
+ await page.emulateMedia({reducedMotion:'reduce'});await page.waitForFunction(()=>document.querySelector('.weather-ambience').classList.contains('is-still'));
+ assert.equal(await snowfall.locator('.weather-flake').count(),0);assert.equal(await snowfall.locator('.weather-snow-edge').isVisible(),true);
+ await page.emulateMedia({reducedMotion:'no-preference'});await page.waitForFunction(()=>!document.querySelector('.weather-ambience').classList.contains('is-still'));
+ const snow=page.getByRole('switch',{name:'天气氛围'});assert.equal(await snow.isChecked(),true);
  await snow.uncheck();await page.evaluate(()=>paint());assert.equal(await snow.isDisabled(),true);assert.equal(await snow.isChecked(),false);
- const snowWrites=await count('set_snow_enabled');await page.evaluate(()=>settings.setSnowEnabled(true));assert.equal(await count('set_snow_enabled'),snowWrites);
- await page.evaluate(()=>snowPending.reject(Error('飘雪设置保存失败')));await page.locator('#winter-snow-feedback').filter({hasText:'飘雪设置保存失败'}).waitFor();assert.equal(await snow.isChecked(),true);
+ const snowWrites=await count('set_weather_ambience_enabled');await page.evaluate(()=>settings.setWeatherAmbienceEnabled(true));assert.equal(await count('set_weather_ambience_enabled'),snowWrites);
+ await page.evaluate(()=>weatherPending.reject(Error('飘雪设置保存失败')));await page.locator('#weather-ambience-feedback').filter({hasText:'飘雪设置保存失败'}).waitFor();assert.equal(await snow.isChecked(),true);
  await snow.uncheck();await page.evaluate(()=>{holdSnapshots=true;shell.read();});await page.waitForFunction(()=>snapshotReads.length===1);
- await page.evaluate(()=>snowPending.resolve());await page.waitForTimeout(30);
+ await page.evaluate(()=>weatherPending.resolve());await page.waitForTimeout(30);
  assert.equal(await snow.isDisabled(),true,'Saving waits for a fresh application snapshot');assert.equal(await snow.isChecked(),false,'An older in-flight snapshot cannot restore the previous switch state');
  await page.evaluate(()=>snapshotReads.shift()());await page.waitForFunction(()=>snapshotReads.length===1);
  assert.equal(await snow.isDisabled(),true);assert.equal(await snow.isChecked(),false,'Queued readback keeps the requested state');
- await page.evaluate(()=>{holdSnapshots=false;snapshotReads.shift()();});await page.waitForFunction(()=>!document.querySelector('#winter-snow').disabled);assert.equal(await snow.isChecked(),false);
- assert.equal(await snowfall.isVisible(),false);assert.equal(await snowfall.locator('svg,i').count(),0,'Disabling removes both falling snow and the bank');
+ await page.evaluate(()=>{holdSnapshots=false;snapshotReads.shift()();});await page.waitForFunction(()=>!document.querySelector('#weather-ambience').disabled);assert.equal(await snow.isChecked(),false);
+ assert.equal(await snowfall.isVisible(),false);assert.equal(await snowfall.locator('span').count(),0,'Disabling removes both falling snow and the bank');
  await page.evaluate(()=>showSection('about'));await page.evaluate(()=>showSection('general'));assert.equal(await snow.isChecked(),false,'Saved snow preference survives settings remount');
- await snow.check();await page.evaluate(()=>snowPending.resolve());await snowfall.waitFor();
+ await snow.check();await page.evaluate(()=>weatherPending.resolve());await snowfall.waitFor();
  await toggle.check();assert.equal(await toggle.isDisabled(),true);await release();await page.getByText('已开启，下次登录系统时生效。').waitFor();assert.equal(await toggle.isChecked(),true);
  await page.evaluate(()=>fail=true);await toggle.uncheck();await release();await page.getByText(/系统拒绝修改/).waitFor();assert.equal(await toggle.isChecked(),true,'Failed write reads back OS state');
  await page.evaluate(()=>{state={enabled:false,state:'blocked',reason:'已被系统禁用'};window.dispatchEvent(new Event('focus'));});await page.waitForFunction(()=>!document.querySelector('#login-startup').checked);
@@ -127,5 +135,5 @@ try{
  await page.evaluate(()=>{settings.dispose();window.beforePaints=paints;window.beforeCalls=calls.length;reads.shift()();window.dispatchEvent(new Event('focus'));});
  await page.evaluate(()=>Promise.resolve());assert.equal(await page.evaluate(()=>paints),await page.evaluate(()=>beforePaints));assert.equal(await page.evaluate(()=>calls.length),await page.evaluate(()=>beforeCalls));assert.deepEqual(errors,[]);
  await page.evaluate(()=>shell.dispose());assert.equal(await snowfall.count(),0);await page.emulateMedia({reducedMotion:'no-preference'});assert.equal(await snowfall.count(),0,'Disposed shell cannot recreate decoration');
- console.log('Application settings: winter dates, live snowfall, stable nodes, input passthrough, visibility/reduced motion, saved preference/failure, shared brand asset, OS readback, route lifetime, dispose, three themes and two sizes passed.');
+ console.log('Application settings: weather presets, live snowfall, stable nodes, input passthrough, visibility/reduced motion, saved preference/failure, shared brand asset, OS readback, route lifetime, dispose, three themes and two sizes passed.');
 }catch(error){console.error(await page.evaluate(()=>({calls,state,settings:settings.state,html:document.querySelector('#layer-content').innerHTML})));throw error;}finally{await browser.close();await server.close();}

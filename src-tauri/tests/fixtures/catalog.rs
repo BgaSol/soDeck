@@ -344,9 +344,21 @@ fn main() {
             "set_theme" => core
                 .set_theme(args["theme"].as_str().unwrap())
                 .map(|_| Value::Null),
-            "set_snow_enabled" => serde_json::from_value(args["enabled"].clone())
+            "fixture_weather" => {
+                let kind = serde_json::from_value(args["kind"].clone());
+                kind.map(|kind| {
+                    core.weather.fixture(
+                        kind,
+                        args["intensity"].as_u64().unwrap_or(2) as u8,
+                        args["isDay"].as_bool().unwrap_or(false),
+                    );
+                    Value::Null
+                })
                 .map_err(|e| e.to_string())
-                .and_then(|enabled| core.set_snow_enabled(enabled))
+            }
+            "set_weather_ambience_enabled" => serde_json::from_value(args["enabled"].clone())
+                .map_err(|e| e.to_string())
+                .and_then(|enabled| core.set_weather_ambience_enabled(enabled))
                 .map(|_| Value::Null),
             "set_close_behavior" => serde_json::from_value(args["behavior"].clone())
                 .map_err(|e| e.to_string())

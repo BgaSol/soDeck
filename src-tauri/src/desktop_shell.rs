@@ -144,6 +144,22 @@ impl DesktopShell {
         }
     }
     pub fn changed(handle: &tauri::AppHandle) {
+        if let Some(shell) = handle.try_state::<Self>() {
+            let hosts = shell
+                .core
+                .workbench_state()
+                .workspaces
+                .windows
+                .keys()
+                .cloned()
+                .collect::<Vec<_>>();
+            let visible = hosts.iter().any(|id| {
+                handle.get_webview_window(id).is_some_and(|w| {
+                    w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(true)
+                })
+            });
+            shell.core.weather.set_visible(visible);
+        }
         let _ = handle.emit("desktop-state-changed", ());
     }
     pub fn snapshot(&self, handle: &tauri::AppHandle, label: &str) -> Snapshot {
@@ -864,6 +880,7 @@ impl DesktopShell {
                                 return Err(error);
                             }
                         }
+                        shell.core.weather.stop();
                         shell.handoff();
                         if action == Action::Exit {
                             native.exit(0);

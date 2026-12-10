@@ -3,9 +3,6 @@
   "tabs.middle.close": "Middle-click to close",
   "tabs.middle.hide": "Middle-click to hide",
   "tabs.middle.server": "Middle-click to close this window’s server tab",
-  "settings.snow.label": "Winter snow",
-  "settings.snow.description": "A little snow along the top of the window, November through February. Respects your system's reduced motion setting.",
-  "settings.snow.saving": "Saving snow setting…",
   "settings.general": "General",
   "settings.about": "Application & data",
   "settings.language.title": "Language / 语言",
@@ -1598,5 +1595,16 @@
   "export.notWritable": "The export is not ready for writing",
   "export.incomplete": "The export contents have not been fully received",
   "export.timeout": "The export timed out while waiting. Export it again.",
-  "export.cleanupFailed": "Temporary export file cleanup failed: {error}"
+  "export.cleanupFailed": "Temporary export file cleanup failed: {error}",
+  "settings.weather.label": "Weather ambience",
+  "settings.weather.description": "Weather effects based on this computer’s network location, updated hourly. Enabling queries third-party services for approximate location and weather.",
+  "settings.weather.saving": "Saving weather ambience…",
+  "settings.weather.fetching": "Getting weather…",
+  "settings.weather.stale": "Weather has not updated. Retrying automatically.",
+  "settings.weather.unavailable": "Weather is unavailable. Retrying automatically.",
+  "settings.weather.cleanup": "Turned off, but the local weather cache could not be cleared.",
+  "settings.weather.write": "Weather cache could not be saved. Restarting may repeat detection.",
+  "settings.weather.source": "Weather data: ",
+  "settings.weather.location": "Location service: ",
+  "settings.weather.privacy": "Location is estimated from the public IP. VPNs and proxies may affect it."
 }

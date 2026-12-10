@@ -275,12 +275,12 @@ impl Store {
         Ok(())
     }
 
-    pub fn set_snow_enabled(&mut self, enabled: bool) -> Result<(), String> {
+    pub fn set_weather_ambience_enabled(&mut self, enabled: bool) -> Result<(), String> {
         if self.blocked[2] {
             return Err(self.error_message(2));
         }
         let mut preferences = self.preferences.clone();
-        preferences.snow_enabled = enabled;
+        preferences.weather_ambience_enabled = enabled;
         self.save(2, "preferences.json", &preferences)?;
         self.preferences = preferences;
         Ok(())
@@ -659,8 +659,8 @@ mod tests {
         assert!(store.set_theme("dark").is_err());
         assert!(store.errors[2].is_some());
         assert_eq!(store.preferences.theme, "system");
-        assert!(store.set_snow_enabled(false).is_err());
-        assert!(store.preferences.snow_enabled);
+        assert!(store.set_weather_ambience_enabled(true).is_err());
+        assert!(!store.preferences.weather_ambience_enabled);
         assert!(store
             .set_desktop_preferences(Some(CloseBehavior::Exit), true)
             .is_err());
@@ -668,7 +668,7 @@ mod tests {
         assert!(!store.preferences.background_close_explained);
         fs::remove_dir(root.join("preferences.json")).unwrap();
         store.set_theme("dark").unwrap();
-        store.set_snow_enabled(false).unwrap();
+        store.set_weather_ambience_enabled(true).unwrap();
         store
             .set_desktop_preferences(Some(CloseBehavior::Exit), false)
             .unwrap();
@@ -683,7 +683,7 @@ mod tests {
         );
         drop(store);
         let reopened = Store::open(root.clone()).unwrap();
-        assert!(!reopened.preferences.snow_enabled);
+        assert!(reopened.preferences.weather_ambience_enabled);
         assert_eq!(reopened.preferences.close_behavior, CloseBehavior::Exit);
         assert!(reopened.preferences.background_close_explained);
         drop(reopened);

@@ -33,7 +33,10 @@ export interface UpdateMirror { name: string; prefix: string; enabled: boolean }
 export interface UpdateNetwork { revision: number; fallbackEnabled: boolean; disabledBuiltins: string[]; customMirrors: UpdateMirror[] }
 export interface BuiltinMirror { id: string; prefix: string; supportsApi: boolean }
 export interface MirrorDiagnostic { name: string; ok: boolean; elapsedMs: number; error: string | null }
+export interface WeatherVisual { kind:"clear"|"cloudy"|"overcast"|"fog"|"rain"|"snow"|"storm"; intensity:number; isDay:boolean; wind:number; mixed:boolean }
+export interface WeatherSnapshot { revision:number;enabled:boolean;status:"disabled"|"fetching"|"ready"|"stale"|"unavailable";visual:WeatherVisual|null;expiresAt:number|null;cacheProblem:"cleanup"|"write"|null }
 export interface Snapshot {
+  weather?: WeatherSnapshot;
   locale?: LocaleState;
   network?: NetworkSnapshot;
   connectedServers: number;
@@ -46,7 +49,7 @@ export interface Snapshot {
   uptimeMs: number;
   dataDirectory: string;
   logDirectory: string;
-  preferences: { theme: string; snowEnabled?:boolean; language?:LanguagePreference; automaticUpdates: boolean; updateNetwork?: UpdateNetwork; closeBehavior?:'background'|'exit'; backgroundCloseExplained?:boolean };
+  preferences: { theme: string; weatherAmbienceEnabled?:boolean; language?:LanguagePreference; automaticUpdates: boolean; updateNetwork?: UpdateNetwork; closeBehavior?:'background'|'exit'; backgroundCloseExplained?:boolean };
   updateMirrors?: BuiltinMirror[];
   plugins: Plugin[];
   unreadCount: number;
@@ -125,7 +128,7 @@ export const core = {
   checkUpdate: (id: string) => invoke<void>("check_update", { id }),
   forget: (id: string) => invoke<void>("forget_plugin", { id }),
   theme: (theme: string) => invoke<void>("set_theme", { theme }),
-  snowEnabled: (enabled:boolean) => invoke<void>('set_snow_enabled',{enabled}),
+  weatherAmbienceEnabled: (enabled:boolean) => invoke<void>('set_weather_ambience_enabled',{enabled}),
   language: (language:LanguagePreference) => invoke<LocaleState>('set_language',{language}),
   closeBehavior: (behavior:'background'|'exit') => invoke<void>('set_close_behavior',{behavior}),
   logs: (filter: Filter) => invoke<Log[]>("read_logs", { filter }),

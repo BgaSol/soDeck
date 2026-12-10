@@ -31,6 +31,7 @@
   .setting-font .setting-font-sample { color: var(--text); font-size: 15px; padding: 12px; background: var(--subtle); border-radius: 8px; line-height: 1.6; overflow: hidden; }
   .setting-font small { color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
   .settings-warnings { color: var(--muted); font-size: 12px; }
+  .weather-attribution a { color: var(--sd-link); text-decoration: underline; text-underline-offset: 2px; }
   /* Keep short forms compact while long forms retain their commit actions. */
   .settings-commit { position: sticky; bottom: 0; margin-top: 18px; padding: 12px 0 4px; background: var(--canvas); border-top: 1px solid var(--border); }
   .settings-feedback { font-size: 12px; min-height: 24px; line-height: 1.6; overflow-wrap: anywhere; }

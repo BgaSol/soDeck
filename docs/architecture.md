@@ -20,6 +20,12 @@
 
 共享 [plugin-protocol](../crates/plugin-protocol/src/lib.rs) 定义 API 版本、Context、请求和错误，核心与插件客户端使用同一契约。[页面 SDK](../packages/plugin-sdk/src/index.js) 随每个插件独立打包，负责 Surface 身份、等待请求与清理。
 
+## 天气氛围
+
+核心 [weather.rs](../src-tauri/src/weather.rs) 持有唯一检测任务、最近有效结果、取消代次和可丢弃缓存；[provider.rs](../src-tauri/src/weather/provider.rs) 独立使用既有 HTTP 依赖，不继承更新镜像、GitHub 鉴权或远程服务器传输。原生桌面壳汇总真实工作窗口可见性，关闭准备暂停、取消关闭恢复，退出交接最终停止。
+
+天气通过应用内存快照同步，读取不触发外网或磁盘；[窗口呈现](../src/weather-ambience.ts) 只接收有限的天气参数，独立清理过期效果并遵守可见性和减少动态效果。偏好继续由 Store 原子保存，天气缓存损坏不进入全局存储错误；不改插件 API 或放宽 WebView 网络策略。用户行为与数据来源只在[天气氛围](features/weather-ambience.md)定义。
+
 ## 语言状态与显示资源
 
 核心 [localization.rs](../src-tauri/src/localization.rs) 持有每个 AppCore 实例的语言状态与提交序列；[平台适配](../src-tauri/src/platform/locale.rs)读取 Windows、Linux、macOS 的首选 UI 语言。偏好保存成功后才发布新状态，系统刷新与显式保存串行提交，语言状态锁不跨存储操作持有。不可变字典可共享缓存，不使用可变的进程全局语言。

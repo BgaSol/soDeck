@@ -6,7 +6,11 @@ mod localization;
 mod logs_messages;
 mod plugin_icons;
 mod updates;
+mod weather;
 mod workbench_selection;
+pub fn weather_roundtrip(handle: &tauri::AppHandle, core: &Arc<AppCore>) -> Result<(), String> {
+    weather::verify(handle, core)
+}
 pub fn localization_roundtrip(
     handle: &tauri::AppHandle,
     core: &Arc<AppCore>,

@@ -18,6 +18,7 @@
 | [生命周期](features/lifecycle.md) | 保存、取消、关闭、退出和重启 |
 | [在线更新](features/updates.md) | 核心/插件更新、缓存、校验与下载网络 |
 | [设置](features/settings.md) | 通用偏好、组件设置、字体和桌面行为 |
+| [天气氛围](features/weather-ambience.md) | 一键开关、本机位置、每小时检测与静默降级 |
 | [界面语言](features/internationalization.md) | 中英文、跟随系统、即时切换与插件回退 |
 | [日志与重要消息](features/logs-messages.md) | 来源、查询、消息、未读及通知 |
 

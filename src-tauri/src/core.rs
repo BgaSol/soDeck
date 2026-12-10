@@ -18,6 +18,7 @@ use std::{
 type Listener = Arc<dyn Fn(&str, Value) + Send + Sync>;
 
 pub struct AppCore {
+    pub weather: crate::weather::Weather,
     pub(crate) locale: Mutex<crate::localization::LocaleState>,
     pub(crate) locale_commit: Mutex<()>,
     pub(crate) finalizer:
@@ -118,6 +119,10 @@ impl AppCore {
             .collect();
         let (shared_state, state_wake) = crate::shared_state::StateHub::new();
         let core = Arc::new(Self {
+            weather: crate::weather::Weather::open(
+                &directory,
+                store.preferences.weather_ambience_enabled,
+            ),
             locale: Mutex::new(locale),
             locale_commit: Mutex::new(()),
             finalizer: Mutex::new(None),
@@ -206,12 +211,14 @@ impl AppCore {
     }
 
     pub fn snapshot(&self) -> Snapshot {
+        let weather = self.weather.snapshot(now());
         let locale = self.locale();
         let language = locale.language;
         let connections = self.connection_views();
         let store = self.store.lock().unwrap();
         let records = store.plugins.clone();
         let mut snapshot = Snapshot {
+            weather,
             locale,
             connected_servers: connections
                 .iter()
@@ -824,6 +831,7 @@ impl AppCore {
     }
     pub(crate) fn set_closing(&self, value: bool) {
         self.closing.store(value, Ordering::Release);
+        self.weather.closing_changed(value);
         self.update_wake().notify_one();
         self.wake_background();
     }
@@ -834,8 +842,8 @@ impl AppCore {
         result
     }
 
-    pub fn set_snow_enabled(&self, enabled: bool) -> Result<(), String> {
-        let result = self.store.lock().unwrap().set_snow_enabled(enabled);
+    pub fn set_weather_ambience_enabled(&self, enabled: bool) -> Result<(), String> {
+        let result = self.weather.set_enabled(self, enabled);
         self.changed();
         result
     }
@@ -1246,7 +1254,7 @@ mod desktop_message_tests {
         assert_eq!(preferences.close_behavior, CloseBehavior::Background);
         assert!(!preferences.background_close_explained);
         assert_eq!(preferences.theme, "dark");
-        assert!(preferences.snow_enabled);
+        assert!(!preferences.weather_ambience_enabled);
         assert!(serde_json::from_value::<CloseBehavior>(json!("unknown")).is_err());
     }
 }

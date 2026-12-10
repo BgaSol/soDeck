@@ -3,9 +3,6 @@
   "tabs.middle.close": "中键关闭",
   "tabs.middle.hide": "中键收起",
   "tabs.middle.server": "中键关闭此窗口的服务器标签",
-  "settings.snow.label": "冬日飘雪",
-  "settings.snow.description": "每年 11 月至次年 2 月，在窗口顶部飘落小雪。跟随系统的减少动态效果设置。",
-  "settings.snow.saving": "正在保存飘雪设置…",
   "settings.general": "通用",
   "settings.about": "应用与数据",
   "settings.language.title": "Language / 语言",
@@ -1511,5 +1508,16 @@
   "export.notWritable": "导出尚不可写入",
   "export.incomplete": "导出内容尚未完整接收",
   "export.timeout": "导出等待超时，请重新导出",
-  "export.cleanupFailed": "临时导出文件清理失败：{error}"
+  "export.cleanupFailed": "临时导出文件清理失败：{error}",
+  "settings.weather.label": "天气氛围",
+  "settings.weather.description": "根据本机网络位置呈现天气效果，每小时自动更新。开启后会向第三方服务查询大致位置和天气。",
+  "settings.weather.saving": "正在保存天气氛围设置…",
+  "settings.weather.fetching": "正在获取天气…",
+  "settings.weather.stale": "天气暂未更新，将自动再试。",
+  "settings.weather.unavailable": "暂未获取到天气，将自动再试。",
+  "settings.weather.cleanup": "已关闭，但本地天气缓存未能清理。",
+  "settings.weather.write": "天气缓存未能保存，重启后可能重新检测。",
+  "settings.weather.source": "天气数据：",
+  "settings.weather.location": "位置服务：",
+  "settings.weather.privacy": "位置按公网 IP 估算，VPN 或代理可能影响结果。"
 }

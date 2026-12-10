@@ -482,7 +482,7 @@ root.addEventListener("change", (event) => {
   if (snapshot && networkInput(input, snapshot, state)) { renderPage(); return; }
   if (input.id === "automatic-updates") { void action(() => core.automaticUpdates(input.checked)); return; }
   if(input.id==='login-startup'){void action(()=>generalSettings.setLoginStartup(input.checked));return;}
-  if(input.id==='winter-snow'){void action(()=>generalSettings.setSnowEnabled(input.checked));return;}
+  if(input.id==='weather-ambience'){void action(()=>generalSettings.setWeatherAmbienceEnabled(input.checked));return;}
   if(input.id==='close-behavior'){void action(()=>generalSettings.setCloseBehavior(input.value));return;}
 });
 let hostDisposed=false;

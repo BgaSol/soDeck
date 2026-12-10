@@ -36,8 +36,16 @@ colors:
   dark-success-bg: "#253627"
   dark-error-bg: "#402929"
   dark-scrim: "#080b1280"
-  winter-snow: "#e7f1fb"
-  winter-snow-light: "#b6cde0"
+  weather-snow: "#e7f1fb"
+  weather-snow-light: "#b6cde0"
+  weather-rain: "#b6ccdd"
+  weather-rain-light: "#527088"
+  weather-cloud: "#b2c6d8"
+  weather-cloud-light: "#6c8293"
+  weather-sun: "#e5bc70"
+  weather-sun-wash: "#efc27135"
+  weather-moon: "#b8cee0"
+  weather-moon-wash: "#a2bfd620"
   dopamine-canvas: "#fbf1e8"
   dopamine-panel: "#fffbe6"
   dopamine-subtle: "#fffef5"
@@ -116,6 +124,7 @@ typography:
     fontSize: "17px"
     fontWeight: 600
 rounded:
+  weather-rain: "1px"
   badge: "4px"
   navigation: "5px"
   connection-node: "6px"
@@ -414,7 +423,7 @@ good、warning、error 分别辅助成功、需关注和错误文字。success-b
 
 连接目录菜单的视觉原点取最终菜单边界上靠近触发位置的点；鼠标使用实际右键位置，键盘和工具栏使用来源元素。入场伴随最多 4px 位移和 0.985→1 的微缩放，可见高度超过 320px 时取消缩放。普通取消最多以 2px 位移及 0.99 缩放收尾，Tab 与命令执行只淡出；替换、失效、隐藏、模态与销毁立即清除旧画面。内容刷新不重播，定位尺寸或方向变化结束当前效果再应用新位置。菜单项复用现有颜色反馈，不逐项编排、不缩放整行。其他菜单保留原有标准动效。定位与目录呈现分别由 [menu-position.js](src/menu-position.js) 和 [server-menu-motion.ts](src/server-menu-motion.ts) 管理。
 
-布局只改变实际边界，不缩放终端、编辑器或日志文字；宿主逐帧读取活动槽位并同步独立 Surface。指针拖动直接跟手，后续操作从当前呈现值继续，不锁住输入。文字更新不触发通用淡化；状态反馈使用真实文案、状态色和提示区域，周期刷新不重播。实时数字、曲线、缺口、业务阶段和成功/失败文字由真实数据决定。除用户可关闭的[冬日飘雪](docs/features/settings.md#通用设置)外，无常驻装饰循环，不添加人为等待。飘雪局限于壳顶部 180px，最多 32 个微小雪点，以 transform 与 opacity 下落和淡出，底沿积雪保持静态；三主题沿用同一几何。
+布局只改变实际边界，不缩放终端、编辑器或日志文字；宿主逐帧读取活动槽位并同步独立 Surface。指针拖动直接跟手，后续操作从当前呈现值继续，不锁住输入。文字更新不触发通用淡化；状态反馈使用真实文案、状态色和提示区域，周期刷新不重播。实时数字、曲线、缺口、业务阶段和成功/失败文字由真实数据决定。除用户主动开启的[天气氛围](docs/features/weather-ambience.md)外，无常驻装饰循环，不添加人为等待。天气效果局限于壳顶部最多 180px 并向下渐隐，固定预算为最多 32 个雪点、48 条雨丝、3 个溅点、2 层云影，窄窗口进一步减少。雨丝细短、渐隐并区分远近速度，云影不使用生硬大块轮廓，积雪薄且静态；无声音或雷电闪屏。三主题共用几何，日夜只影响局部氛围，刷新不重建相同粒子，隐藏和减少动态效果统一清理动态节点。
 
 共享动效读取 CSS 时间时兼容 `ms` 与 `s`，换算为毫秒后传给 Web Animations；正式构建的时间单位压缩不能改变节奏。验收同时检查最终产物的动画时长、未暂停的实际耗时与中间画面，暂停帧只证明几何连续性，不能替代真实播放检查。
 

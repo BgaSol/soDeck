@@ -41,6 +41,7 @@ pub mod touchbar;
 pub mod update_network;
 pub mod updates;
 pub mod validation;
+pub mod weather;
 pub mod windows;
 pub mod workbench;
 pub mod workbench_layout;

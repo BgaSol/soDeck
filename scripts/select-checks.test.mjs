@@ -35,6 +35,13 @@ test('network presentation stays with network business checks',()=>{
   assert(p.integration.length===2&&p.integration.every(row=>row.network));
 });
 
+test('weather service selects five native core targets and UI without unrelated plugin releases',()=>{
+  for(const file of ['src-tauri/src/weather.rs','src-tauri/src/weather/provider.rs','src-tauri/src/weather/tests.rs']){
+    const p=selectChecks([file]);assert.equal(p.native.filter(row=>row.core).length,5);
+    assert(p.web&&p.browser);assert.deepEqual(p.plugins,[]);assert.deepEqual(p.integration,[]);
+  }
+});
+
 test('logs and messages browser regression stays in the browser scope',()=>{
   const result=selectChecks(['scripts/test-logs-messages-ui.mjs']);
   assert(result.browser&&result.scripts);assert(!result.core&&!result.ssh);assert.deepEqual(result.plugins,[]);

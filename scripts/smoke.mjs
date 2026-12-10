@@ -17,6 +17,8 @@ function launch(persisted = false) {
   fs.rmSync(failure, { force: true });
   const networkReport = path.join(directory, "network-smoke-result.json");
   fs.rmSync(networkReport, { force: true });
+  const weatherReport = path.join(directory, 'weather-native.json');
+  fs.rmSync(weatherReport, { force: true });
   const extra = ["--smoke-test", "--test-data-dir", directory];
   if(process.env.SODECK_TEST_LOGIN_START==='1'||process.env.SODECK_TEST_LOGIN_RESTART==='1')extra.push('--login-start');
   if(process.env.SODECK_TEST_LOGIN_RESTART==='1')extra.push('--startup-restart-test');
@@ -30,7 +32,7 @@ function launch(persisted = false) {
   const result = spawnSync(command, [...args, ...extra], {
     stdio: "inherit",
     ...(process.platform === 'win32' ? { env: { ...process.env, WEBVIEW2_USER_DATA_FOLDER: path.join(directory, 'webview2') } } : {}),
-    timeout: process.env.SODECK_TEST_NETWORK_PLUGIN ? 120_000 : process.env.SODECK_TEST_TERMINAL_PLUGIN || process.env.SODECK_TEST_MACOS_LOGIN === '1' ? 90_000 : 30_000,
+    timeout: process.env.SODECK_TEST_NETWORK_PLUGIN ? 120_000 : process.env.SODECK_PACKAGE_ONLY === '1' || process.env.SODECK_TEST_TERMINAL_PLUGIN || process.env.SODECK_TEST_MACOS_LOGIN === '1' ? 90_000 : 30_000,
   });
   if(process.env.SODECK_TEST_LOGIN_RESTART==='1'&&result.status===0){const deadline=Date.now()+30000;while(!fs.existsSync(report)&&!fs.existsSync(failure)&&Date.now()<deadline)Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,100);}
   if (fs.existsSync(failure)) {
@@ -76,6 +78,13 @@ function launch(persisted = false) {
   if(process.env.SODECK_PACKAGE_ONLY==='1' && !actual.logsMessagesNative) throw new Error('Native logs/messages package validation missing');
   if(process.env.SODECK_PACKAGE_ONLY==='1' && !actual.workbenchSelectionNative) throw new Error('Native workbench selection validation missing');
   if(process.env.SODECK_PACKAGE_ONLY==='1' && !actual.updatesNative) throw new Error('Native updates validation missing');
+  if(process.env.SODECK_PACKAGE_ONLY==='1' && !actual.weatherAmbienceNative) throw new Error('Native weather ambience validation missing');
+  if(process.env.SODECK_PACKAGE_ONLY==='1' && fs.existsSync(weatherReport)) {
+    const target = actual.target;
+    if(!/^[a-z0-9_-]+$/.test(target))throw new Error('Missing native weather target');
+    const output=path.resolve('artifacts/verification');fs.mkdirSync(output,{recursive:true});
+    fs.copyFileSync(weatherReport,path.join(output,`weather-${target}${persisted?'-reopen':''}.json`));
+  }
   if(process.env.SODECK_PACKAGE_ONLY==='1' && (!actual.localizationMainWebViewNative || !actual.localizationMultiWindowNative)) throw new Error('Native initial language and two-window localization validation missing');
   if ((process.env.SODECK_EXPECT_CORE_VERSION && actual.version !== process.env.SODECK_EXPECT_CORE_VERSION)
       || (process.env.SODECK_EXPECT_TARGET && actual.target !== process.env.SODECK_EXPECT_TARGET))
