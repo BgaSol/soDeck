@@ -1,0 +1,1038 @@
+{
+  "component": "sodeck.core",
+  "status": "unreleased-source-validation",
+  "versionUsedForValidation": "2.16.1",
+  "sourceCommit": "0f383c17b995348926576811562fd2108ea0b941",
+  "verificationToolCommit": "46fd467b6f35d41a89d4b13fa95bee58c225a94d",
+  "originalPackageRun": "https://github.com/BgaSol/soDeck/actions/runs/48493381100",
+  "verificationRun": "https://github.com/BgaSol/soDeck/actions/runs/48495716945",
+  "sourceChecks": "https://github.com/BgaSol/soDeck/actions/runs/48493380476",
+  "toolChecks": "https://github.com/BgaSol/soDeck/actions/runs/48495715670",
+  "release": null,
+  "notes": [
+    "No Release, tag, published asset or application version changed. These are unreleased source validation packages.",
+    "Five native systems and architectures; ARM64 artifacts built and run on native ARM64 runners.",
+    "Original packages reused after fixing evidence collection in a read-only RPM container; no package rebuilt.",
+    "Each platform checks installed program startup, exit, reopen, two native windows, seven kinds, three themes, actual rain/snow animation and visibility admission.",
+    "Source checks passed on attempt 3. Earlier attempts hit existing DNS, split-menu and workspace-sidebar resize timeouts; only failed jobs rerun, with no unrelated product changes.",
+    "Initial verification metadata hit a GitHub artifact download server error; only failed metadata rerun."
+  ],
+  "skipped": [
+    "Physical sleep/wake and roaming/VPN accuracy",
+    "Mixed-DPI, physical input/IME and Touch Bar hardware",
+    "All-region public-service reliability, performance across all physical devices",
+    "Production release and user upgrade rollout",
+    "Independent plugin releases; no plugin changed"
+  ],
+  "platforms": [
+    {
+      "target": "aarch64-unknown-linux-gnu",
+      "native": true,
+      "passed": true,
+      "files": [
+        {
+          "name": "SoDeck_2.16.1_arm64.deb",
+          "size": 11729546,
+          "sha256": "e2e7ead67ec6e210586130c997b7dcbb9869ced3597a6125533f2ba89a915a3c"
+        },
+        {
+          "name": "SoDeck_2.16.1_arm64.deb.sig",
+          "size": 432,
+          "sha256": "cbfeb95a6de9a3fd6567a0e03a1a0d2c937f276f4149e6625c4be534f2107f14"
+        },
+        {
+          "name": "SoDeck-2.16.1-1.aarch64.rpm",
+          "size": 11734291,
+          "sha256": "b840a1d667b7cfd0ca78afa4fd3f8120b15882a10f71a833b6204a783d433e83"
+        },
+        {
+          "name": "SoDeck-2.16.1-1.aarch64.rpm.sig",
+          "size": 436,
+          "sha256": "8fdc3f72d978b045523dfbcdbcb8e28c7cc72aee189ea59d6ef28803aeb0d994"
+        },
+        {
+          "name": "SoDeck_2.16.1_aarch64.AppImage",
+          "size": 87317000,
+          "sha256": "44cef4a38c871df963a8a124a4df08bdff27daf5ea025cbe37fbb24430370867"
+        },
+        {
+          "name": "SoDeck_2.16.1_aarch64.AppImage.sig",
+          "size": 440,
+          "sha256": "c4ec0ed9c66e1a649ae21a7c53e61a86563a1bb386e8a07875989db4f56a79fa"
+        }
+      ],
+      "weather": {
+        "kinds": 7,
+        "themes": 3,
+        "windows": 2,
+        "actualAnimation": true,
+        "visibility": true,
+        "publicNetwork": false
+      },
+      "weatherSamples": [
+        {
+          "animated": true,
+          "kind": "snow",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "main"
+        },
+        {
+          "animated": true,
+          "kind": "snow",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": true,
+          "kind": "rain",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "main"
+        },
+        {
+          "animated": true,
+          "kind": "rain",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": true,
+          "kind": "snow",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "main"
+        },
+        {
+          "animated": true,
+          "kind": "snow",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": true,
+          "kind": "storm",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "main"
+        },
+        {
+          "animated": true,
+          "kind": "storm",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": true,
+          "kind": "rain",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dopamine",
+          "window": "main"
+        },
+        {
+          "animated": true,
+          "kind": "rain",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dopamine",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "cloudy",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dopamine",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "cloudy",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dopamine",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "overcast",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "overcast",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "fog",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "fog",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "clear",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "clear",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "workspace-weather-probe"
+        }
+      ],
+      "rpm": {
+        "passed": true,
+        "fedora": "44",
+        "image": "registry.fedoraproject.org/fedora@sha256:137d3eb68f9eb500092733590e5989a0f3b6f2a14886b5c6dfb5c3d67dd4483d",
+        "reinstalled": true,
+        "uninstalled": true
+      }
+    },
+    {
+      "target": "x86_64-unknown-linux-gnu",
+      "native": true,
+      "passed": true,
+      "files": [
+        {
+          "name": "SoDeck_2.16.1_amd64.deb",
+          "size": 12619504,
+          "sha256": "d29edd8b4032783db95f7499cef2f0d3f2bb16e1c72f1b00ed917ebe3b27e918"
+        },
+        {
+          "name": "SoDeck_2.16.1_amd64.deb.sig",
+          "size": 432,
+          "sha256": "db424c311918bbaa50762bf3e4e28f900358d35aa488a2337b71c1e75a547600"
+        },
+        {
+          "name": "SoDeck-2.16.1-1.x86_64.rpm",
+          "size": 12623793,
+          "sha256": "cb247ad835dbaee1ba8a8a3d4dd1fad76cfb4840c6d73283ce6972b9997e4f12"
+        },
+        {
+          "name": "SoDeck-2.16.1-1.x86_64.rpm.sig",
+          "size": 436,
+          "sha256": "a72c54da61285707f158b02f05505c4378e8bfe115dbc22ba73a41cf4f079b00"
+        },
+        {
+          "name": "SoDeck_2.16.1_amd64.AppImage",
+          "size": 90081784,
+          "sha256": "4765851920e3b75e8b6254f8f64d6cddf5daffcadb8e0367a8a6456987983016"
+        },
+        {
+          "name": "SoDeck_2.16.1_amd64.AppImage.sig",
+          "size": 440,
+          "sha256": "3bff05119ce7afe9a51cda6a6209af768bd23610d1f4ba585611320696c1989a"
+        }
+      ],
+      "weather": {
+        "kinds": 7,
+        "themes": 3,
+        "windows": 2,
+        "actualAnimation": true,
+        "visibility": true,
+        "publicNetwork": false
+      },
+      "weatherSamples": [
+        {
+          "animated": true,
+          "kind": "snow",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "main"
+        },
+        {
+          "animated": true,
+          "kind": "snow",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": true,
+          "kind": "rain",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "main"
+        },
+        {
+          "animated": true,
+          "kind": "rain",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": true,
+          "kind": "snow",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "main"
+        },
+        {
+          "animated": true,
+          "kind": "snow",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": true,
+          "kind": "storm",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "main"
+        },
+        {
+          "animated": true,
+          "kind": "storm",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": true,
+          "kind": "rain",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dopamine",
+          "window": "main"
+        },
+        {
+          "animated": true,
+          "kind": "rain",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dopamine",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "cloudy",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dopamine",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "cloudy",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dopamine",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "overcast",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "overcast",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "fog",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "fog",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "clear",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "clear",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "workspace-weather-probe"
+        }
+      ],
+      "rpm": {
+        "passed": true,
+        "fedora": "44",
+        "image": "registry.fedoraproject.org/fedora@sha256:60ab130c75f57f3e6d2120946f4d0ced31315877b2a7eaee2ee2da8a39d73fe1",
+        "reinstalled": true,
+        "uninstalled": true
+      }
+    },
+    {
+      "target": "aarch64-apple-darwin",
+      "native": true,
+      "passed": true,
+      "files": [
+        {
+          "name": "SoDeck_2.16.1_aarch64.dmg",
+          "size": 11289460,
+          "sha256": "492be2c676f5a54325cd436b44cd3f6c049655d24927e21ee5096d6959528cb7"
+        },
+        {
+          "name": "SoDeck_2.16.1_aarch64.app.tar.gz",
+          "size": 11593206,
+          "sha256": "bf98e48230b21a599600a52386e90abe2fcefc62c6dfa83920532cb1b08b6f2d"
+        },
+        {
+          "name": "SoDeck_2.16.1_aarch64.app.tar.gz.sig",
+          "size": 424,
+          "sha256": "75460ad171a3221d9a40bf1c62e9ac153c786652a5506d9796e77b7f136dd149"
+        }
+      ],
+      "weather": {
+        "kinds": 7,
+        "themes": 3,
+        "windows": 2,
+        "actualAnimation": true,
+        "visibility": true,
+        "publicNetwork": false
+      },
+      "weatherSamples": [
+        {
+          "animated": false,
+          "kind": "snow",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "snow",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "rain",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "rain",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "snow",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "snow",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "storm",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "storm",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "rain",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "dopamine",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "rain",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "dopamine",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "cloudy",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "dopamine",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "cloudy",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "dopamine",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "overcast",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "overcast",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "fog",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "fog",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "clear",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "clear",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "workspace-weather-probe"
+        }
+      ]
+    },
+    {
+      "target": "aarch64-pc-windows-msvc",
+      "native": true,
+      "passed": true,
+      "files": [
+        {
+          "name": "SoDeck_2.16.1_arm64-setup.exe",
+          "size": 7555847,
+          "sha256": "466217ac79d8c3d3339a9c656009f60586547c50dcf782c5408a6acf7dd75df5"
+        },
+        {
+          "name": "SoDeck_2.16.1_arm64-setup.exe.sig",
+          "size": 440,
+          "sha256": "9f08c14fe4a64b1c92ba7981fab8dd661d7cfc43e641cff0cb35486dbf4d9483"
+        }
+      ],
+      "weather": {
+        "kinds": 7,
+        "themes": 3,
+        "windows": 2,
+        "actualAnimation": true,
+        "visibility": true,
+        "publicNetwork": false
+      },
+      "weatherSamples": [
+        {
+          "animated": true,
+          "kind": "snow",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "main"
+        },
+        {
+          "animated": true,
+          "kind": "snow",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": true,
+          "kind": "rain",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "main"
+        },
+        {
+          "animated": true,
+          "kind": "rain",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": true,
+          "kind": "snow",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "main"
+        },
+        {
+          "animated": true,
+          "kind": "snow",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": true,
+          "kind": "storm",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "main"
+        },
+        {
+          "animated": true,
+          "kind": "storm",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": true,
+          "kind": "rain",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dopamine",
+          "window": "main"
+        },
+        {
+          "animated": true,
+          "kind": "rain",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dopamine",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "cloudy",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dopamine",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "cloudy",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dopamine",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "overcast",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "overcast",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "fog",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "fog",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "clear",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "clear",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "workspace-weather-probe"
+        }
+      ]
+    },
+    {
+      "target": "x86_64-pc-windows-msvc",
+      "native": true,
+      "passed": true,
+      "files": [
+        {
+          "name": "SoDeck_2.16.1_x64-setup.exe",
+          "size": 8649821,
+          "sha256": "4cf0fc0bedcb0ac174e8056f2aca0502d7ae12fc588cfad3f4f0cde81f0b95ed"
+        },
+        {
+          "name": "SoDeck_2.16.1_x64-setup.exe.sig",
+          "size": 436,
+          "sha256": "a40a342c02dfd49dd68668d455f707710c888e79077a616d673d57bb1b77a60e"
+        }
+      ],
+      "weather": {
+        "kinds": 7,
+        "themes": 3,
+        "windows": 2,
+        "actualAnimation": true,
+        "visibility": true,
+        "publicNetwork": false
+      },
+      "weatherSamples": [
+        {
+          "animated": false,
+          "kind": "snow",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "snow",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "rain",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "rain",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "snow",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "snow",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "storm",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "storm",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "rain",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "dopamine",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "rain",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "dopamine",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "cloudy",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "dopamine",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "cloudy",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "dopamine",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "overcast",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "overcast",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "fog",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "fog",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "clear",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "clear",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "workspace-weather-probe"
+        }
+      ]
+    }
+  ],
+  "sourceChecksAttempt": 3,
+  "sourceChecksConclusion": "success",
+  "verificationAttempt": 2,
+  "verificationConclusion": "success",
+  "toolChecksConclusion": "success"
+}
