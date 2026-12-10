@@ -273,9 +273,11 @@ impl EndTracker {
             if !record.evidence.is_empty() {
                 record.evidence.pop();
                 record.omitted_evidence += 1;
+                record.diagnostic = record.diagnostic_text(version);
             } else if record.route.len() > 1 {
                 record.route.remove(record.route.len() - 2);
                 record.omitted_nodes += 1;
+                record.diagnostic = record.diagnostic_text(version);
             } else {
                 record.diagnostic = bounded(&record.diagnostic, 4 * 1024, true);
             }

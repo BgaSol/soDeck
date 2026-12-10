@@ -601,6 +601,7 @@ impl AppCore {
     pub(crate) fn prune_connection_records(&self) {
         let mut registry = self.connections.registry.lock().unwrap();
         let workbench = self.workbench_state();
+        let mut changed = false;
         for slot in registry.current.values_mut() {
             if slot
                 .last_disconnection
@@ -608,6 +609,7 @@ impl AppCore {
                 .is_some_and(|r| workbench.workspaces.validate_identity(&r.context).is_err())
             {
                 slot.last_disconnection = None;
+                changed = true;
             }
         }
         let stale: Vec<_> = registry
@@ -620,6 +622,12 @@ impl AppCore {
             .collect();
         for server in stale.iter().take(stale.len().saturating_sub(64)) {
             registry.current.remove(server);
+            changed = true;
+        }
+        drop(workbench);
+        drop(registry);
+        if changed {
+            self.event("connections-changed", serde_json::Value::Null);
         }
     }
     pub fn start_connection(self: &Arc<Self>, window: &str, server: &str) -> Result<View, String> {
