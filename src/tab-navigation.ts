@@ -1,7 +1,8 @@
 import {t,ht,locale} from './localization.ts';
 import type { Context, Projection } from './workspaces';
 
-export interface TabTarget { context: Context; hostId: string; groupId: string }
+export interface HostTabTarget { context: Context; hostId: string }
+export interface TabTarget extends HostTabTarget { groupId: string }
 export type TabAction = {kind:'console'} | {kind:'connect'} | {kind:'workspace';context:Context}
   | {kind:'page';target:TabTarget;viewId:string} | {kind:'create';target:TabTarget;actionKey:string};
 export interface NavigationItem { id:string;title:string;detail:string;selected:boolean;enabled:boolean;action:TabAction }

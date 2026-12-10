@@ -924,6 +924,16 @@ async function waitUpdate(id,phase) {
   await board.locator('.component-tab .plugin-icon[data-ready="true"]').first().waitFor();
   await checkTitlebarPosition('single');
   await checkTitlebar();
+  const originalTab=await board.locator('.component-tab').first().getAttribute('data-view');
+  await board.locator('[data-component-action="create"]').click();
+  await page.waitForFunction(()=>document.querySelectorAll('.server-workbench:not([hidden]) .component-tab').length===2);
+  const disposableTab=board.locator(`.component-tab:not([data-view="${originalTab}"])`);
+  await board.locator(`[data-component-action="select"][data-key="${originalTab}"]`).click();
+  const originalInput=page.frameLocator(`.component-surface[data-view-id="${originalTab}"] iframe`).getByRole('textbox');
+  await originalInput.focus();
+  await disposableTab.click({button:'middle'});await disposableTab.waitFor({state:'detached'});
+  assert(await originalInput.evaluate(el=>el===document.activeElement),'Bundled middle-click keeps background input focus');
+  checks.push('正式构建中键关闭后台页面，保留原页面及正文焦点');
   for(const theme of ['light','dark','dopamine'])for(const [width,height]of [[1100,720],[720,480]]){
     await page.setViewportSize({width,height});
     await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
@@ -1151,6 +1161,14 @@ async function waitUpdate(id,phase) {
   await plus.click();assert.equal(await page.locator('#server-catalog').isVisible(),true);
   assert.equal(await plus.evaluate(el => el === document.activeElement), true);
   checks.push('Title-bar plus: adjacent and vertically aligned in empty, single and overflowing long-tab states, three themes, 1100/720 widths and macOS inset; overflow picker remains clickable');
+  const disposableServer=page.locator('#server-tabs .server-tab').last();
+  const disposableServerId=await disposableServer.getAttribute('data-id');
+  await page.waitForFunction(id=>[...document.querySelectorAll(`.server-workbench[data-id="${id}"]`)].length>0&&[...document.querySelectorAll('.component-surface iframe')].every(frame=>!frame.closest('.component-surface').hasAttribute('aria-busy')),disposableServerId);
+  await disposableServer.locator('.tab-name').click({button:'middle'});
+  try {await page.locator(`.server-tab[data-id="${disposableServerId}"]`).waitFor({state:'detached',timeout:60000});}
+  catch(error){console.error('Middle-click close state',JSON.stringify(await call('close_operations',{window:'main'})),await page.locator('.component-close-dialog').allTextContents());throw error;}
+  assert(await page.locator('#server-catalog').isVisible(),'Bundled server middle-click keeps the current management page');
+  checks.push('正式构建中键关闭后台服务器标签，保留当前管理页');
   await call("workspace_move", { window: "main", id: workspace.context.workspaceId, target: "workspace-titlebar", index: 0 });
   testWindow = "workspace-titlebar";
   await page.evaluate(() => sessionStorage.setItem("test-window", "workspace-titlebar"));

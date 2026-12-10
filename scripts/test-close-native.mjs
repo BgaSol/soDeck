@@ -170,6 +170,22 @@ async function verifyWorkbench(workspace, terminal, marker, entry) {
     await display.send('Emulation.setDeviceMetricsOverride',{width:Math.floor(geometry.width/geometry.scale),height:Math.floor(geometry.height/geometry.scale),deviceScaleFactor:geometry.scale,mobile:false});
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     console.log('Native pointer geometry:', JSON.stringify({ geometry, viewport: await page.evaluate(() => ({ width: innerWidth, height: innerHeight, dpi: devicePixelRatio, outerWidth, outerHeight })) }));
+    const requestId=`${entry}-middle-close`;
+    const extra=await completedAction(invoke,{context:workspace.context,requestId},await invoke('component_ui',{operation:'command',args:{op:'submit',name:'terminal.open.v1',expectedContext:workspace.context,requestId,actionKey:'sodeck.terminal:new-terminal',groupId:originalGroup,payload:null}}));
+    await invoke('component_ui',{operation:'action',args:{context:workspace.context,action:{op:'select',viewId:extra.viewId}}});
+    const extraTab=page.locator(`.component-tab[data-view="${extra.viewId}"]`);await extraTab.waitFor();
+    await page.frameLocator(`.component-surface[data-view-id="${extra.viewId}"] iframe`).locator('body[data-ready="true"]').waitFor();
+    await invoke('component_ui',{operation:'action',args:{context:workspace.context,action:{op:'select',viewId:terminal.viewId}}});
+    await page.locator(`.component-tab[data-view="${terminal.viewId}"] [role="tab"][aria-selected="true"]`).waitFor();
+    await page.evaluate(async()=>{await Promise.all(document.getAnimations().filter(a=>a.effect?.getComputedTiming().endTime!==Infinity).map(a=>a.finished.catch(()=>{})));window.middleEvents=[];for(const type of ['pointerdown','pointerup','pointermove','pointercancel','lostpointercapture','auxclick'])document.addEventListener(type,event=>{if(event.button===1||event.buttons===4||type==='lostpointercapture')middleEvents.push({type,button:event.button,buttons:event.buttons,x:event.clientX,y:event.clientY,primary:event.isPrimary,pointerType:event.pointerType,tab:event.target.closest?.('[data-tab-id]')?.dataset.tabId,target:event.target.tagName});},{capture:true});});
+    const extraRect=await extraTab.boundingBox();
+    await nativePointer('middle-click',{x:Math.round(geometry.x+(extraRect.x+extraRect.width/2)*geometry.scale),y:Math.round(geometry.y+(extraRect.y+extraRect.height/2)*geometry.scale)});
+    try {await extraTab.waitFor({state:'detached'});}
+    catch(error){console.error('Native middle-click diagnostics',JSON.stringify({events:await page.evaluate(()=>middleEvents),operations:await invoke('close_operations'),rect:extraRect,geometry}));throw error;}
+    const afterMiddle=await invoke('component_ui',{operation:'snapshot',args:{}});
+    assert(afterMiddle.workspaces[id].views.some(v=>v.id===terminal.viewId),'Native middle-click retains the other terminal');
+    assert(!afterMiddle.workspaces[id].views.some(v=>v.id===extra.viewId),'Native middle-click ends only its terminal');
+    checks.push('系统中键输入关闭后台终端并保留当前终端及共享连接');
     await invoke('component_ui',{operation:'action',args:{context:workspace.context,action:{op:'select',viewId:terminal.viewId}}});
     const tab = page.locator(`.component-tab[data-view="${terminal.viewId}"] [data-component-action="select"]`);
     await tab.waitFor();

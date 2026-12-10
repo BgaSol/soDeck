@@ -14,6 +14,137 @@ static SEQUENCE: AtomicUsize = AtomicUsize::new(0);
 // Calls inside each fixture remain concurrent in the RPC integration tests.
 static STARTUP: Mutex<()> = Mutex::new(());
 #[test]
+fn tool_tab_hide_requires_original_group_and_keeps_the_resource() {
+    let f = Fixture::new();
+    f.load().unwrap();
+    let w = f.open("Tool tab");
+    let snapshot = f.core.ui_snapshot("main").unwrap();
+    let ui = &snapshot["workspaces"][&w.context.workspace_id];
+    let id = ui["left"].as_str().unwrap();
+    let group = ui["host"]["focusedGroupId"].as_str().unwrap();
+    let target = json!({"context":w.context,"hostId":ui["host"]["id"],"groupId":group});
+    f.core
+        .ui_action(
+            "main",
+            &w.context,
+            json!({"op":"moveView","viewId":id,"groupId":group}),
+        )
+        .unwrap();
+    let split = f
+        .core
+        .ui_action(
+            "main",
+            &w.context,
+            json!({"op":"split","groupId":group,"axis":"x"}),
+        )
+        .unwrap();
+    f.core
+        .ui_action(
+            "main",
+            &w.context,
+            json!({"op":"moveView","viewId":id,"groupId":split["groupId"]}),
+        )
+        .unwrap();
+    assert!(f
+        .core
+        .ui_action(
+            "main",
+            &w.context,
+            json!({"op":"hideTool","viewId":id,"expectedTabTarget":target})
+        )
+        .is_err());
+    let current = json!({"context":w.context,"hostId":ui["host"]["id"],"groupId":split["groupId"]});
+    f.core.ui_action("main",&w.context,json!({"op":"hideTool","viewId":id,"groupId":split["groupId"],"expectedTabTarget":current})).unwrap();
+    let after = f.core.ui_snapshot("main").unwrap();
+    assert!(after["workspaces"][&w.context.workspace_id]["views"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|v| v["id"] == id));
+    assert!(
+        !after["workspaces"][&w.context.workspace_id]["host"]["groups"]
+            .as_object()
+            .unwrap()
+            .values()
+            .any(|g| g["viewIds"].as_array().unwrap().iter().any(|v| v == id))
+    );
+}
+
+#[test]
+fn page_tab_close_and_hide_reject_a_page_moved_out_of_the_original_group() {
+    use sodeck::lifecycle::{ExpectedTab, Target};
+    let f = Fixture::new();
+    f.commands(false);
+    f.load().unwrap();
+    f.core.register_close_host("main").unwrap();
+    let w = f.open("Tab close");
+    let view = f
+        .core
+        .ui_action(
+            "main",
+            &w.context,
+            json!({"op":"open","key":"test.ui:editor","resourceKey":"middle-close","requestId":"tab-close-editor"}),
+        )
+        .unwrap();
+    let id = view["viewId"].as_str().unwrap();
+    let snapshot = f.core.ui_snapshot("main").unwrap();
+    let host = &snapshot["workspaces"][&w.context.workspace_id]["host"];
+    let group = host["focusedGroupId"].as_str().unwrap();
+    let target = json!({"context":w.context,"hostId":host["id"],"groupId":group});
+    let expected: ExpectedTab =
+        serde_json::from_value(json!({"kind":"page","target":target})).unwrap();
+    let split = f
+        .core
+        .ui_action(
+            "main",
+            &w.context,
+            json!({"op":"split","groupId":group,"axis":"x"}),
+        )
+        .unwrap();
+    f.core
+        .ui_action(
+            "main",
+            &w.context,
+            json!({"op":"moveView","viewId":id,"groupId":split["groupId"]}),
+        )
+        .unwrap();
+    assert!(f
+        .core
+        .close_prepare_tab(
+            "main",
+            "stale-page",
+            Target::Views {
+                ids: vec![id.into()]
+            },
+            expected
+        )
+        .is_err());
+    assert!(f
+        .core
+        .ui_action(
+            "main",
+            &w.context,
+            json!({"op":"hideTool","viewId":id,"expectedTabTarget":target})
+        )
+        .is_err());
+    assert!(f.core.close_operations("main").is_empty());
+    let current = json!({"context":w.context,"hostId":host["id"],"groupId":split["groupId"]});
+    let expected: ExpectedTab =
+        serde_json::from_value(json!({"kind":"page","target":current})).unwrap();
+    assert!(f
+        .core
+        .close_prepare_tab(
+            "main",
+            "current-page",
+            Target::Views {
+                ids: vec![id.into()]
+            },
+            expected
+        )
+        .is_ok());
+}
+
+#[test]
 fn exact_tab_targets_reject_replaced_hosts_moved_pages_and_changed_request_targets() {
     let f = Fixture::new();
     f.commands(false);

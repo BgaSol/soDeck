@@ -13,7 +13,7 @@ import { escape as e, icon } from "./ui";
 import {resourceIcon} from './plugin-icons';
 import { updateDOM, DomRegion,withLanguageUpdate } from "./dom-update";
 import type { Context, Projection, Workspace } from "./workspaces";
-import type { CloseTarget } from "./close";
+import type { CloseTarget, ExpectedTab } from "./close";
 import { panelGeometry, type PanelWidths, type PanelSide } from "./panel-layout";
 import { TabStrip, tabControls } from './tab-strip';
 import { TabPicker, type TabRecord } from './tab-picker';
@@ -21,7 +21,8 @@ import {centerMinimum,effectiveRatio,ratioBounds,splitNode,splitWidth,withSplit}
 import { WorkbenchDrag, type DropPreview } from './workbench-drag';
 import { animateMotion, cancelMotion, captureMotion, enterMotion } from './motion.js';
 import { PageCreation, type ActionDefinition, type ActionResult } from './page-creation';
-import { sameContext, type TabTarget, type PageNavigation } from './tab-navigation';
+import { sameContext, type HostTabTarget, type TabTarget, type PageNavigation } from './tab-navigation';
+import { TabCloseGesture } from './tab-close-gesture';
 
 type Call = <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
 interface Definition { iconUrl?:string|null; key: string; id: string; pluginId: string; pluginName: string; pluginInstanceId: string; title: string; icon: string; container: string; instancePolicy: string; entry: string; available: boolean;  }
@@ -44,6 +45,8 @@ const empty = (): UiWorkspace => ({ views: [], preferences: {}, left: null, righ
 
 /** Shell and frames have different lifetimes. Rendering chrome never reconstructs a mounted iframe. */
 export class Components {
+  private tabClose: TabCloseGesture;
+  private closingTabs = new Set<string>();
   private fileDrop = new LocalFileDrop(event => {
     for (const shell of this.shells.values()) for (const surface of shell.surfaces.values()) {
       if (!surface.visible || !surface.mounted || !surface.acceptsLocalFiles) continue;
@@ -85,7 +88,13 @@ export class Components {
   private settingsListener?: UnlistenFn;
   private locateListener?:UnlistenFn;
   onNavigationChanged?:()=>void;
-  constructor(private content: HTMLElement, private call: Call, private notify: (message: string) => void, private refresh: () => Promise<void>, private requestClose: (target: CloseTarget) => Promise<boolean>, private widths: (workspace: Workspace) => PanelWidths, private cancelResize: () => void, private drag: WorkbenchDrag) {
+  constructor(private content: HTMLElement, private call: Call, private notify: (message: string) => void, private refresh: () => Promise<void>, private requestClose: (target: CloseTarget, expected?: ExpectedTab) => Promise<boolean>, private widths: (workspace: Workspace) => PanelWidths, private cancelResize: () => void, private drag: WorkbenchDrag) {
+    this.tabClose = new TabCloseGesture(content, tab => {
+      const shell = this.shells.get(tab.closest<HTMLElement>('.server-workbench')?.dataset.id ?? '');
+      const id = tab.dataset.view, target = shell && id ? this.pageTarget(shell,id) : undefined;
+      if (!id || !target) return;
+      return {valid:()=>this.canClosePageTab(target,id),close:()=>this.run(()=>this.closePageTab(target,id))};
+    });
     this.surfaceLayer.className="component-surfaces";content.append(this.surfaceLayer);
     this.data = new ComponentData(call);
     this.shared = new ComponentState(call);
@@ -143,6 +152,7 @@ export class Components {
       this.paint(shell);
       this.setCloseBlocked([...this.closeBlocked]);
     }
+    this.tabClose.validate();
     if (!wanted.length) { const placeholder = document.createElement("div"); placeholder.className = "workspace-empty receiving-workspace"; placeholder.textContent = tr("components.no.workspace.in.this.window",{},"此窗口没有工作区"); this.content.append(placeholder); }
     this.drag.validate();
     this.syncTransfers();
@@ -186,7 +196,7 @@ export class Components {
         if(d.container === "dialog") {
           const modal=document.createElement("dialog"); modal.className="plugin-view-dialog";modal.setAttribute("aria-label",v.title);
           const header=document.createElement("header"),title=document.createElement("span"),close=document.createElement("button");title.textContent=v.title;close.textContent="×";close.setAttribute("aria-label",tr("components.close.dialog",{},"关闭弹窗"));
-          const requestClose=()=>void this.run(()=>this.close([shell.workspace.context.workspaceId],v.id));
+          const requestClose=()=>void this.run(()=>this.closeView(v.id));
           close.addEventListener("click",requestClose);modal.addEventListener("cancel",event=>{event.preventDefault();requestClose();});header.append(title,close);modal.append(header,frame);host.append(modal);
         } else host.append(frame);
         this.surfaceLayer.append(host);
@@ -222,7 +232,7 @@ export class Components {
       const missing=(shell.ui.unavailableTools??[]).filter(t=>t.groupId===id);
       const create=this.createState({context:shell.workspace.context,hostId:host.id,groupId:id});
       const canCreate=create.enabled,createTitle=create.reason||create.title;
-      return `<section class="view-group ${host.focusedGroupId===id?'focused':''}" data-group="${e(id)}" aria-label="${ht("components.tab.group",{},"标签组")}"><header class="component-tabs sd-tab-strip sd-edge-bottom" tabindex="0" aria-label="${ht("components.split.tab.bar",{},"分屏标签栏")}"><div class="tab-navigation"><div class="component-tab-list" role="tablist" aria-label="${ht("components.pages.in.tab.group",{},"标签组页面")}">${missing.map(t=>`<button class="sd-quiet" data-tab-id="missing:${e(t.key)}" disabled title="${ht("components.is.not.installed.or.enabled",{value1:(e(t.key))},"{value1} 未安装或未启用")}">${icon('plug')}${e(t.key)}</button>`).join('')}${pages.map(v=>`<div class="component-tab sd-tab ${g.activeViewId===v.id?'selected':''}" data-motion="item" data-view="${e(v.id)}" data-tab-id="${e(v.id)}"><button role="tab" aria-selected="${g.activeViewId===v.id}" tabindex="${g.activeViewId===v.id?0:-1}" data-component-action="select" data-key="${e(v.id)}" title="${e(v.title)}">${icon(resourceIcon(this.definitions[v.definitionKey]?.iconUrl,this.definitions[v.definitionKey]?.icon))}<span>${e(v.title)}${v.dirty?' ●':''}</span></button><button class="sd-icon" data-component-action="close" data-key="${e(v.id)}" aria-label="${this.definitions[v.definitionKey]?.container==='sidebar'?tr("components.hide",{},"隐藏"):tr("components.close",{},"关闭")} ${e(v.title)}">${icon('close')}</button></div>`).join('')}</div>${tabControls(tr("components.pages.in.this.group",{},"本组页面"),'components.pages.in.this.group')}</div><button class="sd-icon" data-component-action="create" title="${e(createTitle)}" aria-label="${e(this.defaultAction?.title||tr("components.new.page",{},"新建页面"))}" ${canCreate?'':'disabled'}>${icon('plus')}</button></header><div class="component-slot central-slot">${missing.map(t=>`<div class="unavailable-tool" role="status">${icon('plug')}<span>${ht("components.is.not.installed.or.enabled.tool.position.is",{value1:(e(t.key))},"{value1} 未安装或未启用；已保留此工具位置。")}</span></div>`).join('')}${pages.length?'':`<div class="workspace-empty"><p>${shell.workspace.connected?tr("components.click.to.create.a.page.or.drag.a",{},"点击＋新建，或拖入标签。"):tr("components.disconnected.you.can.still.arrange.splits",{},"连接已断开；仍可整理分屏。")}</p></div>`}</div></section>`;
+      return `<section class="view-group ${host.focusedGroupId===id?'focused':''}" data-group="${e(id)}" aria-label="${ht("components.tab.group",{},"标签组")}"><header class="component-tabs sd-tab-strip sd-edge-bottom" tabindex="0" aria-label="${ht("components.split.tab.bar",{},"分屏标签栏")}"><div class="tab-navigation"><div class="component-tab-list" role="tablist" aria-label="${ht("components.pages.in.tab.group",{},"标签组页面")}">${missing.map(t=>`<button class="sd-quiet" data-tab-id="missing:${e(t.key)}" disabled title="${ht("components.is.not.installed.or.enabled",{value1:(e(t.key))},"{value1} 未安装或未启用")}">${icon('plug')}${e(t.key)}</button>`).join('')}${pages.map(v=>`<div class="component-tab sd-tab ${g.activeViewId===v.id?'selected':''}" data-motion="item" data-view="${e(v.id)}" data-tab-id="${e(v.id)}" title="${e(v.title)} · ${ht(this.definitions[v.definitionKey]?.container==='sidebar'?'tabs.middle.hide':'tabs.middle.close')}"><button role="tab" aria-selected="${g.activeViewId===v.id}" tabindex="${g.activeViewId===v.id?0:-1}" data-component-action="select" data-key="${e(v.id)}" title="${e(v.title)} · ${ht(this.definitions[v.definitionKey]?.container==='sidebar'?'tabs.middle.hide':'tabs.middle.close')}">${icon(resourceIcon(this.definitions[v.definitionKey]?.iconUrl,this.definitions[v.definitionKey]?.icon))}<span>${e(v.title)}${v.dirty?' ●':''}</span></button><button class="sd-icon" data-component-action="close" data-key="${e(v.id)}" ${this.canClosePageTab({context:shell.workspace.context,hostId:host.id,groupId:id},v.id)?'':'disabled'} aria-label="${this.definitions[v.definitionKey]?.container==='sidebar'?tr("components.hide",{},"隐藏"):tr("components.close",{},"关闭")} ${e(v.title)}">${icon('close')}</button></div>`).join('')}</div>${tabControls(tr("components.pages.in.this.group",{},"本组页面"),'components.pages.in.this.group')}</div><button class="sd-icon" data-component-action="create" title="${e(createTitle)}" aria-label="${e(this.defaultAction?.title||tr("components.new.page",{},"新建页面"))}" ${canCreate?'':'disabled'}>${icon('plus')}</button></header><div class="component-slot central-slot">${missing.map(t=>`<div class="unavailable-tool" role="status">${icon('plug')}<span>${ht("components.is.not.installed.or.enabled.tool.position.is",{value1:(e(t.key))},"{value1} 未安装或未启用；已保留此工具位置。")}</span></div>`).join('')}${pages.length?'':`<div class="workspace-empty"><p>${shell.workspace.connected?tr("components.click.to.create.a.page.or.drag.a",{},"点击＋新建，或拖入标签。"):tr("components.disconnected.you.can.still.arrange.splits",{},"连接已断开；仍可整理分屏。")}</p></div>`}</div></section>`;
     };
     const render=(n:CenterNode,width:number,height:number):string=>{
       if(n.type==='group')return group(n.groupId);
@@ -272,11 +282,11 @@ export class Components {
       return [...group.viewIds.flatMap(id=>{
         const v=shell.ui.views.find(v=>v.id===id);if(!v)return [];
         const d=this.definitions[v.definitionKey];
-        return [{id,title:v.title,detail:v.resourceKey||d?.pluginName||d?.title||v.definitionKey,icon:resourceIcon(d?.iconUrl,d?.icon),current:group.activeViewId===id,status:[!shell.workspace.connected?tr("components.disconnected.2",{},"已断开"):'',v.dirty?tr("components.unsaved",{},"未保存"):'',v.error?tr("components.error.2",{},"错误"):'',!d?.available?tr("components.unavailable",{},"不可用"):'',v.busy?tr("components.busy",{},"忙碌"):''].filter(Boolean).join(' · '),disabled:this.closeBlocked.has(id)||this.movingViews.has(id),closeLabel:d?.container==='sidebar'?tr("components.hide",{},"隐藏"):tr("components.close",{},"关闭")}];
+        return [{id,title:v.title,detail:v.resourceKey||d?.pluginName||d?.title||v.definitionKey,icon:resourceIcon(d?.iconUrl,d?.icon),current:group.activeViewId===id,status:[!shell.workspace.connected?tr("components.disconnected.2",{},"已断开"):'',v.dirty?tr("components.unsaved",{},"未保存"):'',v.error?tr("components.error.2",{},"错误"):'',!d?.available?tr("components.unavailable",{},"不可用"):'',v.busy?tr("components.busy",{},"忙碌"):''].filter(Boolean).join(' · '),disabled:!this.canClosePageTab({context:shell.workspace.context,hostId:hostId!,groupId},id),closeLabel:d?.container==='sidebar'?tr("components.hide",{},"隐藏"):tr("components.close",{},"关闭")}];
       }),...(shell.ui.unavailableTools??[]).filter(t=>t.groupId===groupId).map(t=>({id:'missing:'+t.key,title:t.key,detail:tr("components.not.installed.or.enabled",{},"未安装或未启用"),status:tr("components.unavailable",{},"不可用"),disabled:true,icon:'plug'}))];
     };
     this.picker=new TabPicker(anchor,()=>(tr("components.pages.in.this.group",{},"本组页面")),records,async id=>{const target=this.pageTarget(shell,id);if(target&&target.groupId===groupId)await this.run(()=>this.selectPage(target,id,'tab'));},
-      id=>this.run(async()=>{if(!shell.ui.host?.groups[groupId]?.viewIds.includes(id))return;const v=shell.ui.views.find(v=>v.id===id);if(this.definitions[v?.definitionKey??'']?.container==='sidebar')await this.perform(shell,{op:'hideTool',viewId:id});else await this.close([shell.workspace.context.workspaceId],id);}),
+      id=>this.run(async()=>{const target=this.pageTarget(shell,id);if(target&&target.hostId===hostId&&target.groupId===groupId)await this.closePageTab(target,id);}),
       ()=>!shell.node.hidden&&shell.ui.host?.id===hostId&&Boolean(shell.ui.host?.groups[groupId])&&!document.querySelector('dialog[open]'),this.notify);
   }
   private splitResize(shell:Shell,handle:HTMLElement,event:PointerEvent) {
@@ -321,6 +331,7 @@ export class Components {
     this.cancelGestures();
     const host=shell.ui.host!,view=shell.ui.views.find(v=>v.id===id);if(!view)return;
     const group=Object.values(host.groups).find(g=>g.viewIds.includes(id));
+    const closeTarget=this.pageTarget(shell,id);
     const tool=this.definitions[view.definitionKey]?.container==='sidebar';
     const canDetach=this.state?.window.id==='main'||this.state?.workspaces.length!==1||Object.keys(host.groups).length>1||host.left.viewIds.length>0||host.right.viewIds.length>0||(host.dialogs?.length??0)>0||Object.values(host.groups).some(g=>g.viewIds.some(v=>v!==id))||Boolean(shell.ui.unavailableTools?.length)||this.transfers.some(t=>t.workspaceId===shell.workspace.context.workspaceId);
     const x=this.canSplit(shell,group?.id??host.focusedGroupId,'x'),y=this.canSplit(shell,group?.id??host.focusedGroupId,'y');
@@ -332,7 +343,7 @@ export class Components {
       ]),
       ...(canDetach?[{label:tr("components.move.to.new.window",{},"移到新窗口"),action:()=>this.moveWindow(shell,{kind:'view',id})}]:[]),
       ...this.returnEntry(shell,id),
-      {label:tool?tr("components.hide.tool",{},"隐藏工具"):tr("components.close.tab",{},"关闭标签"),separatorBefore:true,action:()=>tool?this.perform(shell,{op:'hideTool',viewId:id}):this.close([shell.workspace.context.workspaceId],id)},
+      {label:tool?tr("components.hide.tool",{},"隐藏工具"):tr("components.close.tab",{},"关闭标签"),disabled:!closeTarget||!this.canClosePageTab(closeTarget,id),separatorBefore:true,action:()=>closeTarget?this.closePageTab(closeTarget,id):Promise.resolve()},
     ].map(entry=>({...entry,disabled:entry.disabled||busy()})),false,!tool&&(!x||!y)?tr("components.not.enough.window.space.enlarge.the.window.to.2",{},"窗口空间不足，扩大窗口后再分屏。"):undefined,keyboard,reference,()=>shell.ui.host?.revision===host.revision&&shell.ui.views.some(v=>v.id===id)&&!busy());
   }
   async confirmMove(requestId:string,operation:()=>Promise<unknown>) {
@@ -395,6 +406,7 @@ export class Components {
     if(target.kind==='dock'&&target.windowId===this.state?.window.id){const shell=this.shells.get(target.workspaceId);if(shell)this.previewTool(shell,{side:target.side,beforeKey:target.beforeToolKey??null});}
   }
   private dragDown=(event:PointerEvent)=>{
+    if(event.button!==0||!event.isPrimary||!(event.buttons&1))return;
     if(document.querySelector('dialog[open], .modal-backdrop:not([hidden])'))return;
     const element=event.target as Element,button=element.closest<HTMLElement>('[data-tool-key]'),tab=element.closest<HTMLElement>('.component-tab'),group=element.closest<HTMLElement>('.view-group'),panel=element.closest<HTMLElement>('.workbench-panel header');
     if(tab&&element.closest('[data-component-action="close"]'))return;
@@ -418,7 +430,7 @@ export class Components {
     });
   };
   cancelSizeGesture() { this.splitGesture?.cancel(); }
-  private cancelGestures=()=>{this.closeMenu();this.cancelSizeGesture();void this.drag.cancel();};
+  private cancelGestures=()=>{this.tabClose.cancel();this.closeMenu();this.cancelSizeGesture();void this.drag.cancel();};
   private toolMenuEvent=(event:MouseEvent|KeyboardEvent)=>{
     if(event instanceof KeyboardEvent && event.key!=='ContextMenu' && !(event.shiftKey&&event.key==='F10'))return;
     const button=(event.target as Element).closest<HTMLElement>('[data-tool-key]');
@@ -647,7 +659,7 @@ export class Components {
       return;
     }
     if(message.method === "closeView") {
-      void surface.chain.then(()=>this.close([surface.view.context.workspaceId],surface.view.id))
+      void surface.chain.then(()=>this.closeView(surface.view.id))
         .then(data=>this.post(surface,{type:"response",id:requestId,data}))
         .catch(error=>this.post(surface,{type:"response",id:requestId,error:surfaceError(error)}));
       return;
@@ -749,7 +761,7 @@ export class Components {
     if (["toggle", "locate", "collapse"].includes(action)) { await this.perform(shell, { op: action, key, side: key }); if (this.focusEpoch === focusEpoch && this.state?.window.activeWorkspace === id) this.focus(shell, action === "collapse" ? undefined : key); return; }
     if (action === "pages") { if(groupId)this.pagesPicker(shell,groupId,anchor);return; }
     if (action === "select") { const target=this.pageTarget(shell,key);if(target)await this.selectPage(target,key,'content');return; }
-    if (action === "close") { if(this.definitions[shell.ui.views.find(v=>v.id===key)?.definitionKey??""]?.container==="sidebar")await this.perform(shell,{op:"hideTool",viewId:key});else await this.close([id], key); return; }
+    if (action === "close") { const target=this.pageTarget(shell,key);if(target)await this.closePageTab(target,key);return; }
     if (action === "more") {
       this.showMenu(anchor,(shell.ui.tools??[]).map(t=>{
         const d=this.definitions[t.key],local=t.location?.hostId===shell.ui.host?.id,side=t.location?.side;
@@ -876,8 +888,44 @@ export class Components {
     this.flushing=job;
     try{await job;return surfaces.flatMap(s=>s.token?[s.token]:[]);}finally{for(const surface of surfaces)surface.flushing?.done(tr("components.input.synchronization.ended",{},"输入同步已结束"));if(this.flushing===job)this.flushing=undefined;}
   }
-  close(workspaceIds: string[], viewId?: string) {
-    return this.requestClose(viewId?{kind:"views",ids:[viewId]}:{kind:"workspace",id:workspaceIds[0]});
+  hostTabTarget(workspaceId:string):HostTabTarget|undefined {
+    const shell=this.shells.get(workspaceId);
+    if(!shell?.ui.host||this.transfers.some(t=>t.workspaceId===workspaceId)||[...this.pendingMoves.keys()].some(key=>key.startsWith(workspaceId+':')))return;
+    return {context:{...shell.workspace.context},hostId:shell.ui.host.id};
+  }
+  private canClosePageTab(target:TabTarget,id:string) {
+    const shell=this.targetShell(target);
+    return !!shell&&!this.disposed&&this.hostVisible&&!shell.node.hidden
+      &&shell.ui.host!.groups[target.groupId].viewIds.includes(id)
+      &&!this.closingTabs.has(id)&&!this.closeBlocked.has(id)&&!this.movingViews.has(id)
+      &&!this.transfers.some(t=>t.workspaceId===target.context.workspaceId)
+      &&![...this.pendingMoves.keys()].some(key=>key.startsWith(target.context.workspaceId+':'))
+      &&!this.drag.busy&&!this.splitGesture&&!document.querySelector('dialog[open], #overlay:not([hidden]), .modal-backdrop:not([hidden])');
+  }
+  private async closePageTab(target:TabTarget,id:string) {
+    if(!this.canClosePageTab(target,id))return;
+    const shell=this.targetShell(target)!,view=shell.ui.views.find(v=>v.id===id);
+    if(!view)return;
+    const focused=document.activeElement,epoch=this.focusEpoch;
+    const ownedFocus=!!focused&&(shell.surfaces.get(id)?.node.contains(focused)||!!shell.node.querySelector(`[data-view="${CSS.escape(id)}"]`)?.contains(focused));
+    this.closingTabs.add(id);this.closeMenu();this.paint(shell);
+    try {
+      if(this.definitions[view.definitionKey]?.container==='sidebar')await this.perform(shell,{op:'hideTool',viewId:id,groupId:target.groupId,expectedTabTarget:target});
+      else await this.requestClose({kind:'views',ids:[id]},{kind:'page',target});
+    } finally {
+      this.closingTabs.delete(id);
+      if(!this.disposed&&this.shells.get(target.context.workspaceId)===shell){
+        this.paint(shell);
+        if(ownedFocus&&epoch===this.focusEpoch&&!document.querySelector('dialog[open]')&&(!focused?.isConnected||shell.surfaces.get(id)?.visible===false)){
+          const group=shell.ui.host?.groups[target.groupId]??shell.ui.host?.groups[shell.ui.host.focusedGroupId];
+          if(group?.activeViewId)shell.node.querySelector<HTMLElement>(`[data-view="${CSS.escape(group.activeViewId)}"] [role="tab"]`)?.focus({preventScroll:true});
+          else shell.node.querySelector<HTMLElement>(`[data-group="${CSS.escape(group?.id??'')}"] [data-component-action="create"]`)?.focus({preventScroll:true});
+        }
+      }
+    }
+  }
+  private closeView(viewId: string) {
+    return this.requestClose({kind:'views',ids:[viewId]});
   }
   setCloseBlocked(ids:string[]) {
     if(ids.length){void this.drag.cancel();this.closeTabPicker();}
@@ -894,5 +942,5 @@ export class Components {
   private async run(action: () => Promise<unknown>) { try { await action(); } catch (error) { this.notify(String(error)); } }
   private removeSurface(s: Surface) { if(s.token)void this.invoke("detach",{surfaceId:s.token}).catch(()=>{}); s.deferred.clear();s.flushing?.done(tr("components.original.ui.was.unloaded.input.cannot.be.confirmed",{},"原有界面已卸载，输入无法确认"));clearTimeout(s.timeout); if(s.token)this.clipboard.discard(s.token); this.shared.detach(s.token); this.data.detach(s.token); this.post(s, { type: "unmount" }); s.node.remove(); }
   private destroy(shell: Shell) { if(this.drag.source?.workspaceId===shell.workspace.context.workspaceId)void this.drag.cancel();shell.region.dispose(); for(const saved of shell.tabStrips?.values()??[])saved.strip?.dispose(); if (shell.layoutFrame !== undefined) cancelAnimationFrame(shell.layoutFrame); shell.observer.disconnect(); for (const f of shell.surfaces.values()) this.removeSurface(f); shell.node.remove(); }
-  dispose() { this.content.removeEventListener("contextmenu",this.toolMenuEvent);this.content.removeEventListener("keydown",this.toolMenuEvent);this.cancelGestures();window.removeEventListener("blur",this.cancelGestures);this.surfaceLayer.remove(); this.creation.dispose(); this.shared.dispose();this.content.removeEventListener("pointerdown",this.dragDown);document.removeEventListener("keydown",this.layoutKey); this.settingsListener?.();this.locateListener?.(); this.fileDrop.dispose(); this.disposed = true; this.closeMenu(); window.removeEventListener("message", this.message); document.removeEventListener("pointerdown", this.outside); document.removeEventListener("pointerdown", this.interaction, true); document.removeEventListener("keydown", this.interaction, true); this.themeUnsubscribe?.();this.localeUnsubscribe?.(); for (const shell of this.shells.values()) this.destroy(shell); }
+  dispose() { this.tabClose.dispose();this.content.removeEventListener("contextmenu",this.toolMenuEvent);this.content.removeEventListener("keydown",this.toolMenuEvent);this.cancelGestures();window.removeEventListener("blur",this.cancelGestures);this.surfaceLayer.remove(); this.creation.dispose(); this.shared.dispose();this.content.removeEventListener("pointerdown",this.dragDown);document.removeEventListener("keydown",this.layoutKey); this.settingsListener?.();this.locateListener?.(); this.fileDrop.dispose(); this.disposed = true; this.closeMenu(); window.removeEventListener("message", this.message); document.removeEventListener("pointerdown", this.outside); document.removeEventListener("pointerdown", this.interaction, true); document.removeEventListener("keydown", this.interaction, true); this.themeUnsubscribe?.();this.localeUnsubscribe?.(); for (const shell of this.shells.values()) this.destroy(shell); }
 }

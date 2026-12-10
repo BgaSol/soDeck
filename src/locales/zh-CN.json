@@ -1,4 +1,8 @@
 {
+  "tabs.target.changed": "标签已变化，或正在关闭/交接，请重新操作",
+  "tabs.middle.close": "中键关闭",
+  "tabs.middle.hide": "中键收起",
+  "tabs.middle.server": "中键关闭此窗口的服务器标签",
   "settings.snow.label": "冬日飘雪",
   "settings.snow.description": "每年 11 月至次年 2 月，在窗口顶部飘落小雪。跟随系统的减少动态效果设置。",
   "settings.snow.saving": "正在保存飘雪设置…",

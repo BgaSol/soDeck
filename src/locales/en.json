@@ -1,4 +1,8 @@
 {
+  "tabs.target.changed": "This tab changed or is closing or moving. Please try again.",
+  "tabs.middle.close": "Middle-click to close",
+  "tabs.middle.hide": "Middle-click to hide",
+  "tabs.middle.server": "Middle-click to close this window’s server tab",
   "settings.snow.label": "Winter snow",
   "settings.snow.description": "A little snow along the top of the window, November through February. Respects your system's reduced motion setting.",
   "settings.snow.saving": "Saving snow setting…",

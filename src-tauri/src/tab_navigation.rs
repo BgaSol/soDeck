@@ -4,6 +4,13 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HostTarget {
+    pub context: Context,
+    pub host_id: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Target {
     pub context: Context,
     pub host_id: String,
@@ -16,7 +23,7 @@ pub(crate) fn validate(
     target: &Target,
     view: Option<&str>,
 ) -> Result<(), String> {
-    state.workspaces.validate_owned(window, &target.context)?;
+    validate_host(state, window, &target.context, &target.host_id)?;
     let workspace = &target.context.workspace_id;
     let host = state
         .ui
@@ -24,12 +31,33 @@ pub(crate) fn validate(
         .get(workspace)
         .ok_or("工作台已关闭")?
         .host(window)?;
-    if host.id != target.host_id {
-        return Err("原工作台已移动或替换".into());
-    }
     let group = host.groups.get(&target.group_id).ok_or("原标签组已关闭")?;
     if view.is_some_and(|id| !group.view_ids.iter().any(|v| v == id)) {
         return Err("页面已移出原标签组".into());
+    }
+    state
+        .ui
+        .layout_admission(workspace, window, Some(&target.group_id), view, None)
+}
+
+pub(crate) fn validate_host(
+    state: &State,
+    window: &str,
+    context: &Context,
+    host_id: &str,
+) -> Result<(), String> {
+    state.workspaces.validate_owned(window, context)?;
+    let workspace = &context.workspace_id;
+    if state
+        .ui
+        .workspaces
+        .get(workspace)
+        .ok_or("工作台已关闭")?
+        .host(window)?
+        .id
+        != host_id
+    {
+        return Err("原工作台已移动或替换".into());
     }
     if state.ui.lifecycle.host_closing(workspace, window)
         || state
@@ -40,9 +68,7 @@ pub(crate) fn validate(
     {
         return Err("工作台正在关闭或交接".into());
     }
-    state
-        .ui
-        .layout_admission(workspace, window, Some(&target.group_id), view, None)
+    Ok(())
 }
 
 impl AppCore {

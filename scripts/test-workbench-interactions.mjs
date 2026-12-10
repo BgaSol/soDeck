@@ -90,6 +90,86 @@ const stripFixture=async()=>{
   return page;
 };
 
+test('middle-click closes the captured tab once without selecting or taking text focus',async()=>{
+  const page=await stripFixture();
+  try {
+    await page.evaluate(async()=>{
+      const {TabCloseGesture}=await import('/tab-close-gesture.ts');
+      window.closedTabs=[];window.gesture=new TabCloseGesture(strip.viewport,tab=>{
+        const id=tab.dataset.tabId;return {valid:()=>tab.isConnected,close:async()=>closedTabs.push(id)};
+      });
+      const input=document.createElement('textarea');input.id='typing';document.body.append(input);input.focus();
+      document.addEventListener('auxclick',event=>window.auxPrevented=event.defaultPrevented);
+    });
+    for(const selector of ['[role="tab"]','.sd-icon']){
+      await page.locator('[data-tab-id="0"]').locator(selector).click({button:'middle'});
+      assert.equal(await page.evaluate(()=>document.activeElement.id),'typing');
+    }
+    await page.locator('[data-tab-id="0"]').click({button:'middle',position:{x:2,y:2}});
+    assert.deepEqual(await page.evaluate(()=>closedTabs),['0','0','0']);
+    assert.equal(await page.evaluate(()=>auxPrevented),true);
+    await page.locator('[data-tab-id="0"] [role="tab"]').click();
+    await page.locator('[data-tab-id="0"] [role="tab"]').click({button:'right'});
+    await page.locator('#create').click({button:'middle'});
+    assert.equal(await page.evaluate(()=>closedTabs.length),3);
+    await page.locator('#typing').focus();
+    const tab=page.locator('[data-tab-id="0"]'),r=await tab.boundingBox();
+    await page.mouse.move(r.x+10,r.y+10);await page.mouse.down({button:'middle'});
+    await page.evaluate(()=>{document.querySelector('[data-tab-id="0"] [role="tab"]').textContent='Updated';gesture.validate();});
+    await page.mouse.up({button:'middle'});
+    assert.equal(await page.evaluate(()=>closedTabs.length),4,'A title update retains the original tab');
+  } finally {await page.close();}
+});
+
+test('a failed automatic tab close exposes recovery without replaying the decision',async()=>{
+  const page=await fixture();
+  try {
+    await page.evaluate(async()=>{
+      const {CloseCoordinator}=await import('/close.ts');window.decisions=0;
+      window.closer=new CloseCoordinator(async command=>{if(command==='close_decide'){decisions++;throw new Error('Decision response unavailable');}},()=> 'main',async()=>[],()=>{},()=>{});
+      window.operation={id:'close-one',window:'main',target:{kind:'views',ids:['one']},phase:'deciding',revision:1,inputRound:1,decisionRevision:1,workspaces:['w'],views:['one'],inputs:{},dirty:[]};
+      closer.receive(operation);
+    });
+    await page.locator('.component-close-dialog').waitFor();
+    await page.evaluate(()=>{closer.receive(operation);closer.receive(operation);});
+    assert.equal(await page.evaluate(()=>decisions),1,'Unknown results require an explicit next decision');
+    await page.locator('[data-decision="discard"]').click();
+    assert.equal(await page.evaluate(()=>decisions),2,'The user can explicitly retry');
+    await page.evaluate(()=>closer.dispose());
+    assert.equal(await page.locator('.component-close-dialog').count(),0);
+  } finally {await page.close();}
+});
+
+test('middle-click cancels on drag, invalidation, replacement, blur, scrolling and disposal',async()=>{
+  const page=await stripFixture();
+  try {
+    await page.evaluate(async()=>{
+      const {TabCloseGesture}=await import('/tab-close-gesture.ts');
+      window.closedTabs=[];window.valid=true;window.gesture=new TabCloseGesture(strip.viewport,tab=>({valid:()=>valid&&tab.isConnected,close:async()=>closedTabs.push(tab.dataset.tabId)}));
+    });
+    for(const reason of ['drag','outside','invalid','replacement','blur','scroll','escape','mixed','dispose']){
+      await page.evaluate(()=>{strip.reveal('0',false);window.valid=true;});
+      const r=await page.locator('[data-tab-id="0"]').boundingBox();
+      await page.mouse.move(r.x+10,r.y+10);await page.mouse.down({button:'middle'});
+      if(reason==='drag')await page.mouse.move(r.x+20,r.y+10);
+      else if(reason==='outside')await page.mouse.move(r.x+10,r.y+50);
+      else if(reason==='escape')await page.keyboard.press('Escape');
+      else if(reason==='mixed'){await page.mouse.down({button:'left'});await page.mouse.up({button:'left'});}
+      else await page.evaluate(reason=>{
+        if(reason==='invalid'){valid=false;gesture.validate();valid=true;}
+        if(reason==='replacement'){const tab=document.querySelector('[data-tab-id="0"]');tab.replaceWith(tab.cloneNode(true));gesture.validate();}
+        if(reason==='blur')window.dispatchEvent(new Event('blur'));
+        if(reason==='scroll')strip.viewport.dispatchEvent(new Event('scroll'));
+        if(reason==='dispose')gesture.dispose();
+      },reason);
+      await page.mouse.up({button:'middle'});
+      assert.deepEqual(await page.evaluate(()=>closedTabs),[],reason+' cannot close a replacement tab');
+    }
+    await page.locator('[data-tab-id="0"]').click({button:'middle'});
+    assert.deepEqual(await page.evaluate(()=>closedTabs),[],'Disposed listeners never revive');
+  } finally {await page.close();}
+});
+
 test('cross-volume navigation keeps the old tree when preparing a new directory fails',async()=>{
   const page=await fixture();
   try{
@@ -593,7 +673,7 @@ test('workspace menu follows a right-edge anchor when the open window shrinks',a
       const {Workspaces}=await import('/workspaces.ts');
       const anchor=document.createElement('button');anchor.textContent='菜单';anchor.style.cssText='position:fixed;right:12px;top:56px;width:32px;height:32px';document.body.append(anchor);
       window.workspaceMenu=Object.create(Workspaces.prototype);
-      Object.assign(workspaceMenu,{drag:{cancel:async()=>{}},moving:new Set(),tabs:document.querySelector('#chrome'),state:{window:{id:'main'},workspaces:[{context:{workspaceId:'one'}}]}});
+      Object.assign(workspaceMenu,{components:{hostTabTarget:()=>undefined},drag:{cancel:async()=>{}},moving:new Set(),tabs:document.querySelector('#chrome'),state:{window:{id:'main'},workspaces:[{context:{workspaceId:'one'}}]}});
       workspaceMenu.openMenu('one',anchor);
     });
     await page.locator('.workspace-menu').waitFor();
@@ -861,7 +941,7 @@ test('component filtering resizes one menu and workspace context replacement clo
     await page.setViewportSize({width:180,height:160});
     await page.waitForFunction(()=>{const r=document.querySelector('.component-menu').getBoundingClientRect();return r.left>=7&&r.top>=7&&r.right<=innerWidth-7&&r.bottom<=innerHeight-7;});
     await page.evaluate(()=>document.querySelector('#anchor').remove());await menu.waitFor({state:'detached'});
-    await page.evaluate(()=>{const anchor=document.createElement('button');document.body.append(anchor);window.workspace=Object.create(Workspaces.prototype);Object.assign(workspace,{drag:{cancel:async()=>{}},moving:new Set(),state:{window:{id:'main',activeWorkspace:'one'},workspaces:[{context:{workspaceId:'one'}},{context:{workspaceId:'two'}}]}});workspace.openMenu('one',anchor);workspace.state.window.activeWorkspace='two';workspace.menuPosition.update();});
+    await page.evaluate(()=>{const anchor=document.createElement('button');document.body.append(anchor);window.workspace=Object.create(Workspaces.prototype);Object.assign(workspace,{components:{hostTabTarget:()=>undefined},drag:{cancel:async()=>{}},moving:new Set(),state:{window:{id:'main',activeWorkspace:'one'},workspaces:[{context:{workspaceId:'one'}},{context:{workspaceId:'two'}}]}});workspace.openMenu('one',anchor);workspace.state.window.activeWorkspace='two';workspace.menuPosition.update();});
     await page.locator('.workspace-menu').waitFor({state:'detached'});
   }finally{await page.close();}
 });

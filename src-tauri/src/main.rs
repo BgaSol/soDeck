@@ -738,10 +738,11 @@ async fn close_prepare(
     window: tauri::WebviewWindow,
     request_id: String,
     target: sodeck::lifecycle::Target,
+    expected_tab: Option<sodeck::lifecycle::ExpectedTab>,
 ) -> Result<sodeck::lifecycle::Operation, String> {
     handle
         .state::<DesktopShell>()
-        .prepare_close(&handle, window.label(), &request_id, target)
+        .prepare_close(&handle, window.label(), &request_id, target, expected_tab)
         .await
 }
 #[tauri::command]

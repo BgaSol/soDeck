@@ -1,6 +1,6 @@
 use serde_json::json;
 use sodeck::{
-    lifecycle::{Action, Operation, Phase, Target},
+    lifecycle::{Action, ExpectedTab, Operation, Phase, Target},
     AppCore,
 };
 use std::{
@@ -56,6 +56,75 @@ fn workspace(core: &Arc<AppCore>, name: &str) -> String {
     .context
     .workspace_id
 }
+#[test]
+fn server_tab_close_checks_original_host_and_replays_after_target_is_gone() {
+    let core = core();
+    core.register_close_host("main").unwrap();
+    let id = workspace(&core, "tab-close");
+    let snapshot = core.ui_snapshot("main").unwrap();
+    let expected: ExpectedTab = serde_json::from_value(json!({"kind":"host","target":{
+        "context":snapshot["workspace"]["workspaces"][0]["context"],
+        "hostId":snapshot["workspaces"][&id]["host"]["id"]
+    }}))
+    .unwrap();
+    let mut invalid = json!({"kind":"host","target":{
+        "context":snapshot["workspace"]["workspaces"][0]["context"],"hostId":"replaced"
+    }});
+    assert!(core
+        .close_prepare_tab(
+            "main",
+            "bad-host",
+            Target::Host { id: id.clone() },
+            serde_json::from_value(invalid.clone()).unwrap()
+        )
+        .is_err());
+    invalid["target"]["hostId"] = snapshot["workspaces"][&id]["host"]["id"].clone();
+    invalid["target"]["context"]["generation"] = json!(99);
+    assert!(core
+        .close_prepare_tab(
+            "main",
+            "old-context",
+            Target::Host { id: id.clone() },
+            serde_json::from_value(invalid).unwrap()
+        )
+        .is_err());
+    assert!(core.close_operations("main").is_empty());
+    let target = Target::Host { id: id.clone() };
+    let op = core
+        .close_prepare_tab("main", "original-tab", target.clone(), expected.clone())
+        .unwrap();
+    assert_eq!(
+        op.id,
+        core.close_prepare_tab("main", "duplicate-click", target.clone(), expected.clone())
+            .unwrap()
+            .id
+    );
+    assert!(core
+        .close_prepare("main", "original-tab", target.clone())
+        .is_err());
+    inputs(&core, &op);
+    let deciding = wait(&core, &op.id, Phase::Deciding);
+    let decided = core
+        .close_decide("main", &op.id, deciding.decision_revision, "discard")
+        .unwrap();
+    inputs(&core, &decided);
+    wait(&core, &op.id, Phase::Completed);
+    assert!(core
+        .workspace_projection("main")
+        .unwrap()
+        .workspaces
+        .is_empty());
+    assert_eq!(
+        op.id,
+        core.close_prepare_tab("main", "original-tab", target.clone(), expected.clone())
+            .unwrap()
+            .id
+    );
+    assert!(core
+        .close_prepare_tab("main", "new-click", target, expected)
+        .is_err());
+}
+
 #[test]
 fn empty_group_close_collects_initiator_input_and_can_cancel_then_complete() {
     let core = core();

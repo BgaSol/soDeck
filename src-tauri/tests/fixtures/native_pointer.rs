@@ -16,7 +16,10 @@ mod native {
                 GetDpiForWindow, SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT,
                 DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
             },
-            Input::KeyboardAndMouse::{mouse_event, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP},
+            Input::KeyboardAndMouse::{
+                mouse_event, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN,
+                MOUSEEVENTF_MIDDLEUP,
+            },
             WindowsAndMessaging::{
                 BringWindowToTop, EnumWindows, GetClientRect, GetCursorPos, GetForegroundWindow,
                 GetWindow, GetWindowRect, GetWindowThreadProcessId, IsWindow, IsWindowVisible,
@@ -117,13 +120,13 @@ mod native {
     }
     struct Pointer {
         saved: POINT,
-        pressed: bool,
+        release: Option<u32>,
     }
     impl Drop for Pointer {
         fn drop(&mut self) {
             unsafe {
-                if self.pressed {
-                    mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0);
+                if let Some(release) = self.release {
+                    mouse_event(release, 0, 0, 0, 0);
                 }
                 SetCursorPos(self.saved.x, self.saved.y);
             }
@@ -133,7 +136,7 @@ mod native {
     pub fn run() -> Result<(), String> {
         let args: Vec<String> = std::env::args().skip(1).collect();
         if args.len() != 3 {
-            return Err("Provide process ID, arrange/drag, and JSON plan".into());
+            return Err("Provide process ID, arrange/drag/middle-click, and JSON plan".into());
         }
         let pid: u32 = args[0].parse().map_err(|_| "Invalid process ID")?;
         if pid == 0 {
@@ -153,6 +156,7 @@ mod native {
         } else {
             None
         };
+        let middle = args[1] == "middle-click";
         let drag = if args[1] == "drag" {
             let drag: Drag = serde_json::from_str(&args[2]).map_err(|e| e.to_string())?;
             for point in [&drag.from, &drag.to] {
@@ -164,11 +168,23 @@ mod native {
                 coordinate(point.y)?;
             }
             Some(drag)
+        } else if middle {
+            let point: Point = serde_json::from_str(&args[2]).map_err(|e| e.to_string())?;
+            coordinate(point.x)?;
+            coordinate(point.y)?;
+            Some(Drag {
+                from: Point {
+                    x: point.x,
+                    y: point.y,
+                },
+                to: point,
+                hover_after: None,
+            })
         } else {
             None
         };
         if size.is_none() && drag.is_none() {
-            return Err("Action must be arrange or drag".into());
+            return Err("Action must be arrange, drag or middle-click".into());
         }
 
         let old_dpi =
@@ -278,7 +294,7 @@ mod native {
             checked(unsafe { GetCursorPos(&mut saved) }, "Cannot save pointer")?;
             let mut pointer = Pointer {
                 saved,
-                pressed: false,
+                release: None,
             };
             checked(
                 unsafe { SetCursorPos(coordinate(drag.from.x)?, coordinate(drag.from.y)?) },
@@ -286,11 +302,25 @@ mod native {
             )?;
             pause(100);
             unsafe {
-                mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0);
+                mouse_event(
+                    if middle {
+                        MOUSEEVENTF_MIDDLEDOWN
+                    } else {
+                        MOUSEEVENTF_LEFTDOWN
+                    },
+                    0,
+                    0,
+                    0,
+                    0,
+                );
             }
-            pointer.pressed = true;
+            pointer.release = Some(if middle {
+                MOUSEEVENTF_MIDDLEUP
+            } else {
+                MOUSEEVENTF_LEFTUP
+            });
             pause(150);
-            for step in 1..=20 {
+            for step in 1..=if middle { 0 } else { 20 } {
                 owned(window, pid)?;
                 let x = coordinate(drag.from.x + (drag.to.x - drag.from.x) * step as f64 / 20.)?;
                 let y = coordinate(drag.from.y + (drag.to.y - drag.from.y) * step as f64 / 20.)?;
@@ -302,7 +332,7 @@ mod native {
                 unsafe {
                     mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0);
                 }
-                pointer.pressed = false;
+                pointer.release = None;
                 pause(100);
                 checked(
                     unsafe { SetCursorPos(coordinate(point.x)?, coordinate(point.y)?) },

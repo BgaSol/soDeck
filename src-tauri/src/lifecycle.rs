@@ -33,6 +33,42 @@ pub enum Target {
     },
 }
 
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum ExpectedTab {
+    Host {
+        target: crate::tab_navigation::HostTarget,
+    },
+    Page {
+        target: crate::tab_navigation::Target,
+    },
+}
+
+impl ExpectedTab {
+    fn validate(
+        &self,
+        state: &crate::workbench::State,
+        window: &str,
+        close: &Target,
+    ) -> Result<(), String> {
+        match (self, close) {
+            (Self::Host { target }, Target::Host { id }) if id == &target.context.workspace_id => {
+                crate::tab_navigation::validate_host(
+                    state,
+                    window,
+                    &target.context,
+                    &target.host_id,
+                )?;
+                state.ui.layout_admission(id, window, None, None, None)
+            }
+            (Self::Page { target }, Target::Views { ids }) if ids.len() == 1 => {
+                crate::tab_navigation::validate(state, window, target, Some(&ids[0]))
+            }
+            _ => Err("标签操作目标无效".into()),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -147,6 +183,8 @@ pub struct Operation {
     pub adopted_by: Option<String>,
     #[serde(skip)]
     pub(crate) request: String,
+    #[serde(skip)]
+    pub(crate) tab_request: Option<(Target, ExpectedTab)>,
     #[serde(skip)]
     pub(crate) working: bool,
     #[serde(skip)]
@@ -327,7 +365,16 @@ impl AppCore {
         request: &str,
         target: Target,
     ) -> Result<Operation, String> {
-        self.close_prepare_internal(window, request, target, false, None)
+        self.close_prepare_internal(window, request, target, false, None, None)
+    }
+    pub fn close_prepare_tab(
+        self: &Arc<Self>,
+        window: &str,
+        request: &str,
+        target: Target,
+        expected: ExpectedTab,
+    ) -> Result<Operation, String> {
+        self.close_prepare_internal(window, request, target, false, None, Some(expected))
     }
     pub(crate) fn close_prepare_with_core(
         self: &Arc<Self>,
@@ -335,8 +382,9 @@ impl AppCore {
         request: &str,
         target: Target,
         version: Option<&str>,
+        expected_tab: Option<ExpectedTab>,
     ) -> Result<Operation, String> {
-        self.close_prepare_internal(window, request, target, false, version)
+        self.close_prepare_internal(window, request, target, false, version, expected_tab)
     }
     /// Native events are new user intents. Active targets still coalesce, but
     /// a later click must not inherit a previous event's cancelled receipt.
@@ -354,6 +402,7 @@ impl AppCore {
         mut target: Target,
         interrupted: bool,
         core_version: Option<&str>,
+        expected_tab: Option<ExpectedTab>,
     ) -> Result<Operation, String> {
         if request.is_empty() || request.len() > 128 {
             return Err(self
@@ -403,6 +452,47 @@ impl AppCore {
                 .into());
         }
         let mut _workbench = self.workbench_state();
+        _workbench.ui.lifecycle.reap();
+        let tab_request = expected_tab.map(|expected| (target.clone(), expected));
+        if let Some((original, expected)) = &tab_request {
+            // Replays retain the original intent even after the Host becomes a Window or disappears.
+            if let Some(op) = _workbench
+                .ui
+                .lifecycle
+                .operations
+                .values()
+                .find(|o| o.window == window && o.request == request)
+                .cloned()
+            {
+                if op.tab_request != tab_request {
+                    return Err(self.text(
+                        "backend.lifecycle.the.target.of.the.same.close.request.cannot",
+                        &json!({}),
+                        "相同关闭请求不能更改目标",
+                    ));
+                }
+                return Ok(op);
+            }
+            if let Some(op) = _workbench
+                .ui
+                .lifecycle
+                .operations
+                .values()
+                .find(|o| o.window == window && o.tab_request == tab_request && !o.phase.terminal())
+                .cloned()
+            {
+                return Ok(op);
+            }
+            expected
+                .validate(&_workbench, window, original)
+                .map_err(|_| {
+                    self.text(
+                        "tabs.target.changed",
+                        &json!({}),
+                        "标签已变化，或正在关闭/交接，请重新操作",
+                    )
+                })?;
+        }
         let crate::workbench::State {
             workspaces,
             ui,
@@ -424,7 +514,6 @@ impl AppCore {
             .flat_map(|id| workspaces.projection(id).unwrap().workspaces)
             .collect();
 
-        ui.lifecycle.reap();
         if let Some(op) = ui
             .lifecycle
             .operations
@@ -432,7 +521,7 @@ impl AppCore {
             .find(|o| o.window == window && o.request == request)
             .cloned()
         {
-            if op.target != target {
+            if op.target != target || op.tab_request != tab_request {
                 return Err(self
                     .text(
                         "backend.lifecycle.the.target.of.the.same.close.request.cannot",
@@ -745,6 +834,7 @@ impl AppCore {
             self.reserve_close_tools(workspaces, ui, window, &id, &returning_tools)?
         };
         let mut op = Operation {
+            tab_request,
             id: id.clone(),
             window: window.into(),
             request: request.into(),

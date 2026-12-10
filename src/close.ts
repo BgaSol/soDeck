@@ -2,11 +2,13 @@ import {withLanguageUpdate} from './dom-update';
 import {t,ht,locale,subscribeLocale} from './localization.ts';
 import { enterMotion, exitMotion } from './motion.js';
 import { updateDOM } from './dom-update';
+import type { HostTabTarget, TabTarget } from './tab-navigation';
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { escape as e } from "./ui";
 
 export type CloseTarget = {kind:"views";ids:string[]} | {kind:"workspace";id:string} | {kind:"host";id:string} | {kind:"group";id:string;workspaceId:string} | {kind:"window";id:string} | {kind:"application";action:"exit"|"restart"|"installAndRestart"|"applyUpdates"};
 export interface CloseDraft {id:string;title:string;dirty:boolean;busy:boolean;error?:string}
+export type ExpectedTab = {kind:'host';target:HostTabTarget} | {kind:'page';target:TabTarget};
 interface Operation {updateSummary?:{prepared:string[];interrupted:string[]};id:string;window:string;target:CloseTarget;phase:string;failedStage?:string;revision:number;inputRound:number;decisionRevision:number;decision?:string;workspaces:string[];views:string[];inputs:Record<string,unknown|null>;dirty:CloseDraft[];error?:string;adoptedBy?:string}
 type Call = <T>(command:string,args?:Record<string,unknown>)=>Promise<T>;
 export type HostInputs = (decision:"collect"|"save"|"discard",operationId:string)=>Promise<CloseDraft[]>;
@@ -17,6 +19,7 @@ export class CloseCoordinator {
   private operations = new Map<string,Operation>();
   private reporting = new Map<string,Promise<void>>();
   private reports = new Map<string,Record<string,unknown>>();
+  private automaticDecisions = new Map<string,number|'failed'>();
   private recovering?: Promise<void>;
   private listeners:UnlistenFn[]=[];
   private dialog?:HTMLDialogElement;
@@ -47,7 +50,7 @@ export class CloseCoordinator {
           const current=await this.call<Operation>("close_status",{operationId:id});this.receive(current);continue;
         } catch(error) {if(!(error&&typeof error==='object'&&'data'in error&&(error.data as {code?:string})?.code==='closeOperationExpired'))continue;}
         this.operations.delete(id);
-        if(this.dialogOperation===id){if(this.dialog)exitMotion(this.dialog);this.dialog?.remove();this.dialog=undefined;this.dialogOperation=undefined;}
+        if(this.dialogOperation===id)this.dismissDialog();
       }
       for(const op of operations)this.receive(op);
       this.updateBlock();
@@ -68,7 +71,8 @@ export class CloseCoordinator {
     const terminal=["completed","aborted"].includes(op.phase)||Boolean(op.adoptedBy);
     this.updateBlock();
     if(terminal) {
-      if(this.dialogOperation===op.id){if(this.dialog)exitMotion(this.dialog);this.dialog?.remove();this.dialog=undefined;this.dialogOperation=undefined;}
+      this.automaticDecisions.delete(op.id);
+      if(this.dialogOperation===op.id)this.dismissDialog();
       for(const key of this.reporting.keys())if(key.startsWith(`${op.id}/`))this.reporting.delete(key);
       for(const key of this.reports.keys())if(key.startsWith(`${op.id}/`))this.reports.delete(key);
       if(this.operations.size>128)for(const [id,old] of this.operations)if(["completed","aborted"].includes(old.phase)&&id!==op.id){this.operations.delete(id);break;}
@@ -98,8 +102,8 @@ export class CloseCoordinator {
     this.reporting.set(key,job);
     return job;
   }
-  async request(target:CloseTarget):Promise<boolean> {
-    const op=await this.call<Operation>("close_prepare",{requestId:crypto.randomUUID(),target});this.receive(op);
+  async request(target:CloseTarget,expectedTab?:ExpectedTab):Promise<boolean> {
+    const op=await this.call<Operation>("close_prepare",{requestId:crypto.randomUUID(),target,...(expectedTab?{expectedTab}:{})});this.receive(op);
     while(!this.disposed) {
       const current=await this.call<Operation>("close_status",{operationId:op.id});this.receive(current);
       if(current.phase==="completed")return true;
@@ -110,6 +114,13 @@ export class CloseCoordinator {
     return false;
   }
   private paint(op:Operation) {
+    // A clean tab close needs no modal: even a brief dialog blurs input inside an iframe.
+    if(!this.dialog&&!op.error&&!op.dirty.length&&op.phase!=='failed'&&this.automaticDecisions.get(op.id)!=='failed'&&(op.target.kind==='views'||op.target.kind==='host')) {
+      if(op.phase==='deciding'&&!op.decision&&this.automaticDecisions.get(op.id)!==op.decisionRevision){
+        this.automaticDecisions.set(op.id,op.decisionRevision);void this.decide(op,'discard');
+      }
+      return;
+    }
     const entering=!this.dialog;
     if(this.dialogOperation && this.dialogOperation!==op.id)return;
     if(!this.dialog) {
@@ -134,12 +145,16 @@ export class CloseCoordinator {
     const prepared = restarting && op.updateSummary?.prepared.length ? `<p>${ht("close.apply.now",{},"本次应用：")}</p><ul>${op.updateSummary.prepared.map(name=>`<li>${e(name)}</li>`).join("")}</ul><p>${ht("close.current.connections.and.tasks.will.end",{},"当前连接和任务会结束。")}</p>` : "";
     const title = op.target.kind === "application" ? restarting ? t("close.restart.and.apply",{},"重启并应用") : t("close.close.application",{},"关闭应用") : op.target.kind === "window" ? t("close.close.window",{},"关闭窗口") : op.target.kind === "host" ? t("close.close.server.tab",{},"关闭服务器标签") : op.target.kind === "workspace" ? t("close.close.workspace",{},"关闭工作区") : t("close.close.component.page",{},"关闭组件页面");
     updateDOM(this.dialog,`<h2>${title}</h2><p role="status">${labels[op.phase]??t("close.closing",{},"正在关闭…")}</p>${prepared}${interruption}${op.error?`<p class="error-box" role="alert">${e(op.error)}</p>`:""}<ul>${op.dirty.map(v=>`<li>${e(v.title)}${v.busy?t("close.task.running",{}," · 任务运行中"):""}${v.error?` · ${e(v.error)}`:""}</li>`).join("")}</ul><footer>${op.phase==="preparing"||op.phase==="deciding"?`<button data-decision="cancel">${ht("close.cancel",{},"取消")}</button>${op.phase==="deciding"&&!op.decision?`<button data-decision="discard">${op.dirty.length ? t("close.discard.and.close",{},"放弃并关闭") : restarting ? t("close.restart.and.apply",{},"重启并应用") : t("close.continue.quitting",{},"继续退出")}</button>${op.dirty.length ? `<button class="primary" data-decision="save" ${op.error?"disabled":""}>${ht("close.save.and.close",{},"保存并关闭")}</button>` : ""}`:""}`:op.phase==="failed"?`<button data-decision="retry">${ht("close.continue.closing",{},"继续完成关闭")}</button>${op.target.kind!=="application"||op.failedStage==="finalizing"?`<button data-decision="exit">${ht("close.quit.application",{},"退出应用")}</button>`:""}`:""}</footer>`);if(entering)enterMotion(this.dialog);
-    if(op.phase==="deciding"&&!op.decision&&!op.error&&!op.dirty.length&&!op.updateSummary?.interrupted.length)void this.decide(op,"discard");
+    if(op.phase==="deciding"&&!op.decision&&!op.error&&!op.dirty.length&&!op.updateSummary?.interrupted.length&&this.automaticDecisions.get(op.id)!=='failed')void this.decide(op,"discard");
     if(focus)this.dialog.querySelector<HTMLButtonElement>(`[data-decision="${CSS.escape(focus)}"]`)?.focus();
   }
   private async decide(op:Operation,decision:string) {
     try {this.receive(await this.call<Operation>("close_decide",{operationId:op.id,decisionRevision:op.decisionRevision,decision}));}
-    catch(error){this.notify(String(error));}
+    catch(error){if(this.automaticDecisions.get(op.id)===op.decisionRevision){this.automaticDecisions.set(op.id,'failed');this.paint(op);}this.notify(String(error));}
   }
-  dispose(){this.stopLocale();this.disposed=true;clearInterval(this.timer);this.listeners.forEach(fn=>fn());this.dialog?.remove();this.reporting.clear();this.reports.clear();this.operations.clear();}
+  private dismissDialog() {
+    if(this.dialog){exitMotion(this.dialog);this.dialog.close();this.dialog.remove();}
+    this.dialog=undefined;this.dialogOperation=undefined;
+  }
+  dispose(){this.stopLocale();this.disposed=true;clearInterval(this.timer);this.listeners.forEach(fn=>fn());this.dismissDialog();this.automaticDecisions.clear();this.reporting.clear();this.reports.clear();this.operations.clear();}
 }

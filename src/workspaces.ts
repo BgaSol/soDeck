@@ -4,7 +4,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { escape as e, icon } from "./ui";
 import { DomRegion } from "./dom-update";
 import { Components, type WorkbenchSnapshot } from "./components";
-import {projectTabs, sameContext, type TabAction, type TabNavigation} from './tab-navigation';
+import {projectTabs, sameContext, type HostTabTarget, type TabAction, type TabNavigation} from './tab-navigation';
+import {TabCloseGesture} from './tab-close-gesture';
 import { CloseCoordinator, type HostInputs } from "./close";
 import { attachMenuPosition, type MenuPosition, type MenuReference } from "./menu-position.js";
 import type { PanelSide, PanelWidths } from "./panel-layout";
@@ -24,6 +25,8 @@ interface WidthState { values: Partial<Record<PanelSide, WidthChange>>; flight?:
 
 /** Each view is rendered from its own immutable context; no global active server API. */
 export class Workspaces {
+  private tabClose:TabCloseGesture;
+  private closingTabs=new Set<string>();
   private stopLocale=subscribeLocale(()=>withLanguageUpdate(()=>{this.render();for(const [choice,key] of [['return','workspaces.return.to.main.window'],['detach','workspaces.move.to.new.window'],['close','workspaces.close.tab']]){const button=this.menu?.querySelector<HTMLElement>(`[data-choice="${choice}"]`);if(button)button.textContent=t(key);}void this.menuPosition?.update();}));
   private components: Components;
   private tabRegion: DomRegion;
@@ -62,13 +65,17 @@ export class Workspaces {
       this.hostBlock?.(host);
       this.onNavigationChanged?.();
     },notify);
-    this.components = new Components(content, call, notify, () => this.refresh(),async target=>{
+    this.components = new Components(content, call, notify, () => this.refresh(),async (target,expected)=>{
       this.finishResize(true);
-      const accepted=await this.closer.request(target);
+      const accepted=await this.closer.request(target,expected);
       await this.refresh();
       return accepted;
     }, workspace => this.displayWidths(workspace), () => this.finishResize(true), this.drag);
     this.components.onNavigationChanged=()=>this.onNavigationChanged?.();
+    this.tabClose=new TabCloseGesture(tabs,tab=>{
+      const target=this.components.hostTabTarget(tab.dataset.id??'');if(!target)return;
+      return {valid:()=>this.canCloseServerTab(target),close:()=>this.run(()=>this.closeServerTab(target))};
+    });
     const controls = tabs.parentElement?.querySelector<HTMLElement>('.tab-controls');
     if (controls) {
       this.strip = new TabStrip(tabs, controls, () => { this.paintPreview(); this.report(); });
@@ -78,7 +85,7 @@ export class Workspaces {
         if (anchor.getAttribute('aria-expanded') === 'true') { this.picker?.dispose(true); return; }
         this.closeMenu(); this.components.closeTabPicker();
         const windowId = this.state?.window.id;
-        this.picker = new TabPicker(anchor, ()=>(t("workspaces.server.tabs",{},"服务器标签")), () => (this.state?.workspaces ?? []).map(w => ({id:w.context.workspaceId,title:w.name,detail:w.endpoint,icon:'server',current:w.context.workspaceId===this.state?.window.activeWorkspace,status:w.connected?t("workspaces.connected",{},"已连接"):t("workspaces.disconnected",{},"已断开"),disabled:this.moving.has(w.context.workspaceId),closeLabel:t("workspaces.close.2",{},"关闭")})),
+        this.picker = new TabPicker(anchor, ()=>(t("workspaces.server.tabs",{},"服务器标签")), () => (this.state?.workspaces ?? []).map(w => ({id:w.context.workspaceId,title:w.name,detail:w.endpoint,icon:'server',current:w.context.workspaceId===this.state?.window.activeWorkspace,status:w.connected?t("workspaces.connected",{},"已连接"):t("workspaces.disconnected",{},"已断开"),disabled:!this.canCloseServerTab(this.components.hostTabTarget(w.context.workspaceId)),closeLabel:t("workspaces.close.2",{},"关闭")})),
           id => this.run(async () => { await this.action('select',id); await this.refresh(); this.strip?.reveal(id); this.tabs.querySelector<HTMLElement>(`[data-id="${CSS.escape(id)}"] [role="tab"]`)?.focus({preventScroll:true}); }),
           id => this.run(() => this.action('close',id)), () => this.state?.window.id === windowId && !document.querySelector('dialog[open], .workspace[inert]'), notify);
       }, {signal:this.events.signal});
@@ -169,7 +176,7 @@ export class Workspaces {
     const scroll = this.tabs.scrollLeft;
     this.tabRegion.update(this.tabs, state.workspaces.map(w => {
       const id = e(w.context.workspaceId), active = this.hostVisible && state.window.activeWorkspace === w.context.workspaceId;
-      return `<div data-motion="item" class="server-tab sd-tab ${active ? "selected" : ""} ${this.moving.has(w.context.workspaceId) ? "moving" : ""}" data-id="${id}" data-tab-id="${id}" data-tauri-drag-region="false"><button class="server-tab-select" role="tab" aria-selected="${active}" tabindex="${active ? 0 : -1}" data-workspace-action="select" data-id="${id}" title="${e(w.name)} · ${e(w.endpoint)}"><span class="health-dot ${w.connected ? "good" : "warning"}"></span><span class="tab-name">${e(w.name)}</span></button><button class="tab-close-button sd-icon" data-workspace-action="close" data-id="${id}" aria-label="${ht("workspaces.close",{value12:(e(w.name))},"关闭 {value12}")}" title="${ht("workspaces.close.this.window.s.server.tab",{},"关闭此窗口的服务器标签")}">${icon("close")}</button></div>`;
+      return `<div data-motion="item" class="server-tab sd-tab ${active ? "selected" : ""} ${this.moving.has(w.context.workspaceId) ? "moving" : ""}" data-id="${id}" data-tab-id="${id}" title="${e(w.name)} · ${e(w.endpoint)} · ${ht('tabs.middle.server')}" data-tauri-drag-region="false"><button class="server-tab-select" role="tab" aria-selected="${active}" tabindex="${active ? 0 : -1}" data-workspace-action="select" data-id="${id}" title="${e(w.name)} · ${e(w.endpoint)} · ${ht('tabs.middle.server')}"><span class="health-dot ${w.connected ? "good" : "warning"}"></span><span class="tab-name">${e(w.name)}</span></button><button class="tab-close-button sd-icon" data-workspace-action="close" data-id="${id}" ${this.canCloseServerTab(this.components.hostTabTarget(w.context.workspaceId))?'':'disabled'} aria-label="${ht("workspaces.close",{value12:(e(w.name))},"关闭 {value12}")}" title="${ht("workspaces.close.this.window.s.server.tab",{},"关闭此窗口的服务器标签")}">${icon("close")}</button></div>`;
     }).join(""));
     this.tabs.scrollLeft = scroll;
     this.strip?.update(state.window.activeWorkspace); this.picker?.update();
@@ -181,27 +188,55 @@ export class Workspaces {
       this.content.inert = this.moving.has(w.context.workspaceId);
     }
     void this.menuPosition?.update(); this.paintPreview(); this.report();
-    this.onNavigationChanged?.();
+    this.tabClose?.validate();this.onNavigationChanged?.();
   }
   private async action(action: string, id: string) {
     if (!this.state?.workspaces.some(w => w.context.workspaceId === id)) return;
     if (action !== 'close') this.closeMenu();
     this.finishResize(true);
     if (action === "select") { await this.selectWorkspace(this.state!.workspaces.find(w=>w.context.workspaceId===id)!.context);return; }
-    if (action === "close") { await this.closer.request({kind:"host",id}); return; }
+    if (action === "close") { const target=this.components.hostTabTarget(id);if(target)await this.closeServerTab(target);return; }
     if (this.moving.has(id)) return;
     this.moving.add(id); this.render();
     try { await this.flushLayouts(); await this.components.moveHost(id, action === "return" ? "main" : action.startsWith('window:')?action.slice(7):undefined); }
     finally { this.moving.delete(id); }
   }
+  private hasServerTab(target:HostTabTarget) {
+    const current=this.components.hostTabTarget(target.context.workspaceId);
+    return !!current&&sameContext(current.context,target.context)&&current.hostId===target.hostId
+      &&!!this.state?.workspaces.some(w=>sameContext(w.context,target.context));
+  }
+  private canCloseServerTab(target:HostTabTarget|undefined) {
+    return !!target&&!this.disposed&&this.hasServerTab(target)
+      &&!this.closeBlocked&&!this.closingTabs.has(target.context.workspaceId)&&!this.moving.has(target.context.workspaceId)
+      &&!this.drag.busy&&!this.panelGesture&&!document.querySelector('dialog[open], #overlay:not([hidden]), .modal-backdrop:not([hidden])');
+  }
+  private async closeServerTab(target:HostTabTarget) {
+    if(!this.canCloseServerTab(target))return;
+    const id=target.context.workspaceId;
+    const focused=document.activeElement,epoch=this.components.userIntent;
+    const ownedFocus=!!focused&&(this.state?.window.activeWorkspace===id&&this.content.contains(focused)||!!this.tabs.querySelector(`[data-id="${CSS.escape(id)}"]`)?.contains(focused));
+    this.closingTabs.add(id);this.closeMenu();this.render();
+    try {await this.closer.request({kind:'host',id},{kind:'host',target});await this.refresh();}
+    finally {
+      this.closingTabs.delete(id);
+      if(!this.disposed){
+        this.render();
+        if(ownedFocus&&!focused?.isConnected&&epoch===this.components.userIntent&&!document.querySelector('dialog[open]')){
+          (this.tabs.querySelector<HTMLElement>('[aria-selected="true"]')??document.querySelector<HTMLElement>('#catalog-tab'))?.focus({preventScroll:true});
+        }
+      }
+    }
+  }
   private openMenu(id: string, anchor: HTMLElement, reference:MenuReference=anchor) {
     this.finishResize(true);void this.drag.cancel();
     this.closeMenu();
     if (!anchor || !this.state?.workspaces.some(w => w.context.workspaceId === id)) return;
+    const closeTarget=this.components.hostTabTarget(id);
     const node = document.createElement("div"); node.className = "workspace-menu sd-menu"; node.setAttribute("role", "menu");
     const secondary=this.state.window.id!=="main",moving=this.moving.has(id);
-    node.innerHTML = `<div class="sd-menu-list">${secondary?`<button role="menuitem" data-choice="return" ${moving?'disabled':''}>${ht("workspaces.return.to.main.window",{},"返回主窗口")}</button>`:""}${!secondary||this.state.workspaces.length>1?`<button role="menuitem" data-choice="detach" ${moving?'disabled':''}>${ht("workspaces.move.to.new.window",{},"移到新窗口")}</button>`:""}<hr><button role="menuitem" data-choice="close" ${moving?'disabled':''}>${ht("workspaces.close.tab",{},"关闭标签")}</button></div>`;
-    node.addEventListener("click", event => { const action = (event.target as Element).closest<HTMLElement>("[data-choice]")?.dataset.choice; if (action) void this.run(() => this.action(action, id)); });
+    node.innerHTML = `<div class="sd-menu-list">${secondary?`<button role="menuitem" data-choice="return" ${moving?'disabled':''}>${ht("workspaces.return.to.main.window",{},"返回主窗口")}</button>`:""}${!secondary||this.state.workspaces.length>1?`<button role="menuitem" data-choice="detach" ${moving?'disabled':''}>${ht("workspaces.move.to.new.window",{},"移到新窗口")}</button>`:""}<hr><button role="menuitem" data-choice="close" ${!closeTarget||!this.canCloseServerTab(closeTarget)?'disabled':''}>${ht("workspaces.close.tab",{},"关闭标签")}</button></div>`;
+    node.addEventListener("click", event => { const action = (event.target as Element).closest<HTMLElement>("[data-choice]")?.dataset.choice; if (action) void this.run(() => action==='close' ? closeTarget?this.closeServerTab(closeTarget):Promise.resolve() : this.action(action, id)); });
     node.addEventListener("keydown", event => {
       if(event.key==="Tab"){event.preventDefault();this.closeMenu();anchor.focus({preventScroll:true});return;}
       if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return; event.preventDefault();
@@ -211,7 +246,7 @@ export class Workspaces {
     document.body.append(node); this.menu = node; this.menuAnchor = anchor;
     const active = this.state.window.activeWorkspace;
     this.menuPosition = attachMenuPosition(node, reference, {
-      isValid: () => this.menu === node && this.state?.window.activeWorkspace === active && Boolean(this.state.workspaces.some(w => w.context.workspaceId === id)),
+      isValid: () => this.menu === node && this.state?.window.activeWorkspace === active && Boolean(this.state.workspaces.some(w => w.context.workspaceId === id)) && (!closeTarget || this.hasServerTab(closeTarget)),
       onInvalid: () => { if (this.menu === node) this.closeMenu(); },
     });
     void this.menuPosition.ready.then(ready => { if (ready && this.menu === node) node.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus(); });
@@ -245,6 +280,7 @@ export class Workspaces {
     nodes[index]?.click(); nodes[index]?.focus({preventScroll:true}); this.strip?.reveal(nodes[index]?.dataset.id);
   }
   private down(event: PointerEvent) {
+    if(event.button!==0||!event.isPrimary||!(event.buttons&1))return;
     if (this.menu || document.querySelector('dialog[open], .modal-backdrop:not([hidden])')) return;
     const node = (event.target as Element).closest<HTMLElement>('.server-tab');
     if (!node || (event.target as Element).closest('.tab-close-button')) return;
@@ -364,7 +400,7 @@ export class Workspaces {
   }
   dispose() {this.stopLocale();
     if(this.disposed)return;
-    this.drag.dispose();this.finishResize(true);this.disposed=true;this.widths.clear();this.events.abort();clearTimeout(this.reportTimer);
+    this.tabClose.dispose();this.drag.dispose();this.finishResize(true);this.disposed=true;this.widths.clear();this.events.abort();clearTimeout(this.reportTimer);
     this.observer.disconnect();this.resizeObserver.disconnect();this.closeMenu();this.strip?.dispose();
     this.tabRegion.dispose();this.closer.dispose();this.components.dispose();
   }

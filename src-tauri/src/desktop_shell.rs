@@ -431,6 +431,7 @@ impl DesktopShell {
         origin: &str,
         request: &str,
         target: Target,
+        expected_tab: Option<crate::lifecycle::ExpectedTab>,
     ) -> Result<Operation, String> {
         let target = if matches!(
             target,
@@ -477,6 +478,7 @@ impl DesktopShell {
                 &request,
                 target,
                 frozen.as_ref().map(|p| p.version.as_str()),
+                expected_tab,
             );
             if result.is_err() {
                 updates.updater.unfreeze(&request);

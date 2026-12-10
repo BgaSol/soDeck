@@ -948,7 +948,9 @@ impl AppCore {
         if let Some(target) = action.get("expectedTabTarget") {
             let target: crate::tab_navigation::Target =
                 serde_json::from_value(target.clone()).map_err(|e| e.to_string())?;
-            if target.context != *context || action["op"] != "select" {
+            if target.context != *context
+                || !matches!(action["op"].as_str(), Some("select" | "hideTool"))
+            {
                 return Err(self.text(
                     "component.feedback.invalid.tab.action.target",
                     &json!({}),
@@ -960,7 +962,14 @@ impl AppCore {
                 window,
                 &target,
                 action["viewId"].as_str(),
-            )?;
+            )
+            .map_err(|_| {
+                self.text(
+                    "tabs.target.changed",
+                    &json!({}),
+                    "标签已变化，或正在关闭/交接，请重新操作",
+                )
+            })?;
         }
         let crate::workbench::State { workspaces, ui, .. } = &mut *_workbench;
         workspaces.validate_owned(window, context)?;

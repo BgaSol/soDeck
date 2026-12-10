@@ -75,6 +75,14 @@ fn main() {
             "close_prepare" => serde_json::from_value(args["target"].clone())
                 .map_err(|e| e.to_string())
                 .and_then(|target| {
+                    if let Some(expected) = args.get("expectedTab").filter(|v| !v.is_null()) {
+                        return core.close_prepare_tab(
+                            args["window"].as_str().unwrap_or("main"),
+                            args["requestId"].as_str().unwrap(),
+                            target,
+                            serde_json::from_value(expected.clone()).map_err(|e| e.to_string())?,
+                        );
+                    }
                     core.close_prepare(
                         args["window"].as_str().unwrap_or("main"),
                         args["requestId"].as_str().unwrap(),
