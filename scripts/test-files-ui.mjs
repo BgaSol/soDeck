@@ -73,6 +73,9 @@ try{
  await wait(()=>sidebar.locator('.tree-row[data-path*="/many-b/"]').count().then(n=>n===200));
  for(const name of ['many-a','many-b']){await sidebar.locator(`button[data-directory$="/${name}"]`).click();await wait(()=>sidebar.locator(`.tree-row[data-path*="/${name}/"]`).count().then(n=>n===215));}
  await locate(path.join(remote,'many-a','item-214.txt'));await wait(()=>sidebar.locator('.tree-row[data-path$="/many-a/item-214.txt"]').getAttribute('aria-selected').then(v=>v==='true'));
+ // Navigation is debounced independently of file I/O. Wait until the latest page and
+ // selection state is sent, then flush the host request chain before reloading.
+ await wait(()=>{const state=requests.findLast(r=>r.command==='component_ui'&&r.args.args?.event?.action==='navigation')?.args.args.event.state;return state?.selected===remotePath+'/many-a/item-214.txt'&&['many-a','many-b'].every(name=>state.pages?.[remotePath+'/'+name]===3);});
  await main.evaluate(()=>window.manager.flush());const pagedScroll=await sidebar.getByRole('tree').evaluate(el=>el.scrollTop);await main.reload();await main.waitForFunction(()=>window.ready);await wait(()=>sidebar.getByRole('textbox',{name:'远端路径'}).isEnabled());
  for(const name of ['many-a','many-b'])await wait(()=>sidebar.locator(`.tree-row[data-path*="/${name}/"]`).count().then(n=>n===215));
  await wait(()=>sidebar.getByRole('tree').evaluate((el,scroll)=>el.scrollTop===scroll,pagedScroll));
