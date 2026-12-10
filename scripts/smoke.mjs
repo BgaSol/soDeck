@@ -82,7 +82,7 @@ function launch(persisted = false) {
   if(process.env.SODECK_PACKAGE_ONLY==='1' && fs.existsSync(weatherReport)) {
     const target = actual.target;
     if(!/^[a-z0-9_-]+$/.test(target))throw new Error('Missing native weather target');
-    const output=path.resolve('artifacts/verification');fs.mkdirSync(output,{recursive:true});
+    const output=path.resolve(process.env.SODECK_WEATHER_REPORT_DIR || 'artifacts/verification');fs.mkdirSync(output,{recursive:true});
     fs.copyFileSync(weatherReport,path.join(output,`weather-${target}${persisted?'-reopen':''}.json`));
   }
   if(process.env.SODECK_PACKAGE_ONLY==='1' && (!actual.localizationMainWebViewNative || !actual.localizationMultiWindowNative)) throw new Error('Native initial language and two-window localization validation missing');

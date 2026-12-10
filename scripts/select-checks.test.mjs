@@ -20,7 +20,7 @@ test('WinGet distribution selects script checks and workflow lint without unrela
 });
 
 test('core package tooling selects scripts and workflow lint; product changes retain native coverage', () => {
-  const files = ['.github/workflows/build.yml', ...['core-artifacts','core-release','release-metadata','collect-core','resolve-native-inputs','prepare-native-packages','verification-report','test-core-package','test-rpm-package','test-macos-login-package'].map(name => `scripts/${name}.mjs`)];
+  const files = ['.github/workflows/build.yml', ...['smoke','smoke.test','core-artifacts','core-release','release-metadata','collect-core','resolve-native-inputs','prepare-native-packages','verification-report','test-core-package','test-rpm-package','test-macos-login-package'].map(name => `scripts/${name}.mjs`)];
   for (const file of files) {
     const plan = selectChecks([file]);
     assert(plan.scripts); assert.equal(plan.workflow, file.startsWith('.github/'));

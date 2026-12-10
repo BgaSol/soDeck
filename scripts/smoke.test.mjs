@@ -39,6 +39,18 @@ test("native opener smoke requires its own report and dispatches the probe once"
   } finally { fs.rmSync(root,{recursive:true,force:true}); }
 });
 
+test('native weather evidence uses the caller-owned output directory instead of the checkout',()=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'sodeck-weather-report-'));
+  try{
+    const launcher=path.join(root,'launcher.mjs'),output=path.join(root,'reports');
+    fs.writeFileSync(launcher,`import fs from 'node:fs';import path from 'node:path';const args=process.argv.slice(2),data=args[args.indexOf('--test-data-dir')+1];fs.writeFileSync(path.join(data,'weather-native.json'),JSON.stringify([{kind:'rain',ok:true}]));fs.writeFileSync(path.join(data,'smoke-result.json'),JSON.stringify({completed:true,packageNative:true,pluginIconsNative:true,serverSharingNative:true,logsMessagesNative:true,workbenchSelectionNative:true,updatesNative:true,weatherAmbienceNative:true,localizationMainWebViewNative:true,localizationMultiWindowNative:true,target:'aarch64-unknown-linux-gnu'}));`);
+    const result=spawnSync(process.execPath,[fileURLToPath(new URL('./smoke.mjs',import.meta.url)),process.execPath,launcher],{cwd:root,encoding:'utf8',env:{...process.env,SODECK_PACKAGE_ONLY:'1',SODECK_WEATHER_REPORT_DIR:output}});
+    assert.equal(result.status,0,result.stderr);
+    for(const name of ['weather-aarch64-unknown-linux-gnu.json','weather-aarch64-unknown-linux-gnu-reopen.json'])assert.deepEqual(JSON.parse(fs.readFileSync(path.join(output,name))),[{kind:'rain',ok:true}]);
+    assert.equal(fs.existsSync(path.join(root,'artifacts')),false);
+  }finally{assert.equal(path.dirname(root),os.tmpdir());fs.rmSync(root,{recursive:true,force:true});}
+});
+
 test("Windows package cleanup waits for transient runtime file locks", { skip: process.platform !== "win32" }, async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "sodeck-smoke-lock-test-"));
   let smoke, locker, temporary;

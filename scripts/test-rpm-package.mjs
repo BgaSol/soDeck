@@ -86,12 +86,13 @@ function inside(input, target) {
     run("chown", ["-R", "sodeck-verify:sodeck-verify", home]);
     function smoke(persisted = false) {
       run("runuser", ["-u", "sodeck-verify", "--", "env", `HOME=${home}`, `XDG_RUNTIME_DIR=${home}/runtime`,
-        `SODECK_TEST_DATA_DIR=${data}`, "SODECK_PACKAGE_ONLY=1", "SODECK_TEST_LOGIN_RESTART=1", "SODECK_REQUIRE_DESKTOP_SHELL=1",
+        `SODECK_TEST_DATA_DIR=${data}`, `SODECK_WEATHER_REPORT_DIR=${home}/weather-reports`, "SODECK_PACKAGE_ONLY=1", "SODECK_TEST_LOGIN_RESTART=1", "SODECK_REQUIRE_DESKTOP_SHELL=1",
         `SODECK_EXPECT_TARGET=${target}`, `SODECK_EXPECT_CORE_VERSION=${metadata.version}`,
         `SODECK_TEST_UPDATE_BUNDLE=${path.join(input, target, names.appimage[0])}`, `SODECK_VERIFY_PERSISTED=${persisted ? "1" : "0"}`,
         "WEBKIT_DISABLE_DMABUF_RENDERER=1", "WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1",
         "dbus-run-session", "--", "xvfb-run", "-a", "sh", "scripts/linux-package-desktop.sh", "/node/node", "scripts/smoke.mjs", "/usr/bin/sodeck"]);
       fs.copyFileSync(`${data}/smoke-result.json`, `/results/${persisted ? "reinstalled" : "installed"}-smoke.json`);
+      fs.cpSync(`${home}/weather-reports`, `/results/${persisted ? "reinstalled" : "installed"}-weather`, {recursive:true});
     }
     smoke(); report.launched = true;
     run("dnf", ["-y", "reinstall", archive]); report.reinstalled = true;
