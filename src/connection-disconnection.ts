@@ -57,6 +57,7 @@ export class DisconnectionDialog {
   }
   private feedback(dialog:HTMLDialogElement,text:string,error=false){
     if(this.dialog!==dialog)return;
+    if(!error)dialog.querySelector<HTMLElement>('[data-end-error]')!.hidden=true;
     const node=dialog.querySelector<HTMLElement>(error?'[data-end-error]':'[data-end-state]')!;
     node.hidden=false;node.textContent=text;
   }

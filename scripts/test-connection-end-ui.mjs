@@ -44,6 +44,7 @@ await connections.refresh();window.ready=true;
   await page.waitForFunction(()=>document.querySelector('[data-end-error]').textContent.includes('clipboard locked'));
   await page.evaluate(()=>window.copyFail=false);await dialog.locator('[data-end-copy]').click();
   await page.waitForFunction(()=>window.copied.includes('connectionReset'));
+  assert(await dialog.locator('[data-end-error]').isHidden(),'A successful retry clears the previous clipboard error');
   assert((await page.evaluate(()=>window.copied)).includes('\n'),'Copied diagnostics preserve line breaks');
   const captured=await dialog.locator('.connection-end-body').evaluate(node=>{window.retainedEndBody=node;return node.textContent;});
   await page.evaluate(()=>subject.connections.refresh());
