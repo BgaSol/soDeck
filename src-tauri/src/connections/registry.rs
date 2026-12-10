@@ -40,11 +40,35 @@ pub(super) enum Binding {
 
 #[derive(Default)]
 pub(crate) struct Registry {
-    pub(crate) current: HashMap<String, Arc<super::Attempt>>,
+    pub(crate) current: HashMap<String, ConnectionSlot>,
     pub(super) opens: HashMap<RequestKey, OpenRequest>,
 }
 
+pub(crate) struct ConnectionSlot {
+    pub(crate) attempt: Arc<super::Attempt>,
+    pub(crate) last_disconnection: Option<Arc<super::DisconnectionRecord>>,
+}
+
 impl Registry {
+    pub(crate) fn attempt(&self, server: &str) -> Option<&Arc<super::Attempt>> {
+        self.current.get(server).map(|slot| &slot.attempt)
+    }
+    pub(crate) fn attempts(&self) -> impl Iterator<Item = &Arc<super::Attempt>> {
+        self.current.values().map(|slot| &slot.attempt)
+    }
+    pub(super) fn replace_attempt(&mut self, server: &str, attempt: Arc<super::Attempt>) {
+        if let Some(slot) = self.current.get_mut(server) {
+            slot.attempt = attempt;
+        } else {
+            self.current.insert(
+                server.into(),
+                ConnectionSlot {
+                    attempt,
+                    last_disconnection: None,
+                },
+            );
+        }
+    }
     pub(super) fn freeze(&mut self, view: &View, language: crate::localization::Language) {
         for request in self.opens.values_mut() {
             if !matches!(&request.binding, Binding::Attached { attempt_id } if attempt_id == &view.attempt_id)

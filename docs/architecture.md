@@ -4,6 +4,8 @@
 
 ## 分层与代码入口
 
+连接结束由 [termination.rs](../src-tauri/src/connections/termination.rs) 汇集受管 Socket 的真实 I/O 证据、SSH 节点回调及显式停止意图，[runtime.rs](../src-tauri/src/connections/runtime.rs) 在原有界清理内收集通知并一次冻结、提交原 Context。内部取消不冒充用户意图，清理不能覆盖已观察到的故障。Registry 的每服务器槽位分别保存当前 Attempt 与最近已建立会话的结束记录，重连失败不替换历史，成功/工作区结束释放当前记录；日志与消息从同一事实生成。宿主使用独立的桌面摘要和按原 Context 读取的详情，[connection-presentation.ts](../src/connection-presentation.ts) 统一底栏/目录显示，[connection-disconnection.ts](../src/connection-disconnection.ts) 负责只读详情。现有插件 API、连接接纳回执、网络路径投影和 Owner/Context 资源释放契约不变；历史重连由核心再次核对预期 Context，不能复活已关闭工作区。用户行为见[断开原因](features/connections.md#断开原因)。
+
 | 层 | 职责与主要入口 |
 | --- | --- |
 | 桌面适配 | 装配/命令、桌面行为与原生窗口：[main.rs](../src-tauri/src/main.rs)、[desktop_shell.rs](../src-tauri/src/desktop_shell.rs)、[windows.rs](../src-tauri/src/windows.rs) |

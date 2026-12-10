@@ -1,4 +1,4 @@
-use super::{Answer, View};
+use super::{Answer, DesktopConnectionView, DisconnectionRecord};
 use crate::{desktop_shell::DesktopShell, windows::DesktopWindows, workspaces::Context};
 use serde::Deserialize;
 use tauri::{Manager, State, WebviewWindow};
@@ -9,6 +9,8 @@ pub enum Command {
     #[serde(rename_all = "camelCase")]
     Start {
         server_id: String,
+        #[serde(default)]
+        expected_context: Option<Context>,
     },
     #[serde(rename_all = "camelCase")]
     Cancel {
@@ -33,11 +35,23 @@ pub async fn connection(
     window: WebviewWindow,
     desktop: State<'_, DesktopWindows>,
     command: Command,
-) -> Result<Vec<View>, String> {
+) -> Result<Vec<DesktopConnectionView>, String> {
     let core = desktop.core.clone();
     let label = window.label().to_owned();
     let focus = match command {
-        Command::Start { server_id } => core.start_connection(&label, &server_id)?.context,
+        Command::Start {
+            server_id,
+            expected_context,
+        } => {
+            if let Some(context) = expected_context {
+                if context.server_id != server_id {
+                    return Err("invalidContext".into());
+                }
+                core.reconnect_connection(&label, &context)?.context
+            } else {
+                core.start_connection(&label, &server_id)?.context
+            }
+        }
         Command::Cancel { attempt_id } => {
             core.cancel_connection(&label, &attempt_id)?;
             None
@@ -75,5 +89,13 @@ pub async fn connection(
             .present(window.app_handle(), &owner, true)?;
         core.workspace_changed();
     }
-    Ok(core.connection_views())
+    Ok(core.desktop_connection_views())
+}
+
+#[tauri::command]
+pub async fn connection_disconnection(
+    desktop: State<'_, DesktopWindows>,
+    context: Context,
+) -> Result<DisconnectionRecord, String> {
+    desktop.core.connection_disconnection(&context)
 }

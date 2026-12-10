@@ -82,8 +82,7 @@ fn target_context_facts(
         .map_err(|e| error("staleContext", e))?;
     let session = if workspace.connected {
         registry
-            .current
-            .get(&context.server_id)
+            .attempt(&context.server_id)
             .and_then(|a| a.session_for(&context))
     } else {
         None

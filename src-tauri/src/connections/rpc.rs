@@ -133,6 +133,7 @@ impl AppCore {
                         &window,
                         &server,
                         Some((key.clone(), input, caller)),
+                        None,
                     ) {
                         Ok(_) => {}
                         Err(e) if e.code == "requestRecorded" => {}
@@ -200,14 +201,10 @@ impl AppCore {
                 }
                 if let Some(id) = attached {
                     if !registry.has_external(&id) {
-                        if let Some(a) = registry
-                            .current
-                            .values()
-                            .find(|a| a.view().attempt_id == id)
-                        {
+                        if let Some(a) = registry.attempts().find(|a| a.view().attempt_id == id) {
                             let s = a.state.lock().unwrap();
                             if !s.desktop_requested && s.view.context.is_none() {
-                                a.cancel.cancel();
+                                a.request_stop(StopIntent::Attempt);
                             }
                         }
                     }
@@ -237,8 +234,7 @@ impl AppCore {
             })?;
             let view = match &request.binding {
                 Binding::Attached { attempt_id } => registry
-                    .current
-                    .values()
+                    .attempts()
                     .find(|a| a.view().attempt_id == *attempt_id)
                     .map(|a| a.view()),
                 _ => None,
@@ -295,14 +291,14 @@ impl AppCore {
         registry
             .opens
             .retain(|k, _| k.plugin != plugin || k.instance != instance);
-        for a in registry.current.values() {
+        for a in registry.attempts() {
             let s = a.state.lock().unwrap();
             if ids.contains(&s.view.attempt_id)
                 && !s.desktop_requested
                 && s.view.context.is_none()
                 && !registry.has_external(&s.view.attempt_id)
             {
-                a.cancel.cancel();
+                a.request_stop(StopIntent::Attempt);
             }
         }
     }

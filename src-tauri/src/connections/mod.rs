@@ -1,5 +1,9 @@
 //! Core-owned connection attempts. Registry locks never span network or user waits.
 mod admission;
+mod runtime;
+mod termination;
+pub use termination::{DisconnectionRecord, DisconnectionSummary};
+use termination::{EndTracker, Failure, RouteSnapshot, StopIntent};
 mod localization;
 pub(crate) mod private_key;
 pub(crate) mod registry;
@@ -36,6 +40,8 @@ pub struct Error {
     pub message: String,
     #[serde(skip)]
     source: Option<(&'static str, serde_json::Value)>,
+    #[serde(skip)]
+    transport_failure: Option<Failure>,
 }
 impl Error {
     pub(crate) fn new(code: &str, message: impl Into<String>) -> Self {
@@ -44,6 +50,7 @@ impl Error {
             stage: String::new(),
             message: message.into(),
             source: None,
+            transport_failure: None,
         }
     }
     fn source(code: &str, key: &'static str, args: serde_json::Value, fallback: &str) -> Self {
@@ -94,13 +101,16 @@ impl std::fmt::Display for Error {
 }
 impl std::error::Error for Error {}
 impl From<russh::Error> for Error {
-    fn from(_: russh::Error) -> Self {
-        Self::source(
+    fn from(error: russh::Error) -> Self {
+        let transport_failure = Failure::ssh(&error);
+        let mut result = Self::source(
             "sshProtocol",
             "sshProtocol",
             serde_json::json!({}),
             "SSH 握手、算法协商或传输失败",
-        )
+        );
+        result.transport_failure = transport_failure;
+        result
     }
 }
 
@@ -180,6 +190,13 @@ pub struct View {
     pub sent_bytes: String,
     pub received_bytes: String,
 }
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopConnectionView {
+    #[serde(flatten)]
+    pub attempt: View,
+    pub last_disconnection: Option<DisconnectionSummary>,
+}
 struct State {
     view: View,
     desktop_requested: bool,
@@ -200,8 +217,25 @@ pub(crate) struct Attempt {
     counters: Arc<io::Counters>,
     core: Weak<AppCore>,
     session: Mutex<Option<Arc<route::Session>>>,
+    end: Arc<EndTracker>,
+    route_snapshot: RouteSnapshot,
 }
 impl Attempt {
+    fn keepalive_interval(&self) -> Duration {
+        #[cfg(feature = "test-fixtures")]
+        if let Some(interval) = self
+            .core
+            .upgrade()
+            .and_then(|core| *core.connections.test_keepalive.lock().unwrap())
+        {
+            return interval;
+        }
+        Duration::from_secs(30)
+    }
+    fn request_stop(&self, intent: StopIntent) {
+        self.end.request_stop(intent);
+        self.cancel.cancel();
+    }
     fn language(&self) -> crate::localization::Language {
         self.core
             .upgrade()
@@ -380,12 +414,16 @@ impl Attempt {
 pub(crate) struct Connections {
     pub(crate) registry: Mutex<registry::Registry>,
     host_keys: Arc<host_keys::HostKeys>,
+    #[cfg(feature = "test-fixtures")]
+    test_keepalive: Mutex<Option<Duration>>,
 }
 impl Connections {
     pub fn open(root: &std::path::Path) -> Self {
         Self {
             registry: Mutex::new(registry::Registry::default()),
             host_keys: Arc::new(host_keys::HostKeys::open(root)),
+            #[cfg(feature = "test-fixtures")]
+            test_keepalive: Mutex::new(None),
         }
     }
     pub fn views(&self) -> Vec<View> {
@@ -393,21 +431,21 @@ impl Connections {
             .registry
             .lock()
             .unwrap()
-            .current
-            .values()
+            .attempts()
             .map(|a| a.view())
             .collect::<Vec<_>>();
         v.sort_by(|a, b| a.server_id.cmp(&b.server_id));
         v
     }
     pub fn cancel_stale(&self, store: &crate::servers::ServerStore) {
-        for (id, a) in self.registry.lock().unwrap().current.iter() {
+        for (id, slot) in self.registry.lock().unwrap().current.iter() {
+            let a = &slot.attempt;
             if a.view().state == "connecting"
                 && !store
                     .connection_snapshot(id)
                     .is_ok_and(|p| p.identity == a.identity)
             {
-                a.cancel.cancel();
+                a.request_stop(StopIntent::Attempt);
             }
         }
     }
@@ -415,27 +453,26 @@ impl Connections {
         self.registry
             .lock()
             .unwrap()
-            .current
-            .get(server)
+            .attempt(server)
             .is_some_and(|attempt| {
                 !attempt.done.is_cancelled() && attempt.view().state != "connected"
             })
     }
     pub fn cancel_window(&self, window: &str) {
-        for a in self.registry.lock().unwrap().current.values() {
+        for a in self.registry.lock().unwrap().attempts() {
             if a.source_window == window && a.view().state == "connecting" {
-                a.cancel.cancel();
+                a.request_stop(StopIntent::Attempt);
             }
         }
     }
     pub fn cancel_workspace(&self, id: &str) {
-        for a in self.registry.lock().unwrap().current.values() {
+        for a in self.registry.lock().unwrap().attempts() {
             if a.view().context.is_some_and(|c| c.workspace_id == id)
                 || a.expected_context
                     .as_ref()
                     .is_some_and(|c| c.workspace_id == id)
             {
-                a.cancel.cancel();
+                a.request_stop(StopIntent::Lifecycle);
             }
         }
     }
@@ -443,10 +480,9 @@ impl Connections {
         self.registry
             .lock()
             .unwrap()
-            .current
-            .values()
+            .attempts()
             .map(|a| {
-                a.cancel.cancel();
+                a.request_stop(StopIntent::Lifecycle);
                 a.done.clone()
             })
             .collect()
@@ -455,8 +491,7 @@ impl Connections {
         self.registry
             .lock()
             .unwrap()
-            .current
-            .values()
+            .attempts()
             .filter(|a| {
                 !a.done.is_cancelled()
                     && (a
@@ -495,8 +530,7 @@ impl AppCore {
         let registry = self.connections.registry.lock().unwrap();
         self.workspace_state().validate_context(context)?;
         registry
-            .current
-            .get(&context.server_id)
+            .attempt(&context.server_id)
             .filter(|a| a.view().context.as_ref() == Some(context))
             .and_then(|a| a.session.lock().unwrap().clone())
             .filter(|s| !s.is_closed())
@@ -526,8 +560,78 @@ impl AppCore {
     pub fn connection_views(&self) -> Vec<View> {
         self.connections.views()
     }
+    pub fn desktop_connection_views(&self) -> Vec<DesktopConnectionView> {
+        let registry = self.connections.registry.lock().unwrap();
+        let mut views: Vec<_> = registry
+            .current
+            .values()
+            .map(|slot| DesktopConnectionView {
+                attempt: slot.attempt.view(),
+                last_disconnection: slot
+                    .last_disconnection
+                    .as_ref()
+                    .map(|record| record.summary()),
+            })
+            .collect();
+        views.sort_by(|a, b| a.attempt.server_id.cmp(&b.attempt.server_id));
+        views
+    }
+    pub fn connection_disconnection(
+        &self,
+        context: &Context,
+    ) -> Result<DisconnectionRecord, String> {
+        self.connections
+            .registry
+            .lock()
+            .unwrap()
+            .current
+            .get(&context.server_id)
+            .and_then(|slot| slot.last_disconnection.as_ref())
+            .filter(|r| r.context == *context)
+            .map(|r| r.as_ref().clone())
+            .ok_or_else(|| {
+                localization::text(
+                    self.locale().language,
+                    "end.expired",
+                    &serde_json::json!({}),
+                    "这次断线记录已过期，请查看当前连接状态",
+                )
+            })
+    }
+    pub(crate) fn prune_connection_records(&self) {
+        let mut registry = self.connections.registry.lock().unwrap();
+        let workbench = self.workbench_state();
+        for slot in registry.current.values_mut() {
+            if slot
+                .last_disconnection
+                .as_ref()
+                .is_some_and(|r| workbench.workspaces.validate_identity(&r.context).is_err())
+            {
+                slot.last_disconnection = None;
+            }
+        }
+        let stale: Vec<_> = registry
+            .current
+            .iter()
+            .filter(|(server, slot)| {
+                slot.attempt.done.is_cancelled() && workbench.workspaces.by_server(server).is_none()
+            })
+            .map(|(server, _)| server.clone())
+            .collect();
+        for server in stale.iter().take(stale.len().saturating_sub(64)) {
+            registry.current.remove(server);
+        }
+    }
     pub fn start_connection(self: &Arc<Self>, window: &str, server: &str) -> Result<View, String> {
-        self.select_connection(window, server, None)
+        self.select_connection(window, server, None, None)
+            .map_err(|e| e.localized(self.locale().language).message)
+    }
+    pub fn reconnect_connection(
+        self: &Arc<Self>,
+        window: &str,
+        context: &Context,
+    ) -> Result<View, String> {
+        self.select_connection(window, &context.server_id, None, Some(context))
             .map_err(|e| e.localized(self.locale().language).message)
     }
     fn select_connection(
@@ -535,6 +639,7 @@ impl AppCore {
         window: &str,
         server: &str,
         external: Option<(RequestKey, OpenInput, Arc<crate::plugins::Instance>)>,
+        expected: Option<&Context>,
     ) -> Result<View, Error> {
         if self.is_closing() {
             return Err(Error::source(
@@ -558,6 +663,11 @@ impl AppCore {
             .connection_snapshot_localized(self.locale().language, server)
             .map_err(|e| Error::new("serverNotFound", e))?;
         let mut registry = self.connections.registry.lock().unwrap();
+        if let Some(context) = expected {
+            self.workspace_state()
+                .validate_owned(window, context)
+                .map_err(|message| Error::new("workspaceChanged", message))?;
+        }
         if let Some((key, input, caller)) = &external {
             if caller.view().status != crate::model::PluginStatus::Running {
                 return Err(Error::source(
@@ -578,8 +688,7 @@ impl AppCore {
                 }
                 return match &request.binding {
                     Binding::Attached { attempt_id } => registry
-                        .current
-                        .values()
+                        .attempts()
                         .find(|a| a.view().attempt_id == *attempt_id)
                         .map(|a| a.view())
                         .ok_or_else(|| {
@@ -624,7 +733,7 @@ impl AppCore {
                 "窗口正在关闭",
             ));
         }
-        if let Some(a) = registry.current.get(server).cloned() {
+        if let Some(a) = registry.attempt(server).cloned() {
             if !a.done.is_cancelled() {
                 if a.cancel.is_cancelled() {
                     return Err(Error::source(
@@ -664,8 +773,7 @@ impl AppCore {
             }
         }
         if registry
-            .current
-            .values()
+            .attempts()
             .filter(|a| !a.done.is_cancelled())
             .count()
             >= 32
@@ -682,7 +790,9 @@ impl AppCore {
             if let Some(id) = registry
                 .current
                 .iter()
-                .find(|(_, a)| a.done.is_cancelled())
+                .find(|(_, slot)| {
+                    slot.attempt.done.is_cancelled() && slot.last_disconnection.is_none()
+                })
                 .map(|(id, _)| id.clone())
             {
                 registry.current.remove(&id);
@@ -754,8 +864,10 @@ impl AppCore {
             counters: Arc::new(io::Counters::default()),
             core: Arc::downgrade(self),
             session: Mutex::new(None),
+            end: Arc::new(EndTracker::default()),
+            route_snapshot: RouteSnapshot::from_profile(&profile),
         });
-        registry.current.insert(server.into(), a.clone());
+        registry.replace_attempt(server, a.clone());
         if let Some((key, input, _)) = external {
             registry.opens.insert(
                 key,
@@ -774,7 +886,7 @@ impl AppCore {
         let view = a.view();
         let keys = self.connections.host_keys.clone();
         self.log(None, "info", &localization::text(self.locale().language,"started",&serde_json::json!({}),"开始连接远程服务器"), Some(serde_json::json!({"attemptId":view.attempt_id,"serverId":view.server_id,"nodeCount":view.node_count})));
-        tauri::async_runtime::spawn(run(a, profile, keys));
+        tauri::async_runtime::spawn(runtime::run(a, profile, keys));
         self.event("connections-changed", serde_json::Value::Null);
         self.notify_connection_change(server);
         Ok(view)
@@ -788,8 +900,7 @@ impl AppCore {
     ) -> Result<(), String> {
         let registry = self.connections.registry.lock().unwrap();
         let a = registry
-            .current
-            .values()
+            .attempts()
             .find(|a| a.view().attempt_id == attempt)
             .ok_or_else(|| {
                 localization::text(
@@ -869,8 +980,7 @@ impl AppCore {
     pub fn cancel_connection(&self, window: &str, attempt: &str) -> Result<(), String> {
         let registry = self.connections.registry.lock().unwrap();
         let a = registry
-            .current
-            .values()
+            .attempts()
             .find(|a| a.view().attempt_id == attempt)
             .ok_or_else(|| {
                 localization::text(
@@ -888,15 +998,14 @@ impl AppCore {
                 "连接尝试已失效",
             ));
         }
-        a.cancel.cancel();
+        a.request_stop(StopIntent::Attempt);
         Ok(())
     }
     pub fn disconnect_connection(&self, window: &str, context: &Context) -> Result<(), String> {
         let registry = self.connections.registry.lock().unwrap();
         self.workspace_state().validate_owned(window, context)?;
         let a = registry
-            .current
-            .get(&context.server_id)
+            .attempt(&context.server_id)
             .filter(|a| a.view().context.as_ref() == Some(context))
             .ok_or_else(|| {
                 localization::text(
@@ -906,130 +1015,9 @@ impl AppCore {
                     "连接已失效",
                 )
             })?;
-        a.cancel.cancel();
+        a.request_stop(StopIntent::Manual);
         Ok(())
     }
-}
-
-async fn run(a: Arc<Attempt>, profile: Profile, keys: Arc<host_keys::HostKeys>) {
-    let mut authenticated = profile.clone();
-    let result = async {
-        if let Some(previous) = &a.previous_endpoint {
-            let node = profile.nodes.last().unwrap();
-            let answer = a
-                .ask(|id| Question::TargetChange {
-                    id,
-                    previous_endpoint: previous.clone(),
-                    endpoint: format!("{}@{}", node.username, node.endpoint()),
-                })
-                .await?;
-            if !matches!(answer, Answer::TargetChange { accept: true }) {
-                return Err(Error::cancelled());
-            }
-        }
-        route::connect(&mut authenticated, a.clone(), keys).await
-    }
-    .await;
-    let mut connected = false;
-    let outcome = match result {
-        Ok(session) => {
-            let session = Arc::new(session);
-            let accepted = a
-                .core
-                .upgrade()
-                .ok_or_else(Error::cancelled)
-                .and_then(|core| {
-                    core.adopt_connection(&a, &profile, &authenticated, session.clone())
-                });
-            drop(profile);
-            drop(authenticated);
-            match accepted {
-                Ok(context) => {
-                    {
-                        let mut s = a.state.lock().unwrap();
-                        s.view.context = Some(context);
-                        s.view.state = "connected".into();
-                        s.view.stage = "connected".into();
-                    }
-                    connected = true;
-                    a.changed();
-                    loop {
-                        tokio::select! {_=a.cancel.cancelled()=>break, _=tokio::time::sleep(Duration::from_millis(200))=>if session.is_closed(){break;}}
-                    }
-                    if a.cancel.is_cancelled() {
-                        Ok(())
-                    } else {
-                        Err(Error::source(
-                            "connectionLost",
-                            "connectionLost",
-                            serde_json::json!({}),
-                            "远程连接已断开，可手动重连",
-                        ))
-                    }
-                }
-                Err(e) => Err(e),
-            }
-        }
-        Err(e) => Err(e),
-    };
-    // Cancel the physical socket even if a handshake spawned a task before returning a handle.
-    a.cancel.cancel();
-    let session = a.session.lock().unwrap().take();
-    if let Some(session) = session {
-        session.close().await;
-    }
-    // Publish the workspace disconnection before exposing a retryable terminal outcome.
-    // Otherwise a fast retry can observe "cancelled" while start still returns the old attempt.
-    if let Some(core) = a.core.upgrade() {
-        if let Some(context) = a.view().context {
-            let mut workbench = core.workbench_state();
-            let _ = workbench.workspaces.disconnected(&context);
-            workbench.commands.invalidate_context(
-                &context,
-                &a.text("contextDisconnected", &serde_json::json!({}), "连接已断开"),
-            );
-            let _ = core
-                .shared_state
-                .set_scope_status(&context, Some(false), None, Instant::now());
-        }
-    }
-    let core = a.core.upgrade();
-    let mut registry = core
-        .as_ref()
-        .map(|core| core.connections.registry.lock().unwrap());
-    let view = {
-        let mut s = a.state.lock().unwrap();
-        s.reply = None;
-        s.view.question = None;
-        s.view.state = if connected {
-            "disconnected"
-        } else if outcome.as_ref().is_err_and(|e| e.code == "cancelled") {
-            "cancelled"
-        } else {
-            "failed"
-        }
-        .into();
-        s.view.error = outcome.err().map(|mut e| {
-            if e.stage.is_empty() {
-                e.stage = s.view.stage.clone();
-            }
-            e.localized(a.language())
-        });
-        s.view.clone()
-    };
-    if let Some(registry) = &mut registry {
-        registry.freeze(&view, a.language());
-    }
-    a.done.cancel();
-    drop(registry);
-    if let Some(core) = core {
-        core.notify_connection_change(&view.server_id);
-        if view.context.is_some() {
-            core.workspace_changed();
-        }
-        core.log(None,if view.state=="failed"{"warn"}else{"info"},&if connected{a.text("sessionEnded",&serde_json::json!({}),"远程会话已结束")}else{a.text("attemptFinished",&serde_json::json!({}),"连接尝试已结束")},Some(serde_json::json!({"serverId":view.server_id,"attemptId":view.attempt_id,"code":view.error.as_ref().map(|e|&e.code),"stage":view.stage})));
-    }
-    a.changed();
 }
 
 #[cfg(test)]
@@ -1070,12 +1058,24 @@ mod cancellation_tests {
             counters: Arc::new(io::Counters::default()),
             core: Weak::new(),
             session: Mutex::new(None),
+            end: Arc::new(EndTracker::default()),
+            route_snapshot: RouteSnapshot {
+                target: termination::RouteNode {
+                    index: 0,
+                    name: "test".into(),
+                    protocol: "ssh".into(),
+                    endpoint: "test:22".into(),
+                    username: None,
+                },
+                nodes: vec![],
+                omitted_nodes: 0,
+            },
         };
         let result = a
             .wait("sshHandshake", 0, async {
                 // Models the socket waking with ConnectionAborted while its enclosing
                 // select has already polled the cancellation branch for this turn.
-                a.cancel.cancel();
+                a.request_stop(StopIntent::Attempt);
                 Err::<(), _>(Error::io(std::io::Error::new(
                     std::io::ErrorKind::ConnectionAborted,
                     "cancelled socket",

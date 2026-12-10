@@ -26,8 +26,7 @@ impl AppCore {
         if self.is_closing()
             || a.cancel.is_cancelled()
             || !registry
-                .current
-                .get(&profile.server_id)
+                .attempt(&profile.server_id)
                 .is_some_and(|current| Arc::ptr_eq(current, a))
         {
             return Err(Error::cancelled());
@@ -162,6 +161,11 @@ impl AppCore {
             s.view.stage = "connected".into();
         }
         registry.freeze(&a.view(), self.locale().language);
+        registry
+            .current
+            .get_mut(&profile.server_id)
+            .unwrap()
+            .last_disconnection = None;
         drop(_workbench);
         drop(registry);
         drop(servers);

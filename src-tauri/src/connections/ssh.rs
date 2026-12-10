@@ -8,10 +8,7 @@ use russh::{
     client,
     keys::{HashAlg, PrivateKeyWithHashAlg, PublicKeyOrCertificate},
 };
-use std::{
-    sync::{Arc, Weak},
-    time::Duration,
-};
+use std::sync::{Arc, Weak};
 
 pub(crate) struct Client {
     attempt: Weak<Attempt>,
@@ -20,6 +17,12 @@ pub(crate) struct Client {
     trust_scope: String,
     index: usize,
     keys: Arc<HostKeys>,
+    end: Arc<super::EndTracker>,
+}
+impl Drop for Client {
+    fn drop(&mut self) {
+        self.end.complete(self.index);
+    }
 }
 pub(super) fn tcp_failure(
     error: russh::Error,
@@ -109,6 +112,27 @@ mod tcp_failure_tests {
 }
 impl client::Handler for Client {
     type Error = Error;
+    async fn disconnected(&mut self, reason: client::DisconnectReason<Error>) -> Result<(), Error> {
+        match reason {
+            client::DisconnectReason::ReceivedDisconnect(info) => {
+                self.end.observe(
+                    super::Failure {
+                        ssh_code: Some(info.reason_code as u32),
+                        detail: Some(super::termination::text(&info.message, 1024)),
+                        ..super::Failure::new("remoteDisconnect")
+                    },
+                    Some(self.index),
+                );
+            }
+            client::DisconnectReason::Error(error) => {
+                if let Some(failure) = error.end_failure() {
+                    self.end.observe(failure, Some(self.index));
+                }
+            }
+        }
+        self.end.complete(self.index);
+        Ok(())
+    }
     async fn check_server_key(&mut self, public: &PublicKeyOrCertificate) -> Result<bool, Error> {
         let public = match public {
             PublicKeyOrCertificate::PublicKey { key, .. } => key,
@@ -187,7 +211,7 @@ pub(super) async fn connect(
     keys: Arc<HostKeys>,
 ) -> Result<client::Handle<Client>, Error> {
     let config = client::Config {
-        keepalive_interval: Some(Duration::from_secs(30)),
+        keepalive_interval: Some(a.keepalive_interval()),
         keepalive_max: 3,
         ..Default::default()
     };
@@ -198,6 +222,7 @@ pub(super) async fn connect(
         trust_scope: node.trust_scope.clone(),
         index,
         keys,
+        end: a.end.clone(),
     };
     let mut handle = a
         .wait("sshHandshake", index, async {

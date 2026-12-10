@@ -1,6 +1,10 @@
 //! Bounded transport verification, absent from production command/RPC registration.
 use super::*;
 impl AppCore {
+    #[cfg(feature = "test-fixtures")]
+    pub fn connection_fixture_keepalive(&self, interval: Duration) {
+        *self.connections.test_keepalive.lock().unwrap() = Some(interval);
+    }
     pub(crate) async fn connection_validation_exec(
         &self,
         context: &Context,
@@ -10,8 +14,7 @@ impl AppCore {
             let registry = self.connections.registry.lock().unwrap();
             self.workspace_state().validate_context(context)?;
             registry
-                .current
-                .get(&context.server_id)
+                .attempt(&context.server_id)
                 .filter(|a| a.view().context.as_ref() == Some(context))
                 .and_then(|a| a.session.lock().unwrap().clone())
                 .ok_or("连接不存在")?

@@ -1,8 +1,9 @@
 import {t,ht} from './localization.ts';
 import type {ConnectionView, ConnectionsUi} from './connections';
 import {routeTo, type ConnectionNode, type ConnectionTree} from './connection-tree.ts';
+import type {Context} from './workspaces';
 
-export type ConnectionActions=Pick<ConnectionsUi,'connect'|'cancelAttempt'|'continueAttempt'|'focusWorkspace'>;
+export type ConnectionActions=Pick<ConnectionsUi,'connect'|'cancelAttempt'|'continueAttempt'|'focusWorkspace'|'showDisconnection'>;
 export type ServerCommand=
   | {kind:'new-server'|'new-proxy'|'reload'|'copy-all'|'import-share'}
   | {kind:'new-via';path:string}
@@ -10,6 +11,7 @@ export type ServerCommand=
   | {kind:'connect';id:string;path:string}
   | {kind:'focus';id:string;attempt:string}
   | {kind:'cancel-attempt';attempt:string}
+  | {kind:'disconnection';id:string;path:string;context:Context}
   | {kind:'continue-attempt';attempt:string;question:string};
 export interface ServerAction {command:ServerCommand;label:string;detailLabel?:string;group:'connection'|'create'|'record'|'delete';disabled?:string;danger?:boolean}
 export function serverActions(node:ConnectionNode|undefined,tree:ConnectionTree,connection:ConnectionView|undefined,unavailable=''):ServerAction[]{
@@ -28,6 +30,7 @@ export function serverActions(node:ConnectionNode|undefined,tree:ConnectionTree,
       actions.push({command:{kind:'cancel-attempt',attempt:connection.attemptId},label:t("server.actions.cancel.connection",{},"取消连接"),group:'connection'});
     }else if(connection?.state==='connected')actions.push({command:{kind:'focus',id,attempt:connection.attemptId},label:t("server.actions.go.to.workbench",{},"前往工作台"),group:'connection'});
     else actions.push({command:{kind:'connect',id,path},label:connection?t("server.actions.reconnect",{},"重新连接"):t("server.actions.connect.to.server",{},"连接服务器"),group:'connection',disabled:unavailable});
+    if(node.target&&connection?.lastDisconnection)actions.push({command:{kind:'disconnection',id,path,context:connection.lastDisconnection.context},label:t('connection.end.details',{},'查看原因'),group:'connection'});
   }
   let invalid=unavailable;try{routeTo(tree,path);}catch(error){invalid=String(error).replace(/^Error: /,'');}
   actions.push({command:{kind:'new-via',path},label:t("server.actions.new.server.through.this.node",{},"经此节点新增服务器"),group:'create',disabled:invalid},

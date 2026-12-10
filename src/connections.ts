@@ -6,23 +6,23 @@ import { invoke } from "@tauri-apps/api/core";
 import {chooseLocalPath} from "./desktop";
 import { escape as e } from "./ui";
 import type { Context } from "./workspaces";
+import {DisconnectionDialog} from "./connection-disconnection";
+import {connectionSummary, type DisconnectionSummary} from "./connection-presentation";
+export {connectionSummary} from "./connection-presentation";
 
 type Question = { kind: "credentials"; id: string; nodeIndex: number; name: string; endpoint: string; authentication: string; username: string; privateKeyPath: string | null; message: string | null; remember: boolean }
   | { kind: "hostKey"; id: string; nodeIndex: number; name: string; endpoint: string; algorithm: string; fingerprint: string; previousFingerprint: string | null }
   | { kind: "targetChange"; id: string; previousEndpoint: string; endpoint: string };
 export interface ConnectionView {
+  lastDisconnection?:DisconnectionSummary|null;
   attemptId: string; serverId: string; windowId: string; state: string; stage: string; nodeIndex: number; nodeCount: number; endpoint: string;
   question: Question | null; context: Context | null; error: { code: string; stage: string; message: string } | null; sentBytes: string; receivedBytes: string;
-}
-const stages: Record<string, string> = { get preparing(){return t("connections.preparing.connection.details",{},"准备连接资料");}, get credentials(){return t("connections.waiting.for.credentials",{},"补充连接凭据");}, get dns(){return t("connections.resolving.first.hop.address",{},"解析第一站地址");}, get tcp(){return t("connections.connecting.to.first.hop",{},"访问第一站");}, get sshHandshake(){return t("connections.ssh.handshake.and.host.verification",{},"SSH 握手与主机检查");}, get authentication(){return t("connections.ssh.authentication",{},"SSH 认证");}, get privateKey(){return t("connections.reading.private.key",{},"读取私钥");}, get sshTunnel(){return t("connections.opening.ssh.tunnel",{},"建立 SSH 隧道");}, get socks5(){return t("connections.connecting.to.next.hop.through.socks5",{},"通过 SOCKS5 访问下一站");}, get connected(){return t("connections.connected",{},"已连接");} };
-export function connectionSummary(v: ConnectionView) {
-  const node = v.nodeCount > 0 ? t("connections.hop",{value0:(v.nodeIndex + 1),value1:(v.nodeCount)},"第 {value0} / {value1} 站 · ") : "";
-  return v.state === "connecting" ? `${node}${v.question ? t("connections.awaiting.confirmation",{},"等待确认") : stages[v.stage] ?? v.stage}` : v.state === "connected" ? t("connections.connected",{},"已连接") : v.state === "cancelled" ? t("connections.cancelled",{},"已取消") : v.error ? t("connections.failed",{value0:(node),value1:(stages[v.error.stage] ?? v.error.stage),value2:(v.endpoint),value3:(v.error.message)},"{value0}{value1}失败 · {value2}：{value3}") : t("connections.disconnected",{},"已断开");
 }
 type Call = <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
 interface Navigation { begin: () => number; accept: (context:Context, revision:number) => Promise<void> }
 export class ConnectionsUi {
   private events=new AbortController();
+  private disconnection:DisconnectionDialog;
   private stopLocale=subscribeLocale(()=>withLanguageUpdate(()=>{this.progress.setAttribute('aria-label',t('connections.connection.progress'));this.apply(this.views);this.dialog?.repaint();}));
   views: ConnectionView[] = [];
   private refreshing?: Promise<void>;
@@ -35,6 +35,7 @@ export class ConnectionsUi {
   setNavigation(navigation:Navigation) {this.navigation=navigation;}
   private progress = document.createElement("div");
   constructor(private windowId: string, private update: (views: ConnectionView[]) => void, private notify: (text: string) => void, private call: Call = invoke) {
+    this.disconnection=new DisconnectionDialog(call,context=>this.connect(context.serverId,context),notify);
     this.progress.className = "connection-progress sd-notice";
     this.progress.setAttribute("role", "status"); this.progress.setAttribute("aria-label", t("connections.connection.progress",{},"连接进度"));
     this.progress.hidden = true; document.body.append(this.progress);
@@ -46,7 +47,7 @@ export class ConnectionsUi {
     },{signal:this.events.signal});
     document.addEventListener("click", event => {
       if ((event.target as Element).closest('.catalog-page')) return;
-      const b = (event.target as Element).closest<HTMLElement>("[data-connect-server],[data-connection-cancel],[data-connection-prompt],[data-disconnect-context],[data-reconnect-server]");
+      const b = (event.target as Element).closest<HTMLElement>("[data-connect-server],[data-connection-cancel],[data-connection-prompt],[data-disconnect-context],[data-reconnect-server],[data-connection-reason]");
       if (b) void this.action(b).catch(error => notify(String(error)));
     },{signal:this.events.signal});
   }
@@ -59,7 +60,7 @@ export class ConnectionsUi {
     // Query again after the command so a racing progress event cannot leave stale state.
     await this.call<ConnectionView[]>("connection", { command }); await this.refresh();
   }
-  async connect(serverId: string) {
+  async connect(serverId: string,expectedContext?:Context) {
     if (this.starting.has(serverId)) return;
     this.starting.add(serverId);
     const intent={revision:this.navigation?.begin()??0,attemptId:undefined as string|undefined};
@@ -67,9 +68,9 @@ export class ConnectionsUi {
     try {
       await this.refresh();
       const v = this.views.find(v => v.serverId === serverId);
-      if (v?.state === "connected" || v?.state === "connecting") intent.attemptId=v.attemptId;
+      if (!expectedContext&&(v?.state === "connected" || v?.state === "connecting")) intent.attemptId=v.attemptId;
       else {
-        const result=await this.call<ConnectionView[]>("connection",{command:{op:'start',serverId}});
+        const result=await this.call<ConnectionView[]>("connection",{command:{op:'start',serverId,...(expectedContext?{expectedContext}:{})}});
         intent.attemptId=result.find(v=>v.serverId===serverId)?.attemptId;
         this.apply(result);
       }
@@ -104,7 +105,7 @@ export class ConnectionsUi {
   private apply(views: ConnectionView[]) {
     const previous = this.views;
     this.dismissed = new Set([...this.dismissed].filter(id => views.some(v => v.question?.id === id)));
-    this.views = views; this.update(views);
+    this.views = views; this.disconnection.apply(views); this.update(views);
     const pending = views.filter(v => v.windowId === this.windowId && v.state === "connecting");
     updateDOM(this.progress, pending.map(v => `<div data-dom-key="attempt:${e(v.attemptId)}" data-motion="item"><span>${e(v.endpoint)} · ${e(connectionSummary(v))}</span><button class="sd-quiet" data-connection-cancel="${e(v.attemptId)}">${ht("connections.cancel.connection",{},"取消连接")}</button></div>`).join(""));
     this.progress.hidden = pending.length === 0;
@@ -124,11 +125,13 @@ export class ConnectionsUi {
   private async action(b: HTMLElement) {
     const server = b.dataset.connectServer ?? b.dataset.reconnectServer;
     if (server) {
-      await this.connect(server);
-    } else if (b.dataset.connectionCancel) await this.send({ op: "cancel", attemptId: b.dataset.connectionCancel });
+      await this.connect(server,b.dataset.reconnectContext?JSON.parse(b.dataset.reconnectContext):undefined);
+    } else if(b.dataset.connectionReason) await this.showDisconnection(JSON.parse(b.dataset.connectionReason));
+    else if (b.dataset.connectionCancel) await this.send({ op: "cancel", attemptId: b.dataset.connectionCancel });
     else if (b.dataset.connectionPrompt) { const v = this.views.find(v => v.attemptId === b.dataset.connectionPrompt); if (v) await this.prompt(v); }
     else if (b.dataset.disconnectContext) await this.send({ op: "disconnect", context: JSON.parse(b.dataset.disconnectContext) });
   }
+  async showDisconnection(context:Context){await this.disconnection.open(context);}
   private closePrompt() { if(this.dialog)exitMotion(this.dialog.node);this.dialog?.node.close(); this.dialog?.node.remove(); this.dialog = undefined; }
   private presenting?:string;
   private async prompt(v: ConnectionView) {
@@ -136,7 +139,7 @@ export class ConnectionsUi {
     this.presenting=q.id;
     try{await this.call('desktop_present',{attemptId:v.attemptId,questionId:q.id});}finally{this.presenting=undefined;}
     if(!this.views.some(view=>view.attemptId===v.attemptId&&view.question?.id===q.id))return;
-    this.closePrompt();
+    this.disconnection.close();this.closePrompt();
     const node = document.createElement("dialog"); node.className = "catalog-dialog connection-dialog";
     const repaint=()=>{
     const title = q.kind === "credentials" ? t("connections.waiting.for.credentials",{},"补充连接凭据") : q.kind === "targetChange" ? t("connections.reconnect.target.changed",{},"重连目标已变更") : q.previousFingerprint ? t("connections.ssh.host.key.changed",{},"SSH 主机密钥已变化") : t("connections.confirm.ssh.host.identity",{},"确认 SSH 主机身份");
@@ -181,6 +184,6 @@ export class ConnectionsUi {
     }));
     document.body.append(node); node.showModal();enterMotion(node); node.querySelector<HTMLElement>("input,button")?.focus();
   }
-  dispose(){this.stopLocale();this.events.abort();this.closePrompt();this.progress.remove();this.intents.clear();}
+  dispose(){this.disconnection.dispose();this.stopLocale();this.events.abort();this.closePrompt();this.progress.remove();this.intents.clear();}
 
 }

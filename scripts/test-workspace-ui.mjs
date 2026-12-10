@@ -103,7 +103,7 @@ document.body.classList.toggle('secondary-window','${window}'!=='main');
 window.shell=new Shell(document.querySelector('#app'),'${window}'==='main');
 shell.catalog.innerHTML='<input id="catalog-draft" value="draft retained">';
 window.manager=new Workspaces(shell.tabs,shell.content,message=>document.querySelector('#notice').textContent=message,window.workspaceInvoke);
-shell.attach(manager,{setNavigation(){}});const initialSnapshot=manager.start();fixtureLocale({preference:'en',language:'en',revision:'2'});fixtureLocale({preference:'zh-CN',language:'zh-CN',revision:'3'});await initialSnapshot;
+shell.attach(manager,{views:[],setNavigation(){}});const initialSnapshot=manager.start();fixtureLocale({preference:'en',language:'en',revision:'2'});fixtureLocale({preference:'zh-CN',language:'zh-CN',revision:'3'});await initialSnapshot;
 window.touchbar=new TouchBarUi(()=>manager.navigation(shell.route.kind==='console',shell.navigationVisible),async action=>{if(action.kind==='console')shell.showConsole();else if(action.kind==='connect')shell.navigate('connections');else await manager.navigateTabs(action);},text=>document.querySelector('#notice').textContent=text);
 manager.onNavigationChanged=()=>touchbar.changed();shell.onNavigationChanged=()=>touchbar.changed();await touchbar.start();window.ready=true;
 </script></body></html>`}));

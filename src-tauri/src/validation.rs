@@ -1,3 +1,4 @@
+mod connection_end;
 mod server_sharing;
 // Checks run only by the packaged-application smoke-test entry point.
 mod desktop_files;
@@ -187,6 +188,7 @@ pub async fn ssh_roundtrip(
     })
     .await
     .map_err(|_| "包内 SSH 未完成断开")?;
+    connection_end::verify(handle, core, &context)?;
     if let Some(network) = &network {
         tokio::time::sleep(Duration::from_millis(100)).await;
         for addr in network.addresses.iter().take(2) {

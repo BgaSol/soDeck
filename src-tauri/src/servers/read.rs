@@ -122,7 +122,7 @@ impl AppCore {
                     .connection_snapshot_localized(language, &server.id)
                     .map_err(|e| Error::new("catalogUnavailable", e))?;
                 let workspace = state.workspaces.by_server(&server.id);
-                let attempt = registry.current.get(&server.id);
+                let attempt = registry.attempt(&server.id);
                 let connection = attempt.map(|a| {
                     let v = a.view();
                     json!({"state":v.state,"endpoint":v.endpoint,"context":v.context,"matchesSavedTarget":a.route_identity==profile.route_identity(),"error":v.error})
