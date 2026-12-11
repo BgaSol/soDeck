@@ -33,6 +33,7 @@ pub struct Socket<S> {
     inner: S,
     cancelled: Pin<Box<dyn Future<Output = ()> + Send>>,
     counters: Arc<Counters>,
+    end: Option<Arc<super::EndTracker>>,
 }
 impl<S> Socket<S> {
     pub fn new(inner: S, cancel: CancellationToken, counters: Arc<Counters>) -> Self {
@@ -40,6 +41,16 @@ impl<S> Socket<S> {
             inner,
             cancelled: Box::pin(cancel.cancelled_owned()),
             counters,
+            end: None,
+        }
+    }
+    pub(super) fn observe(mut self, end: Arc<super::EndTracker>) -> Self {
+        self.end = Some(end);
+        self
+    }
+    fn failure(&self, error: &io::Error) {
+        if let Some(end) = &self.end {
+            end.observe(super::Failure::io(error), None);
         }
     }
     fn check(&mut self, cx: &mut Context<'_>) -> io::Result<()> {
@@ -61,7 +72,17 @@ impl<S: AsyncRead + Unpin> AsyncRead for Socket<S> {
     ) -> Poll<io::Result<()>> {
         self.check(cx)?;
         let before = buf.filled().len();
+        let capacity = buf.remaining();
         let result = Pin::new(&mut self.inner).poll_read(cx, buf);
+        match &result {
+            Poll::Ready(Err(error)) => self.failure(error),
+            Poll::Ready(Ok(())) if capacity > 0 && buf.filled().len() == before => {
+                if let Some(end) = &self.end {
+                    end.observe(super::Failure::new("transportClosed"), None);
+                }
+            }
+            _ => {}
+        }
         // Only count bytes actually read at the first physical socket.
         self.counters
             .received
@@ -77,6 +98,9 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for Socket<S> {
     ) -> Poll<io::Result<usize>> {
         self.check(cx)?;
         let result = Pin::new(&mut self.inner).poll_write(cx, buf);
+        if let Poll::Ready(Err(error)) = &result {
+            self.failure(error);
+        }
         if let Poll::Ready(Ok(n)) = &result {
             self.counters.sent.fetch_add(*n as u64, Ordering::Relaxed);
         }
@@ -84,9 +108,14 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for Socket<S> {
     }
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         self.check(cx)?;
-        Pin::new(&mut self.inner).poll_flush(cx)
+        let result = Pin::new(&mut self.inner).poll_flush(cx);
+        if let Poll::Ready(Err(error)) = &result {
+            self.failure(error);
+        }
+        result
     }
     fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        self.check(cx)?;
         Pin::new(&mut self.inner).poll_shutdown(cx)
     }
 }

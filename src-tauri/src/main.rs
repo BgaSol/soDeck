@@ -1178,6 +1178,7 @@ fn run() -> Result<(), String> {
             component_data,
             network_snapshot,
             sodeck::connections::desktop::connection,
+            sodeck::connections::desktop::connection_disconnection,
             server_catalog,
             export_server_share,
             preview_server_share,

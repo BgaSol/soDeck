@@ -358,6 +358,7 @@ export class ServerManager {
     const id='id'in command?command.id:'',record=[...(this.catalog?.servers??[]),...(this.catalog?.proxies??[])].find(r=>r.id===id);
     if(['share','edit','copy','delete','locate-target'].includes(command.kind)&&!record)throw new Error(t("servers.entry.no.longer.exists.refresh.the.catalog",{},"资料已不存在，请刷新目录"));
     switch(command.kind){
+      case 'disconnection':this.menu.close('immediate');await this.connectionActions?.showDisconnection(command.context);break;
       case 'share':this.menu.close('immediate');this.onSelection?.();await this.sharing.export(id);break;
       case 'copy-all':
         if(this.copyingAll)return;

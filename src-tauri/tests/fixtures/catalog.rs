@@ -376,9 +376,17 @@ fn main() {
                 let window = args["window"].as_str().unwrap_or("main");
                 let result = match c["op"].as_str().unwrap() {
                     "snapshot" => Ok(()),
-                    "start" => core
-                        .start_connection(window, c["serverId"].as_str().unwrap())
-                        .map(|_| ()),
+                    "start" => {
+                        if let Some(expected) = c.get("expectedContext").filter(|v| !v.is_null()) {
+                            serde_json::from_value(expected.clone())
+                                .map_err(|e| e.to_string())
+                                .and_then(|context| core.reconnect_connection(window, &context))
+                                .map(|_| ())
+                        } else {
+                            core.start_connection(window, c["serverId"].as_str().unwrap())
+                                .map(|_| ())
+                        }
+                    }
                     "cancel" => core.cancel_connection(window, c["attemptId"].as_str().unwrap()),
                     "answer" => core.answer_connection(
                         window,
@@ -399,8 +407,12 @@ fn main() {
                     })(),
                     _ => Err("未知测试连接操作".into()),
                 };
-                result.map(|_| json!(core.connection_views()))
+                result.map(|_| json!(core.desktop_connection_views()))
             }
+            "connection_disconnection" => serde_json::from_value(args["context"].clone())
+                .map_err(|e| e.to_string())
+                .and_then(|context| core.connection_disconnection(&context))
+                .map(|r| json!(r)),
             "export_server_share" => core
                 .export_server_share(
                     args["revision"].as_u64().unwrap(),

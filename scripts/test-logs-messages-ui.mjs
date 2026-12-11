@@ -25,7 +25,7 @@ window.__TAURI_INTERNALS__={invoke:async(command,args)=>{
 }};
 window.logs=new LogsPage({logs:filter=>__TAURI_INTERNALS__.invoke('read_logs',{filter}),copy:async text=>copies.push(text)});
 window.messages=new MessagesPage(id=>located.push(id),()=>changes++);
-window.shell=new Shell(document.querySelector('#app'),true);shell.attach({setHostVisible(){},setHostCallbacks(changed){changed({window:{activeWorkspace:'w'},workspaces:[]});}},{setNavigation(){}});
+window.shell=new Shell(document.querySelector('#app'),true);shell.attach({setHostVisible(){},setHostCallbacks(changed){changed({window:{activeWorkspace:'w'},workspaces:[]});}},{views:[],setNavigation(){}});
 const host=document.querySelector('#layer-content');
 shell.onPage=page=>{logs.mount(null);messages.mount(null);host.innerHTML='';host.className='layer-content '+page+'-content';if(page==='logs')logs.mount(host);if(page==='messages')messages.mount(host);logs.setContext(context);messages.setContext(context);};
 shell.onConsoleVisibility=page=>{logs.setActive(page==='logs');messages.setActive(page==='messages');};

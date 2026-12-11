@@ -17,6 +17,8 @@ use tokio_util::sync::CancellationToken;
 pub(crate) struct Session {
     core: Weak<crate::AppCore>,
     pub(super) chain: Vec<russh::client::Handle<ssh::Client>>,
+    hop_indices: Vec<usize>,
+    end: Arc<super::EndTracker>,
     cancel: CancellationToken,
     pub(crate) path: serde_json::Value,
     pub(crate) target: ConnectionTarget,
@@ -100,11 +102,15 @@ impl Session {
     }
     pub async fn close(&self) {
         // Bounded best effort; socket cancellation is the unconditional cleanup path.
-        for s in self.chain.iter().rev() {
-            let _ = tokio::time::timeout(
-                Duration::from_millis(200),
-                s.disconnect(russh::Disconnect::ByApplication, "SoDeck closed", "en"),
-            )
+        for (s, index) in self.chain.iter().zip(&self.hop_indices).rev() {
+            let _ = tokio::time::timeout(Duration::from_millis(200), async {
+                if !s.is_closed() {
+                    let _ = s
+                        .disconnect(russh::Disconnect::ByApplication, "SoDeck closed", "en")
+                        .await;
+                }
+                self.end.completed(*index).await;
+            })
             .await;
         }
         self.cancel.cancel();
@@ -158,11 +164,9 @@ pub(super) async fn connect(
         })
         .await?;
     let _ = socket.set_nodelay(true);
-    let mut stream: Option<Stream> = Some(Box::new(Socket::new(
-        socket,
-        a.cancel.clone(),
-        a.counters.clone(),
-    )));
+    let mut stream: Option<Stream> = Some(Box::new(
+        Socket::new(socket, a.cancel.clone(), a.counters.clone()).observe(a.end.clone()),
+    ));
     let target = profile
         .nodes
         .last()
@@ -172,6 +176,8 @@ pub(super) async fn connect(
         resolve_slots: Arc::new(Semaphore::new(2)),
         resolver: OnceCell::new(),
         chain: vec![],
+        hop_indices: vec![],
+        end: a.end.clone(),
         path: serde_json::json!(profile.nodes.iter().map(|n|serde_json::json!({"kind":if n.is_ssh(){"ssh"}else{"socks5"},"host":n.host,"port":n.port})).collect::<Vec<_>>()),
         cancel: a.cancel.clone(),
         target: ConnectionTarget {
@@ -191,6 +197,7 @@ pub(super) async fn connect(
             let handle =
                 ssh::connect(stream.take().unwrap(), node, index, a.clone(), keys.clone()).await?;
             session.chain.push(handle);
+            session.hop_indices.push(index);
             if let Some((host, port)) = next {
                 let channel = a
                     .wait("sshTunnel", index, async {

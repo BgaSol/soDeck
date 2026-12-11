@@ -913,6 +913,7 @@ impl AppCore {
         Ok(result)
     }
     pub fn workspace_changed(&self) {
+        self.prune_connection_records();
         if let Err(error) = self.reconcile_ui() {
             self.log(
                 None,

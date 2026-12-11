@@ -1,4 +1,5 @@
 import {fixtureBinary} from './cargo-fixture.mjs';
+import {testConnectionEndUi} from './test-connection-end-ui.mjs';
 // Real DOM -> actual core: credential saving choice, progress, cancellation and retry.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
@@ -123,6 +124,8 @@ try {
   await keyDialog.getByRole('button',{name:'复制新指纹',exact:true}).focus();await page.keyboard.press('Enter');assert.equal(clipboard,'SHA256:new-test-key');
   assert(await keyDialog.getByRole('button',{name:'更新指纹并继续',exact:true}).isEnabled(),'Copying does not submit trust');
   await page.evaluate(()=>window.connections.closePrompt());
+  const endPage=await browser.newPage({viewport:{width:1100,height:720}});
+  try{await testConnectionEndUi(endPage,url);}finally{await endPage.close();}
   console.log("Connection UI: catalog single/double click at 1100px and 720px, proxy exclusion, picker, credentials, busy deduplication, progress, cancellation, actual failure, retry, Escape and redaction; no empty workspace or page errors.");
 } finally {
   await browser.close(); await vite.close();

@@ -15,4 +15,23 @@
 .connection-progress > div { display: flex; align-items: center; gap: 12px; }
 .connection-progress span { min-width: 0; overflow-wrap: anywhere; }
 .connection-progress button { flex-shrink: 0; }
+.connection-end-body { user-select: text; }
+.connection-end-body h3 { margin: 20px 0 8px; font-size: 13px; }
+.connection-end-body dl { display: grid; grid-template-columns: max-content minmax(0,1fr); gap: 10px 16px; line-height: 1.6; }
+.connection-end-body dt, .connection-end-route small { color: var(--muted); }
+.connection-end-body dd { margin: 0; }
+.connection-end-target, .connection-end-route { overflow-wrap: anywhere; }
+.connection-end-route { padding-inline-start: 22px; line-height: 1.6; }
+.connection-end-route li { margin: 8px 0; }
+.connection-end-route small { display: block; font-size: 11px; }
+.connection-end-body pre { padding: 12px; background: var(--subtle); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11px; }
+.connection-end-body summary { cursor: pointer; }
+.connection-end-dialog .catalog-dialog-footer { flex-wrap: wrap; }
+.shell-connection-state { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.shell-status .sd-status-action { flex-shrink: 0; }
+@media(max-width: 820px) {
+  .shell-status .shell-endpoint { max-width: 20vw; flex-shrink: 2; }
+  .shell-status .shell-connection-state { flex: 1; }
+  .shell-status .grow { flex: 0; }
+}
 }

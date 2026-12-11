@@ -48,6 +48,7 @@ struct Ssh {
     active_resolvers: Arc<AtomicUsize>,
     hold_session_opens: Arc<AtomicBool>,
     pending_sessions: Arc<Mutex<Vec<(Channel<server::Msg>, server::ChannelOpenHandle)>>>,
+    handles: Arc<Mutex<Vec<server::Handle>>>,
 }
 impl server::Handler for Ssh {
     type Error = russh::Error;
@@ -402,6 +403,7 @@ impl SshServer {
                     tokio::spawn(async move{
                         if let Ok(session)=server::run_stream(config,socket,handler.clone()).await {
                             let handle=session.handle();
+                            handler.handles.lock().unwrap().push(handle.clone());
                             tokio::select!{_=stopped.cancelled()=>{let _=handle.disconnect(russh::Disconnect::ByApplication,"test shutdown".into(),"en".into()).await;},_=session=>{}}
                         }
                         handler.live.fetch_sub(1,Ordering::Relaxed);
@@ -511,6 +513,7 @@ include!("fixtures/docker_flow.rs");
 include!("fixtures/process_output_flow.rs");
 include!("fixtures/session_target_flow.rs");
 include!("fixtures/connection_requests.rs");
+include!("fixtures/connection_termination.rs");
 include!("fixtures/server_sharing_flow.rs");
 struct Fixture {
     core: Arc<AppCore>,

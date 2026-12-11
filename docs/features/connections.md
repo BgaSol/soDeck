@@ -100,6 +100,22 @@
 
 SSH 保活间隔 30 秒，连续 3 次未响应后断开。SOCKS5 上游支持无认证及用户名/密码，不降级认证方式。当前不读取系统 SSH config，不支持 SSH agent、交互式 MFA、主机证书或自动重连。
 
+### 断开原因
+
+已建立连接结束后，工作区底栏显示“已断开”及取得的简短原因，提供“重新连接”和“查看原因”；服务器连接目录区分未连接、建连失败与已断开，目标详情及右键菜单可查看同一份原因。无需打开终端，后台/最小化/托盘运行期间也由核心记录，不因切换页面停止。
+
+“查看原因”只读展示原目标、检测时间、解释、处理建议和断开时的连接路径；技术详情默认折叠，可复制诊断。时间是客户端检测到结束的时间，不是网络故障开始时间。资料后来改名或修改路线不改写历史。详情固定在打开时那次事件，当前连接变化或工作区关闭后仍可阅读和复制，但历史重连动作会失效；不会重建已关闭的工作区。
+
+可区分保活无响应、网络超时/重置、数据流关闭、SSH 节点明确发出的断开、已连接后的协议/主机身份异常及主动断开。没有具体证据时显示“原因未确认”。保活超时不等于服务器宕机，重置/EOF 不确定关闭发起方。已知异常 SSH 节点会显示在详情；SOCKS5 建立后通常只透传字节，经过它的连接断开不直接标为代理故障，两台同时断线也不自动推断共同根因。
+
+重新连接期间保留原断线原因；本次重连失败或取消单独表达，不覆盖上次原因。成功后当前状态恢复“已连接”，历史仍保留在日志与消息中。主动断开显示普通状态；关闭工作区、窗口、应用或重启造成的正常结束不发布故障警告，已观察到的真实故障不被后来的清理取消覆盖。关闭单个终端、插件错误或单次采集失败不代表共享连接断开。
+
+每次意外断线只产生一条核心警告日志和一条消息中心记录；默认不弹窗、不唤起隐藏窗口、不发系统通知或短暂消息。消息包含原时间/路径与有界诊断，沿用[日志与重要消息](logs-messages.md)保留规则，不新增永久历史。工作区仍在时保留最近原因，工作区结束释放运行期记录，正常重启不恢复旧连接。
+
+诊断包含核心版本、连接地址/路线、检测时间、错误种类及实际取得的系统/协议代码；不采集密码、私钥、认证请求、终端正文或完整配置。远端主动断开说明标为技术原文并按纯文本清理控制字符、限长，远端自由文本的内容由远端决定。长路线/技术内容省略会标明，剪贴板失败可重试或手动选择复制。日志/消息写盘失败不阻塞连接清理，当前详情仍可读取。
+
+本功能提供结束事实和排查依据，不主动探测 VPN/中转、抓包或登录服务器，不自动重连、恢复终端/文件任务或重放远端操作。旧版仅有 `connectionLost` 的历史无法补造原因。SSH 结束通知缺失或在有界收尾内未到达时保留已有 I/O 证据，仍不足则明确未知；进程被强制结束、崩溃或断电时不在下次启动伪造原因。本节描述尚未发行的当前源码行为，已发行范围见[版本记录](../releases/)。
+
 ## 流量与资源
 
 核心统计第一条实际 socket 的成功读写字节，包含 SSH/代理协议字节，排除 IP/TCP 头及重传；多跳不重复累加。插件业务载荷另按资源归属统计，不能与物理流量简单相加，也没有逐跳精确分摊。网络隧道显示口径见[网络隧道](network-proxy.md)。
@@ -119,6 +135,7 @@ SSH 保活间隔 30 秒，连续 3 次未响应后断开。SOCKS5 上游支持�
 - 资料与建链：[servers.rs](../../src-tauri/src/servers.rs)、[connection_profile.rs](../../src-tauri/src/servers/connection_profile.rs)、[connections](../../src-tauri/src/connections/mod.rs)、[route.rs](../../src-tauri/src/connections/route.rs)、[ssh.rs](../../src-tauri/src/connections/ssh.rs)、[host_keys.rs](../../src-tauri/src/connections/host_keys.rs)。
 - 界面：[servers.ts](../../src/servers.ts)、[连接树](../../src/connection-tree.ts)、[connections.ts](../../src/connections.ts)、[server-picker.ts](../../src/server-picker.ts)。
 - 回归：[资料与原子标签保存](../../src-tauri/tests/servers.rs)、[连接服务](../../src-tauri/tests/connections.rs)、[树模型](../../scripts/connection-tree.test.mjs)、[标签草稿](../../scripts/server-tags.test.mjs)、[目录 UI](../../scripts/test-server-ui.mjs)、[连接 UI](../../scripts/test-connection-ui.mjs)、[正式前端](../../scripts/test-production-ui.mjs)、[真实 OpenSSH](../../scripts/test-openssh.mjs)。覆盖混合链、直接筛选、状态保留、原子保存、远端 DNS、凭据提交、指纹、取消、代次隔离及真实会话。
+- 断开原因：[结束事实单元测试](../../src-tauri/src/connections/termination.rs)覆盖停止顺序、未知降级、迟到回调及诊断预算；[传输与生命周期集成](../../src-tauri/tests/fixtures/connection_termination.rs)覆盖真实 EOF/重置/保活超时、SSH 中转、双 SOCKS 路线、失败重连、过期动作、写盘失败和记录回收。[详情 UI](../../scripts/test-connection-end-ui.mjs)由连接 UI 入口执行，覆盖键盘、语言、三主题、窄窗口、复制重试及原阅读 DOM；实际包 OpenSSH 入口同时验证[原生详情](../../src-tauri/src/validation/connection_end.rs)。UI 边界故障使用受控输入，真实传输传播由核心集成验证。
 - 运行方法和原生包验证边界见[开发指南](../development.md)。生产服务器、各类外部 SSH 实现和所有认证配置不因夹具通过而视为已验证。
 
 ## 操作反馈

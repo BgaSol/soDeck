@@ -23,7 +23,7 @@ window.__TAURI_INTERNALS__={invoke:async(command,args)=>{
  if(command==='set_login_startup'){await new Promise(resolve=>pending=resolve);if(fail){fail=false;throw Error('系统拒绝修改');}state={enabled:args.enabled,state:args.enabled?'enabled':'disabled',reason:null};return structuredClone(state);}
  throw Error(command);
 }};
-window.shell=new Shell(document.querySelector('#app'),true);shell.attach({setHostVisible(){},setHostCallbacks(changed){changed({window:{activeWorkspace:'w'},workspaces:[]});}},{setNavigation(){}});
+window.shell=new Shell(document.querySelector('#app'),true);shell.attach({setHostVisible(){},setHostCallbacks(changed){changed({window:{activeWorkspace:'w'},workspaces:[]});}},{views:[],setNavigation(){}});
 shell.snapshot=snapshot;
 window.section='general';window.paint=()=>{paints++;shell.updateSettingsNavigation(settingsNavigation(section,''));updateDOM(document.querySelector('#layer-content'),settingsView({...shell.snapshot,os},section,settings.state));document.documentElement.dataset.theme=snapshot.preferences.theme==='system'?'light':snapshot.preferences.theme;};
 window.settings=new GeneralSettings(paint,async()=>{await shell.read();paint();});shell.onRead=()=>paint();

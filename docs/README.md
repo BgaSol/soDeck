@@ -11,7 +11,7 @@
 
 | 功能 | 内容 |
 | --- | --- |
-| [服务器与连接](features/connections.md) | 资料、凭据、主机身份、混合跳板、分享导入、取消与重连 |
+| [服务器与连接](features/connections.md) | 资料、凭据、主机身份、混合跳板、分享导入、断开原因与重连 |
 | [工作台](features/workbench.md) | 标签、分屏、多窗口、工具停靠和布局记忆 |
 | [插件管理](features/plugins.md) | 官方/本地安装、启停、进程和故障 |
 | [状态总览](features/status.md) | 整体健康、服务器网络、插件运行与暂停显示 |
