@@ -935,7 +935,8 @@ async function waitUpdate(id,phase) {
   checks.push('正式构建中键关闭后台页面，保留原页面及正文焦点');
   for(const theme of ['light','dark','dopamine'])for(const [width,height]of [[1100,720],[720,480]]){
     await page.setViewportSize({width,height});
-    await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
+    await call('set_theme',{theme});await page.evaluate(()=>emitTestEvent('core-changed'));
+    await page.waitForFunction(theme=>document.documentElement.dataset.theme===theme,theme);
     await assertWorkbenchSelection(page,board,page.locator('.component-surface:not([hidden]) iframe').first());
     const tabMenu=page.locator(`.server-tab-select[data-id="${workspace.context.workspaceId}"]`);
     const tabBounds=await tabMenu.boundingBox();
