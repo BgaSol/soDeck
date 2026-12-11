@@ -1,0 +1,2342 @@
+{
+  "component": "core",
+  "version": "2.17.0",
+  "source": "4246a1bac1d430d3dc3293e8c10320bea2489164",
+  "packageRun": {
+    "id": 48686954344,
+    "source": "4246a1bac1d430d3dc3293e8c10320bea2489164",
+    "url": "https://github.com/BgaSol/soDeck/actions/runs/48686954344",
+    "attempt": 1,
+    "conclusion": "success",
+    "jobs": [
+      {
+        "name": "preflight",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/48686954344/job/149652123612",
+        "steps": []
+      },
+      {
+        "name": "windows-x86_64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/48686954344/job/149652247681",
+        "steps": [
+          {
+            "name": "Build installer",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "name": "macos-aarch64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/48686954344/job/149652247713",
+        "steps": [
+          {
+            "name": "Build installer",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "name": "linux-aarch64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/48686954344/job/149652247732",
+        "steps": [
+          {
+            "name": "Build installer",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "name": "linux-x86_64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/48686954344/job/149652247776",
+        "steps": [
+          {
+            "name": "Build installer",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "name": "windows-aarch64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/48686954344/job/149652247791",
+        "steps": [
+          {
+            "name": "Build installer",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "name": "verify-linux-aarch64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/48686954344/job/149655224381",
+        "steps": [
+          {
+            "name": "Verify actual native packages",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "name": "verify-windows-x86_64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/48686954344/job/149655224389",
+        "steps": [
+          {
+            "name": "Verify actual native packages",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "name": "verify-linux-x86_64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/48686954344/job/149655224408",
+        "steps": [
+          {
+            "name": "Verify actual native packages",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "name": "verify-windows-aarch64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/48686954344/job/149655224463",
+        "steps": [
+          {
+            "name": "Verify actual native packages",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "name": "verify-macos-aarch64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/48686954344/job/149655224623",
+        "steps": [
+          {
+            "name": "Verify actual native packages",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "name": "metadata",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/48686954344/job/149656849334",
+        "steps": [
+          {
+            "name": "Bind results to the original package bytes",
+            "conclusion": "success"
+          }
+        ]
+      }
+    ]
+  },
+  "check": {
+    "id": 48689349651,
+    "source": "141505bdd4115d1dbaa2e7d803c4594b61a6eb60",
+    "url": "https://github.com/BgaSol/soDeck/actions/runs/48689349651",
+    "attempt": 1,
+    "conclusion": "success",
+    "jobs": [
+      {
+        "name": "select",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/48689349651/job/149660397170",
+        "steps": []
+      },
+      {
+        "name": "browser",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/48689349651/job/149660526784",
+        "steps": [
+          {
+            "name": "Run npm run ci:test -- ui:test",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run npm run ci:test -- terminal:input:test",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Run npm run ci:test -- terminal:history:test",
+            "conclusion": "skipped"
+          }
+        ]
+      },
+      {
+        "name": "checks",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/48689349651/job/149660526808",
+        "steps": []
+      },
+      {
+        "name": "netem",
+        "conclusion": "skipped",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/48689349651/job/149660528493",
+        "steps": []
+      },
+      {
+        "name": "desktop",
+        "conclusion": "skipped",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/48689349651/job/149660528755",
+        "steps": []
+      },
+      {
+        "name": "native-${{ matrix.name }}",
+        "conclusion": "skipped",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/48689349651/job/149660529032",
+        "steps": []
+      },
+      {
+        "name": "integration-${{ matrix.name }}",
+        "conclusion": "skipped",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/48689349651/job/149660529424",
+        "steps": []
+      },
+      {
+        "name": "format",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/48689349651/job/149664666744",
+        "steps": [
+          {
+            "name": "Report executed and skipped checks; reject failed or missing selected jobs",
+            "conclusion": "success"
+          }
+        ]
+      }
+    ]
+  },
+  "release": {
+    "id": 477536041,
+    "tag": "v2.17.0",
+    "url": "https://github.com/BgaSol/soDeck/releases/tag/v2.17.0",
+    "draft": false,
+    "publishedAt": "2026-12-11T01:31:53Z"
+  },
+  "manifest": {
+    "id": "sodeck.core",
+    "version": "2.17.0",
+    "apiVersion": "2.3",
+    "notes": "# SoDeck 2.17.0\n\n- 连接断开后显示实际取得的原因，可查看原目标、检测时间、连接路径及可复制诊断；失败重连保留上次原因，未知原因明确未知。\n- 支持鼠标中键关闭服务器和中央页面标签，后台关闭保留原正文焦点；未保存内容仍按原有关闭流程处理。\n- 天气氛围替代按月份飘雪。新开关默认关闭，旧偏好不会自动联网；主动开启后，按本机公网出口的大致位置每小时获取当前天气，呈现克制的晴、云、雾、雨雪效果。\n- 天气氛围关闭即清理效果与缓存，隐藏窗口暂停新检测，减少动态效果时静态呈现。位置由 ipwho.is 估算，天气来自 Open-Meteo；失败与隐私说明见[天气氛围](https://github.com/BgaSol/soDeck/blob/main/docs/features/weather-ambience.md)。\n\n提供 Windows x86_64/ARM64、Linux x86_64/ARM64 和 macOS ARM64 的原生安装与签名更新包。没有新增生产依赖，插件 API 保持 2.3，核心安装包不包含业务插件。\n\n来源、同源检查、五平台实际包验收及未验证范围见[版本记录](https://github.com/BgaSol/soDeck/blob/main/docs/releases/v2.17.0.md)。未执行生产服务器／真实 VPN 切换、实体中键／IME／读屏／混合 DPI、正式旧版安装升级或真实注销登录专项。\n",
+    "platforms": {
+      "x86_64-pc-windows-msvc": {
+        "url": "https://github.com/BgaSol/soDeck/releases/download/v2.17.0/SoDeck_2.17.0_x64-setup.exe",
+        "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTT0JaaTJOWDdGalJlRllES09MQTZjUW9zTmh6WkxWK0FXRC9YcnlWd2JmZ1h6U0cyMEs1ek1MOVBwNVdhamp5WThjR1NQQk10dWozNjliRjZHbUM4M1JKbXR0WXptNXdNPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2OTUxMzg1CWZpbGU6U29EZWNrXzIuMTcuMF94NjQtc2V0dXAuZXhlCXZlcnNpb246Mi4xNy4wCkcycVZJc3l3NHdpa2x3Q0ZYZDVmR1phdmxFQk1VWm1DeUcrUmtGajZQbHlWdklEbU93b2R3MzREUG1leFZ3dEhuci9ENGtqdG5jU1FyNkhrY0NCekRRPT0K"
+      },
+      "aarch64-pc-windows-msvc": {
+        "url": "https://github.com/BgaSol/soDeck/releases/download/v2.17.0/SoDeck_2.17.0_arm64-setup.exe",
+        "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTT0JaaTJOWDdGalhQbmVIQnRaV0gxZFNrMG5vNWl6TmdoYVUxNGRKOE1WUVFBdVhGNSs4ZStYOVhSd3NwV2dET2V1dnd5MjVxcFVlYnhrN0hKclVvY3ZSTXpvMVdnMWdjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2OTUxMzE4CWZpbGU6U29EZWNrXzIuMTcuMF9hcm02NC1zZXR1cC5leGUJdmVyc2lvbjoyLjE3LjAKbGZ4Ti94dWVWUjRldnVMVFpTRG42YVJLRVVYWHQrT0FJaGt2RC9PRFFVZG8xNDZkeGg5elJqa0puU1JER2dLYVc2SDRKK3Jrb0s3MXJWZHR6WHU5RGc9PQo="
+      },
+      "x86_64-unknown-linux-gnu": {
+        "url": "https://github.com/BgaSol/soDeck/releases/download/v2.17.0/SoDeck_2.17.0_amd64.AppImage",
+        "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTT0JaaTJOWDdGalJzcTVkdSsxUUpMYVBKck5EVnd3WHRRM2tyM29ZUTFlbHFQaGlDZThQR2l4U3BjdzVySGtKNHRWZTF6eVhPbmg0YUdCZWx5QXFiL0IzLzBVRytkc3djPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2OTUxMzQ1CWZpbGU6U29EZWNrXzIuMTcuMF9hbWQ2NC5BcHBJbWFnZQl2ZXJzaW9uOjIuMTcuMAoxSnVjeFdCSTFtakJsL3JoMkJwbXd4Q0NqaCtRcVdWTzlvcDZFa0Fwb09QY2tJelBibE9HRFN1b1JCS05oZWdIcHRvYnFJWlVUdUZzUUdpUkFHejBEQT09Cg=="
+      },
+      "aarch64-unknown-linux-gnu": {
+        "url": "https://github.com/BgaSol/soDeck/releases/download/v2.17.0/SoDeck_2.17.0_aarch64.AppImage",
+        "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTT0JaaTJOWDdGamFIQ004Q1dDTm50TGFsTjJCTUkrMUhja1o4UUhjWmxVVEtBMjhTTHpNOWc3Y1pMNzFrT2RVTExxM3ZZM2xPSGdKNitnMzRZd0pMZ2FsOXg4RS9neUFjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2OTUxMzAzCWZpbGU6U29EZWNrXzIuMTcuMF9hYXJjaDY0LkFwcEltYWdlCXZlcnNpb246Mi4xNy4wCkxTN2ZwNVdnN05XYU0yZFFFZlB2K1M3V242QkRKSDNOSUN4YzFmcHV4Zkx5RzVJUmIxZ00zMHo3Q3hqZjVBYWJ0OWlvMzJhU2ZCeUFOSVVRQWRFakJ3PT0K"
+      },
+      "aarch64-apple-darwin": {
+        "url": "https://github.com/BgaSol/soDeck/releases/download/v2.17.0/SoDeck_2.17.0_aarch64.app.tar.gz",
+        "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTT0JaaTJOWDdGalZ2R1JmeldwWGhuTnJReGJucDBtMUJBcnoxdTMydksyeWprcVVLZVBXV1FzM1dVN0duNTBLNFgvbDY1VnJiUHVwelNhUnJsSUoreDE3dWJaSEJnWmdnPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2OTUxMjE3CWZpbGU6U29EZWNrLmFwcC50YXIuZ3oJdmVyc2lvbjoyLjE3LjAKenFlbVJnTGhsMk5QUWs1NzUxRmFtU1p6QkdMREtUMlhSd2FtOXpMdWNwU29Za3krekhXNFZKOGhwL2V3a01mTVhBVmNBSTZXQjZGN0dHWmhuTkNCQ2c9PQo="
+      }
+    }
+  },
+  "reports": [
+    {
+      "id": "sodeck.core",
+      "version": "2.17.0",
+      "target": "x86_64-pc-windows-msvc",
+      "commit": "4246a1bac1d430d3dc3293e8c10320bea2489164",
+      "rpmRelease": "1",
+      "files": [
+        {
+          "name": "SoDeck_2.17.0_x64-setup.exe",
+          "size": 8719498,
+          "sha256": "c5bb14403c2371c63dd4fab22b107064a51c31a0b31965bcc1c8341ee1444be1"
+        },
+        {
+          "name": "SoDeck_2.17.0_x64-setup.exe.sig",
+          "size": 436,
+          "sha256": "fec9956a9fcaffa2a4e566135820df2cba13e697e6040f6b5f873d52fa6dc0d6"
+        }
+      ],
+      "toolCommit": "4246a1bac1d430d3dc3293e8c10320bea2489164",
+      "passed": true,
+      "windowsInstallModes": [
+        {
+          "mode": "CurrentUser",
+          "hive": "HKCU",
+          "install": "C:\\Users\\runneradmin\\AppData\\Local\\Programs\\SoDeck",
+          "passed": true
+        },
+        {
+          "mode": "AllUsers",
+          "hive": "HKLM",
+          "install": "C:\\Program Files\\SoDeck",
+          "passed": true
+        }
+      ],
+      "pluginIconsNative": true,
+      "logsMessagesNative": true,
+      "workbenchSelectionNative": {
+        "styles": true,
+        "childText": true,
+        "childField": true,
+        "hostDiagnostic": true,
+        "input": "DOM selection; no physical pointer or clipboard"
+      },
+      "updatesNative": {
+        "discovery": true,
+        "readsDuringCommit": true,
+        "navigation": true,
+        "controlSettled": true,
+        "network": false,
+        "installer": false
+      },
+      "localizationNative": {
+        "initialLanguage": true,
+        "languages": [
+          "en",
+          "zh-CN"
+        ],
+        "windows": 2,
+        "retainedShell": true,
+        "systemPreference": true,
+        "physicalIme": false,
+        "touchBarHardware": false
+      },
+      "serverSharingNative": true,
+      "desktopShellNative": true,
+      "weatherAmbienceNative": {
+        "kinds": 7,
+        "themes": 3,
+        "windows": 2,
+        "actualAnimation": true,
+        "visibility": true,
+        "publicNetwork": false
+      },
+      "desktopStartupNative": true,
+      "loginRegistrationIoNative": true,
+      "loginRestartNative": true
+    },
+    {
+      "id": "sodeck.core",
+      "version": "2.17.0",
+      "target": "aarch64-pc-windows-msvc",
+      "commit": "4246a1bac1d430d3dc3293e8c10320bea2489164",
+      "rpmRelease": "1",
+      "files": [
+        {
+          "name": "SoDeck_2.17.0_arm64-setup.exe",
+          "size": 7540963,
+          "sha256": "4dfb575786a80c4978b2c281ad73ee82956004614412596d1612037431c876d3"
+        },
+        {
+          "name": "SoDeck_2.17.0_arm64-setup.exe.sig",
+          "size": 440,
+          "sha256": "09db42ddd2302ae5d8b28c0f82387cc3e7f06e5f8b9ec1b09d018d7af466042b"
+        }
+      ],
+      "toolCommit": "4246a1bac1d430d3dc3293e8c10320bea2489164",
+      "passed": true,
+      "windowsInstallModes": [
+        {
+          "mode": "CurrentUser",
+          "hive": "HKCU",
+          "install": "C:\\Users\\runneradmin\\AppData\\Local\\Programs\\SoDeck",
+          "passed": true
+        },
+        {
+          "mode": "AllUsers",
+          "hive": "HKLM",
+          "install": "C:\\Program Files\\SoDeck",
+          "passed": true
+        }
+      ],
+      "pluginIconsNative": true,
+      "logsMessagesNative": true,
+      "workbenchSelectionNative": {
+        "styles": true,
+        "childText": true,
+        "childField": true,
+        "hostDiagnostic": true,
+        "input": "DOM selection; no physical pointer or clipboard"
+      },
+      "updatesNative": {
+        "discovery": true,
+        "readsDuringCommit": true,
+        "navigation": true,
+        "controlSettled": true,
+        "network": false,
+        "installer": false
+      },
+      "localizationNative": {
+        "initialLanguage": true,
+        "languages": [
+          "en",
+          "zh-CN"
+        ],
+        "windows": 2,
+        "retainedShell": true,
+        "systemPreference": true,
+        "physicalIme": false,
+        "touchBarHardware": false
+      },
+      "serverSharingNative": true,
+      "desktopShellNative": true,
+      "weatherAmbienceNative": {
+        "kinds": 7,
+        "themes": 3,
+        "windows": 2,
+        "actualAnimation": true,
+        "visibility": true,
+        "publicNetwork": false
+      },
+      "desktopStartupNative": true,
+      "loginRegistrationIoNative": true,
+      "loginRestartNative": true
+    },
+    {
+      "id": "sodeck.core",
+      "version": "2.17.0",
+      "target": "x86_64-unknown-linux-gnu",
+      "commit": "4246a1bac1d430d3dc3293e8c10320bea2489164",
+      "rpmRelease": "1",
+      "files": [
+        {
+          "name": "SoDeck_2.17.0_amd64.deb",
+          "size": 12677404,
+          "sha256": "1018280a342cce66b73b95419f3802278bedd829d4c38386fa5779153f4dceeb"
+        },
+        {
+          "name": "SoDeck_2.17.0_amd64.deb.sig",
+          "size": 432,
+          "sha256": "6abb02375a8e809e9591df61696e0f112f176f2cace86d4aede2269c6768b064"
+        },
+        {
+          "name": "SoDeck-2.17.0-1.x86_64.rpm",
+          "size": 12682529,
+          "sha256": "85b183aa42a67bbeeb0e9591727877154c3b983df09733b8f0ee24eed57c5ea1"
+        },
+        {
+          "name": "SoDeck-2.17.0-1.x86_64.rpm.sig",
+          "size": 436,
+          "sha256": "c51c9e798b47bde3e418249c2b7a1a6487b5a979827a57f6a390372882edff6b"
+        },
+        {
+          "name": "SoDeck_2.17.0_amd64.AppImage",
+          "size": 90139128,
+          "sha256": "8bf2a29d2e12434a0c2e120cdb2b15926974ad94251b274b30ea3cbc8e875623"
+        },
+        {
+          "name": "SoDeck_2.17.0_amd64.AppImage.sig",
+          "size": 440,
+          "sha256": "60e10e0ea21db5ad29335b4318de3e4747ea1972eac99ace33f38d16650dd490"
+        }
+      ],
+      "toolCommit": "4246a1bac1d430d3dc3293e8c10320bea2489164",
+      "passed": true,
+      "rpm": {
+        "file": "SoDeck-2.17.0-1.x86_64.rpm",
+        "sha256": "85b183aa42a67bbeeb0e9591727877154c3b983df09733b8f0ee24eed57c5ea1",
+        "target": "x86_64-unknown-linux-gnu",
+        "version": "2.17.0",
+        "release": "1",
+        "image": "registry.fedoraproject.org/fedora@sha256:60ab130c75f57f3e6d2120946f4d0ced31315877b2a7eaee2ee2da8a39d73fe1",
+        "fedora": "44",
+        "passed": true,
+        "requires": [
+          "libayatana-appindicator3.so.1()(64bit)",
+          "libgtk-3.so.0()(64bit)",
+          "libwebkit2gtk-4.1.so.0()(64bit)",
+          "rpmlib(CompressedFileNames) <= 3.0.4-1",
+          "rpmlib(FileDigests) <= 4.6.0-1",
+          "rpmlib(PayloadFilesHavePrefix) <= 4.0-1"
+        ],
+        "installed": true,
+        "linked": true,
+        "resources": true,
+        "launched": true,
+        "reinstalled": true,
+        "persisted": true,
+        "uninstalled": true,
+        "dataRetained": true
+      },
+      "pluginIconsNative": true,
+      "logsMessagesNative": true,
+      "workbenchSelectionNative": {
+        "styles": true,
+        "childText": true,
+        "childField": true,
+        "hostDiagnostic": true,
+        "input": "DOM selection; no physical pointer or clipboard"
+      },
+      "updatesNative": {
+        "discovery": true,
+        "readsDuringCommit": true,
+        "navigation": true,
+        "controlSettled": true,
+        "network": false,
+        "installer": false
+      },
+      "localizationNative": {
+        "initialLanguage": true,
+        "languages": [
+          "en",
+          "zh-CN"
+        ],
+        "windows": 2,
+        "retainedShell": true,
+        "systemPreference": true,
+        "physicalIme": false,
+        "touchBarHardware": false
+      },
+      "serverSharingNative": true,
+      "desktopShellNative": true,
+      "weatherAmbienceNative": {
+        "kinds": 7,
+        "themes": 3,
+        "windows": 2,
+        "actualAnimation": true,
+        "visibility": true,
+        "publicNetwork": false
+      },
+      "desktopStartupNative": true,
+      "loginRegistrationIoNative": true,
+      "loginRestartNative": true
+    },
+    {
+      "id": "sodeck.core",
+      "version": "2.17.0",
+      "target": "aarch64-unknown-linux-gnu",
+      "commit": "4246a1bac1d430d3dc3293e8c10320bea2489164",
+      "rpmRelease": "1",
+      "files": [
+        {
+          "name": "SoDeck_2.17.0_arm64.deb",
+          "size": 11784400,
+          "sha256": "c5207aa916e8742890ae0813b1912875a8536ea3890355359b78558a05c28141"
+        },
+        {
+          "name": "SoDeck_2.17.0_arm64.deb.sig",
+          "size": 432,
+          "sha256": "d8a0f849d41b06606c976df300929b6683f0398433059e933429a78693d8bfe0"
+        },
+        {
+          "name": "SoDeck-2.17.0-1.aarch64.rpm",
+          "size": 11793037,
+          "sha256": "b5a484c3ab7b683f3207887c18df1ecfcfc1f35e2adbec3a7bd4fcbbbe6b3888"
+        },
+        {
+          "name": "SoDeck-2.17.0-1.aarch64.rpm.sig",
+          "size": 436,
+          "sha256": "92fbef3ac363f0c6a5f90a61d093489f837bcae2da806a220c8af85e325e69b8"
+        },
+        {
+          "name": "SoDeck_2.17.0_aarch64.AppImage",
+          "size": 87366152,
+          "sha256": "302e09afaf729c88d67ac8c5d9625a96ab706d91160bd2b6139289cdf240d4ec"
+        },
+        {
+          "name": "SoDeck_2.17.0_aarch64.AppImage.sig",
+          "size": 440,
+          "sha256": "4cde01ee7a7ec238499a024afff7086176412887d485edfc33db83baa274bce4"
+        }
+      ],
+      "toolCommit": "4246a1bac1d430d3dc3293e8c10320bea2489164",
+      "passed": true,
+      "rpm": {
+        "file": "SoDeck-2.17.0-1.aarch64.rpm",
+        "sha256": "b5a484c3ab7b683f3207887c18df1ecfcfc1f35e2adbec3a7bd4fcbbbe6b3888",
+        "target": "aarch64-unknown-linux-gnu",
+        "version": "2.17.0",
+        "release": "1",
+        "image": "registry.fedoraproject.org/fedora@sha256:137d3eb68f9eb500092733590e5989a0f3b6f2a14886b5c6dfb5c3d67dd4483d",
+        "fedora": "44",
+        "passed": true,
+        "requires": [
+          "libayatana-appindicator3.so.1()(64bit)",
+          "libgtk-3.so.0()(64bit)",
+          "libwebkit2gtk-4.1.so.0()(64bit)",
+          "rpmlib(CompressedFileNames) <= 3.0.4-1",
+          "rpmlib(FileDigests) <= 4.6.0-1",
+          "rpmlib(PayloadFilesHavePrefix) <= 4.0-1"
+        ],
+        "installed": true,
+        "linked": true,
+        "resources": true,
+        "launched": true,
+        "reinstalled": true,
+        "persisted": true,
+        "uninstalled": true,
+        "dataRetained": true
+      },
+      "pluginIconsNative": true,
+      "logsMessagesNative": true,
+      "workbenchSelectionNative": {
+        "styles": true,
+        "childText": true,
+        "childField": true,
+        "hostDiagnostic": true,
+        "input": "DOM selection; no physical pointer or clipboard"
+      },
+      "updatesNative": {
+        "discovery": true,
+        "readsDuringCommit": true,
+        "navigation": true,
+        "controlSettled": true,
+        "network": false,
+        "installer": false
+      },
+      "localizationNative": {
+        "initialLanguage": true,
+        "languages": [
+          "en",
+          "zh-CN"
+        ],
+        "windows": 2,
+        "retainedShell": true,
+        "systemPreference": true,
+        "physicalIme": false,
+        "touchBarHardware": false
+      },
+      "serverSharingNative": true,
+      "desktopShellNative": true,
+      "weatherAmbienceNative": {
+        "kinds": 7,
+        "themes": 3,
+        "windows": 2,
+        "actualAnimation": true,
+        "visibility": true,
+        "publicNetwork": false
+      },
+      "desktopStartupNative": true,
+      "loginRegistrationIoNative": true,
+      "loginRestartNative": true
+    },
+    {
+      "id": "sodeck.core",
+      "version": "2.17.0",
+      "target": "aarch64-apple-darwin",
+      "commit": "4246a1bac1d430d3dc3293e8c10320bea2489164",
+      "rpmRelease": "1",
+      "files": [
+        {
+          "name": "SoDeck_2.17.0_aarch64.dmg",
+          "size": 11337299,
+          "sha256": "fe1f1165cd2c075b2fa155e7e915006795649310423831b6b9fd80c48bcd7f8c"
+        },
+        {
+          "name": "SoDeck_2.17.0_aarch64.app.tar.gz",
+          "size": 11636323,
+          "sha256": "f61571e590442d4319540d86ea1c61a01b58e51743274f0f6e48b6995eaa990c"
+        },
+        {
+          "name": "SoDeck_2.17.0_aarch64.app.tar.gz.sig",
+          "size": 424,
+          "sha256": "eb375a3b60db98aa6d6787bbd3235437d28b6feb531467c785165bc22fc8bdbf"
+        }
+      ],
+      "toolCommit": "4246a1bac1d430d3dc3293e8c10320bea2489164",
+      "passed": true,
+      "macosLoginServiceNative": true,
+      "macosBundleIdentityNative": true,
+      "pluginIconsNative": true,
+      "logsMessagesNative": true,
+      "workbenchSelectionNative": {
+        "styles": true,
+        "childText": true,
+        "childField": true,
+        "hostDiagnostic": true,
+        "input": "DOM selection; no physical pointer or clipboard"
+      },
+      "updatesNative": {
+        "discovery": true,
+        "readsDuringCommit": true,
+        "navigation": true,
+        "controlSettled": true,
+        "network": false,
+        "installer": false
+      },
+      "localizationNative": {
+        "initialLanguage": true,
+        "languages": [
+          "en",
+          "zh-CN"
+        ],
+        "windows": 2,
+        "retainedShell": true,
+        "systemPreference": true,
+        "physicalIme": false,
+        "touchBarHardware": false
+      },
+      "serverSharingNative": true,
+      "desktopShellNative": true,
+      "weatherAmbienceNative": {
+        "kinds": 7,
+        "themes": 3,
+        "windows": 2,
+        "actualAnimation": true,
+        "visibility": true,
+        "publicNetwork": false
+      },
+      "desktopStartupNative": true,
+      "loginRegistrationIoNative": true,
+      "loginRestartNative": true,
+      "macosApplicationPolicyNative": true
+    }
+  ],
+  "weatherPrimaryReports": [
+    {
+      "target": "x86_64-pc-windows-msvc",
+      "checks": [
+        {
+          "animated": false,
+          "kind": "snow",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "snow",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "rain",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "rain",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "snow",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "snow",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "storm",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "storm",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "rain",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "dopamine",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "rain",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "dopamine",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "cloudy",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "dopamine",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "cloudy",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "dopamine",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "overcast",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "overcast",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "fog",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "fog",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "clear",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "clear",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "workspace-weather-probe"
+        }
+      ]
+    },
+    {
+      "target": "aarch64-pc-windows-msvc",
+      "checks": [
+        {
+          "animated": true,
+          "kind": "snow",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "main"
+        },
+        {
+          "animated": true,
+          "kind": "snow",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": true,
+          "kind": "rain",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "main"
+        },
+        {
+          "animated": true,
+          "kind": "rain",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": true,
+          "kind": "snow",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "main"
+        },
+        {
+          "animated": true,
+          "kind": "snow",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": true,
+          "kind": "storm",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "main"
+        },
+        {
+          "animated": true,
+          "kind": "storm",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": true,
+          "kind": "rain",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dopamine",
+          "window": "main"
+        },
+        {
+          "animated": true,
+          "kind": "rain",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dopamine",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "cloudy",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dopamine",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "cloudy",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dopamine",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "overcast",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "overcast",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "fog",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "fog",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "clear",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "clear",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "workspace-weather-probe"
+        }
+      ]
+    },
+    {
+      "target": "x86_64-unknown-linux-gnu",
+      "checks": [
+        {
+          "animated": true,
+          "kind": "snow",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "main"
+        },
+        {
+          "animated": true,
+          "kind": "snow",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": true,
+          "kind": "rain",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "main"
+        },
+        {
+          "animated": true,
+          "kind": "rain",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": true,
+          "kind": "snow",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "main"
+        },
+        {
+          "animated": true,
+          "kind": "snow",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": true,
+          "kind": "storm",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "main"
+        },
+        {
+          "animated": true,
+          "kind": "storm",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": true,
+          "kind": "rain",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dopamine",
+          "window": "main"
+        },
+        {
+          "animated": true,
+          "kind": "rain",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dopamine",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "cloudy",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dopamine",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "cloudy",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dopamine",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "overcast",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "overcast",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "fog",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "fog",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "clear",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "clear",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "workspace-weather-probe"
+        }
+      ]
+    },
+    {
+      "target": "aarch64-unknown-linux-gnu",
+      "checks": [
+        {
+          "animated": true,
+          "kind": "snow",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "main"
+        },
+        {
+          "animated": true,
+          "kind": "snow",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": true,
+          "kind": "rain",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "main"
+        },
+        {
+          "animated": true,
+          "kind": "rain",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": true,
+          "kind": "snow",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "main"
+        },
+        {
+          "animated": true,
+          "kind": "snow",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": true,
+          "kind": "storm",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "main"
+        },
+        {
+          "animated": true,
+          "kind": "storm",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": true,
+          "kind": "rain",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dopamine",
+          "window": "main"
+        },
+        {
+          "animated": true,
+          "kind": "rain",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dopamine",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "cloudy",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dopamine",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "cloudy",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dopamine",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "overcast",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "overcast",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "fog",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "fog",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "clear",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "clear",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "workspace-weather-probe"
+        }
+      ]
+    },
+    {
+      "target": "aarch64-apple-darwin",
+      "checks": [
+        {
+          "animated": false,
+          "kind": "snow",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "snow",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "rain",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "rain",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "snow",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "snow",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "storm",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "storm",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "rain",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "dopamine",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "rain",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "dopamine",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "cloudy",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "dopamine",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "cloudy",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "dopamine",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "overcast",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "overcast",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "fog",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "fog",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "clear",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "clear",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "workspace-weather-probe"
+        }
+      ]
+    }
+  ],
+  "nativeReceipts": [
+    {
+      "file": "macos-login/login-data/weather-native.json",
+      "sha256": "f38fd1081cd2eac493b83c654e9bf64e7897174377eeb7eccf4a3b078ed9a192",
+      "checks": 18,
+      "passed": true,
+      "kinds": [
+        "snow",
+        "rain",
+        "storm",
+        "cloudy",
+        "overcast",
+        "fog",
+        "clear"
+      ],
+      "themes": [
+        "light",
+        "dark",
+        "dopamine"
+      ],
+      "windows": [
+        "main",
+        "workspace-weather-probe"
+      ]
+    },
+    {
+      "file": "rpm/aarch64-unknown-linux-gnu/installed-weather/weather-aarch64-unknown-linux-gnu-reopen.json",
+      "sha256": "b802aec6837ec0918ad05971f92e5255eb7692aeda6f8b87f531dde71e64b142",
+      "checks": 18,
+      "passed": true,
+      "kinds": [
+        "snow",
+        "rain",
+        "storm",
+        "cloudy",
+        "overcast",
+        "fog",
+        "clear"
+      ],
+      "themes": [
+        "light",
+        "dark",
+        "dopamine"
+      ],
+      "windows": [
+        "main",
+        "workspace-weather-probe"
+      ]
+    },
+    {
+      "file": "rpm/aarch64-unknown-linux-gnu/installed-weather/weather-aarch64-unknown-linux-gnu.json",
+      "sha256": "b802aec6837ec0918ad05971f92e5255eb7692aeda6f8b87f531dde71e64b142",
+      "checks": 18,
+      "passed": true,
+      "kinds": [
+        "snow",
+        "rain",
+        "storm",
+        "cloudy",
+        "overcast",
+        "fog",
+        "clear"
+      ],
+      "themes": [
+        "light",
+        "dark",
+        "dopamine"
+      ],
+      "windows": [
+        "main",
+        "workspace-weather-probe"
+      ]
+    },
+    {
+      "file": "rpm/aarch64-unknown-linux-gnu/reinstalled-weather/weather-aarch64-unknown-linux-gnu-reopen.json",
+      "sha256": "b802aec6837ec0918ad05971f92e5255eb7692aeda6f8b87f531dde71e64b142",
+      "checks": 18,
+      "passed": true,
+      "kinds": [
+        "snow",
+        "rain",
+        "storm",
+        "cloudy",
+        "overcast",
+        "fog",
+        "clear"
+      ],
+      "themes": [
+        "light",
+        "dark",
+        "dopamine"
+      ],
+      "windows": [
+        "main",
+        "workspace-weather-probe"
+      ]
+    },
+    {
+      "file": "rpm/aarch64-unknown-linux-gnu/reinstalled-weather/weather-aarch64-unknown-linux-gnu.json",
+      "sha256": "b802aec6837ec0918ad05971f92e5255eb7692aeda6f8b87f531dde71e64b142",
+      "checks": 18,
+      "passed": true,
+      "kinds": [
+        "snow",
+        "rain",
+        "storm",
+        "cloudy",
+        "overcast",
+        "fog",
+        "clear"
+      ],
+      "themes": [
+        "light",
+        "dark",
+        "dopamine"
+      ],
+      "windows": [
+        "main",
+        "workspace-weather-probe"
+      ]
+    },
+    {
+      "file": "rpm/x86_64-unknown-linux-gnu/installed-weather/weather-x86_64-unknown-linux-gnu-reopen.json",
+      "sha256": "b802aec6837ec0918ad05971f92e5255eb7692aeda6f8b87f531dde71e64b142",
+      "checks": 18,
+      "passed": true,
+      "kinds": [
+        "snow",
+        "rain",
+        "storm",
+        "cloudy",
+        "overcast",
+        "fog",
+        "clear"
+      ],
+      "themes": [
+        "light",
+        "dark",
+        "dopamine"
+      ],
+      "windows": [
+        "main",
+        "workspace-weather-probe"
+      ]
+    },
+    {
+      "file": "rpm/x86_64-unknown-linux-gnu/installed-weather/weather-x86_64-unknown-linux-gnu.json",
+      "sha256": "b802aec6837ec0918ad05971f92e5255eb7692aeda6f8b87f531dde71e64b142",
+      "checks": 18,
+      "passed": true,
+      "kinds": [
+        "snow",
+        "rain",
+        "storm",
+        "cloudy",
+        "overcast",
+        "fog",
+        "clear"
+      ],
+      "themes": [
+        "light",
+        "dark",
+        "dopamine"
+      ],
+      "windows": [
+        "main",
+        "workspace-weather-probe"
+      ]
+    },
+    {
+      "file": "rpm/x86_64-unknown-linux-gnu/reinstalled-weather/weather-x86_64-unknown-linux-gnu-reopen.json",
+      "sha256": "b802aec6837ec0918ad05971f92e5255eb7692aeda6f8b87f531dde71e64b142",
+      "checks": 18,
+      "passed": true,
+      "kinds": [
+        "snow",
+        "rain",
+        "storm",
+        "cloudy",
+        "overcast",
+        "fog",
+        "clear"
+      ],
+      "themes": [
+        "light",
+        "dark",
+        "dopamine"
+      ],
+      "windows": [
+        "main",
+        "workspace-weather-probe"
+      ]
+    },
+    {
+      "file": "rpm/x86_64-unknown-linux-gnu/reinstalled-weather/weather-x86_64-unknown-linux-gnu.json",
+      "sha256": "b802aec6837ec0918ad05971f92e5255eb7692aeda6f8b87f531dde71e64b142",
+      "checks": 18,
+      "passed": true,
+      "kinds": [
+        "snow",
+        "rain",
+        "storm",
+        "cloudy",
+        "overcast",
+        "fog",
+        "clear"
+      ],
+      "themes": [
+        "light",
+        "dark",
+        "dopamine"
+      ],
+      "windows": [
+        "main",
+        "workspace-weather-probe"
+      ]
+    },
+    {
+      "file": "weather-aarch64-apple-darwin-reopen.json",
+      "sha256": "f38fd1081cd2eac493b83c654e9bf64e7897174377eeb7eccf4a3b078ed9a192",
+      "checks": 18,
+      "passed": true,
+      "kinds": [
+        "snow",
+        "rain",
+        "storm",
+        "cloudy",
+        "overcast",
+        "fog",
+        "clear"
+      ],
+      "themes": [
+        "light",
+        "dark",
+        "dopamine"
+      ],
+      "windows": [
+        "main",
+        "workspace-weather-probe"
+      ]
+    },
+    {
+      "file": "weather-aarch64-apple-darwin.json",
+      "sha256": "f38fd1081cd2eac493b83c654e9bf64e7897174377eeb7eccf4a3b078ed9a192",
+      "checks": 18,
+      "passed": true,
+      "kinds": [
+        "snow",
+        "rain",
+        "storm",
+        "cloudy",
+        "overcast",
+        "fog",
+        "clear"
+      ],
+      "themes": [
+        "light",
+        "dark",
+        "dopamine"
+      ],
+      "windows": [
+        "main",
+        "workspace-weather-probe"
+      ]
+    },
+    {
+      "file": "weather-aarch64-pc-windows-msvc-reopen.json",
+      "sha256": "b802aec6837ec0918ad05971f92e5255eb7692aeda6f8b87f531dde71e64b142",
+      "checks": 18,
+      "passed": true,
+      "kinds": [
+        "snow",
+        "rain",
+        "storm",
+        "cloudy",
+        "overcast",
+        "fog",
+        "clear"
+      ],
+      "themes": [
+        "light",
+        "dark",
+        "dopamine"
+      ],
+      "windows": [
+        "main",
+        "workspace-weather-probe"
+      ]
+    },
+    {
+      "file": "weather-aarch64-pc-windows-msvc.json",
+      "sha256": "b802aec6837ec0918ad05971f92e5255eb7692aeda6f8b87f531dde71e64b142",
+      "checks": 18,
+      "passed": true,
+      "kinds": [
+        "snow",
+        "rain",
+        "storm",
+        "cloudy",
+        "overcast",
+        "fog",
+        "clear"
+      ],
+      "themes": [
+        "light",
+        "dark",
+        "dopamine"
+      ],
+      "windows": [
+        "main",
+        "workspace-weather-probe"
+      ]
+    },
+    {
+      "file": "weather-aarch64-unknown-linux-gnu-reopen.json",
+      "sha256": "b802aec6837ec0918ad05971f92e5255eb7692aeda6f8b87f531dde71e64b142",
+      "checks": 18,
+      "passed": true,
+      "kinds": [
+        "snow",
+        "rain",
+        "storm",
+        "cloudy",
+        "overcast",
+        "fog",
+        "clear"
+      ],
+      "themes": [
+        "light",
+        "dark",
+        "dopamine"
+      ],
+      "windows": [
+        "main",
+        "workspace-weather-probe"
+      ]
+    },
+    {
+      "file": "weather-aarch64-unknown-linux-gnu.json",
+      "sha256": "b802aec6837ec0918ad05971f92e5255eb7692aeda6f8b87f531dde71e64b142",
+      "checks": 18,
+      "passed": true,
+      "kinds": [
+        "snow",
+        "rain",
+        "storm",
+        "cloudy",
+        "overcast",
+        "fog",
+        "clear"
+      ],
+      "themes": [
+        "light",
+        "dark",
+        "dopamine"
+      ],
+      "windows": [
+        "main",
+        "workspace-weather-probe"
+      ]
+    },
+    {
+      "file": "weather-x86_64-pc-windows-msvc-reopen.json",
+      "sha256": "f38fd1081cd2eac493b83c654e9bf64e7897174377eeb7eccf4a3b078ed9a192",
+      "checks": 18,
+      "passed": true,
+      "kinds": [
+        "snow",
+        "rain",
+        "storm",
+        "cloudy",
+        "overcast",
+        "fog",
+        "clear"
+      ],
+      "themes": [
+        "light",
+        "dark",
+        "dopamine"
+      ],
+      "windows": [
+        "main",
+        "workspace-weather-probe"
+      ]
+    },
+    {
+      "file": "weather-x86_64-pc-windows-msvc.json",
+      "sha256": "f38fd1081cd2eac493b83c654e9bf64e7897174377eeb7eccf4a3b078ed9a192",
+      "checks": 18,
+      "passed": true,
+      "kinds": [
+        "snow",
+        "rain",
+        "storm",
+        "cloudy",
+        "overcast",
+        "fog",
+        "clear"
+      ],
+      "themes": [
+        "light",
+        "dark",
+        "dopamine"
+      ],
+      "windows": [
+        "main",
+        "workspace-weather-probe"
+      ]
+    },
+    {
+      "file": "weather-x86_64-unknown-linux-gnu-reopen.json",
+      "sha256": "b802aec6837ec0918ad05971f92e5255eb7692aeda6f8b87f531dde71e64b142",
+      "checks": 18,
+      "passed": true,
+      "kinds": [
+        "snow",
+        "rain",
+        "storm",
+        "cloudy",
+        "overcast",
+        "fog",
+        "clear"
+      ],
+      "themes": [
+        "light",
+        "dark",
+        "dopamine"
+      ],
+      "windows": [
+        "main",
+        "workspace-weather-probe"
+      ]
+    },
+    {
+      "file": "weather-x86_64-unknown-linux-gnu.json",
+      "sha256": "b802aec6837ec0918ad05971f92e5255eb7692aeda6f8b87f531dde71e64b142",
+      "checks": 18,
+      "passed": true,
+      "kinds": [
+        "snow",
+        "rain",
+        "storm",
+        "cloudy",
+        "overcast",
+        "fog",
+        "clear"
+      ],
+      "themes": [
+        "light",
+        "dark",
+        "dopamine"
+      ],
+      "windows": [
+        "main",
+        "workspace-weather-probe"
+      ]
+    }
+  ],
+  "assets": [
+    {
+      "name": "core-update.json",
+      "size": 4477,
+      "sha256": "e5c2624349e0e0239145b88e310a2e101b3b59112819f0a342c9fa331d815eb5",
+      "id": 863179325,
+      "url": "https://github.com/BgaSol/soDeck/releases/download/v2.17.0/core-update.json",
+      "anonymous": true
+    },
+    {
+      "name": "SoDeck_2.17.0_aarch64.app.tar.gz",
+      "size": 11636323,
+      "sha256": "f61571e590442d4319540d86ea1c61a01b58e51743274f0f6e48b6995eaa990c",
+      "id": 863127368,
+      "url": "https://github.com/BgaSol/soDeck/releases/download/v2.17.0/SoDeck_2.17.0_aarch64.app.tar.gz",
+      "anonymous": true
+    },
+    {
+      "name": "SoDeck_2.17.0_aarch64.app.tar.gz.sig",
+      "size": 424,
+      "sha256": "eb375a3b60db98aa6d6787bbd3235437d28b6feb531467c785165bc22fc8bdbf",
+      "id": 863127424,
+      "url": "https://github.com/BgaSol/soDeck/releases/download/v2.17.0/SoDeck_2.17.0_aarch64.app.tar.gz.sig",
+      "anonymous": true
+    },
+    {
+      "name": "SoDeck_2.17.0_aarch64.AppImage",
+      "size": 87366152,
+      "sha256": "302e09afaf729c88d67ac8c5d9625a96ab706d91160bd2b6139289cdf240d4ec",
+      "id": 863127820,
+      "url": "https://github.com/BgaSol/soDeck/releases/download/v2.17.0/SoDeck_2.17.0_aarch64.AppImage",
+      "anonymous": true
+    },
+    {
+      "name": "SoDeck_2.17.0_aarch64.AppImage.sig",
+      "size": 440,
+      "sha256": "4cde01ee7a7ec238499a024afff7086176412887d485edfc33db83baa274bce4",
+      "id": 863128077,
+      "url": "https://github.com/BgaSol/soDeck/releases/download/v2.17.0/SoDeck_2.17.0_aarch64.AppImage.sig",
+      "anonymous": true
+    },
+    {
+      "name": "SoDeck_2.17.0_aarch64.dmg",
+      "size": 11337299,
+      "sha256": "fe1f1165cd2c075b2fa155e7e915006795649310423831b6b9fd80c48bcd7f8c",
+      "id": 863127303,
+      "url": "https://github.com/BgaSol/soDeck/releases/download/v2.17.0/SoDeck_2.17.0_aarch64.dmg",
+      "anonymous": true
+    },
+    {
+      "name": "SoDeck_2.17.0_amd64.AppImage",
+      "size": 90139128,
+      "sha256": "8bf2a29d2e12434a0c2e120cdb2b15926974ad94251b274b30ea3cbc8e875623",
+      "id": 863128446,
+      "url": "https://github.com/BgaSol/soDeck/releases/download/v2.17.0/SoDeck_2.17.0_amd64.AppImage",
+      "anonymous": true
+    },
+    {
+      "name": "SoDeck_2.17.0_amd64.AppImage.sig",
+      "size": 440,
+      "sha256": "60e10e0ea21db5ad29335b4318de3e4747ea1972eac99ace33f38d16650dd490",
+      "id": 863128567,
+      "url": "https://github.com/BgaSol/soDeck/releases/download/v2.17.0/SoDeck_2.17.0_amd64.AppImage.sig",
+      "anonymous": true
+    },
+    {
+      "name": "SoDeck_2.17.0_amd64.deb",
+      "size": 12677404,
+      "sha256": "1018280a342cce66b73b95419f3802278bedd829d4c38386fa5779153f4dceeb",
+      "id": 863128218,
+      "url": "https://github.com/BgaSol/soDeck/releases/download/v2.17.0/SoDeck_2.17.0_amd64.deb",
+      "anonymous": true
+    },
+    {
+      "name": "SoDeck_2.17.0_amd64.deb.sig",
+      "size": 432,
+      "sha256": "6abb02375a8e809e9591df61696e0f112f176f2cace86d4aede2269c6768b064",
+      "id": 863128297,
+      "url": "https://github.com/BgaSol/soDeck/releases/download/v2.17.0/SoDeck_2.17.0_amd64.deb.sig",
+      "anonymous": true
+    },
+    {
+      "name": "SoDeck_2.17.0_arm64-setup.exe",
+      "size": 7540963,
+      "sha256": "4dfb575786a80c4978b2c281ad73ee82956004614412596d1612037431c876d3",
+      "id": 863127455,
+      "url": "https://github.com/BgaSol/soDeck/releases/download/v2.17.0/SoDeck_2.17.0_arm64-setup.exe",
+      "anonymous": true
+    },
+    {
+      "name": "SoDeck_2.17.0_arm64-setup.exe.sig",
+      "size": 440,
+      "sha256": "09db42ddd2302ae5d8b28c0f82387cc3e7f06e5f8b9ec1b09d018d7af466042b",
+      "id": 863127505,
+      "url": "https://github.com/BgaSol/soDeck/releases/download/v2.17.0/SoDeck_2.17.0_arm64-setup.exe.sig",
+      "anonymous": true
+    },
+    {
+      "name": "SoDeck_2.17.0_arm64.deb",
+      "size": 11784400,
+      "sha256": "c5207aa916e8742890ae0813b1912875a8536ea3890355359b78558a05c28141",
+      "id": 863127551,
+      "url": "https://github.com/BgaSol/soDeck/releases/download/v2.17.0/SoDeck_2.17.0_arm64.deb",
+      "anonymous": true
+    },
+    {
+      "name": "SoDeck_2.17.0_arm64.deb.sig",
+      "size": 432,
+      "sha256": "d8a0f849d41b06606c976df300929b6683f0398433059e933429a78693d8bfe0",
+      "id": 863127600,
+      "url": "https://github.com/BgaSol/soDeck/releases/download/v2.17.0/SoDeck_2.17.0_arm64.deb.sig",
+      "anonymous": true
+    },
+    {
+      "name": "SoDeck_2.17.0_x64-setup.exe",
+      "size": 8719498,
+      "sha256": "c5bb14403c2371c63dd4fab22b107064a51c31a0b31965bcc1c8341ee1444be1",
+      "id": 863128110,
+      "url": "https://github.com/BgaSol/soDeck/releases/download/v2.17.0/SoDeck_2.17.0_x64-setup.exe",
+      "anonymous": true
+    },
+    {
+      "name": "SoDeck_2.17.0_x64-setup.exe.sig",
+      "size": 436,
+      "sha256": "fec9956a9fcaffa2a4e566135820df2cba13e697e6040f6b5f873d52fa6dc0d6",
+      "id": 863128162,
+      "url": "https://github.com/BgaSol/soDeck/releases/download/v2.17.0/SoDeck_2.17.0_x64-setup.exe.sig",
+      "anonymous": true
+    },
+    {
+      "name": "SoDeck-2.17.0-1.aarch64.rpm",
+      "size": 11793037,
+      "sha256": "b5a484c3ab7b683f3207887c18df1ecfcfc1f35e2adbec3a7bd4fcbbbe6b3888",
+      "id": 863127632,
+      "url": "https://github.com/BgaSol/soDeck/releases/download/v2.17.0/SoDeck-2.17.0-1.aarch64.rpm",
+      "anonymous": true
+    },
+    {
+      "name": "SoDeck-2.17.0-1.aarch64.rpm.sig",
+      "size": 436,
+      "sha256": "92fbef3ac363f0c6a5f90a61d093489f837bcae2da806a220c8af85e325e69b8",
+      "id": 863127716,
+      "url": "https://github.com/BgaSol/soDeck/releases/download/v2.17.0/SoDeck-2.17.0-1.aarch64.rpm.sig",
+      "anonymous": true
+    },
+    {
+      "name": "SoDeck-2.17.0-1.x86_64.rpm",
+      "size": 12682529,
+      "sha256": "85b183aa42a67bbeeb0e9591727877154c3b983df09733b8f0ee24eed57c5ea1",
+      "id": 863128345,
+      "url": "https://github.com/BgaSol/soDeck/releases/download/v2.17.0/SoDeck-2.17.0-1.x86_64.rpm",
+      "anonymous": true
+    },
+    {
+      "name": "SoDeck-2.17.0-1.x86_64.rpm.sig",
+      "size": 436,
+      "sha256": "c51c9e798b47bde3e418249c2b7a1a6487b5a979827a57f6a390372882edff6b",
+      "id": 863128408,
+      "url": "https://github.com/BgaSol/soDeck/releases/download/v2.17.0/SoDeck-2.17.0-1.x86_64.rpm.sig",
+      "anonymous": true
+    }
+  ],
+  "implementation": {
+    "pullRequest": "https://github.com/BgaSol/soDeck/pull/37",
+    "originalSource": "932816bf353e03fcc5483e96d422da01935a5bae",
+    "originalCheck": "https://github.com/BgaSol/soDeck/actions/runs/48532189901",
+    "priorSourceCheck": "https://github.com/BgaSol/soDeck/actions/runs/48528367551",
+    "originalFailure": "Host select-all must not paint a selection over the plugin iframe; original implementation and tests equal the preceding successful run. The failed browser job was rerun without changing product code.",
+    "pullRequestCheckAttempt": 2,
+    "pullRequestCheckConclusion": "success",
+    "mergeCommit": "70856496d9d918101149a24cd1b32449f6071f58"
+  },
+  "local": {
+    "typeAndFormat": "passed",
+    "scriptTests": 310,
+    "coreTestsPassed": 480,
+    "coreTestsIgnored": 22,
+    "productionUiChecks": 26,
+    "firstCoreTestAttempt": "Compilation stopped before tests: the concurrent production UI process held catalog-fixture.exe. Sequential rerun after UI exit passed.",
+    "fixedProductionUiChecks": 26
+  },
+  "scope": [
+    "Five native builds and signed updater packages",
+    "Actual EXE/DEB/AppImage/RPM/DMG/updater archives: architecture, resources, startup, data reopen and exit",
+    "Controlled weather native receipts; no public location/weather requests",
+    "Original package-source full Check: native/business tasks passed; the preserved browser fixture failure was corrected and the equivalent-production follow-up UI Check passed."
+  ],
+  "limitations": [
+    "netem",
+    "formal old-version installed upgrade",
+    "production servers/real VPN switches/all external SSH configurations",
+    "physical middle mouse/IME/screen reader/mixed DPI and Touch Bar",
+    "real logout/login, sleep/network movement and public weather service accuracy"
+  ],
+  "fullCheck": {
+    "id": 48686962501,
+    "url": "https://github.com/BgaSol/soDeck/actions/runs/48686962501",
+    "source": "4246a1bac1d430d3dc3293e8c10320bea2489164",
+    "conclusion": "failure",
+    "attempt": 1,
+    "jobs": [
+      {
+        "name": "select",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/48686962501/job/149652150441"
+      },
+      {
+        "name": "browser",
+        "conclusion": "failure",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/48686962501/job/149652294765"
+      },
+      {
+        "name": "checks",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/48686962501/job/149652294782"
+      },
+      {
+        "name": "integration-network-linux-x86_64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/48686962501/job/149652294828"
+      },
+      {
+        "name": "native-linux-x86_64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/48686962501/job/149652294883"
+      },
+      {
+        "name": "integration-network-linux-aarch64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/48686962501/job/149652294892"
+      },
+      {
+        "name": "native-windows-aarch64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/48686962501/job/149652294897"
+      },
+      {
+        "name": "native-windows-x86_64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/48686962501/job/149652294901"
+      },
+      {
+        "name": "native-linux-aarch64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/48686962501/job/149652294929"
+      },
+      {
+        "name": "desktop",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/48686962501/job/149652294962"
+      },
+      {
+        "name": "integration-business-linux-x86_64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/48686962501/job/149652294999"
+      },
+      {
+        "name": "native-macos-aarch64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/48686962501/job/149652295123"
+      },
+      {
+        "name": "netem",
+        "conclusion": "skipped",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/48686962501/job/149652298508"
+      },
+      {
+        "name": "format",
+        "conclusion": "failure",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/48686962501/job/149657678567"
+      }
+    ]
+  },
+  "sourceEquivalence": {
+    "packageSource": "4246a1bac1d430d3dc3293e8c10320bea2489164",
+    "checkSource": "141505bdd4115d1dbaa2e7d803c4594b61a6eb60",
+    "productionInputsUnchanged": true,
+    "verifiedPaths": [
+      "src",
+      "src-tauri",
+      "crates",
+      "packages",
+      "plugins",
+      "package.json",
+      "package-lock.json",
+      ".node-version",
+      "rust-toolchain.toml",
+      ".github/workflows",
+      "scripts/package-plugin.mjs",
+      "scripts/collect-core.mjs",
+      "scripts/core-release.mjs",
+      "scripts/test-core-package.mjs",
+      "scripts/smoke.mjs"
+    ],
+    "onlyChange": "scripts/test-production-ui.mjs uses real saved theme for existing pixel comparison"
+  },
+  "selectionComparisonRace": {
+    "originalCheck": "https://github.com/BgaSol/soDeck/actions/runs/48686962501",
+    "source": "4246a1bac1d430d3dc3293e8c10320bea2489164",
+    "assertion": "Host select-all must not paint a selection over the plugin iframe",
+    "traceBefore": {
+      "milliseconds": 79009.972,
+      "theme": "dark"
+    },
+    "captures": [
+      {
+        "start": 79040.368,
+        "end": 79068.68
+      },
+      {
+        "start": 79076.738,
+        "end": 79109.122
+      }
+    ],
+    "traceAfter": {
+      "milliseconds": 79112.188,
+      "theme": "dopamine"
+    },
+    "cause": "The test changed only data-theme while the saved core preference remained dopamine. A real snapshot restored the saved theme between pixel captures.",
+    "correction": "Persist each test theme through the real core command and wait for the projected root theme before the existing host/child synchronization and exact pixel comparison.",
+    "productCodeChanged": false,
+    "screencastPixel": {
+      "point": {
+        "x": 291,
+        "y": 665
+      },
+      "before": {
+        "time": 79030.119,
+        "rgb": [
+          30,
+          31,
+          35
+        ]
+      },
+      "after": {
+        "time": 79111.74,
+        "rgb": [
+          251,
+          241,
+          232
+        ]
+      },
+      "meaning": "Dark canvas changed to saved dopamine canvas, consistent with theme projection restoration"
+    }
+  },
+  "publicValidation": {
+    "verifiedAt": "2026-12-11T01:32:31.893Z",
+    "anonymous": true,
+    "assetCount": 20,
+    "latestCoreTag": "v2.17.0"
+  }
+}
