@@ -43,7 +43,7 @@ impl Runtime {
             )
         });
         for d in definitions {
-            if w.hosts.values().any(|h| h.tool_side(&d.key).is_some())
+            if w.hosts.values().any(|h| h.tool_location(&d.key).is_some())
                 || w.views
                     .iter()
                     .any(|v| v.definition_key == d.key && w.view_window(&v.id).is_some())
@@ -63,14 +63,12 @@ impl Runtime {
                 .map(|p| p.side.as_str())
                 .unwrap_or(&d.definition.default_side);
             if let Some(host) = w.hosts.get_mut(window) {
-                if host.left.entries.len() + host.right.entries.len() >= 128 {
+                if host.sidebars.entries().count() >= 128 {
                     continue;
                 }
-                let tools = if side == "left" {
-                    &mut host.left
-                } else {
-                    &mut host.right
-                };
+                let tools = host
+                    .sidebars
+                    .group_mut(DockLocation::top(side).expect("validated default side"));
                 tools.entries.push(crate::workbench_layout::ToolSlot {
                     definition_key: d.key.clone(),
                     view_id: None,
@@ -80,17 +78,24 @@ impl Runtime {
         }
     }
     pub(crate) fn tool_projection(&self, w: &WorkspaceUi) -> Value {
-        json!(self.definitions.values().filter(|d| d.definition.container == "sidebar").filter_map(|d| {
-            let placed = w.hosts.iter().find_map(|(window, host)| {
-                for (side, tools) in [("left", &host.left), ("right", &host.right)] {
-                    if let Some((order, entry)) = tools.entries.iter().enumerate().find(|(_, e)| e.definition_key == d.key) {
-                        return Some((entry.view_id.clone(), json!({"windowId":window,"hostId":host.id,"side":side,"order":order}), entry.view_id.is_some() && entry.view_id == tools.active_view_id));
-                    }
-                }
-                w.views.iter().find(|v| v.definition_key == d.key && host.contains(&v.id)).map(|v| (Some(v.id.clone()), json!({"windowId":window,"hostId":host.id,"groupId":host.group_of(&v.id)}), host.active_view().as_ref() == Some(&v.id)))
+        let keys: std::collections::BTreeSet<_> = self
+            .definitions
+            .values()
+            .filter(|d| d.definition.container == "sidebar")
+            .map(|d| d.key.clone())
+            .chain(
+                w.hosts
+                    .values()
+                    .flat_map(|h| h.sidebars.entries().map(|e| e.definition_key.clone())),
+            )
+            .collect();
+        json!(keys.into_iter().map(|key|{
+            let placed=w.hosts.iter().find_map(|(window,host)|{
+                for (location,tools) in host.sidebars.groups(){if let Some((order,entry))=tools.entries.iter().enumerate().find(|(_,e)|e.definition_key==key){return Some((entry.view_id.clone(),json!({"windowId":window,"hostId":host.id,"side":location.side_name(),"zone":location.zone_name(),"order":order}),tools.expanded_key.as_ref()==Some(&key)));}}
+                w.views.iter().find(|v|v.definition_key==key&&host.contains(&v.id)).map(|v|(Some(v.id.clone()),json!({"windowId":window,"hostId":host.id,"groupId":host.group_of(&v.id)}),host.active_view().as_ref()==Some(&v.id)))
             });
-            let (view, location, active) = placed.unwrap_or((None, Value::Null, false));
-            Some(json!({"key":d.key,"viewId":view,"location":location,"active":active,"available":d.available,"pinned":w.preferences.get(&d.key).is_some_and(|p|p.pinned)}))
+            let (view,location,active)=placed.unwrap_or((None,Value::Null,false));
+            json!({"key":key,"viewId":view,"location":location,"active":active,"available":self.definitions.get(&key).is_some_and(|d|d.available),"pinned":w.preferences.get(&key).is_some_and(|p|p.pinned)})
         }).collect::<Vec<_>>())
     }
 }
@@ -138,7 +143,7 @@ impl AppCore {
                 "移动请求记录已满",
             ));
         }
-        let outcome = (|| -> Result<(String, u64), String> {
+        let outcome = (|| -> Result<(String, u64, Option<String>), String> {
             state.workspaces.validate_owned(window, context)?;
             let ui = &mut state.ui;
             if self.is_closing() || ui.frozen(&context.workspace_id) {
@@ -148,17 +153,58 @@ impl AppCore {
                     "工作区正在关闭",
                 ));
             }
-            let key = action["key"].as_str().ok_or_else(|| {
-                self.text(
-                    "component.feedback.the.tool.key.is.missing",
-                    &json!({}),
-                    "缺少工具 key",
-                )
-            })?;
+            let w = ui
+                .workspaces
+                .get(&context.workspace_id)
+                .ok_or("工作台已关闭")?;
+            let mut host = w.host(window)?.clone();
+            if action["hostId"].as_str() != Some(host.id.as_str())
+                || action["revision"].as_u64() != Some(host.revision)
+            {
+                return Err("原工作台或布局已改变，请重新读取".into());
+            }
+            if action["op"] == "sidebarSize" {
+                let side = action["side"].as_str().ok_or("缺少停靠侧")?;
+                let top = DockLocation::top(side)?;
+                let bottom = DockLocation::parse(side, "bottom")?;
+                ui.layout_admission(&context.workspace_id, window, None, None, Some(top))?;
+                ui.layout_admission(&context.workspace_id, window, None, None, Some(bottom))?;
+                match action["kind"].as_str() {
+                    Some("width") => {
+                        let width = action["value"]
+                            .as_u64()
+                            .filter(|w| (160..=480).contains(w))
+                            .ok_or("面板宽度超出范围")? as u16;
+                        if side == "left" {
+                            host.layout.left_width = width;
+                        } else {
+                            host.layout.right_width = width;
+                        }
+                    }
+                    Some("ratio") => {
+                        let ratio = action["value"]
+                            .as_f64()
+                            .filter(|r| r.is_finite() && (0.05..=0.95).contains(r))
+                            .ok_or("工具区域比例无效")?;
+                        host.sidebars.panel_mut(top.side).ratio = ratio;
+                    }
+                    _ => return Err("无效侧栏尺寸操作".into()),
+                }
+                host.revision += 1;
+                host.validate()?;
+                let committed = (host.id.clone(), host.revision);
+                ui.workspaces
+                    .get_mut(&context.workspace_id)
+                    .unwrap()
+                    .hosts
+                    .insert(window.into(), host);
+                return Ok((committed.0, committed.1, None));
+            }
+            let key = action["key"].as_str().ok_or("缺少工具 key")?;
             let d = ui
                 .definitions
                 .get(key)
-                .filter(|d| d.available && d.definition.container == "sidebar")
+                .filter(|d| d.definition.container == "sidebar")
                 .ok_or_else(|| {
                     self.text(
                         "component.feedback.only.available.tools.can.be.moved",
@@ -166,16 +212,8 @@ impl AppCore {
                         "只有可用工具可以移动",
                     )
                 })?;
-            let w = ui.workspaces.get(&context.workspace_id).ok_or_else(|| {
-                self.text(
-                    "component.feedback.the.workspace.is.closed.74",
-                    &json!({}),
-                    "工作台已关闭",
-                )
-            })?;
-            let mut host = w.host(window)?.clone();
             let source = host
-                .tool_side(key)
+                .tool_location(key)
                 .ok_or_else(|| {
                     self.text(
                         "component.feedback.the.tool.location.changed.read.it.again",
@@ -198,9 +236,11 @@ impl AppCore {
                     "缺少停靠侧",
                 )
             })?;
-            let view = [&host.left, &host.right]
-                .into_iter()
-                .flat_map(|t| &t.entries)
+            let destination =
+                DockLocation::parse(side, action["zone"].as_str().ok_or("缺少工具区域")?)?;
+            let view = host
+                .sidebars
+                .entries()
                 .find(|e| e.definition_key == key)
                 .and_then(|e| e.view_id.as_deref());
             if let Some(id) = view {
@@ -213,8 +253,8 @@ impl AppCore {
                     ));
                 }
             }
-            ui.layout_admission(&context.workspace_id, window, None, view, Some(&source))?;
-            ui.layout_admission(&context.workspace_id, window, None, view, Some(side))?;
+            ui.layout_admission(&context.workspace_id, window, None, view, Some(source))?;
+            ui.layout_admission(&context.workspace_id, window, None, view, Some(destination))?;
             if !action["beforeKey"].is_null() && !action["beforeKey"].is_string() {
                 return Err(self.text(
                     "component.feedback.invalid.tool.order.parameters",
@@ -222,20 +262,51 @@ impl AppCore {
                     "工具顺序参数无效",
                 ));
             }
-            host.move_tool(key, side, action["beforeKey"].as_str())?;
+            if matches!(
+                action["op"].as_str(),
+                Some("showSidebarTool" | "hideSidebarTool")
+            ) {
+                if source != destination {
+                    return Err("工具区域已改变".into());
+                }
+                if action["op"] == "hideSidebarTool" {
+                    host.hide_tool(key)?;
+                    let committed = (host.id.clone(), host.revision);
+                    ui.workspaces
+                        .get_mut(&context.workspace_id)
+                        .unwrap()
+                        .hosts
+                        .insert(window.into(), host);
+                    return Ok((committed.0, committed.1, None));
+                }
+                let id = ui.open_view(
+                    context,
+                    window,
+                    None,
+                    key,
+                    None,
+                    Value::Null,
+                    self.next_id(),
+                    true,
+                )?;
+                let host = ui.workspaces[&context.workspace_id].host(window)?;
+                return Ok((host.id.clone(), host.revision, Some(id)));
+            }
+            let view = view.map(str::to_owned);
+            host.move_tool(key, destination, action["beforeKey"].as_str())?;
             let committed = (host.id.clone(), host.revision);
             ui.workspaces
                 .get_mut(&context.workspace_id)
                 .unwrap()
                 .hosts
                 .insert(window.into(), host);
-            Ok(committed)
+            Ok((committed.0, committed.1, view))
         })();
         let (host, revision, result) = match outcome {
-            Ok((host, revision)) => (
+            Ok((host, revision, view)) => (
                 host,
                 revision,
-                json!({"id":request,"status":"completed","revision":revision,"persistence":"pending"}),
+                json!({"id":request,"status":"completed","revision":revision,"viewId":view,"windowId":window,"persistence":"pending"}),
             ),
             Err(error) => (
                 String::new(),

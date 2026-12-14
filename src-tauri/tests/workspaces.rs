@@ -86,75 +86,73 @@ fn unique_record_binding_and_context_never_follow_active_tab() {
     assert!(state.validate_context(&wrong).is_err());
 }
 
-#[test]
-fn resizing_preserves_each_other_side_and_commits_preferences() {
-    let f = Fixture::new();
-    let a = f.open("A");
-    let aid = &a.context.workspace_id;
-    f.core.workspace_resize("main", aid, "right", 360).unwrap();
-    let b = f.open("B");
-    f.core
-        .workspace_resize("main", &b.context.workspace_id, "right", 400)
-        .unwrap();
-    let result = f.core.workspace_resize("main", aid, "left", 340).unwrap();
-    assert_eq!(result.layout.left_width, 340);
-    assert_eq!(result.layout.right_width, 360);
-    assert_eq!(
-        result.revision,
-        f.core.workspace_projection("main").unwrap().revision
-    );
-    let defaults: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(f.path.join("ui-layout.json")).unwrap()).unwrap();
-    assert_eq!(defaults["leftWidth"], 340);
-    assert_eq!(defaults["rightWidth"], 400);
-    let c = f.open("C");
-    assert_eq!(c.layout.left_width, 340);
-    assert_eq!(c.layout.right_width, 400);
+fn resize(
+    f: &Fixture,
+    context: &sodeck::workspaces::Context,
+    side: &str,
+    value: u16,
+) -> serde_json::Value {
+    let host =
+        f.core.ui_snapshot("main").unwrap()["workspaces"][&context.workspace_id]["host"].clone();
+    f.core.ui_action("main",context,json!({"op":"sidebarSize","requestId":format!("resize-{}",SEQUENCE.fetch_add(1,Ordering::Relaxed)),"hostId":host["id"],"revision":host["revision"],"side":side,"kind":"width","value":value})).unwrap()
 }
-
 #[test]
-fn rejected_or_failed_resize_changes_neither_memory_nor_saved_defaults() {
+fn resizing_is_local_to_the_host_and_does_not_change_other_server_defaults() {
     let f = Fixture::new();
     let a = f.open("A");
-    let id = &a.context.workspace_id;
-    f.core.workspace_resize("main", id, "left", 300).unwrap();
-    let saved = std::fs::read(f.path.join("ui-layout.json")).unwrap();
-    let before = f.core.workspace_projection("main").unwrap();
-    let Some(_blocked_write) = write_failure::block(f.path.join("ui-layout.json")) else {
+    let b = f.open("B");
+    assert_eq!(resize(&f, &a.context, "right", 360)["status"], "completed");
+    assert_eq!(resize(&f, &b.context, "right", 400)["status"], "completed");
+    assert_eq!(resize(&f, &a.context, "left", 340)["status"], "completed");
+    let projection = f.core.workspace_projection("main").unwrap();
+    let a = projection
+        .workspaces
+        .iter()
+        .find(|w| w.context == a.context)
+        .unwrap();
+    assert_eq!(a.layout.left_width, 340);
+    assert_eq!(a.layout.right_width, 360);
+    let c = f.open("C");
+    assert_eq!(c.layout.left_width, 280);
+    assert_eq!(c.layout.right_width, 280);
+}
+#[test]
+fn resize_keeps_accepted_memory_on_save_failure_and_rejects_stale_identity() {
+    let f = Fixture::new();
+    let a = f.open("A");
+    assert_eq!(resize(&f, &a.context, "left", 300)["status"], "completed");
+    let path = f.path.join("workbench-layout.json");
+    let saved = std::fs::read(&path).unwrap();
+    let Some(_blocked_write) = write_failure::block(path.clone()) else {
         return;
     };
-    assert!(f.core.workspace_resize("main", id, "left", 350).is_err());
-    assert_eq!(std::fs::read(f.path.join("ui-layout.json")).unwrap(), saved);
-    let after = f.core.workspace_projection("main").unwrap();
-    assert_eq!(after.revision, before.revision);
-    assert_eq!(after.workspaces[0].layout, before.workspaces[0].layout);
-    assert!(f.core.workspace_resize("main", id, "middle", 350).is_err());
-    assert!(f.core.workspace_resize("main", id, "left", 159).is_err());
-    let movement = f
-        .core
-        .prepare_workspace_move("main", id, "secondary", 0, "resize-move".into(), true)
-        .unwrap();
-    assert!(f
-        .core
-        .workspace_resize("main", id, "left", 350)
-        .unwrap_err()
-        .contains("移动"));
-    assert_eq!(std::fs::read(f.path.join("ui-layout.json")).unwrap(), saved);
-    f.core.workspace_state().cancel(&movement);
+    let result = resize(&f, &a.context, "left", 350);
+    assert_eq!(result["status"], "completed");
+    assert_eq!(result["persistence"], "failed");
+    assert_eq!(std::fs::read(path).unwrap(), saved);
+    assert_eq!(
+        f.core.workspace_projection("main").unwrap().workspaces[0]
+            .layout
+            .left_width,
+        350
+    );
+    assert_eq!(resize(&f, &a.context, "middle", 350)["status"], "failed");
+    assert_eq!(resize(&f, &a.context, "left", 159)["status"], "failed");
+    let old = a.context.clone();
+    let mut stale = old.clone();
+    stale.generation += 1;
+    assert_eq!(resize(&f, &stale, "left", 360)["status"], "failed");
     f.core.register_close_host("main").unwrap();
     f.core
         .close_prepare(
             "main",
             "resize-close",
-            sodeck::lifecycle::Target::Workspace { id: id.clone() },
+            sodeck::lifecycle::Target::Workspace {
+                id: old.workspace_id.clone(),
+            },
         )
         .unwrap();
-    assert!(f
-        .core
-        .workspace_resize("main", id, "left", 350)
-        .unwrap_err()
-        .contains("关闭"));
-    assert_eq!(std::fs::read(f.path.join("ui-layout.json")).unwrap(), saved);
+    assert_eq!(resize(&f, &old, "left", 360)["status"], "failed");
 }
 
 #[test]
@@ -164,8 +162,6 @@ fn move_commit_is_atomic_and_preserves_context_and_layout() {
     let b = f.open("B");
     let mut state = f.core.workspace_state();
     let layout = Layout {
-        left_open: false,
-        right_open: true,
         left_width: 300,
         right_width: 260,
     };
@@ -423,6 +419,9 @@ fn tool_drops_match_only_the_same_workspace_and_valid_sidebar() {
     let docks = vec![DockRect {
         workspace_id: "A".into(),
         side: "left".into(),
+        zone: "top".into(),
+        host_id: "host".into(),
+        revision: 1,
         x: 0.,
         y: 44.,
         width: 262.,
@@ -438,6 +437,9 @@ fn tool_drops_match_only_the_same_workspace_and_valid_sidebar() {
             window_id: "child".into(),
             workspace_id: "A".into(),
             side: "left".into(),
+            zone: "top".into(),
+            host_id: "host".into(),
+            revision: 1,
             before_tool_key: Some("test:later".into()),
         }
     );

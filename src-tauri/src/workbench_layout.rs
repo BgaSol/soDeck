@@ -201,11 +201,87 @@ pub struct ToolSlot {
     pub view_id: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "camelCase")]
+pub enum Side {
+    Left,
+    Right,
+}
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "camelCase")]
+pub enum Zone {
+    Top,
+    Bottom,
+}
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DockLocation {
+    pub side: Side,
+    pub zone: Zone,
+}
+impl DockLocation {
+    pub const LEFT_TOP: Self = Self {
+        side: Side::Left,
+        zone: Zone::Top,
+    };
+    pub const LEFT_BOTTOM: Self = Self {
+        side: Side::Left,
+        zone: Zone::Bottom,
+    };
+    pub const RIGHT_TOP: Self = Self {
+        side: Side::Right,
+        zone: Zone::Top,
+    };
+    pub const RIGHT_BOTTOM: Self = Self {
+        side: Side::Right,
+        zone: Zone::Bottom,
+    };
+    pub fn top(side: &str) -> Result<Self, String> {
+        Self::parse(side, "top")
+    }
+    pub fn parse(side: &str, zone: &str) -> Result<Self, String> {
+        Ok(Self {
+            side: match side {
+                "left" => Side::Left,
+                "right" => Side::Right,
+                _ => return Err("无效停靠侧".into()),
+            },
+            zone: match zone {
+                "top" => Zone::Top,
+                "bottom" => Zone::Bottom,
+                _ => return Err("无效工具区域".into()),
+            },
+        })
+    }
+    pub fn side_name(self) -> &'static str {
+        match self.side {
+            Side::Left => "left",
+            Side::Right => "right",
+        }
+    }
+    pub fn zone_name(self) -> &'static str {
+        match self.zone {
+            Zone::Top => "top",
+            Zone::Bottom => "bottom",
+        }
+    }
+}
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Tools {
     pub entries: Vec<ToolSlot>,
-    pub active_view_id: Option<String>,
+    pub expanded_key: Option<String>,
+}
+impl Serialize for Tools {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let mut s = serializer.serialize_struct("Tools", 4)?;
+        s.serialize_field("entries", &self.entries)?;
+        s.serialize_field("expandedKey", &self.expanded_key)?;
+        s.serialize_field("activeViewId", &self.active_view_id())?;
+        s.serialize_field("viewIds", &self.view_ids())?;
+        s.end()
+    }
 }
 impl Tools {
     pub fn view_ids(&self) -> Vec<String> {
@@ -214,15 +290,113 @@ impl Tools {
             .filter_map(|e| e.view_id.clone())
             .collect()
     }
+    pub fn active_view_id(&self) -> Option<&str> {
+        self.entries
+            .iter()
+            .find(|e| Some(&e.definition_key) == self.expanded_key.as_ref())
+            .and_then(|e| e.view_id.as_deref())
+    }
+    pub fn hide(&mut self, key: &str) {
+        if self.expanded_key.as_deref() == Some(key) {
+            self.expanded_key = None;
+        }
+    }
 }
-impl Serialize for Tools {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        use serde::ser::SerializeStruct;
-        let mut s = serializer.serialize_struct("Tools", 3)?;
-        s.serialize_field("entries", &self.entries)?;
-        s.serialize_field("viewIds", &self.view_ids())?;
-        s.serialize_field("activeViewId", &self.active_view_id)?;
-        s.end()
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SidePanel {
+    pub top: Tools,
+    pub bottom: Tools,
+    pub ratio: f64,
+}
+impl Default for SidePanel {
+    fn default() -> Self {
+        Self {
+            top: Tools::default(),
+            bottom: Tools::default(),
+            ratio: 0.5,
+        }
+    }
+}
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Sidebars {
+    pub left: SidePanel,
+    pub right: SidePanel,
+}
+impl Sidebars {
+    pub fn groups(&self) -> impl Iterator<Item = (DockLocation, &Tools)> {
+        [
+            (DockLocation::LEFT_TOP, &self.left.top),
+            (DockLocation::LEFT_BOTTOM, &self.left.bottom),
+            (DockLocation::RIGHT_TOP, &self.right.top),
+            (DockLocation::RIGHT_BOTTOM, &self.right.bottom),
+        ]
+        .into_iter()
+    }
+    pub fn groups_mut(&mut self) -> impl Iterator<Item = (DockLocation, &mut Tools)> {
+        [
+            (DockLocation::LEFT_TOP, &mut self.left.top),
+            (DockLocation::LEFT_BOTTOM, &mut self.left.bottom),
+            (DockLocation::RIGHT_TOP, &mut self.right.top),
+            (DockLocation::RIGHT_BOTTOM, &mut self.right.bottom),
+        ]
+        .into_iter()
+    }
+    pub fn panel(&self, side: Side) -> &SidePanel {
+        match side {
+            Side::Left => &self.left,
+            Side::Right => &self.right,
+        }
+    }
+    pub fn panel_mut(&mut self, side: Side) -> &mut SidePanel {
+        match side {
+            Side::Left => &mut self.left,
+            Side::Right => &mut self.right,
+        }
+    }
+    pub fn group(&self, location: DockLocation) -> &Tools {
+        let panel = self.panel(location.side);
+        match location.zone {
+            Zone::Top => &panel.top,
+            Zone::Bottom => &panel.bottom,
+        }
+    }
+    pub fn group_mut(&mut self, location: DockLocation) -> &mut Tools {
+        let panel = self.panel_mut(location.side);
+        match location.zone {
+            Zone::Top => &mut panel.top,
+            Zone::Bottom => &mut panel.bottom,
+        }
+    }
+    pub fn entries(&self) -> impl Iterator<Item = &ToolSlot> {
+        self.groups().flat_map(|(_, g)| &g.entries)
+    }
+    pub fn view_ids(&self) -> impl Iterator<Item = String> + '_ {
+        self.entries().filter_map(|e| e.view_id.clone())
+    }
+    pub fn location(&self, key: &str) -> Option<DockLocation> {
+        self.groups()
+            .find(|(_, g)| g.entries.iter().any(|e| e.definition_key == key))
+            .map(|(l, _)| l)
+    }
+    pub fn view_location(&self, view: &str) -> Option<DockLocation> {
+        self.groups()
+            .find(|(_, g)| g.entries.iter().any(|e| e.view_id.as_deref() == Some(view)))
+            .map(|(l, _)| l)
+    }
+    fn take_view(&mut self, view: &str) {
+        for (_, g) in self.groups_mut() {
+            if let Some(key) = g
+                .entries
+                .iter()
+                .find(|e| e.view_id.as_deref() == Some(view))
+                .map(|e| e.definition_key.clone())
+            {
+                g.hide(&key);
+                g.entries.retain(|e| e.definition_key != key);
+            }
+        }
     }
 }
 
@@ -235,8 +409,7 @@ pub struct Host {
     pub layout: crate::workspaces::Layout,
     pub center: Node,
     pub groups: BTreeMap<String, Group>,
-    pub left: Tools,
-    pub right: Tools,
+    pub sidebars: Sidebars,
     pub dialogs: Vec<String>,
     pub focused_group_id: String,
     pub zoom_group_id: Option<String>,
@@ -257,8 +430,16 @@ impl Host {
                 }
             }
         }
-        self.left.active_view_id = before.left.active_view_id.clone();
-        self.right.active_view_id = before.right.active_view_id.clone();
+        for (location, old) in before.sidebars.groups() {
+            let group = self.sidebars.group_mut(location);
+            if old
+                .expanded_key
+                .as_ref()
+                .is_none_or(|key| group.entries.iter().any(|e| &e.definition_key == key))
+            {
+                group.expanded_key = old.expanded_key.clone();
+            }
+        }
     }
     pub fn insert_portion(
         &mut self,
@@ -332,8 +513,7 @@ impl Host {
                 group_id: group.clone(),
             },
             groups: BTreeMap::from([(group.clone(), Group::new(group.clone(), true))]),
-            left: Tools::default(),
-            right: Tools::default(),
+            sidebars: Sidebars::default(),
             dialogs: vec![],
             focused_group_id: group,
             zoom_group_id: None,
@@ -349,8 +529,7 @@ impl Host {
         self.ordered_groups()
             .iter()
             .flat_map(|id| self.groups[id].view_ids.clone())
-            .chain(self.left.view_ids())
-            .chain(self.right.view_ids())
+            .chain(self.sidebars.view_ids())
             .chain(self.dialogs.clone())
             .collect()
     }
@@ -400,12 +579,7 @@ impl Host {
         for g in self.groups.values_mut() {
             g.remove(view);
         }
-        for tools in [&mut self.left, &mut self.right] {
-            tools.entries.retain(|e| e.view_id.as_deref() != Some(view));
-            if tools.active_view_id.as_deref() == Some(view) {
-                tools.active_view_id = None;
-            }
-        }
+        self.sidebars.take_view(view);
         let empty = self
             .groups
             .values()
@@ -433,12 +607,7 @@ impl Host {
         for g in self.groups.values_mut() {
             g.remove(view);
         }
-        for tools in [&mut self.left, &mut self.right] {
-            tools.entries.retain(|e| e.view_id.as_deref() != Some(view));
-            if tools.active_view_id.as_deref() == Some(view) {
-                tools.active_view_id = None;
-            }
-        }
+        self.sidebars.take_view(view);
         let g = self.groups.get_mut(group).unwrap();
         g.view_ids.insert(index.min(g.view_ids.len()), view.into());
         g.explicit_empty = false;
@@ -453,125 +622,133 @@ impl Host {
         Ok(())
     }
     pub fn tool_key(&self, view: &str) -> Option<&str> {
-        self.left
-            .entries
-            .iter()
-            .chain(&self.right.entries)
+        self.sidebars
+            .entries()
             .find(|e| e.view_id.as_deref() == Some(view))
             .map(|e| e.definition_key.as_str())
     }
-    pub fn tool_side(&self, key: &str) -> Option<&str> {
-        if self.left.entries.iter().any(|e| e.definition_key == key) {
-            Some("left")
-        } else if self.right.entries.iter().any(|e| e.definition_key == key) {
-            Some("right")
-        } else {
-            None
+    pub fn tool_location(&self, key: &str) -> Option<DockLocation> {
+        self.sidebars.location(key)
+    }
+    pub fn has_content(&self) -> bool {
+        !self.view_ids().is_empty() || self.sidebars.entries().next().is_some()
+    }
+    pub fn release(&mut self, view: &str) {
+        let slot = self.sidebars.view_location(view).and_then(|l| {
+            self.sidebars
+                .group(l)
+                .entries
+                .iter()
+                .position(|e| e.view_id.as_deref() == Some(view))
+                .map(|i| {
+                    (
+                        l,
+                        i,
+                        self.sidebars.group(l).entries[i].definition_key.clone(),
+                    )
+                })
+        });
+        self.remove(view);
+        if let Some((l, i, key)) = slot {
+            let g = self.sidebars.group_mut(l);
+            g.entries.insert(
+                i.min(g.entries.len()),
+                ToolSlot {
+                    definition_key: key,
+                    view_id: None,
+                },
+            );
         }
     }
     pub fn dock(
         &mut self,
         view: &str,
         key: &str,
-        side: &str,
+        location: DockLocation,
         activate: bool,
     ) -> Result<(), String> {
-        if !["left", "right"].contains(&side) {
-            return Err("无效停靠侧".into());
-        }
+        let mut next = self.clone();
         if key.is_empty()
             || key.len() > 256
-            || (self.tool_side(key).is_none()
-                && self.left.entries.len() + self.right.entries.len() >= 128)
+            || (next.tool_location(key).is_none() && next.sidebars.entries().count() >= 128)
         {
             return Err("工具槽位无效或超出额度".into());
         }
-        let index = if side == "left" {
-            &self.left
-        } else {
-            &self.right
+        let at = next
+            .sidebars
+            .group(location)
+            .entries
+            .iter()
+            .position(|e| e.definition_key == key);
+        next.remove(view);
+        for (_, g) in next.sidebars.groups_mut() {
+            g.hide(key);
+            g.entries.retain(|e| e.definition_key != key);
         }
-        .entries
-        .iter()
-        .position(|e| e.definition_key == key);
-        self.remove(view);
-        self.left.entries.retain(|e| e.definition_key != key);
-        self.right.entries.retain(|e| e.definition_key != key);
-        let tools = if side == "left" {
-            &mut self.left
-        } else {
-            &mut self.right
-        };
-        tools.entries.insert(
-            index
-                .unwrap_or(tools.entries.len())
-                .min(tools.entries.len()),
+        let g = next.sidebars.group_mut(location);
+        g.entries.insert(
+            at.unwrap_or(g.entries.len()).min(g.entries.len()),
             ToolSlot {
                 definition_key: key.into(),
                 view_id: Some(view.into()),
             },
         );
         if activate {
-            tools.active_view_id = Some(view.into());
+            g.expanded_key = Some(key.into());
         }
-        self.revision += 1;
-        Ok(())
-    }
-    pub fn move_tool(&mut self, key: &str, side: &str, before: Option<&str>) -> Result<(), String> {
-        let mut next = self.clone();
-        next.move_tool_inner(key, side, before)?;
+        next.revision = self.revision + 1;
         next.validate()?;
         *self = next;
         Ok(())
     }
-    fn move_tool_inner(
+    pub fn move_tool(
         &mut self,
         key: &str,
-        side: &str,
+        location: DockLocation,
         before: Option<&str>,
     ) -> Result<(), String> {
-        if !["left", "right"].contains(&side) {
-            return Err("无效停靠侧".into());
-        }
-        let source = self.tool_side(key).ok_or("工具位置已改变")?.to_owned();
-        let original = self.clone();
-        let from = if source == "left" {
-            &mut self.left
-        } else {
-            &mut self.right
-        };
-        let at = from
+        let mut next = self.clone();
+        let source = next.tool_location(key).ok_or("工具位置已改变")?;
+        let from = next.sidebars.group_mut(source);
+        let index = from
             .entries
             .iter()
             .position(|e| e.definition_key == key)
-            .unwrap();
-        let entry = from.entries.remove(at);
-        let active = entry.view_id.is_some() && from.active_view_id == entry.view_id;
-        if source != side && active {
-            from.active_view_id = None;
+            .ok_or("工具位置已改变")?;
+        let entry = from.entries.remove(index);
+        let expanded = from.expanded_key.as_deref() == Some(key);
+        if source != location {
+            from.hide(key);
         }
-        let target = if side == "left" {
-            &mut self.left
-        } else {
-            &mut self.right
-        };
-        let at = match before {
-            Some(b) if b == key => at.min(target.entries.len()),
-            Some(b) => target
+        let to = next.sidebars.group_mut(location);
+        let index = match before {
+            Some(b) if b == key => index.min(to.entries.len()),
+            Some(b) => to
                 .entries
                 .iter()
                 .position(|e| e.definition_key == b)
                 .ok_or("目标工具顺序已改变")?,
-            None => target.entries.len(),
+            None => to.entries.len(),
         };
-        if source != side && active {
-            target.active_view_id = entry.view_id.clone();
+        if source != location && expanded {
+            to.expanded_key = Some(key.into());
         }
-        target.entries.insert(at, entry);
-        if self.left != original.left || self.right != original.right {
+        to.entries.insert(index, entry);
+        next.validate()?;
+        if next.sidebars != self.sidebars {
+            next.revision = self.revision + 1;
+            *self = next;
+        }
+        Ok(())
+    }
+    pub fn hide_tool(&mut self, key: &str) -> Result<(), String> {
+        let l = self.tool_location(key).ok_or("工具位置已改变")?;
+        let g = self.sidebars.group_mut(l);
+        if g.expanded_key.as_deref() == Some(key) {
+            g.expanded_key = None;
             self.revision += 1;
         }
-        self.validate()
+        Ok(())
     }
     pub fn select(&mut self, view: &str) -> Result<(), String> {
         if let Some(group) = self.group_of(view) {
@@ -582,16 +759,19 @@ impl Host {
             }
             self.groups.get_mut(&group).unwrap().active_view_id = Some(view.into());
             self.focused_group_id = group;
-        } else if self.left.view_ids().iter().any(|id| id == view) {
-            if self.left.active_view_id.as_deref() == Some(view) {
+        } else if let Some(location) = self.sidebars.view_location(view) {
+            let g = self.sidebars.group_mut(location);
+            let key = g
+                .entries
+                .iter()
+                .find(|e| e.view_id.as_deref() == Some(view))
+                .unwrap()
+                .definition_key
+                .clone();
+            if g.expanded_key.as_ref() == Some(&key) {
                 return Ok(());
             }
-            self.left.active_view_id = Some(view.into());
-        } else if self.right.view_ids().iter().any(|id| id == view) {
-            if self.right.active_view_id.as_deref() == Some(view) {
-                return Ok(());
-            }
-            self.right.active_view_id = Some(view.into());
+            g.expanded_key = Some(key);
         } else if !self.dialogs.iter().any(|id| id == view) {
             return Err("页面不属于此工作台".into());
         }
@@ -659,12 +839,53 @@ impl Host {
         *self = next;
         Ok(())
     }
+    pub fn merge_tool_slots(&mut self, other: &Sidebars, collapsed: bool) -> Result<(), String> {
+        let mut next = self.sidebars.clone();
+        for (location, b) in other.groups() {
+            for entry in &b.entries {
+                if let Some(existing_location) = next.location(&entry.definition_key) {
+                    let a = next.group_mut(existing_location);
+                    let index = a
+                        .entries
+                        .iter()
+                        .position(|e| e.definition_key == entry.definition_key)
+                        .unwrap();
+                    if a.entries[index].view_id.is_some() && entry.view_id.is_some() {
+                        return Err("工具存在重复布局位置".into());
+                    }
+                    if entry.view_id.is_none() {
+                        continue;
+                    }
+                    a.hide(&entry.definition_key);
+                    a.entries.remove(index);
+                }
+                next.group_mut(location).entries.push(entry.clone());
+            }
+            let a = next.group_mut(location);
+            if !collapsed
+                && a.expanded_key.is_none()
+                && b.expanded_key
+                    .as_ref()
+                    .is_some_and(|key| a.entries.iter().any(|e| &e.definition_key == key))
+            {
+                a.expanded_key = b.expanded_key.clone();
+            }
+        }
+        if next.entries().count() > 128 {
+            return Err("工具槽位超出额度".into());
+        }
+        self.sidebars = next;
+        Ok(())
+    }
     pub fn merge_host(&mut self, other: Self, split_id: String) -> Result<(), String> {
         let mut next = self.clone();
-        if next.view_ids().is_empty() && next.groups.len() == 1 {
+        let empty = !next.has_content();
+        if next.groups.len() == 1 && next.groups.values().all(|g| g.view_ids.is_empty()) {
             next.center = other.center;
             next.groups = other.groups;
             next.focused_group_id = other.focused_group_id;
+        } else if other.groups.len() == 1 && other.groups.values().all(|g| g.view_ids.is_empty()) {
+            // A tool-only host contributes no empty central split.
         } else {
             if next.groups.keys().any(|id| other.groups.contains_key(id)) {
                 return Err("标签组标识重复".into());
@@ -678,26 +899,13 @@ impl Host {
             };
             next.groups.extend(other.groups);
         }
-        for (a, b) in [(&mut next.left, other.left), (&mut next.right, other.right)] {
-            for entry in b.entries {
-                if let Some(existing) = a
-                    .entries
-                    .iter()
-                    .position(|e| e.definition_key == entry.definition_key)
-                {
-                    if a.entries[existing].view_id.is_some() && entry.view_id.is_some() {
-                        return Err("工具存在重复布局位置".into());
-                    }
-                    if entry.view_id.is_none() {
-                        continue;
-                    }
-                    a.entries.remove(existing);
-                }
-                a.entries.push(entry);
-            }
-            if b.active_view_id.is_some() {
-                a.active_view_id = b.active_view_id;
-            }
+        if empty {
+            next.layout = other.layout.clone();
+        }
+        next.merge_tool_slots(&other.sidebars, false)?;
+        if empty {
+            next.sidebars.left.ratio = other.sidebars.left.ratio;
+            next.sidebars.right.ratio = other.sidebars.right.ratio;
         }
         next.zoom_group_id = None;
         next.revision += 1;
@@ -737,21 +945,21 @@ impl Host {
                 return Err("活动页面不在标签组中".into());
             }
         }
-        for tools in [&self.left, &self.right] {
+        for (_, tools) in self.sidebars.groups() {
             if tools
-                .active_view_id
+                .expanded_key
                 .as_ref()
-                .is_some_and(|id| !tools.view_ids().contains(id))
+                .is_some_and(|key| !tools.entries.iter().any(|e| &e.definition_key == key))
             {
                 return Err("活动工具不在停靠组中".into());
             }
         }
-        let slots: Vec<_> = self
-            .left
-            .entries
-            .iter()
-            .chain(&self.right.entries)
-            .collect();
+        for panel in [&self.sidebars.left, &self.sidebars.right] {
+            if !panel.ratio.is_finite() || !(0.05..=0.95).contains(&panel.ratio) {
+                return Err("工具区域比例无效".into());
+            }
+        }
+        let slots: Vec<_> = self.sidebars.entries().collect();
         if slots.len() > 128
             || slots
                 .iter()
@@ -817,7 +1025,8 @@ mod tests {
         let mut h = Host::new("h".into());
         let root = h.focused_group_id.clone();
         h.place("tool", &root, 0, true).unwrap();
-        h.dock("tool", "test:tool", "right", true).unwrap();
+        h.dock("tool", "test:tool", DockLocation::RIGHT_TOP, true)
+            .unwrap();
         assert_eq!(h.view_ids(), vec!["tool"]);
         assert!(h.active_view().is_none());
         h.validate().unwrap();
@@ -851,24 +1060,31 @@ mod tests {
     #[test]
     fn slot_order_and_activity_are_atomic_and_noop_keeps_revision() {
         let mut h = Host::new("h".into());
-        h.left.entries.push(ToolSlot {
+        h.sidebars.left.top.entries.push(ToolSlot {
             definition_key: "a".into(),
             view_id: None,
         });
-        h.dock("b-view", "b", "left", true).unwrap();
-        h.dock("c-view", "c", "right", true).unwrap();
+        h.dock("b-view", "b", DockLocation::LEFT_TOP, true).unwrap();
+        h.dock("c-view", "c", DockLocation::RIGHT_TOP, true)
+            .unwrap();
         let before = h.clone();
-        assert!(h.move_tool("a", "right", Some("missing")).is_err());
+        assert!(h
+            .move_tool("a", DockLocation::RIGHT_TOP, Some("missing"))
+            .is_err());
         assert_eq!(h, before);
-        h.move_tool("a", "left", Some("b")).unwrap();
+        h.move_tool("a", DockLocation::LEFT_TOP, Some("b")).unwrap();
         assert_eq!(h, before);
-        h.move_tool("a", "right", Some("c")).unwrap();
-        assert_eq!(h.right.active_view_id.as_deref(), Some("c-view"));
-        h.move_tool("b", "right", Some("c")).unwrap();
-        assert!(h.left.active_view_id.is_none());
-        assert_eq!(h.right.active_view_id.as_deref(), Some("b-view"));
+        h.move_tool("a", DockLocation::RIGHT_TOP, Some("c"))
+            .unwrap();
+        assert_eq!(h.sidebars.right.top.active_view_id(), Some("c-view"));
+        h.move_tool("b", DockLocation::RIGHT_TOP, Some("c"))
+            .unwrap();
+        assert!(h.sidebars.left.top.expanded_key.is_none());
+        assert_eq!(h.sidebars.right.top.active_view_id(), Some("b-view"));
         assert_eq!(
-            h.right
+            h.sidebars
+                .right
+                .top
                 .entries
                 .iter()
                 .map(|e| e.definition_key.as_str())
@@ -876,7 +1092,7 @@ mod tests {
             vec!["a", "b", "c"]
         );
         let before = h.clone();
-        h.move_tool("c", "right", None).unwrap();
+        h.move_tool("c", DockLocation::RIGHT_TOP, None).unwrap();
         assert_eq!(h, before);
     }
 }

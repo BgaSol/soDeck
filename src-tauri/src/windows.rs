@@ -1,4 +1,5 @@
 //! Native window coordination and physical screen-coordinate tab hit testing.
+use crate::workbench_layout::DockLocation;
 use crate::{desktop_shell::DesktopShell, workspaces::Projection, AppCore};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -87,6 +88,9 @@ mod geometry_tests {
 pub struct DockRect {
     pub workspace_id: String,
     pub side: String,
+    pub zone: String,
+    pub host_id: String,
+    pub revision: u64,
     pub x: f64,
     pub y: f64,
     pub width: f64,
@@ -153,6 +157,9 @@ pub enum DropTarget {
         window_id: String,
         workspace_id: String,
         side: String,
+        zone: String,
+        host_id: String,
+        revision: u64,
         before_tool_key: Option<String>,
     },
 }
@@ -335,6 +342,8 @@ impl DesktopWindows {
         source: &str,
         context: &crate::workspaces::Context,
     ) -> Result<(), String> {
+        let containers =
+            crate::workbench_memory::declared_containers(&self.core.snapshot().plugins);
         let saved = {
             let mut state = self.core.workbench_state();
             state.workspaces.validate_owned(source, context)?;
@@ -372,13 +381,14 @@ impl DesktopWindows {
                         continue;
                     }
                     let target = format!("workspace-{}", self.core.next_id());
+                    let saved = saved.clone().compatible(&containers);
                     let mut host = saved.seed(format!("{}@{target}", context.workspace_id))?;
                     saved.seed_order(&mut host, &w.preferences);
-                    for tools in [&mut host.left, &mut host.right] {
+                    for (_, tools) in host.sidebars.groups_mut() {
                         tools.entries.retain(|e| {
                             !w.hosts
                                 .values()
-                                .any(|h| h.tool_side(&e.definition_key).is_some())
+                                .any(|h| h.tool_location(&e.definition_key).is_some())
                                 && !w.views.iter().any(|v| {
                                     v.definition_key == e.definition_key
                                         && w.view_window(&v.id).is_some()
@@ -442,9 +452,9 @@ impl DesktopWindows {
                                 v.definition_key == *key
                                     && w.view_window(&v.id).is_some_and(|window| window != target)
                             })
-                            || w.hosts
-                                .iter()
-                                .any(|(window, h)| window != &target && h.tool_side(key).is_some())
+                            || w.hosts.iter().any(|(window, h)| {
+                                window != &target && h.tool_location(key).is_some()
+                            })
                         {
                             continue;
                         }
@@ -653,6 +663,22 @@ impl DesktopWindows {
                     .context
                     .clone(),
             );
+            if destination.target_host_id.is_some() || destination.target_revision.is_some() {
+                let ui = self.core.ui_state();
+                let h = ui
+                    .workspaces
+                    .get(&context.workspace_id)
+                    .ok_or("工作台已关闭")?
+                    .host(source)?;
+                if destination
+                    .target_host_id
+                    .as_ref()
+                    .is_some_and(|id| &h.id != id)
+                    || destination.target_revision.is_some_and(|r| h.revision != r)
+                {
+                    return Err("目标工具区域已改变".into());
+                }
+            }
             let mut action = match scope {
                 crate::workbench_move::Scope::View { id } => {
                     let edge = destination.edge.as_deref().unwrap_or("center");
@@ -661,8 +687,8 @@ impl DesktopWindows {
                         let w = &ui.workspaces[&context.workspace_id];
                         let host = w.host(source)?;
                         let key = ui.resource_view(&id)?.definition_key.clone();
-                        if host.tool_side(&key).is_some() {
-                            serde_json::json!({"op":"moveTool","requestId":request_id.as_ref().cloned().unwrap_or_else(||self.core.next_id()),"key":key,"side":side,"beforeKey":destination.before_tool_key,"revision":destination.source_revision.unwrap_or(host.revision)})
+                        if host.tool_location(&key).is_some() {
+                            serde_json::json!({"op":"moveTool","requestId":request_id.as_ref().cloned().unwrap_or_else(||self.core.next_id()),"key":key,"side":side,"zone":destination.zone,"hostId":host.id,"beforeKey":destination.before_tool_key,"revision":destination.source_revision.unwrap_or(host.revision)})
                         } else {
                             serde_json::json!({"op":"dock","viewId":id,"side":side,"beforeKey":destination.before_tool_key,"revision":destination.source_revision.unwrap_or(host.revision)})
                         }
@@ -1507,7 +1533,7 @@ pub fn hit_group(
 pub fn hit_dock(label: &str, docks: &[DockRect], x: f64, y: f64, workspace: &str) -> DropTarget {
     for dock in docks {
         if dock.workspace_id == workspace
-            && ["left", "right"].contains(&dock.side.as_str())
+            && DockLocation::parse(&dock.side, &dock.zone).is_ok()
             && x.is_finite()
             && y.is_finite()
             && x >= dock.x
@@ -1519,6 +1545,9 @@ pub fn hit_dock(label: &str, docks: &[DockRect], x: f64, y: f64, workspace: &str
                 window_id: label.into(),
                 workspace_id: workspace.into(),
                 side: dock.side.clone(),
+                zone: dock.zone.clone(),
+                host_id: dock.host_id.clone(),
+                revision: dock.revision,
                 before_tool_key: dock
                     .tools
                     .iter()
@@ -1610,18 +1639,6 @@ pub fn workspace_activate(
         .activate(window.label(), id.as_deref())?;
     desktop.core.workspace_changed();
     Ok(())
-}
-#[tauri::command]
-pub fn workspace_layout(
-    window: WebviewWindow,
-    desktop: State<DesktopWindows>,
-    id: String,
-    side: String,
-    width: u16,
-) -> Result<crate::workspaces::LayoutCommit, String> {
-    desktop
-        .core
-        .workspace_resize(window.label(), &id, &side, width)
 }
 #[tauri::command]
 pub async fn workspace_move(
@@ -1910,7 +1927,10 @@ pub async fn workspace_drag_finish(
             "标签落点已失效，已取消拖动，请重试",
         ));
     }
-    if let DropTarget::Strip { window_id, .. } | DropTarget::Group { window_id, .. } = &target {
+    if let DropTarget::Strip { window_id, .. }
+    | DropTarget::Group { window_id, .. }
+    | DropTarget::Dock { window_id, .. } = &target
+    {
         let (sender, receiver) = tokio::sync::oneshot::channel();
         desktop
             .settling
@@ -1996,6 +2016,7 @@ pub async fn workspace_drag_finish(
                     edge: Some(edge),
                     index: Some(index),
                     side: None,
+                    zone: None,
                     ..destination
                 },
                 Some(token),
@@ -2003,6 +2024,9 @@ pub async fn workspace_drag_finish(
             DropTarget::Dock {
                 window_id,
                 side,
+                zone,
+                host_id,
+                revision,
                 before_tool_key,
                 ..
             } => desktop.move_scope_request(
@@ -2015,6 +2039,9 @@ pub async fn workspace_drag_finish(
                 scope,
                 crate::workbench_move::Destination {
                     side: Some(side),
+                    zone: Some(zone),
+                    target_host_id: Some(host_id),
+                    target_revision: Some(revision),
                     before_tool_key,
                     ..destination
                 },

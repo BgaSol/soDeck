@@ -20,7 +20,9 @@ fn tool_tab_hide_requires_original_group_and_keeps_the_resource() {
     let w = f.open("Tool tab");
     let snapshot = f.core.ui_snapshot("main").unwrap();
     let ui = &snapshot["workspaces"][&w.context.workspace_id];
-    let id = ui["left"].as_str().unwrap();
+    let id = ui["host"]["sidebars"]["left"]["top"]["activeViewId"]
+        .as_str()
+        .unwrap();
     let group = ui["host"]["focusedGroupId"].as_str().unwrap();
     let target = json!({"context":w.context,"hostId":ui["host"]["id"],"groupId":group});
     f.core
@@ -453,7 +455,14 @@ fn hidden_background_mount_has_no_surface_and_does_not_block_a_move() {
     };
     let ui = f.core.ui_state();
     let state = &ui.workspaces[&w.context.workspace_id];
-    assert!(state.host("main").unwrap().right.active_view_id.is_none());
+    assert!(state
+        .host("main")
+        .unwrap()
+        .sidebars
+        .right
+        .top
+        .expanded_key
+        .is_none());
     assert!(!state.views[0].ui_requested);
     assert_eq!(state.views.len(), 1);
     assert!(ui.target_ready(&w.context.workspace_id, "secondary"));
@@ -550,7 +559,7 @@ fn legacy_tool_defaults_follow_the_plugin_but_explicit_sides_and_saved_docks_sur
     fs::write(
         f.root.join("data/ui-layout.json"),
         json!({"schemaVersion":1,"definitions":{
-            "test.ui:browser":{"side":"left","pinned":true,"startup":"reveal","order":0}
+            "test.ui:browser":{"side":"left","zone":"top","pinned":true,"startup":"reveal","order":0}
         }})
         .to_string(),
     )
@@ -570,22 +579,23 @@ fn legacy_tool_defaults_follow_the_plugin_but_explicit_sides_and_saved_docks_sur
     };
     assert_eq!(side(&w.context.workspace_id), "right");
     let state = f.core.ui_snapshot("main").unwrap();
-    let view = state["workspaces"][&w.context.workspace_id]["right"]
+    let view = state["workspaces"][&w.context.workspace_id]["host"]["sidebars"]["right"]["top"]
+        ["activeViewId"]
         .as_str()
         .unwrap();
     f.core
         .ui_action(
             "main",
             &w.context,
-            json!({"op":"dock","viewId":view,"side":"left"}),
+            json!({"op":"dock","viewId":view,"side":"left","zone":"top"}),
         )
         .unwrap();
     assert_eq!(side(&w.context.workspace_id), "left");
     let memory = sodeck::workbench_memory::Memory::open(&f.root.join("data"));
     assert_eq!(
         memory.primary(&w.context.server_id).unwrap().tools["test.ui:browser"]
-            .side
-            .as_deref(),
+            .location()
+            .map(|l| l.side_name()),
         Some("left")
     );
 
@@ -593,7 +603,7 @@ fn legacy_tool_defaults_follow_the_plugin_but_explicit_sides_and_saved_docks_sur
         .ui_action(
             "main",
             &w.context,
-            json!({"op":"preference","key":"test.ui:browser","side":"left"}),
+            json!({"op":"preference","key":"test.ui:browser","side":"left","zone":"top"}),
         )
         .unwrap();
     let explicit = f.open("explicit-default");
@@ -748,7 +758,8 @@ impl Fixture {
         self.load().unwrap();
         let workspace = self.open("RPC");
         let state = self.core.ui_snapshot("main").unwrap();
-        let view = state["workspaces"][&workspace.context.workspace_id]["left"]
+        let view = state["workspaces"][&workspace.context.workspace_id]["host"]["sidebars"]["left"]
+            ["top"]["activeViewId"]
             .as_str()
             .unwrap();
         let result = self.core.ui_attach("main", view).unwrap();
@@ -815,7 +826,7 @@ fn commands_scope_identical_request_ids_to_real_origins_and_can_reenter_provider
     f.load().unwrap();
     let w = f.open("origins");
     let browser = f.core.ui_snapshot("main").unwrap()["workspaces"][&w.context.workspace_id]
-        ["left"]
+        ["host"]["sidebars"]["left"]["top"]["activeViewId"]
         .as_str()
         .unwrap()
         .to_owned();
@@ -1311,7 +1322,8 @@ fn behavior_can_return_no_page_or_select_a_different_declared_view() {
     assert_eq!(result["status"], "completed");
     assert_eq!(
         result["viewId"],
-        f.core.ui_snapshot("main").unwrap()["workspaces"][&w.context.workspace_id]["left"]
+        f.core.ui_snapshot("main").unwrap()["workspaces"][&w.context.workspace_id]["host"]
+            ["sidebars"]["left"]["top"]["activeViewId"]
     );
     let other = f.open("other");
     let other_view = f.core.ui_snapshot("main").unwrap()["workspaces"][&other.context.workspace_id]
@@ -1589,7 +1601,8 @@ fn plugin_request_can_reenter_the_same_plugin_without_blocking_its_response_read
     f.load().unwrap();
     let workspace = f.open("RPC");
     let state = f.core.ui_snapshot("main").unwrap();
-    let view_id = state["workspaces"][&workspace.context.workspace_id]["left"]
+    let view_id = state["workspaces"][&workspace.context.workspace_id]["host"]["sidebars"]["left"]
+        ["top"]["activeViewId"]
         .as_str()
         .unwrap()
         .to_owned();
@@ -1744,7 +1757,8 @@ fn defaults_resource_identity_retry_and_move_preserve_view_and_reject_old_surfac
     );
     let c = f.open("C");
     let state = f.core.ui_snapshot("main").unwrap();
-    let browser = state["workspaces"][&c.context.workspace_id]["left"]
+    let browser = state["workspaces"][&c.context.workspace_id]["host"]["sidebars"]["left"]["top"]
+        ["activeViewId"]
         .as_str()
         .unwrap();
     assert!(f
@@ -1840,7 +1854,7 @@ fn save_failure_cancels_whole_close_and_layout_is_persisted_without_sessions() {
         .ui_action(
             "main",
             &a.context,
-            json!({"op":"preference","key":"test.ui:browser","side":"right","pinned":false}),
+            json!({"op":"preference","key":"test.ui:browser","side":"right","zone":"top","pinned":false}),
         )
         .unwrap();
     f.core.ui_state().save_widths(300, 280).unwrap();
@@ -1941,14 +1955,15 @@ fn relocated_tool_entry_uses_actual_side_and_excludes_editor_locate_entry() {
     let f = v2_fixture();
     let w = f.open("tool-entry");
     let initial = f.core.ui_snapshot("main").unwrap();
-    let id = initial["workspaces"][&w.context.workspace_id]["left"]
+    let id = initial["workspaces"][&w.context.workspace_id]["host"]["sidebars"]["left"]["top"]
+        ["activeViewId"]
         .as_str()
         .unwrap();
     f.core
         .ui_action(
             "main",
             &w.context,
-            json!({"op":"dock","viewId":id,"side":"right"}),
+            json!({"op":"dock","viewId":id,"side":"right","zone":"top"}),
         )
         .unwrap();
     let snapshot = f.core.ui_snapshot("main").unwrap();
@@ -1971,14 +1986,16 @@ fn tool_toggle_and_hide_use_actual_dock_after_moving_without_changing_default_si
     let id = f.core.ui_state().workspaces[&w.context.workspace_id]
         .host("main")
         .unwrap()
+        .sidebars
         .left
+        .top
         .view_ids()[0]
         .clone();
     f.core
         .ui_action(
             "main",
             &w.context,
-            json!({"op":"dock","viewId":id,"side":"right"}),
+            json!({"op":"dock","viewId":id,"side":"right","zone":"top"}),
         )
         .unwrap();
     assert_eq!(
@@ -1995,8 +2012,10 @@ fn tool_toggle_and_hide_use_actual_dock_after_moving_without_changing_default_si
     assert!(f.core.ui_state().workspaces[&w.context.workspace_id]
         .host("main")
         .unwrap()
+        .sidebars
         .right
-        .active_view_id
+        .top
+        .expanded_key
         .is_none());
     f.core
         .ui_action(
@@ -2012,8 +2031,11 @@ fn tool_toggle_and_hide_use_actual_dock_after_moving_without_changing_default_si
     let host = state.workspaces[&w.context.workspace_id]
         .host("main")
         .unwrap();
-    assert!(host.right.view_ids().contains(&id) && host.right.active_view_id.is_none());
-    assert!(!host.left.view_ids().contains(&id));
+    assert!(
+        host.sidebars.right.top.view_ids().contains(&id)
+            && host.sidebars.right.top.expanded_key.is_none()
+    );
+    assert!(!host.sidebars.left.top.view_ids().contains(&id));
 }
 
 #[test]
@@ -2035,7 +2057,7 @@ fn tool_slots_move_without_creating_views_and_receipts_preserve_the_committed_re
     let unchanged = f.core.ui_snapshot("main").unwrap()["workspaces"][&other.context.workspace_id]
         ["host"]
         .clone();
-    let action = json!({"op":"moveTool","requestId":"empty-slot","key":"test.ui:second","side":"right","beforeKey":null,"revision":before["host"]["revision"]});
+    let action = json!({"op":"moveTool","requestId":"empty-slot","key":"test.ui:second","side":"right","zone":"top","beforeKey":null,"revision":before["host"]["revision"],"hostId":before["host"]["id"]});
     let result = f
         .core
         .ui_action("main", &w.context, action.clone())
@@ -2047,8 +2069,8 @@ fn tool_slots_move_without_creating_views_and_receipts_preserve_the_committed_re
         moved["views"].as_array().unwrap().len(),
         before["views"].as_array().unwrap().len()
     );
-    assert!(moved["right"].is_null());
-    assert!(moved["host"]["right"]["entries"][0]["viewId"].is_null());
+    assert!(moved["host"]["sidebars"]["right"]["top"]["activeViewId"].is_null());
+    assert!(moved["host"]["sidebars"]["right"]["top"]["entries"][0]["viewId"].is_null());
     assert_eq!(
         f.core
             .ui_action("main", &w.context, action.clone())
@@ -2078,7 +2100,7 @@ fn tool_slots_move_without_creating_views_and_receipts_preserve_the_committed_re
         ("bad-before", "test.ui:third", "right", json!("missing")),
         ("bad-side", "test.ui:third", "bottom", Value::Null),
     ] {
-        assert_eq!(f.core.ui_action("main", &w.context, json!({"op":"moveTool","requestId":request,"key":key,"side":side,"beforeKey":before_key,"revision":moved["host"]["revision"]})).unwrap()["status"], "failed");
+        assert_eq!(f.core.ui_action("main", &w.context, json!({"op":"moveTool","requestId":request,"key":key,"side":side,"zone":"top","beforeKey":before_key,"revision":moved["host"]["revision"],"hostId":moved["host"]["id"]})).unwrap()["status"], "failed");
         assert_eq!(snapshot()["host"], moved["host"]);
     }
     let opened = f
@@ -2090,26 +2112,35 @@ fn tool_slots_move_without_creating_views_and_receipts_preserve_the_committed_re
         )
         .unwrap()["viewId"]
         .clone();
-    assert_eq!(snapshot()["right"], opened);
-    let state = snapshot();
-    f.core.ui_action("main", &w.context, json!({"op":"moveTool","requestId":"visible-slot","key":"test.ui:browser","side":"right","beforeKey":"test.ui:second","revision":state["host"]["revision"]})).unwrap();
-    let state = snapshot();
-    assert!(state["left"].is_null());
-    assert_eq!(state["right"], before["left"]);
     assert_eq!(
-        state["host"]["right"]["entries"][0]["definitionKey"],
+        snapshot()["host"]["sidebars"]["right"]["top"]["activeViewId"],
+        opened
+    );
+    let state = snapshot();
+    f.core.ui_action("main", &w.context, json!({"op":"moveTool","requestId":"visible-slot","key":"test.ui:browser","side":"right","zone":"top","beforeKey":"test.ui:second","revision":state["host"]["revision"],"hostId":state["host"]["id"]})).unwrap();
+    let state = snapshot();
+    assert!(state["host"]["sidebars"]["left"]["top"]["activeViewId"].is_null());
+    assert_eq!(
+        state["host"]["sidebars"]["right"]["top"]["activeViewId"],
+        before["host"]["sidebars"]["left"]["top"]["activeViewId"]
+    );
+    assert_eq!(
+        state["host"]["sidebars"]["right"]["top"]["entries"][0]["definitionKey"],
         "test.ui:browser"
     );
-    f.core.ui_action("main", &w.context, json!({"op":"moveTool","requestId":"hidden-slot","key":"test.ui:second","side":"left","beforeKey":"test.ui:third","revision":state["host"]["revision"]})).unwrap();
-    assert!(snapshot()["left"].is_null());
-    assert_eq!(snapshot()["right"], before["left"]);
+    f.core.ui_action("main", &w.context, json!({"op":"moveTool","requestId":"hidden-slot","key":"test.ui:second","side":"left","zone":"top","beforeKey":"test.ui:third","revision":state["host"]["revision"],"hostId":state["host"]["id"]})).unwrap();
+    assert!(snapshot()["host"]["sidebars"]["left"]["top"]["activeViewId"].is_null());
+    assert_eq!(
+        snapshot()["host"]["sidebars"]["right"]["top"]["activeViewId"],
+        before["host"]["sidebars"]["left"]["top"]["activeViewId"]
+    );
     assert_eq!(
         f.core.ui_snapshot("main").unwrap()["workspaces"][&other.context.workspace_id]["host"],
         unchanged
     );
     let text = fs::read_to_string(f.root.join("data/workbench-layout.json")).unwrap();
     let saved: Value = serde_json::from_str(&text).unwrap();
-    assert_eq!(saved["schemaVersion"], 2);
+    assert_eq!(saved["schemaVersion"], 3);
     assert_eq!(
         saved["servers"][&w.context.server_id]["hosts"]["0"]["tools"]["test.ui:third"]["visible"],
         false
@@ -2135,10 +2166,10 @@ fn tool_slots_move_without_creating_views_and_receipts_preserve_the_committed_re
     let restored =
         f.core.ui_snapshot("main").unwrap()["workspaces"][&reopened.context.workspace_id].clone();
     assert_eq!(
-        restored["host"]["left"]["entries"][0]["definitionKey"],
+        restored["host"]["sidebars"]["left"]["top"]["entries"][0]["definitionKey"],
         "test.ui:second"
     );
-    assert!(restored["host"]["left"]["viewIds"]
+    assert!(restored["host"]["sidebars"]["left"]["top"]["viewIds"]
         .as_array()
         .unwrap()
         .is_empty());
@@ -2159,7 +2190,7 @@ fn local_tool_save_failure_and_deferred_save_retry_never_replay_the_move() {
     let revision = f.core.ui_snapshot("main").unwrap()["workspaces"][&w.context.workspace_id]
         ["host"]["revision"]
         .clone();
-    let result = f.core.ui_action("main", &w.context, json!({"op":"moveTool","requestId":"failed-save","key":"test.ui:browser","side":"right","revision":revision})).unwrap();
+    let result = f.core.ui_action("main", &w.context, json!({"op":"moveTool","requestId":"failed-save","key":"test.ui:browser","side":"right","zone":"top","revision":revision,"hostId":f.core.ui_snapshot("main").unwrap()["workspaces"][&w.context.workspace_id]["host"]["id"]})).unwrap();
     assert_eq!(result["status"], "completed");
     assert_eq!(result["persistence"], "failed");
     assert!(f.core.ui_snapshot("main").unwrap()["layoutSaveError"].is_string());
@@ -2182,7 +2213,7 @@ fn local_tool_save_failure_and_deferred_save_retry_never_replay_the_move() {
     let revision = f.core.ui_snapshot("main").unwrap()["workspaces"][&w.context.workspace_id]
         ["host"]["revision"]
         .clone();
-    let result = f.core.ui_action("main", &w.context, json!({"op":"moveTool","requestId":"deferred-save","key":"test.ui:browser","side":"left","revision":revision})).unwrap();
+    let result = f.core.ui_action("main", &w.context, json!({"op":"moveTool","requestId":"deferred-save","key":"test.ui:browser","side":"left","zone":"top","revision":revision,"hostId":f.core.ui_snapshot("main").unwrap()["workspaces"][&w.context.workspace_id]["host"]["id"]})).unwrap();
     assert_eq!(result["persistence"], "pending");
     f.finish(&plan, "cancel").unwrap();
     sodeck::component_ui::dispatch(&f.core, "main", "retryLayoutSave", json!({})).unwrap();
@@ -2330,7 +2361,8 @@ fn layout_memory_restores_empty_groups_and_tools_without_runtime_identities() {
         .unwrap()
         .to_owned();
     let state = f.core.ui_snapshot("main").unwrap();
-    let tool = state["workspaces"][&w.context.workspace_id]["left"]
+    let tool = state["workspaces"][&w.context.workspace_id]["host"]["sidebars"]["left"]["top"]
+        ["activeViewId"]
         .as_str()
         .unwrap();
     f.core
@@ -2368,7 +2400,7 @@ fn layout_memory_restores_empty_groups_and_tools_without_runtime_identities() {
     assert_eq!(host.groups.len(), 2);
     assert!(host.view_ids().is_empty());
     assert_eq!(serde_json::to_value(&host.center).unwrap()["ratio"], 0.65);
-    assert!(saved.tools["test.ui:browser"].group.is_some());
+    assert!(saved.tools["test.ui:browser"].group().is_some());
     assert!(f.root.join("data/workbench-layout.json.bak").exists());
     let plan = f
         .core
@@ -2802,7 +2834,9 @@ fn return_bookmark_restores_original_group_between_neighboring_tabs_and_tool_doc
     let tool = f.core.ui_state().workspaces[&w.context.workspace_id]
         .host("main")
         .unwrap()
+        .sidebars
         .left
+        .top
         .view_ids()[0]
         .clone();
     let s = f.core.ui_attach("main", &tool).unwrap();
@@ -2816,7 +2850,9 @@ fn return_bookmark_restores_original_group_between_neighboring_tabs_and_tool_doc
         .unwrap()
         .host_mut("main")
         .unwrap()
+        .sidebars
         .left
+        .top
         .entries
         .push(sodeck::workbench_layout::ToolSlot {
             definition_key: "missing.plugin:uncreated".into(),
@@ -2844,7 +2880,10 @@ fn return_bookmark_restores_original_group_between_neighboring_tabs_and_tool_doc
             &Scope::View { id: tool },
         )
         .unwrap();
-    assert_eq!(destination.side.as_deref(), Some("left"));
+    assert_eq!(
+        destination.dock_location().unwrap().map(|l| l.side_name()),
+        Some("left")
+    );
     assert_eq!(
         destination.before_tool_key.as_deref(),
         Some("missing.plugin:uncreated")
@@ -3070,5 +3109,213 @@ fn generation_change_fences_a_prepared_transfer_and_cancel_preserves_source() {
             .view_window(&id)
             .as_deref(),
         Some("main")
+    );
+}
+
+#[test]
+fn four_sidebar_regions_keep_instances_selections_and_saved_geometry_independent() {
+    let f = Fixture::new();
+    let path = f.plugin.join("plugin.json");
+    let mut manifest: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    for id in ["second", "third", "fourth", "fifth"] {
+        manifest["ui"]["views"].as_array_mut().unwrap().push(json!({"id":id,"title":id,"icon":"folder","container":"sidebar","instancePolicy":"perWorkspace","defaultPinned":true}));
+    }
+    fs::write(path, manifest.to_string()).unwrap();
+    f.load().unwrap();
+    let w = f.open("four-regions");
+    let wid = &w.context.workspace_id;
+    let snapshot = || f.core.ui_snapshot("main").unwrap()["workspaces"][wid].clone();
+    let move_tool = |key: &str, side: &str, zone: &str| {
+        let host = snapshot()["host"].clone();
+        let result=f.core.ui_action("main",&w.context,json!({"op":"moveTool","requestId":format!("move-{key}-{side}-{zone}"),"hostId":host["id"],"revision":host["revision"],"key":key,"side":side,"zone":zone})).unwrap();
+        assert_eq!(result["status"], "completed");
+    };
+    let open = |key: &str| {
+        f.core
+            .ui_action(
+                "main",
+                &w.context,
+                json!({"op":"open","requestId":format!("open-{key}"),"key":key}),
+            )
+            .unwrap()["viewId"]
+            .clone()
+    };
+    let initial = snapshot();
+    let browser = initial["host"]["sidebars"]["left"]["top"]["activeViewId"].clone();
+    for (key, side, zone) in [
+        ("test.ui:second", "left", "bottom"),
+        ("test.ui:third", "right", "top"),
+        ("test.ui:fourth", "right", "bottom"),
+        ("test.ui:fifth", "left", "bottom"),
+    ] {
+        move_tool(key, side, zone);
+    }
+    assert_eq!(
+        snapshot()["views"],
+        initial["views"],
+        "Arranging uncreated entries cannot create views"
+    );
+    let second = open("test.ui:second");
+    let third = open("test.ui:third");
+    let fourth = open("test.ui:fourth");
+    let state = snapshot();
+    assert_eq!(
+        state["host"]["sidebars"]["left"]["top"]["activeViewId"],
+        browser
+    );
+    assert_eq!(
+        state["host"]["sidebars"]["left"]["bottom"]["activeViewId"],
+        second
+    );
+    assert_eq!(
+        state["host"]["sidebars"]["right"]["top"]["activeViewId"],
+        third
+    );
+    assert_eq!(
+        state["host"]["sidebars"]["right"]["bottom"]["activeViewId"],
+        fourth
+    );
+    let right_before = state["host"]["sidebars"]["right"].clone();
+    let fifth = open("test.ui:fifth");
+    let state = snapshot();
+    assert_eq!(
+        state["host"]["sidebars"]["left"]["bottom"]["activeViewId"],
+        fifth
+    );
+    assert_eq!(state["host"]["sidebars"]["right"], right_before);
+    assert!(state["views"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|v| v["id"] == second));
+    let terminal = state["editor"].clone();
+    let before = state["host"].clone();
+    assert!(f
+        .core
+        .ui_action(
+            "main",
+            &w.context,
+            json!({"op":"dock","viewId":terminal,"side":"left","zone":"bottom"})
+        )
+        .is_err());
+    assert_eq!(snapshot()["host"], before);
+    let result=f.core.ui_action("main",&w.context,json!({"op":"sidebarSize","requestId":"ratio-four","hostId":before["id"],"revision":before["revision"],"side":"left","kind":"ratio","value":0.7})).unwrap();
+    assert_eq!(result["status"], "completed");
+    f.core
+        .ui_action(
+            "main",
+            &w.context,
+            json!({"op":"collapse","key":"test.ui:fifth","side":"left","zone":"bottom"}),
+        )
+        .unwrap();
+    let state = snapshot();
+    assert_eq!(
+        state["host"]["sidebars"]["left"]["top"]["activeViewId"],
+        browser
+    );
+    assert!(state["host"]["sidebars"]["left"]["bottom"]["activeViewId"].is_null());
+    assert_eq!(
+        state["host"]["sidebars"]["right"]["bottom"]["activeViewId"],
+        fourth
+    );
+    let memory = sodeck::workbench_memory::Memory::open(&f.root.join("data"));
+    let saved = memory.primary(&w.context.server_id).unwrap();
+    assert_eq!(saved.left_ratio, 0.7);
+    assert_eq!(
+        saved.tools["test.ui:fifth"].location().unwrap().zone,
+        sodeck::workbench_layout::Zone::Bottom
+    );
+    assert!(!saved.tools["test.ui:fifth"].visible);
+    let seeded = saved.seed("restored-four".into()).unwrap();
+    assert!(seeded.view_ids().is_empty());
+    assert_eq!(seeded.sidebars.left.bottom.entries.len(), 2);
+    assert_eq!(seeded.sidebars.left.ratio, 0.7);
+}
+
+#[test]
+fn region_transfer_reserves_only_its_region_and_returns_to_the_same_bottom_slot() {
+    let f = v2_fixture();
+    let w = f.open("bottom-return");
+    let wid = &w.context.workspace_id;
+    let state = f.core.ui_snapshot("main").unwrap();
+    let host = state["workspaces"][wid]["host"].clone();
+    let id = host["sidebars"]["left"]["top"]["activeViewId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let surface = f.core.ui_attach("main", &id).unwrap();
+    f.core
+        .ui_surface_ready("main", surface["surfaceId"].as_str().unwrap())
+        .unwrap();
+    let result=f.core.ui_action("main",&w.context,json!({"op":"moveTool","requestId":"bottom-first","hostId":host["id"],"revision":host["revision"],"key":"test.ui:browser","side":"left","zone":"bottom"})).unwrap();
+    assert_eq!(result["status"], "completed");
+    let movement = f
+        .core
+        .prepare_workbench_move(
+            "main",
+            wid,
+            "region-child",
+            0,
+            "region-move".into(),
+            true,
+            sodeck::workbench_move::Scope::View { id: id.clone() },
+            sodeck::workbench_move::Destination {
+                side: Some("right".into()),
+                zone: Some("bottom".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    // A different region remains editable while the source bottom region is reserved.
+    let host = f.core.ui_snapshot("main").unwrap()["workspaces"][wid]["host"].clone();
+    assert!(f
+        .core
+        .ui_action(
+            "main",
+            &w.context,
+            json!({"op":"collapse","key":"test.ui:browser","side":"left","zone":"bottom"})
+        )
+        .is_err());
+    let group = host["focusedGroupId"].clone();
+    assert!(f
+        .core
+        .ui_action(
+            "main",
+            &w.context,
+            json!({"op":"focusGroup","groupId":group})
+        )
+        .is_ok());
+    finish_transfer(&f, &movement, &[id.clone()]);
+    let (window, destination) = f
+        .core
+        .resolve_workbench_return(
+            "region-child",
+            wid,
+            &sodeck::workbench_move::Scope::View { id: id.clone() },
+        )
+        .unwrap();
+    assert_eq!(window, "main");
+    assert_eq!(
+        destination.dock_location().unwrap(),
+        Some(sodeck::workbench_layout::DockLocation::LEFT_BOTTOM)
+    );
+    let returned = f
+        .core
+        .prepare_workbench_move(
+            "region-child",
+            wid,
+            "main",
+            0,
+            "region-return".into(),
+            false,
+            sodeck::workbench_move::Scope::View { id: id.clone() },
+            destination,
+        )
+        .unwrap();
+    finish_transfer(&f, &returned, &[id.clone()]);
+    let state = f.core.ui_snapshot("main").unwrap();
+    assert_eq!(
+        state["workspaces"][wid]["host"]["sidebars"]["left"]["bottom"]["activeViewId"],
+        id
     );
 }

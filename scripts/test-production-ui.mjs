@@ -944,7 +944,7 @@ async function waitUpdate(id,phase) {
     assert.equal(await board.locator('[data-component-action="panel-menu"]').count(),0);
     assert.equal(await board.getByRole('button',{name:'收起文件',exact:true}).count(),1);
     if(theme==='dopamine'&&width===1100)await page.screenshot({path:'artifacts/production-ui/panel-header.png'});
-    const more=board.getByRole('button',{name:'左侧更多组件',exact:true});
+    const more=board.locator('.left-rail .component-more');
     const moreBounds=await more.boundingBox();
     await more.click();const popup=await assertMenuLayout(page,moreBounds,{long:true});
     if(theme==='dopamine'&&width===1100)await page.screenshot({path:'artifacts/production-ui/long-component-menu.png'});
@@ -1178,19 +1178,21 @@ async function waitUpdate(id,phase) {
   assert.equal(await page.locator('#new-workspace').isVisible(), true, 'Pop-out keeps the existing server picker');
   assert.equal(await page.locator('.server-tab-select').isVisible(), true, 'Pop-out keeps server tabs');
   assert.equal(await page.locator('#shell-status').isVisible(), true, 'Pop-out keeps its core connection status');
+  const popoutHost = (await call('component_ui', {window:testWindow, operation:'snapshot', args:{}})).workspaces[workspace.context.workspaceId].host;
   for (const side of ['left', 'right']) {
     const rail = board.locator(`.${side}-rail`);
-    assert.equal(await rail.isVisible(), false, `Pop-out hides the ${side} tool rail`);
-    assert.equal(await rail.evaluate(node => node.getBoundingClientRect().width), 0, `Hidden ${side} tool rail leaves no blank column`);
+    const hasTools = popoutHost.sidebars[side].top.entries.length + popoutHost.sidebars[side].bottom.entries.length > 0;
+    assert.equal(await rail.isVisible(), hasTools, `Pop-out retains the ${side} rail only when it owns tools`);
+    assert.equal(await rail.evaluate(node => node.getBoundingClientRect().width), hasTools ? 42 : 0, `The ${side} rail reserves only its required width`);
   }
   const contentWidths = await board.evaluate(node => ({
     board: node.getBoundingClientRect().width,
-    content: ['.left-panel', '.workbench-center', '.right-panel'].reduce((sum, selector) => sum + node.querySelector(selector).getBoundingClientRect().width, 0),
+    content: ['.left-rail', '.left-panel', '.workbench-center', '.right-panel', '.right-rail'].reduce((sum, selector) => sum + node.querySelector(selector).getBoundingClientRect().width, 0),
   }));
-  assert(Math.abs(contentWidths.board - contentWidths.content) < 1, 'Pop-out content uses the width released by the tool rails');
+  assert(Math.abs(contentWidths.board - contentWidths.content) < 1, 'Pop-out content and required rails use the full available width');
   await checkTitlebarPosition('popout');
   await checkTitlebar();
-  checks.push("Pop-out hides global tools and tool-rail columns; server tabs, picker, status and maximize/restore keep their existing behavior");
+  checks.push("Pop-out hides global tools, retains owned tool entrances and reclaims unused rail columns; server tabs, picker, status and maximize/restore keep their existing behavior");
   }
   assert.deepEqual(errors, []);
   await page.evaluate(()=>sessionStorage.clear());

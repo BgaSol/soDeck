@@ -163,15 +163,19 @@ pub(super) fn same_destination(before: &DropTarget, after: &DropTarget) -> bool 
                 window_id: a,
                 workspace_id: aw,
                 side: aside,
+                zone: azone,
+                host_id: ahost,
                 ..
             },
             DropTarget::Dock {
                 window_id: b,
                 workspace_id: bw,
                 side: bside,
+                zone: bzone,
+                host_id: bhost,
                 ..
             },
-        ) => a == b && aw == bw && aside == bside,
+        ) => a == b && aw == bw && aside == bside && azone == bzone && ahost == bhost,
         (DropTarget::Outside { .. }, DropTarget::Outside { .. })
         | (DropTarget::Invalid, DropTarget::Invalid) => true,
         _ => false,

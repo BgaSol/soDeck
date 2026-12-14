@@ -1651,5 +1651,21 @@
   "connectionChange.failed": "Connection failed",
   "connectionChange.cancelledAttempt": "Cancelled",
   "connectionChange.resultCount": "{count}/{total} connected",
-  "connectionChange.affected": "Affected connections"
+  "connectionChange.affected": "Affected connections",
+  "sidebar.more": "More tools",
+  "sidebar.resize.height": "Adjust sidebar split ratio",
+  "sidebar.unavailable": "Plugin unavailable. Check plugin management.",
+  "sidebar.changed": "Tool location changed. Please try again.",
+  "sidebar.location.left.top": "Left top",
+  "sidebar.move.left.top": "Move to Left top",
+  "sidebar.dock.left.top": "Dock in Left top",
+  "sidebar.location.left.bottom": "Left bottom",
+  "sidebar.move.left.bottom": "Move to Left bottom",
+  "sidebar.dock.left.bottom": "Dock in Left bottom",
+  "sidebar.location.right.top": "Right top",
+  "sidebar.move.right.top": "Move to Right top",
+  "sidebar.dock.right.top": "Dock in Right top",
+  "sidebar.location.right.bottom": "Right bottom",
+  "sidebar.move.right.bottom": "Move to Right bottom",
+  "sidebar.dock.right.bottom": "Dock in Right bottom"
 }

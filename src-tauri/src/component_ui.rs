@@ -1,5 +1,6 @@
 //! Core-owned view identities and layout. Plugin code and business state stay outside the core.
 use crate::localization::{Language, SourceText};
+use crate::workbench_layout::DockLocation;
 use crate::{model::PluginStatus, storage, workspaces::Context, AppCore};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -321,8 +322,6 @@ impl WorkspaceUi {
         json!({"views":self.views.iter().filter(|v| ids.contains(&v.id) || !v.ui_requested).collect::<Vec<_>>(),
           "returnLocations":self.return_locations,"groupReturnLocations":self.group_return_locations,
           "preferences":self.preferences,"host":host,
-          "left":host.and_then(|h| h.left.active_view_id.clone()),
-          "right":host.and_then(|h| h.right.active_view_id.clone()),
           "editor":host.and_then(|h| h.active_view()),
           "otherViews":self.views.iter().filter_map(|v|self.view_window(&v.id).filter(|w|w!=window).map(|w|json!({"id":v.id,"definitionKey":v.definition_key,"title":v.title,"pluginId":v.plugin_id,"titleMessage":v.title_message,"windowId":w}))).collect::<Vec<_>>(),"focusedViewId":self.focused_view_id,"focusedWindowId":self.focused_window_id})
     }

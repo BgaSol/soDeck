@@ -246,8 +246,13 @@ pub fn workspace_roundtrip(
     }
     let a = &opened[0];
     let b = &opened[1];
-    core.workspace_resize("main", &a.context.workspace_id, "left", 280)?;
-    core.workspace_resize("main", &a.context.workspace_id, "right", 250)?;
+    for (side, value) in [("left", 280), ("right", 250)] {
+        let host = core.ui_snapshot("main")?["workspaces"][&a.context.workspace_id]["host"].clone();
+        let result=core.ui_action("main",&a.context,serde_json::json!({"op":"sidebarSize","requestId":core.next_id(),"hostId":host["id"],"revision":host["revision"],"side":side,"kind":"width","value":value}))?;
+        if result["status"] != "completed" {
+            return Err(result.to_string());
+        }
+    }
     let layout = core
         .workspace_projection("main")?
         .workspaces

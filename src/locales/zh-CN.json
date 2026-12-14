@@ -1564,5 +1564,21 @@
   "connectionChange.failed": "连接失败",
   "connectionChange.cancelledAttempt": "已取消",
   "connectionChange.resultCount": "{count}/{total} 台已连接",
-  "connectionChange.affected": "影响的连接"
+  "connectionChange.affected": "影响的连接",
+  "sidebar.more": "更多工具",
+  "sidebar.resize.height": "调整侧栏上下比例",
+  "sidebar.unavailable": "插件不可用，请查看插件管理",
+  "sidebar.changed": "工具位置已改变，请重新操作",
+  "sidebar.location.left.top": "左上",
+  "sidebar.move.left.top": "移动到左上",
+  "sidebar.dock.left.top": "停靠到左上",
+  "sidebar.location.left.bottom": "左下",
+  "sidebar.move.left.bottom": "移动到左下",
+  "sidebar.dock.left.bottom": "停靠到左下",
+  "sidebar.location.right.top": "右上",
+  "sidebar.move.right.top": "移动到右上",
+  "sidebar.dock.right.top": "停靠到右上",
+  "sidebar.location.right.bottom": "右下",
+  "sidebar.move.right.bottom": "移动到右下",
+  "sidebar.dock.right.bottom": "停靠到右下"
 }

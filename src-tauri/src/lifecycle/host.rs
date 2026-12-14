@@ -192,6 +192,20 @@ impl AppCore {
                     .merge_host(host.clone(), format!("recovery-{}", self.next_id()))
                     .is_err()
                 {
+                    // A full central layout still recovers metadata-only tool entries.
+                    let mut slots = host.sidebars.clone();
+                    for (_, g) in slots.groups_mut() {
+                        g.entries.retain(|e| e.view_id.is_none());
+                        g.expanded_key = None;
+                    }
+                    if let Err(error) = existing.merge_tool_slots(&slots, true) {
+                        self.log(
+                            None,
+                            "warn",
+                            "工具入口恢复失败",
+                            Some(json!({"error":error})),
+                        );
+                    }
                     // A full 16-group layout can still recover every instance into its root.
                     let group = existing.focused_group_id.clone();
                     for id in &ids {
@@ -202,7 +216,13 @@ impl AppCore {
                         });
                         if is_tool {
                             let key = &w.views.iter().find(|v| v.id == *id).unwrap().definition_key;
-                            let _ = existing.dock(id, key, "right", false);
+                            let _ = existing.dock(
+                                id,
+                                key,
+                                host.tool_location(key)
+                                    .unwrap_or(crate::workbench_layout::DockLocation::RIGHT_TOP),
+                                false,
+                            );
                         } else if host.dialogs.contains(id) {
                             existing.dialogs.push(id.clone());
                         } else {

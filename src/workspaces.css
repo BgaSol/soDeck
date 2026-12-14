@@ -27,8 +27,6 @@
   .workspace:has(#workspace-content) { display: block; place-items: normal; }
   .server-workbench { display: grid; grid-template-columns: var(--workbench-rail-width,42px) minmax(0,1fr) var(--workbench-rail-width,42px); grid-template-rows: minmax(0,1fr); height: 100%; overflow: hidden; background: var(--canvas); }
   .secondary-window .global-tools { display: none; }
-  .secondary-window .server-workbench { --workbench-rail-width: 0px; }
-  .secondary-window .workbench-rail { visibility: hidden; padding: 0; border: 0; overflow: hidden; }
   .workbench-rail { display: flex; flex-direction: column; align-items: center; padding: 8px 3px; background: var(--sd-rail); }
   .workbench-rail button { border: 0; padding: 7px; background: transparent; }
   .workbench-rail button[aria-expanded="true"] { color: var(--accent); background: var(--accent-bg); }

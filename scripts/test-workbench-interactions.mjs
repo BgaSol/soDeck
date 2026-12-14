@@ -34,7 +34,7 @@ test('clipboard operations keep their original surface lifetime across real focu
       window.component=new Components(host,async command=>{
         if(command==='clipboard_text')return new Promise(resolve=>window.finishRead=resolve);
         return {};
-      },()=>{},async()=>{},async()=>true,()=>({left:200,right:200}),()=>{},{cancel:async()=>{}});
+      },()=>{},async()=>{},async()=>true,{cancel:async()=>{}});
       window.surfaces=[];
       for(const token of ['one','two']){
         const frame=document.createElement('iframe');frame.title=token;frame.src='/__clipboard__';host.append(frame);
@@ -673,7 +673,7 @@ test('workspace menu follows a right-edge anchor when the open window shrinks',a
       const {Workspaces}=await import('/workspaces.ts');
       const anchor=document.createElement('button');anchor.textContent='菜单';anchor.style.cssText='position:fixed;right:12px;top:56px;width:32px;height:32px';document.body.append(anchor);
       window.workspaceMenu=Object.create(Workspaces.prototype);
-      Object.assign(workspaceMenu,{components:{hostTabTarget:()=>undefined},drag:{cancel:async()=>{}},moving:new Set(),tabs:document.querySelector('#chrome'),state:{window:{id:'main'},workspaces:[{context:{workspaceId:'one'}}]}});
+      Object.assign(workspaceMenu,{components:{hostTabTarget:()=>undefined,cancelSidebarGestures:()=>{}},drag:{cancel:async()=>{}},moving:new Set(),tabs:document.querySelector('#chrome'),state:{window:{id:'main'},workspaces:[{context:{workspaceId:'one'}}]}});
       workspaceMenu.openMenu('one',anchor);
     });
     await page.locator('.workspace-menu').waitFor();
@@ -941,7 +941,7 @@ test('component filtering resizes one menu and workspace context replacement clo
     await page.setViewportSize({width:180,height:160});
     await page.waitForFunction(()=>{const r=document.querySelector('.component-menu').getBoundingClientRect();return r.left>=7&&r.top>=7&&r.right<=innerWidth-7&&r.bottom<=innerHeight-7;});
     await page.evaluate(()=>document.querySelector('#anchor').remove());await menu.waitFor({state:'detached'});
-    await page.evaluate(()=>{const anchor=document.createElement('button');document.body.append(anchor);window.workspace=Object.create(Workspaces.prototype);Object.assign(workspace,{components:{hostTabTarget:()=>undefined},drag:{cancel:async()=>{}},moving:new Set(),state:{window:{id:'main',activeWorkspace:'one'},workspaces:[{context:{workspaceId:'one'}},{context:{workspaceId:'two'}}]}});workspace.openMenu('one',anchor);workspace.state.window.activeWorkspace='two';workspace.menuPosition.update();});
+    await page.evaluate(()=>{const anchor=document.createElement('button');document.body.append(anchor);window.workspace=Object.create(Workspaces.prototype);Object.assign(workspace,{components:{hostTabTarget:()=>undefined,cancelSidebarGestures:()=>{}},drag:{cancel:async()=>{}},moving:new Set(),state:{window:{id:'main',activeWorkspace:'one'},workspaces:[{context:{workspaceId:'one'}},{context:{workspaceId:'two'}}]}});workspace.openMenu('one',anchor);workspace.state.window.activeWorkspace='two';workspace.menuPosition.update();});
     await page.locator('.workspace-menu').waitFor({state:'detached'});
   }finally{await page.close();}
 });

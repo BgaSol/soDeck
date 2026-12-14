@@ -80,7 +80,7 @@ async function makePage(window) {
       }
     }
     if(command==='component_ui'&&args.operation==='action'&&args.args?.action?.op==='open'&&args.args.action.key==='test.workbench:editor'&&openEditorGate) await openEditorGate();
-    if(command==='workspace_layout'){layoutCalls.push(args);if(layoutGate)await layoutGate();}
+    if(command==='component_ui'&&args.operation==='action'&&args.args?.action?.op==='sidebarSize'){layoutCalls.push(args);if(layoutGate)await layoutGate();}
     if(command==="workspace_drag_start") { dragCalls.push({command,args}); drags.set(window,args.id);return null; }
     if(command==="workspace_drag_sample") { await page.evaluate(({token,target})=>manager.receiveDrag({kind:'update',token,revision:(window.dragRevision=(window.dragRevision??0)+1),target}),{token:args.token,target:dropTargets.get(window)??{kind:'invalid'}});return null; }
     if(command==="workspace_drag_release") { dragCalls.push({command,args});await page.evaluate(token=>manager.receiveDrag({kind:'end',token,revision:(window.dragRevision=(window.dragRevision??0)+1)}),args.token);return null; }
@@ -136,7 +136,7 @@ try {
   await main.evaluate(()=>{window.localeWorkbench=document.querySelector('.server-workbench:not([hidden])');applyLanguage({preference:'en',language:'en',revision:'4'});});
   assert.equal(await main.locator('.workspace-menu [data-choice="detach"]').textContent(),'Move to new window');
   assert.equal(await main.locator('.server-workbench:not([hidden]) .left-rail').getAttribute('aria-label'),'Left components');
-  assert.equal(await main.locator('.server-workbench:not([hidden]) [data-resize="right"]').getAttribute('aria-label'),'Right panel width');
+  assert.equal(await main.locator('.server-workbench:not([hidden]) [data-sidebar-size="width"][data-side="right"]').getAttribute('aria-label'),'Right panel width');
   assert(await main.evaluate(()=>localeWorkbench===document.querySelector('.server-workbench:not([hidden])')),'Language preserves the workspace node');
   await main.evaluate(()=>applyLanguage({preference:'zh-CN',language:'zh-CN',revision:'5'}));await main.keyboard.press('Escape');
   const unavailableButton=main.locator('.server-workbench:visible [data-component-action="create"]');
@@ -207,7 +207,7 @@ try {
     assert.equal(await board.locator('[data-component-action="panel-menu"]').count(),0);
     assert.equal(await board.getByRole('button',{name:'收起网络转发',exact:true}).count(),1);
     if(theme==='dopamine'&&width===1100)await main.screenshot({path:'artifacts/menu-layout/panel-header.png'});
-    const more=board.getByRole('button',{name:'左侧更多组件',exact:true});
+    const more=board.locator('.left-rail .component-more');
     const moreBounds=await more.boundingBox();
     await more.click();const popup=await assertMenuLayout(main,moreBounds,{long:true});
     await popup.getByRole('textbox').fill('扩展测试组件 19');
@@ -215,7 +215,7 @@ try {
     assert.equal(await popup.locator('.component-menu-list').evaluate(el=>el.scrollHeight>el.clientHeight),false);
     if(theme==='dopamine'&&width===1100)await main.screenshot({path:'artifacts/menu-layout/filtered-menu.png'});
     await main.keyboard.press('Escape');assert(await more.evaluate(el=>el===document.activeElement));
-    const rightMore=board.getByRole('button',{name:'右侧更多组件',exact:true});
+    const rightMore=board.locator('.right-rail .component-more');
     const rightBounds=await rightMore.boundingBox();
     await rightMore.click();await assertMenuLayout(main,rightBounds,{long:true});
     assert.equal(await main.getByRole('menu').locator('.component-menu-row').count(),metadata.ui.views.filter(v=>v.container==='sidebar').length,'Both sides expose the same complete tool list');
@@ -253,7 +253,7 @@ try {
   await viewFrame(main,aid,secondTerminal).getByRole('textbox').fill('terminal A two');await flush(main);
   await board.locator(`[data-component-action="select"][data-key="${firstTerminal}"]`).click();
   assert.equal(await board.locator('.workbench-rail [data-key$=":terminal"]').count(),0,'Legacy terminal locateEntry is ignored by the tool rail');
-  await board.getByRole('button',{name:'左侧更多组件',exact:true}).click();
+  await board.locator('.left-rail .component-more').click();
   assert.equal(await main.getByRole('menuitem').filter({hasText:'终端'}).count(),0,'Editor views stay out of more tools');
   await main.keyboard.press('Escape');
   assert.equal((await componentState("main")).workspaces[aid].editor,firstTerminal);
@@ -361,17 +361,17 @@ try {
   await select(main,bid);await select(main,aid);
   assert.equal(await editor.inputValue(),'draft for server A');assert.equal(await editorFrame.locator('body').getAttribute('data-retained'),'same iframe');
   checks.push('多终端独立草稿、最近使用定位、混合 Tab、同文件去重、切换不重建 iframe');
-  await board.getByRole('button',{name:'左侧更多组件',exact:true}).click();
+  await board.locator('.left-rail .component-more').click();
   await main.getByRole('textbox',{name:'查找组件或页面'}).fill('扩展测试组件 19');
   await main.locator('.component-menu-row:visible').getByRole('menuitem',{name:'固定入口',exact:true}).click();
   assert.equal((await componentState('main')).workspaces[aid].preferences['test.workbench:extra19'].pinned,true);
-  await board.getByRole('button',{name:'左侧更多组件',exact:true}).click();await main.getByRole('textbox',{name:'查找组件或页面'}).fill('扩展测试组件 19');
+  await board.locator('.left-rail .component-more').click();await main.getByRole('textbox',{name:'查找组件或页面'}).fill('扩展测试组件 19');
   await main.locator('.component-menu-row:visible').getByRole('menuitem',{name:'取消固定',exact:true}).click();
   checks.push('20 个扩展视图通过更多入口查找、固定和取消固定');
   await board.getByRole('button',{name:'网络转发',exact:true}).click({button:'right'});
-  await main.getByRole('menuitem',{name:'移到左侧',exact:true}).click();
+  await main.getByRole('menuitemcheckbox',{name:'移动到左上',exact:true}).click();
   await main.waitForFunction(id=>!document.querySelector(`.server-workbench[data-id="${id}"]`).classList.contains('right-open'),aid);
-  assert((await componentState("main")).workspaces[aid].left);
+  assert((await componentState("main")).workspaces[aid].host.sidebars.left.top.activeViewId);
   await board.getByRole('button',{name:'文件',exact:true}).click();
   await main.waitForFunction(id=>document.querySelector(`.server-workbench[data-id="${id}"] .left-rail [data-key="test.workbench:files"]`)?.getAttribute('aria-expanded')==='true',aid);
   assert.equal(await editor.inputValue(),'draft for server A');
@@ -379,7 +379,7 @@ try {
   await board.getByRole('button',{name:'网络转发',exact:true}).click();
   await main.waitForFunction(id=>document.querySelector(`.server-workbench[data-id="${id}"] .left-rail [data-key="test.workbench:forwarding"]`)?.getAttribute('aria-expanded')==='true',aid);
   await flush(main);await refresh();
-  await board.getByRole('button',{name:'网络转发',exact:true}).click({button:'right'});await main.getByRole('menuitem',{name:'移到右侧',exact:true}).click();
+  await board.getByRole('button',{name:'网络转发',exact:true}).click({button:'right'});await main.getByRole('menuitemcheckbox',{name:'移动到右上',exact:true}).click();
   await main.waitForFunction(id=>document.querySelector(`.server-workbench[data-id="${id}"] .right-rail [data-key="test.workbench:forwarding"]`)?.getAttribute('aria-expanded')==='true',aid);
   await board.getByRole('button',{name:'文件',exact:true}).click();
   await main.waitForFunction(id=>document.querySelector(`.server-workbench[data-id="${id}"] .left-rail [data-key="test.workbench:files"]`)?.getAttribute('aria-expanded')==='true',aid);
@@ -408,7 +408,7 @@ try {
   const child=await makePage("workspace-browser"); assert.equal(await child.locator("#catalog-tab").isVisible(),false);
   assert.equal(await viewFrame(child,aid,editorId).getByRole('textbox').inputValue(),'draft for server A');
   await assert.rejects(()=>call('component_ui',{window:'main',operation:'event',args:{surfaceId:oldSurface,event:{action:'edit',text:'stale write'}}}),/移动|失效|关闭|输入权/);
-  let p=await projection("workspace-browser"); assert.deepEqual(p.workspaces[0].context,a.context); assert.equal(Boolean((await componentState("workspace-browser")).workspaces[aid].right),true);
+  let p=await projection("workspace-browser"); assert.deepEqual(p.workspaces[0].context,a.context); assert.equal(Boolean((await componentState("workspace-browser")).workspaces[aid].host.sidebars.right.top.activeViewId),true);
   await menu(child,aid); await child.locator('[data-choice="return"]').click();
   await wait(async()=>Boolean((await projection('main')).workspaces.find(w=>w.context.workspaceId===aid)));
   await refresh();
@@ -428,7 +428,7 @@ try {
   await main.locator('[data-choice="close"]').click(); await main.waitForFunction(id=>!document.querySelector(`.server-tab[data-id="${id}"]`),aid);
   assert.equal((await projection("main")).window.activeWorkspace,bid); assert.equal((await call("server_catalog")).servers.length,3);
   checks.push("右键菜单锁定点击目标，关闭工作区保留服务器档案");
-  await main.locator('.server-tab-select[data-id="'+bid+'"]').focus(); await main.keyboard.press("ArrowRight"); await main.waitForFunction(id=>document.querySelector(`.server-tab-select[data-id="${id}"]`)?.getAttribute("aria-selected")==="true",cid);
+  await main.locator('.server-tab-select[data-id="'+bid+'"]').focus(); await main.keyboard.press("ArrowRight"); await main.keyboard.press("Enter"); await main.waitForFunction(id=>document.querySelector(`.server-tab-select[data-id="${id}"]`)?.getAttribute("aria-selected")==="true",cid);
   await main.keyboard.press("Home"); await main.waitForFunction(()=>document.querySelector("#catalog-tab").getAttribute("aria-selected")==="true");
   checks.push("键盘箭头和 Home 切换固定页及服务器页");
   await select(main,bid);
@@ -460,25 +460,25 @@ try {
   await main.waitForFunction(()=>document.querySelector('.server-workbench:not([hidden]) .left-rail [data-key="test.workbench:files"]').getAttribute('aria-expanded')==='false');
   await panel(main,"left").click();
   await main.waitForFunction(()=>document.querySelector('.server-workbench:not([hidden]) .left-rail [data-key="test.workbench:files"]').getAttribute('aria-expanded')==='true');
-  const separator=main.locator('.server-workbench:visible [data-resize="left"]');
+  const separator=main.locator('.server-workbench:visible [data-sidebar-size="width"][data-side="left"]');
   const initialWidth=await main.locator('.server-workbench:visible').evaluate(el=>parseFloat(el.style.getPropertyValue('--left-width')));
-  await separator.focus(); await main.keyboard.press("ArrowRight");
-  await main.waitForFunction(width=>document.querySelector(".server-workbench:not([hidden])").style.getPropertyValue("--left-width")===`${width+16}px`,initialWidth);
+  await separator.focus(); await main.keyboard.press("ArrowRight"); await main.keyboard.press("Enter");
+  await main.waitForFunction(width=>document.querySelector(".server-workbench:not([hidden])").style.getPropertyValue("--left-width")===`${width+10}px`,initialWidth);
   await main.locator('.server-workbench:visible').evaluate(node=>Promise.all(node.getAnimations().map(animation=>animation.finished.catch(()=>{}))));
   const box=await separator.boundingBox(); await main.mouse.move(box.x+3,box.y+30); await main.mouse.down(); await main.mouse.move(box.x+53,box.y+30);
   // Live drag updates the effective iframe width before pointerup persists the preference.
-  await main.waitForFunction(width=>document.querySelector('.server-workbench:not([hidden])').style.getPropertyValue('--effective-left-width')===`${width+66}px`,initialWidth);
+  await main.waitForFunction(width=>document.querySelector('.server-workbench:not([hidden])').style.getPropertyValue('--effective-left-width')===`${width+60}px`,initialWidth);
   await main.evaluate(()=>window.manager.refresh());
   await main.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
-  assert.equal(await main.locator('.server-workbench:visible').evaluate(el=>parseFloat(el.style.getPropertyValue('--effective-left-width'))),initialWidth+66,'A snapshot during a captured resize must preserve the preview');
+  assert.equal(await main.locator('.server-workbench:visible').evaluate(el=>parseFloat(el.style.getPropertyValue('--effective-left-width'))),initialWidth+60,'A snapshot during a captured resize must preserve the preview');
   await main.mouse.up();
-  await main.waitForFunction(width=>document.querySelector(".server-workbench:not([hidden])").style.getPropertyValue("--left-width")===`${width+66}px`,initialWidth);
+  await main.waitForFunction(width=>document.querySelector(".server-workbench:not([hidden])").style.getPropertyValue("--left-width")===`${width+60}px`,initialWidth);
   checks.push("面板宽度支持拖动和键盘，写回核心布局");
   const settleLayout=()=>main.evaluate(async()=>{await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));const board=document.querySelector('.server-workbench:not([hidden])');await Promise.all((board?.getAnimations()??[]).map(animation=>animation.finished.catch(()=>{})));});
   const boardWidth=side=>main.locator('.server-workbench:visible').evaluate((el,side)=>parseFloat(el.style.getPropertyValue(`--effective-${side}-width`)),side);
-  const dragPanel=async(side,delta)=>{await settleLayout();const handle=main.locator(`.server-workbench:visible [data-resize="${side}"]`);const box=await handle.boundingBox();await main.mouse.move(box.x+4,box.y+80);await main.mouse.down();await main.mouse.move(box.x+4+delta,box.y+80);await settleLayout();};
-  await call('workspace_layout',{window:'main',id:bid,side:'left',width:280});
-  await call('workspace_layout',{window:'main',id:bid,side:'right',width:280});await refresh();
+  const dragPanel=async(side,delta)=>{await settleLayout();const handle=main.locator(`.server-workbench:visible [data-sidebar-size="width"][data-side="${side}"]`);const box=await handle.boundingBox();await main.mouse.move(box.x+4,box.y+80);await main.mouse.down();await main.mouse.move(box.x+4+delta,box.y+80);await settleLayout();};
+  const resize=async(side,value)=>{const state=await componentState('main'),w=state.workspace.workspaces.find(w=>w.context.workspaceId===bid),host=state.workspaces[bid].host;return call('component_ui',{window:'main',operation:'action',args:{context:w.context,action:{op:'sidebarSize',requestId:crypto.randomUUID(),hostId:host.id,revision:host.revision,side,kind:'width',value}}});};
+  await resize('left',280);await resize('right',280);await refresh();
   if(await panel(main,'right').getAttribute('aria-expanded')!=='true')await panel(main,'right').click();
   await main.setViewportSize({width:1000,height:720});await settleLayout();
   // The click awaits pointer delivery; the asynchronous core layout must settle before measuring a drag.
@@ -496,10 +496,10 @@ try {
   assert.equal(await boardWidth('left'),276);assert.equal(layoutCalls.length,callsBefore+2);
   // Key repeats derive from the latest displayed width, not the last core snapshot.
   layoutGate=()=>new Promise(resolve=>releaseLayout=resolve);const keyCalls=layoutCalls.length;
-  await separator.focus();for(let i=0;i<3;i++)await main.keyboard.press('ArrowRight');await settleLayout();assert.equal(await boardWidth('left'),316);
-  layoutGate=undefined;releaseLayout();await main.evaluate(()=>window.manager.flush());assert.equal(layoutCalls.length,keyCalls+2);
+  await separator.focus();for(let i=0;i<4;i++)await main.keyboard.press('ArrowRight');await main.keyboard.press('Enter');await settleLayout();assert.equal(await boardWidth('left'),316);
+  layoutGate=undefined;releaseLayout();await main.evaluate(()=>window.manager.flush());assert.equal(layoutCalls.length,keyCalls+1);
   layoutGate=()=>{throw new Error('隔离测试：宽度保存失败');};await dragPanel('left',-20);await main.mouse.up();await main.evaluate(()=>window.manager.flush());layoutGate=undefined;await settleLayout();
-  assert.equal(await boardWidth('left'),316);assert.match(await main.locator('#notice').textContent(),/面板宽度未保存/);
+  assert.equal(await boardWidth('left'),316);assert.match(await main.locator('#notice').textContent(),/宽度保存失败/);
   // All interruption paths cancel without a save or a leftover capture/cursor.
   for(const ending of ['escape','blur','capture','cancel']){
     if(ending==='escape')await main.locator('.component-surface:not([hidden]) iframe').first().focus();

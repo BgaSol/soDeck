@@ -75,7 +75,7 @@ try {
     await main.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
     const loading=await main.locator('.component-surface').evaluateAll(nodes=>{const probe=document.createElement('div');probe.style.background='var(--canvas)';document.body.append(probe);const canvas=getComputedStyle(probe).backgroundColor;probe.remove();return nodes.map(node=>({frame:getComputedStyle(node.querySelector('iframe')).visibility,background:getComputedStyle(node).backgroundColor,canvas,width:node.querySelector('iframe').clientWidth,height:node.querySelector('iframe').clientHeight}));});
     assert(loading.every(surface=>surface.frame==='hidden'), 'Plugin documents stay concealed until the themed mount is ready: '+theme);
-    assert(loading.every(surface=>surface.background===surface.canvas&&surface.width>0&&surface.height>0), 'Loading surfaces retain real dimensions and the current theme background: '+theme);
+    assert(loading.every(surface=>surface.background===surface.canvas&&surface.width>0&&surface.height>0), 'Loading surfaces retain real dimensions and the current theme background: '+theme+' '+JSON.stringify(loading));
   }
   holdMount=false;
   await main.evaluate(()=>document.querySelectorAll('.component-surface iframe').forEach(f=>f.contentWindow.finishMount()));
@@ -165,27 +165,27 @@ try {
   await wait(async()=>{const state=await call('workspace_snapshot',{window:'main'});return state.workspaces.length===2&&state.incomingWorkspaces.length===0;});
   assert.equal((await call('workspace_snapshot',{window:'layout-secondary'})).workspaces.length,0);
   await call('workspace_activate',{window:'main',id:wid});await refresh();
-  const tool=initial.left,toolKey=initial.views.find(v=>v.id===tool).definitionKey;
+  const tool=initial.host.sidebars.left.top.activeViewId,toolKey=initial.views.find(v=>v.id===tool).definitionKey;
   const toolFrame=await main.locator(`.component-surface[data-view-id="${tool}"] iframe`).elementHandle();
   assert.equal(await main.locator('[data-component-action="panel-menu"]').count(),0,'Tool panels expose a title and collapse action');
   await action({op:'moveView',viewId:tool,groupId:(await ui()).workspaces[wid].host.focusedGroupId});
   await wait(async()=>Object.values((await ui()).workspaces[wid].host.groups).some(g=>g.viewIds.includes(tool)));
   assert(await toolFrame.evaluate(el=>el.isConnected),'Tool docking keeps the same iframe and business instance');
   await main.locator(`.component-tab[data-view="${tool}"]`).click({button:'right'});
-  await main.getByRole("menuitem",{name:"停靠到侧栏",exact:true}).click();await main.locator(`.server-workbench[data-id="${wid}"] [data-tool-key="${toolKey}"]`).click({button:'right'});await main.getByRole("menuitem",{name:"移到右侧",exact:true}).click();
-  await wait(async()=>(await ui()).workspaces[wid].right===tool&&await main.locator(`.server-workbench[data-id="${wid}"] .left-rail [data-key="${toolKey}"]`).count()===0);
+  await main.getByRole("menuitem",{name:"停靠到左上",exact:true}).click();await main.locator(`.server-workbench[data-id="${wid}"] [data-tool-key="${toolKey}"]`).click({button:'right'});await main.getByRole("menuitemcheckbox",{name:"移动到右上",exact:true}).click();
+  await wait(async()=>(await ui()).workspaces[wid].host.sidebars.right.top.activeViewId===tool&&await main.locator(`.server-workbench[data-id="${wid}"] .left-rail [data-key="${toolKey}"]`).count()===0);
   assert.equal(await main.locator(`.server-workbench[data-id="${wid}"] .left-rail [data-key="${toolKey}"]`).count(),0);
   await main.locator(`.server-workbench[data-id="${wid}"] .right-rail [data-key="${toolKey}"]`).click();
-  await wait(async()=>(await ui()).workspaces[wid].right===null);
-  assert((await ui()).workspaces[wid].host.right.viewIds.includes(tool),'Toggling a relocated tool preserves its actual dock');
+  await wait(async()=>(await ui()).workspaces[wid].host.sidebars.right.top.activeViewId===null);
+  assert((await ui()).workspaces[wid].host.sidebars.right.top.viewIds.includes(tool),'Toggling a relocated tool preserves its actual dock');
   const board=main.locator(`.server-workbench[data-id="${wid}"]`),spareKey=`${manifest.id}:spare-one`,secondKey=`${manifest.id}:spare-two`;
   const slots=()=>ui().then(s=>s.workspaces[wid]);
   const toolsBefore=await slots(),countBefore=toolsBefore.views.length;
   const dragButton=async(key,side,y,cancel)=>{
     await refresh();
-    const from=await board.locator(`[data-tool-key="${key}"]`).boundingBox(),to=await board.locator(`.${side}-rail`).boundingBox();
+    const from=await board.locator(`[data-tool-key="${key}"]`).boundingBox(),to=await board.locator(`.${side}-rail [data-tool-zone="top"]`).boundingBox();
     await main.mouse.move(from.x+from.width/2,from.y+from.height/2);await main.mouse.down();
-    await main.mouse.move(to.x+to.width/2,to.y+y,{steps:12});
+    await main.mouse.move(to.x+to.width/2,to.y+Math.min(y,to.height-4),{steps:12});
     if(cancel==='escape')await main.keyboard.press('Escape');
     if(cancel==='blur')await main.evaluate(()=>dispatchEvent(new Event('blur')));
     await main.mouse.up();
@@ -194,23 +194,23 @@ try {
   await wait(async()=>(await slots()).tools.find(t=>t.key===spareKey)?.location.side==='right');
   await board.locator(`.right-rail [data-tool-key="${spareKey}"]`).waitFor({state:'visible'});
   assert.equal((await slots()).views.length,countBefore,'Dragging an uncreated tool does not create a business view');
-  assert.equal((await slots()).right,null,'Dragging a collapsed slot keeps the destination collapsed');
-  const beforeFirst=await board.locator(`[data-tool-key="${spareKey}"]`).boundingBox(),rail=await board.locator('.right-rail').boundingBox();
+  assert.equal((await slots()).host.sidebars.right.top.activeViewId,null,'Dragging a collapsed slot keeps the destination collapsed');
+  const beforeFirst=await board.locator(`[data-tool-key="${spareKey}"]`).boundingBox(),rail=await board.locator('.right-rail [data-tool-zone="top"]').boundingBox();
   await dragButton(secondKey,'right',beforeFirst.y-rail.y+2);
-  await wait(async()=>{const keys=(await slots()).host.right.entries.map(t=>t.definitionKey);return keys.indexOf(secondKey)<keys.indexOf(spareKey);});
+  await wait(async()=>{const keys=(await slots()).host.sidebars.right.top.entries.map(t=>t.definitionKey);return keys.indexOf(secondKey)<keys.indexOf(spareKey);});
   const reordered=(await slots()).host;
   for(const cancel of ['escape','blur']){await dragButton(spareKey,'left',140,cancel);assert.deepEqual((await slots()).host,reordered,'Cancelled gestures never commit');}
   await dragButton(spareKey,'left',140,'escape');
-  const button=await board.locator(`[data-tool-key="${spareKey}"]`).boundingBox(),leftRail=await board.locator('.left-rail').boundingBox();
+  const button=await board.locator(`[data-tool-key="${spareKey}"]`).boundingBox(),leftRail=await board.locator('.left-rail [data-tool-zone="top"]').boundingBox();
   await main.mouse.move(button.x+button.width/2,button.y+button.height/2);await main.mouse.down();await main.mouse.move(leftRail.x+leftRail.width/2,leftRail.y+150,{steps:10});
   const currentHost=(await slots()).host;
   await action({op:'focusGroup',groupId:Object.keys(currentHost.groups).find(id=>id!==currentHost.focusedGroupId)});
   const changed=(await slots()).host;await main.mouse.up();assert.deepEqual((await slots()).host,changed,'A stale drag cannot overwrite a newer core layout');
   await dragButton(toolKey,'left',180);
   await wait(async()=>(await slots()).tools.find(t=>t.key===toolKey)?.location.side==='left');
-  assert.equal((await slots()).left,null,'Moving a hidden existing tool does not reveal it');
+  assert.equal((await slots()).host.sidebars.left.top.activeViewId,null,'Moving a hidden existing tool does not reveal it');
   await board.locator(`.left-rail [data-tool-key="${toolKey}"]`).click();
-  await wait(async()=>(await slots()).left===tool&&await board.locator(`.left-rail [data-tool-key="${toolKey}"]`).getAttribute('aria-expanded')==='true');
+  await wait(async()=>(await slots()).host.sidebars.left.top.activeViewId===tool&&await board.locator(`.left-rail [data-tool-key="${toolKey}"]`).getAttribute('aria-expanded')==='true');
   await main.evaluate(wid=>{
     const samples=window.motionSamples={errors:[],widths:[],done:false},until=performance.now()+600;
     const board=document.querySelector(`.server-workbench[data-id="${CSS.escape(wid)}"]`);
@@ -227,20 +227,20 @@ try {
     },0));sample();
   },wid);
   await board.locator(`.left-rail [data-tool-key="${toolKey}"]`).click();
-  await wait(async()=>(await slots()).left===null);
+  await wait(async()=>(await slots()).host.sidebars.left.top.activeViewId===null);
   await board.locator(`.left-rail [data-tool-key="${toolKey}"]`).click();
-  await wait(async()=>(await slots()).left===tool);
+  await wait(async()=>(await slots()).host.sidebars.left.top.activeViewId===tool);
   await main.waitForFunction(()=>motionSamples.done);
   const samples=await main.evaluate(()=>motionSamples);
   assert.deepEqual(samples.errors,[],'Iframe rectangles follow their live slots on every rendered frame, including reversal');
   assert(new Set(samples.widths).size>3,'Panels pass through intermediate widths instead of jumping: '+JSON.stringify(samples.widths));
   assert(await toolFrame.evaluate(el=>el.isConnected),'Motion never replaces the tool iframe');
   await dragButton(toolKey,'right',180);
-  await wait(async()=>(await slots()).right===tool&&(await slots()).left===null&&await board.locator(`.right-rail [data-tool-key="${toolKey}"]`).getAttribute('aria-expanded')==='true');
+  await wait(async()=>(await slots()).host.sidebars.right.top.activeViewId===tool&&(await slots()).host.sidebars.left.top.activeViewId===null&&await board.locator(`.right-rail [data-tool-key="${toolKey}"]`).getAttribute('aria-expanded')==='true');
   await main.waitForFunction(id=>{const surface=document.querySelector(`.component-surface[data-view-id="${CSS.escape(id)}"]`);return surface&&!surface.hidden&&!surface.inert&&surface.getBoundingClientRect().width>0;},tool);
   assert(await toolFrame.evaluate(el=>el.isConnected),'Button movement retains the original iframe');
   await board.locator(`[data-tool-key="${spareKey}"]`).focus();await main.keyboard.press('Shift+F10');
-  await main.getByRole('menuitem',{name:'移到左侧',exact:true}).click();
+  await main.getByRole('menuitemcheckbox',{name:'移动到左上',exact:true}).click();
   await wait(async()=>(await slots()).tools.find(t=>t.key===spareKey)?.location.side==='left');
   assert.equal((await slots()).views.length,countBefore,'Keyboard movement also keeps empty slots uncreated');
   for(const theme of ['light','dark','dopamine']){await main.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);await main.screenshot({path:`artifacts/workbench-layout/tools-${theme}.png`});}
@@ -249,6 +249,45 @@ try {
   const crowdedGroup=(await slots()).host.focusedGroupId;
   for(let i=0;i<50;i++)await completedAction(call,{window:'main',context:workspace.context,requestId:'overflow-'+i},await call('component_ui',{window:'main',operation:'command',args:{op:'submit',name:'fixture.create.v1',context:workspace.context,requestId:'overflow-'+i,actionKey:manifest.id+':new-page',groupId:crowdedGroup}}));
   await refresh();await wait(async()=>(await slots()).host.groups[crowdedGroup].viewIds.length>=50);
+  // Four independent regions use existing views, including a lower-only full-height layout.
+  await main.setViewportSize({width:1500,height:850});
+  const zoneState=()=>ui().then(s=>s.workspaces[wid]);
+  const moveTo=async(key,side,zone)=>{await refresh();await board.locator('[data-tool-key="'+key+'"]').click({button:'right'});await main.getByRole('menuitemcheckbox',{name:'移动到'+(side==='left'?'左':'右')+(zone==='top'?'上':'下'),exact:true}).click();await wait(async()=>(await zoneState()).tools.find(t=>t.key===key)?.location.zone===zone);};
+  const toolButton=key=>board.locator('[data-tool-key="'+key+'"]');
+  await moveTo(toolKey,'left','top');
+  await moveTo(spareKey,'left','bottom');
+  const viewsBeforeLower=(await zoneState()).views.length;
+  assert.equal((await zoneState()).host.sidebars.left.bottom.entries.find(e=>e.definitionKey===spareKey).viewId,null);
+  await toolButton(spareKey).click();await wait(async()=>!!(await zoneState()).host.sidebars.left.bottom.activeViewId);
+  const lowerId=(await zoneState()).host.sidebars.left.bottom.activeViewId;
+  if(await toolButton(toolKey).getAttribute('aria-expanded')!=='true')await toolButton(toolKey).click();
+  await main.waitForFunction(wid=>[...document.querySelectorAll('.server-workbench[data-id="'+wid+'"] .left-panel [data-panel-zone]')].every(n=>!n.hidden),wid);
+  assert.equal((await zoneState()).views.length,viewsBeforeLower+1);
+  const lowerFrame=await main.locator('.component-surface[data-view-id="'+lowerId+'"] iframe').elementHandle();
+  const ratio=board.locator('.left-panel [data-sidebar-size="ratio"]');await ratio.focus();await main.keyboard.press('ArrowDown');await main.keyboard.press('Enter');await main.evaluate(()=>manager.flush());
+  assert((await zoneState()).host.sidebars.left.ratio>.5);
+  await toolButton(toolKey).click();await wait(async()=>(await zoneState()).host.sidebars.left.top.expandedKey===null);
+  await main.waitForFunction(wid=>{const n=document.querySelector('.server-workbench[data-id="'+wid+'"] .left-panel [data-panel-zone="bottom"]');return n.getBoundingClientRect().height>700;},wid);
+  await toolButton(toolKey).click();await wait(async()=>!!(await zoneState()).host.sidebars.left.top.expandedKey);
+  const savedRatio=(await zoneState()).host.sidebars.left.ratio;
+  await main.setViewportSize({width:1500,height:390});await main.waitForTimeout(250);
+  assert.equal(await board.locator('.left-panel [data-panel-zone]:not([hidden])').count(),1);
+  const selectedBefore=(await zoneState()).host.sidebars.left.bottom.expandedKey;
+  await toolButton(spareKey).click();await main.waitForTimeout(250);
+  assert.equal((await zoneState()).host.sidebars.left.bottom.expandedKey,selectedBefore,'Temporarily hidden selection is revealed, not toggled off');
+  await main.setViewportSize({width:1500,height:850});await main.waitForTimeout(250);
+  assert.equal(await board.locator('.left-panel [data-panel-zone]:not([hidden])').count(),2);assert.equal((await zoneState()).host.sidebars.left.ratio,savedRatio);
+  assert(await lowerFrame.evaluate(n=>n.isConnected));assert(await toolFrame.evaluate(n=>n.isConnected));
+  const central=(await zoneState()).host.groups[(await zoneState()).host.focusedGroupId].activeViewId;
+  const unchanged=(await zoneState()).host;
+  await assert.rejects(()=>action({op:'dock',viewId:central,side:'left',zone:'bottom'}));
+  assert.deepEqual((await zoneState()).host,unchanged,'Ordinary pages cannot be hidden behind sidebar tools');
+  await moveTo(secondKey,'right','bottom');await toolButton(secondKey).click();await wait(async()=>!!(await zoneState()).host.sidebars.right.bottom.activeViewId);
+  const upperRight=(await zoneState()).tools.find(t=>t.key.endsWith(':forwarding'));
+  if(upperRight){await main.evaluate(()=>manager.components.closeMenu());await action({op:'open',key:upperRight.key,requestId:crypto.randomUUID()});await refresh();}
+  for(const side of ['left','right'])assert.equal(await board.locator('.'+side+'-panel [data-panel-zone]:not([hidden])').count(),2);
+  fs.mkdirSync('artifacts/workbench-layout',{recursive:true});await main.screenshot({path:'artifacts/workbench-layout/four-regions.png'});
+  await toolButton(spareKey).click();await toolButton(secondKey).click();await toolButton(toolKey).click();await refresh();
   const crowdedHeader=board.locator('[data-group="'+crowdedGroup+'"] .component-tabs');
   await crowdedHeader.locator('[data-tab-action="pick"]').click();
   const count=(await slots()).host.groups[crowdedGroup].viewIds.length;
@@ -267,11 +306,11 @@ try {
     assert.equal(await main.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   }
   assert.deepEqual(errors,[]);
-  console.log('Passed: empty split close, nested splits, independent creation, stable iframe, keyboard/escape resize, zoom, compact recovery, UI v2 page transfer/source return, two-workspace atomic window return and draft continuity; three theme screenshots saved.');
+  console.log('Passed: four sidebar regions, lower-only fill, retained ratios and iframes, compact reveal/restore, ordinary-page dock rejection; nested center splits, keyboard/escape resize, exact source return, atomic window return and draft continuity.');
 } catch(error) {
   for(const finish of traces)await finish(true);
   console.error('Layout failure',JSON.stringify((await ui()).transfers),errors);
-  for(const [name,page] of pages)console.error(name,JSON.stringify(await page.evaluate(()=>({notice:document.querySelector('#notice')?.textContent,shells:[...manager.components.shells.values()].map(s=>({id:s.workspace.context.workspaceId,surfaces:[...s.surfaces.values()].map(v=>({id:v.view.id,mounted:v.mounted,readOnly:v.readOnly,flushing:Boolean(v.flushing),error:v.node.querySelector('.component-error')?.textContent}))}))}))));
+  for(const [name,page] of pages)console.error(name,JSON.stringify(await page.evaluate(()=>({notice:document.querySelector('#notice')?.textContent,shells:[...manager.components.shells.values()].map(s=>({id:s.workspace.context.workspaceId,host:s.ui.host,rect:s.node.getBoundingClientRect().toJSON(),css:getComputedStyle(s.node).gridTemplateColumns,slots:[...s.node.querySelectorAll('.component-slot')].map(n=>({rect:n.getBoundingClientRect().toJSON(),parent:n.parentElement.outerHTML.slice(0,130)})),surfaces:[...s.surfaces.values()].map(v=>({id:v.view.id,mounted:v.mounted,readOnly:v.readOnly,flushing:Boolean(v.flushing),error:v.node.querySelector('.component-error')?.textContent}))}))}))));
   throw error;
 } finally {
   for(const finish of traces)await finish(false);

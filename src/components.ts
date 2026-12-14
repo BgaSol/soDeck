@@ -14,7 +14,9 @@ import {resourceIcon} from './plugin-icons';
 import { updateDOM, DomRegion,withLanguageUpdate } from "./dom-update";
 import type { Context, Projection, Workspace } from "./workspaces";
 import type { CloseTarget, ExpectedTab } from "./close";
-import { panelGeometry, type PanelWidths, type PanelSide } from "./panel-layout";
+import {SidebarWorkbench} from './sidebar-workbench';
+import {activeTool,dockLocations,toolLocation,sidebarViewIds,type CenterNode,type ViewGroup,type WorkbenchHost,type Definition,type View,type ToolEntry,type DockLocation,type PanelSide,type PanelZone} from './workbench-model';
+export type {CenterNode,ViewGroup,WorkbenchHost} from './workbench-model';
 import { TabStrip, tabControls } from './tab-strip';
 import { TabPicker, type TabRecord } from './tab-picker';
 import {centerMinimum,effectiveRatio,ratioBounds,splitNode,splitWidth,withSplit} from './center-layout';
@@ -25,23 +27,17 @@ import { sameContext, type HostTabTarget, type TabTarget, type PageNavigation } 
 import { TabCloseGesture } from './tab-close-gesture';
 
 type Call = <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
-interface Definition {createActionId?:string; iconUrl?:string|null; key: string; id: string; pluginId: string; pluginName: string; pluginInstanceId: string; title: string; icon: string; container: string; instancePolicy: string; entry: string; available: boolean;  }
 interface Preference { side: string; pinned: boolean; startup: string; order: number }
-interface View { endedTarget?:{name:string;host:string;port:number;username?:string};resourceKey?: string; id: string; definitionKey: string; pluginInstanceId: string; context: Context; title: string; dirty: boolean; busy: boolean; error?: string; lastUsed: number; uiRequested?: boolean }
-export type CenterNode = {type:"group";groupId:string}|{type:"split";id:string;axis:"x"|"y";ratio:number;first:CenterNode;second:CenterNode};
-export interface ViewGroup {id:string;viewIds:string[];activeViewId:string|null;explicitEmpty:boolean}
-export interface WorkbenchHost {id:string;center:CenterNode;groups:Record<string,ViewGroup>;left:{viewIds:string[];activeViewId:string|null};right:{viewIds:string[];activeViewId:string|null};dialogs?:string[];focusedGroupId:string;zoomGroupId:string|null;revision:number}
 interface Transfer {closeOwner?:string;id:string;workspaceId:string;source:string;target:string;viewIds:string[];phase:"preparing"|"draining"|"restoring"}
-interface ReturnLocation {windowId:string;groupId?:string;side?:string}
-interface ToolEntry {key:string;viewId:string|null;location:{windowId:string;hostId:string;side?:string;order?:number;groupId?:string}|null;active:boolean;pinned:boolean;available:boolean}
+interface ReturnLocation {windowId:string;groupId?:string;side?:string;zone?:string}
 interface ToolResult {status:string;revision?:number;persistence?:string;error?:string;saveError?:string}
-interface UiWorkspace {tools?:ToolEntry[];returnLocations?:Record<string,ReturnLocation>;groupReturnLocations?:Record<string,ReturnLocation>;unavailableTools?:{key:string;groupId?:string;side?:string}[];otherViews?:{id:string;definitionKey:string;title:string;windowId:string}[]; views: View[]; preferences: Record<string, Preference>; left: string | null; right: string | null; editor: string | null; host?:WorkbenchHost }
+interface UiWorkspace {tools?:ToolEntry[];returnLocations?:Record<string,ReturnLocation>;groupReturnLocations?:Record<string,ReturnLocation>;unavailableTools?:{key:string;groupId?:string;side?:string;zone?:string}[];otherViews?:{id:string;definitionKey:string;title:string;windowId:string}[]; views: View[]; preferences: Record<string, Preference>; editor: string | null; host?:WorkbenchHost }
 export interface UiProjection { definitions: Record<string, Definition>; actions?: Record<string, ActionDefinition>; defaultCreateAction?: string; pendingAction?: ActionResult[]; workspaces: Record<string, UiWorkspace>; error?: string; layoutSaveError?:string; transfers?:Transfer[] }
 export interface WorkbenchSnapshot extends UiProjection { workspace:Projection }
 interface Surface { readOnly?:boolean; readPending?:number; transferEpoch?:string; node: HTMLDivElement; frame: HTMLIFrameElement; view: View; token?: string; chain: Promise<unknown>; deferred: Map<string,MessageEvent>; visible: boolean; initialized: boolean; mounted?: boolean; acceptsLocalFiles?: boolean; focusPending?: number; activationPending?:number; activationEpoch?:number; flushable?: boolean; flushing?: {id: string; done: (error?: string) => void}; timeout: ReturnType<typeof setTimeout> }
-interface Shell { region: DomRegion; tabStrips?: Map<string, {strip?:TabStrip;scroll:number;active:string|null;seen?:boolean}>; node: HTMLElement; surfaces: Map<string, Surface>; observer: ResizeObserver; workspace: Workspace; ui: UiWorkspace; railCapacity?: number; layoutFrame?: number; motionKey?: string; layoutBefore?: Map<Element, DOMRect>; renderedSides?: {left:string|null;right:string|null}; closingSides?: {left:string|null;right:string|null} }
+interface Shell { region: DomRegion; tabStrips?: Map<string, {strip?:TabStrip;scroll:number;active:string|null;seen?:boolean}>; node: HTMLElement; surfaces: Map<string, Surface>; observer: ResizeObserver; workspace: Workspace; ui: UiWorkspace; railCapacity?: number; layoutFrame?: number; motionKey?: string; layoutBefore?: Map<Element, DOMRect>; sidebar:SidebarWorkbench; renderedSlots?:Map<string,string>; closingSlots?:Map<string,{id:string;slot:Element}> }
 interface MenuEntry { label: string; action: () => Promise<unknown>; extra?: MenuEntry; checked?: boolean; disabled?: boolean; separatorBefore?: boolean }
-const empty = (): UiWorkspace => ({ views: [], preferences: {}, left: null, right: null, editor: null });
+const empty = (): UiWorkspace => ({ views: [], preferences: {}, editor: null });
 
 /** Shell and frames have different lifetimes. Rendering chrome never reconstructs a mounted iframe. */
 export class Components {
@@ -89,7 +85,8 @@ export class Components {
   private settingsListener?: UnlistenFn;
   private locateListener?:UnlistenFn;
   onNavigationChanged?:()=>void;
-  constructor(private content: HTMLElement, private call: Call, private notify: (message: string) => void, private refresh: () => Promise<void>, private requestClose: (target: CloseTarget, expected?: ExpectedTab) => Promise<boolean>, private widths: (workspace: Workspace) => PanelWidths, private cancelResize: () => void, private drag: WorkbenchDrag) {
+  onPluginRequested?:(id?:string)=>void;
+  constructor(private content: HTMLElement, private call: Call, private notify: (message: string) => void, private refresh: () => Promise<void>, private requestClose: (target: CloseTarget, expected?: ExpectedTab) => Promise<boolean>, private drag: WorkbenchDrag) {
     this.tabClose = new TabCloseGesture(content, tab => {
       const shell = this.shells.get(tab.closest<HTMLElement>('.server-workbench')?.dataset.id ?? '');
       const id = tab.dataset.view, target = shell && id ? this.pageTarget(shell,id) : undefined;
@@ -122,7 +119,7 @@ export class Components {
   }
   private invoke<T>(operation: string, args: Record<string, unknown> = {}) { return this.call<T>("component_ui", { operation, args }); }
   async sync(state: Projection, ui:UiProjection) {
-    if(this.state?.window.activeWorkspace!==state.window.activeWorkspace)this.closeMenu();
+    if(this.state?.window.activeWorkspace!==state.window.activeWorkspace){this.closeMenu();this.cancelSidebarGestures();}
     if (this.disposed) return;
     this.state = state; this.definitions = ui.definitions; this.transfers=ui.transfers??[];
     this.layoutSaveFailed=Boolean(ui.layoutSaveError);
@@ -139,10 +136,13 @@ export class Components {
       let shell = this.shells.get(id);
       if (!shell) {
         const node = document.createElement("section"); node.className = "server-workbench"; node.dataset.id = id;
-        node.innerHTML = `<aside class="workbench-rail left-rail sd-edge-right" aria-label="${ht("components.left.components",{},"左侧组件")}"></aside><aside class="workbench-panel left-panel sd-edge-right"><div class="workbench-panel-content"><header class="sd-panel-header sd-edge-bottom"></header><div class="component-slot"></div></div><div role="separator" aria-label="${ht("components.left.panel.width",{},"左侧面板宽度")}" aria-orientation="vertical" tabindex="0" data-resize="left"></div></aside><section class="workbench-center workbench-layout"></section><aside class="workbench-panel right-panel sd-edge-left"><div class="workbench-panel-content"><header class="sd-panel-header sd-edge-bottom"></header><div class="component-slot"></div></div><div role="separator" aria-label="${ht("components.right.panel.width",{},"右侧面板宽度")}" aria-orientation="vertical" tabindex="0" data-resize="right"></div></aside><aside class="workbench-rail right-rail sd-edge-left" aria-label="${ht("components.right.components",{},"右侧组件")}"></aside>`;
+        const panel=(side:string)=>'<aside class="workbench-panel '+side+'-panel sd-edge-'+(side==='left'?'right':'left')+'">'+['top','bottom'].map(zone=>'<section class="workbench-panel-content" data-panel-zone="'+zone+'" data-side="'+side+'"><header class="sd-panel-header sd-edge-bottom"></header><div class="component-slot"></div></section>'+(zone==='top'?'<div class="sidebar-ratio" role="separator" tabindex="0" data-sidebar-size="ratio" data-side="'+side+'" aria-orientation="horizontal" aria-label="'+ht('sidebar.resize.height')+'"></div>':'')).join('')+'<div role="separator" tabindex="0" data-sidebar-size="width" data-side="'+side+'" aria-orientation="vertical" aria-label="'+ht('components.'+side+'.panel.width')+'"></div></aside>';
+        node.innerHTML='<aside class="workbench-rail left-rail sd-edge-right"></aside>'+panel('left')+'<section class="workbench-center workbench-layout"></section>'+panel('right')+'<aside class="workbench-rail right-rail sd-edge-left"></aside>';
         const observer = new ResizeObserver(() => this.scheduleLayout(id)); observer.observe(node);
         node.querySelectorAll(".component-slot").forEach(slot => observer.observe(slot));
-        shell = { region: new DomRegion(node, () => this.paint(shell!)), node, surfaces: new Map(), observer, workspace: w, ui: empty() }; this.shells.set(id, shell); this.content.append(node);
+        shell = { region: new DomRegion(node, () => this.paint(shell!)), node, surfaces: new Map(), observer, workspace: w, ui: empty(),sidebar:undefined! };
+        shell.sidebar=new SidebarWorkbench(node,id,(target,html)=>shell!.region.update(target as HTMLElement,html),()=>this.scheduleLayout(id),action=>this.sidebarAction(shell!,action),()=>{void this.drag.cancel();this.cancelSizeGesture();},this.notify);
+        this.shells.set(id, shell); this.content.append(node);
       }
       if (shell.workspace.connected !== w.connected) for (const surface of shell.surfaces.values()) this.post(surface, {type: "connectionChanged", connected: w.connected&&!surface.view.endedTarget,workspaceConnected:w.connected});
       shell.workspace = w; shell.ui = ui.workspaces[id] ?? empty();
@@ -164,20 +164,7 @@ export class Components {
     const { node, ui: w } = shell;
     node.setAttribute('aria-label',tr('components.workspace.for',{value0:shell.workspace.name}));
     shell.layoutBefore ??= captureMotion(node, '.view-group');
-    for (const side of ["left", "right"]) {
-      node.querySelector(`.${side}-rail`)?.setAttribute('aria-label',tr(`components.${side}.components`));
-      node.querySelector(`[data-resize="${side}"]`)?.setAttribute('aria-label',tr(`components.${side}.panel.width`));
-      const selected = side === "left" ? w.left : w.right;
-      const entries = this.sideTools(shell,side).filter(t=>t.pinned||t.active),capacity=shell.railCapacity??20;
-      let visible=entries.slice(0,capacity);const active=entries.find(t=>t.active);
-      if(active&&!visible.includes(active))visible=[...visible.slice(0,Math.max(0,capacity-1)),active].sort((a,b)=>(a.location?.order??0)-(b.location?.order??0));
-      shell.region.update(node.querySelector(`.${side}-rail`)!, visible.map(t => {
-        const d=this.definitions[t.key];
-        return `<button class="sd-icon tool-entry" data-motion="item" data-tool-key="${e(t.key)}" data-component-action="toggle" data-key="${e(t.key)}" aria-label="${e(d.title)}" aria-expanded="${t.active}" title="${e(d.title)} · ${e(d.pluginName)}${t.pinned?'':tr("components.temporary.entry",{}," · 临时入口")}" ${!t.available ? "disabled" : ""}>${icon(resourceIcon(d.iconUrl,d.icon))}</button>`;
-      }).join("") + (w.unavailableTools??[]).filter(t=>t.side===side).map(t=>`<button class="sd-icon" disabled title="${ht("components.is.not.installed.or.enabled.dock.position.is",{value0:(e(t.key))},"{value0} 未安装或未启用；已保留停靠位置")}" aria-label="${ht("components.unavailable.2",{value1:(e(t.key))},"{value1} 不可用")}">${icon('plug')}</button>`).join('')+ `<button class="component-more sd-icon" data-component-action="more" data-key="${side}" aria-label="${ht("components.more.components.on.the",{value1:(side === "left" ? tr("components.left",{},"左") : tr("components.right",{},"右"))},"{value1}侧更多组件")}">${icon("more")}</button>`);
-      const view = w.views.find(v => v.id === selected);
-      shell.region.update(node.querySelector(`.${side}-panel header`)!, view ? `<span title="${e(this.definitions[view.definitionKey]?.pluginName)}">${e(view.title)}</span><button class="sd-icon" data-component-action="collapse" data-key="${side}" aria-label="${ht("components.collapse.2",{value3:(e(view.title))},"收起{value3}")}">${icon("minus")}</button>` : node.querySelector(`.${side}-panel header`)!.innerHTML);
-    }
+    if(w.host)shell.sidebar.paint(w.host,w.views,this.definitions,w.tools??[],w.unavailableTools??[]);
     this.paintCenter(shell);
     for (const [id, surface] of shell.surfaces) if (!w.views.some(v => v.id === id)) { this.removeSurface(surface); shell.surfaces.delete(id); }
     for (const v of w.views) {
@@ -341,18 +328,18 @@ export class Components {
     const group=Object.values(host.groups).find(g=>g.viewIds.includes(id));
     const closeTarget=this.pageTarget(shell,id);
     const tool=this.definitions[view.definitionKey]?.container==='sidebar';
-    const canDetach=this.state?.window.id==='main'||this.state?.workspaces.length!==1||Object.keys(host.groups).length>1||host.left.viewIds.length>0||host.right.viewIds.length>0||(host.dialogs?.length??0)>0||Object.values(host.groups).some(g=>g.viewIds.some(v=>v!==id))||Boolean(shell.ui.unavailableTools?.length)||this.transfers.some(t=>t.workspaceId===shell.workspace.context.workspaceId);
+    const canDetach=this.state?.window.id==='main'||this.state?.workspaces.length!==1||Object.keys(host.groups).length>1||sidebarViewIds(host).length>0||dockLocations.some(l=>host.sidebars[l.side][l.zone].entries.length>0)||(host.dialogs?.length??0)>0||Object.values(host.groups).some(g=>g.viewIds.some(v=>v!==id))||Boolean(shell.ui.unavailableTools?.length)||this.transfers.some(t=>t.workspaceId===shell.workspace.context.workspaceId);
     const x=this.canSplit(shell,group?.id??host.focusedGroupId,'x'),y=this.canSplit(shell,group?.id??host.focusedGroupId,'y');
     const busy=()=>this.closeBlocked.has(id)||this.transfers.some(t=>t.viewIds.includes(id))||[...this.pendingMoves.keys()].some(key=>key.startsWith(`${shell.workspace.context.workspaceId}:`));
     this.showMenu(anchor,[
-      ...(tool?[{label:tr("components.dock.in.sidebar",{},"停靠到侧栏"),action:()=>this.perform(shell,{op:'dock',viewId:id,side:shell.ui.preferences[view.definitionKey]?.side??'right'})}]:[
+      ...(tool?dockLocations.map(l=>({label:tr('sidebar.dock.'+l.side+'.'+l.zone),action:()=>this.perform(shell,{op:'dock',viewId:id,...l})})):[
         {label:tr("components.move.to.right.split",{},"移到右侧分屏"),disabled:!x,action:()=>this.perform(shell,{op:'split',axis:'x',groupId:group?.id,viewId:id})},
         {label:tr("components.move.to.lower.split",{},"移到下方分屏"),disabled:!y,action:()=>this.perform(shell,{op:'split',axis:'y',groupId:group?.id,viewId:id})},
       ]),
       ...(canDetach?[{label:tr("components.move.to.new.window",{},"移到新窗口"),action:()=>this.moveWindow(shell,{kind:'view',id})}]:[]),
       ...this.returnEntry(shell,id),
       {label:tool?tr("components.hide.tool",{},"隐藏工具"):tr("components.close.tab",{},"关闭标签"),disabled:!closeTarget||!this.canClosePageTab(closeTarget,id),separatorBefore:true,action:()=>closeTarget?this.closePageTab(closeTarget,id):Promise.resolve()},
-    ].map(entry=>({...entry,disabled:entry.disabled||busy()})),false,!tool&&(!x||!y)?tr("components.not.enough.window.space.enlarge.the.window.to.2",{},"窗口空间不足，扩大窗口后再分屏。"):undefined,keyboard,reference,()=>shell.ui.host?.revision===host.revision&&shell.ui.views.some(v=>v.id===id)&&!busy());
+    ].map((entry:MenuEntry)=>({...entry,disabled:entry.disabled||busy()})),false,!tool&&(!x||!y)?tr("components.not.enough.window.space.enlarge.the.window.to.2",{},"窗口空间不足，扩大窗口后再分屏。"):undefined,keyboard,reference,()=>shell.ui.host?.revision===host.revision&&shell.ui.views.some(v=>v.id===id)&&!busy());
   }
   async confirmMove(requestId:string,operation:()=>Promise<unknown>) {
     try { await operation(); }
@@ -390,12 +377,7 @@ export class Components {
       const r=group.getBoundingClientRect(),rails=['left','right'].reduce((width,side)=>width+shell.node.querySelector(`.${side}-rail`)!.getBoundingClientRect().width,0);return {workspaceId:shell.workspace.context.workspaceId,groupId:group.dataset.group!,x:r.x,y:r.y,width:r.width,height:r.height,workspaceWidth:shell.node.clientWidth-rails,tabViewport:(()=>{const t=group.querySelector(".component-tab-list")!.getBoundingClientRect();return{x:t.x,y:t.y,width:t.width,height:t.height};})(),workspaceHeight:shell.node.querySelector<HTMLElement>('.workbench-center')!.clientHeight,tabs:[...group.querySelectorAll<HTMLElement>('[data-view]')].map(tab=>{const r=tab.getBoundingClientRect();return{id:tab.dataset.view!,center:r.x+r.width/2};})};
     }));
   }
-  dockZones() {
-    return [...this.shells.values()].filter(s=>!s.node.hidden&&!s.node.classList.contains('incoming-component-workspace')).flatMap(shell=>['left','right'].map(side=>{
-      const rail=shell.node.querySelector(`.${side}-rail`)!.getBoundingClientRect(),panel=shell.node.querySelector(`.${side}-panel`)!.getBoundingClientRect();
-      return {workspaceId:shell.workspace.context.workspaceId,side,x:Math.min(rail.x,panel.width?panel.x:rail.x),y:rail.y,width:rail.width+panel.width,height:rail.height,tools:rail.width?[...shell.node.querySelectorAll<HTMLElement>(`.${side}-rail [data-tool-key]`)].map(button=>({key:button.dataset.toolKey!,center:button.getBoundingClientRect().top+button.offsetHeight/2})):[]};
-    }));
-  }
+  dockZones() {return [...this.shells.values()].filter(s=>!s.node.hidden&&!s.node.classList.contains('incoming-component-workspace')).flatMap(s=>s.sidebar.dockZones());}
   previewDrop(target:DropPreview) {
     if(target.kind==='group'){const groupId=target.groupId;if(![...this.shells.values()].some(shell=>this.hostVisible&&!shell.node.hidden&&!shell.node.classList.contains('incoming-component-workspace')&&shell.ui.host?.groups[groupId]))target={kind:'invalid'};}
     if(target.kind==='dock'){const shell=this.shells.get(target.workspaceId);if(!this.hostVisible||!shell||shell.node.hidden||shell.node.classList.contains('incoming-component-workspace'))target={kind:'invalid'};}
@@ -410,8 +392,8 @@ export class Components {
       if(list){const tabs=[...list.querySelectorAll<HTMLElement>('[data-view]')].filter(t=>this.drag.source?.scope.kind!=='view'||t.dataset.view!==this.drag.source.scope.id),r=list.getBoundingClientRect(),x=tabs[target.index]?.getBoundingClientRect().left??tabs.at(-1)?.getBoundingClientRect().right??r.left;
         const line=document.createElement('span');line.className='tab-insertion';line.style.left=`${Math.max(0,Math.min(r.width-2,x-r.left))+list.scrollLeft}px`;list.append(line);}
     }
-    if(target.kind==='dock'&&target.windowId===this.state?.window.id){const shell=this.shells.get(target.workspaceId);shell?.node.querySelector(`.${target.side}-rail`)?.setAttribute('data-dock-preview','true');shell?.node.querySelector(`.${target.side}-panel`)?.setAttribute('data-dock-preview','true');}
-    if(target.kind==='dock'&&target.windowId===this.state?.window.id){const shell=this.shells.get(target.workspaceId);if(shell)this.previewTool(shell,{side:target.side,beforeKey:target.beforeToolKey??null});}
+    if(target.kind==='dock'&&target.windowId===this.state?.window.id){const shell=this.shells.get(target.workspaceId);shell?.node.querySelector('.'+target.side+'-rail [data-tool-zone="'+target.zone+'"]')?.setAttribute('data-dock-preview','true');shell?.node.querySelector('.'+target.side+'-panel [data-panel-zone="'+target.zone+'"]')?.setAttribute('data-dock-preview','true');}
+    if(target.kind==='dock'&&target.windowId===this.state?.window.id){const shell=this.shells.get(target.workspaceId);if(shell)this.previewTool(shell,{side:target.side,zone:target.zone,beforeKey:target.beforeToolKey??null});}
   }
   private dragDown=(event:PointerEvent)=>{
     if(event.button!==0||!event.isPrimary||!(event.buttons&1))return;
@@ -422,7 +404,7 @@ export class Components {
     if(!button&&!tab&&!panel&&(!group||!element.closest('.component-tabs')||element.closest('[data-component-action="create"]')))return;
     const shell=this.shells.get(element.closest<HTMLElement>('.server-workbench')?.dataset.id??'');if(!shell?.ui.host||shell.node.inert)return;
     if(button&&(button.matches(':disabled')||this.pendingMoves.has(`${shell.workspace.context.workspaceId}:tool:${button.dataset.toolKey}`)))return;
-    const id=tab?.dataset.view||(panel?shell.ui.views.find(v=>v.id===(panel.closest('.left-panel')?shell.ui.left:shell.ui.right))?.id:undefined);if(panel&&!id)return;
+    const id=tab?.dataset.view||(panel?panel.closest<HTMLElement>('[data-panel-zone]')?.dataset.sidebarView:undefined);if(panel&&!id)return;
     const trigger=button??tab?.querySelector<HTMLElement>('[role="tab"]')??panel??group!;
     const scope=button?{kind:'tool' as const,id:button.dataset.toolKey!}:id?{kind:'view' as const,id}:{kind:'group' as const,id:group!.dataset.group!};
     const hostId=shell.ui.host.id,revision=shell.ui.host.revision,context=JSON.stringify(shell.workspace.context),instance=this.definitions[button?.dataset.toolKey??shell.ui.views.find(v=>v.id===id)?.definitionKey??'']?.pluginInstanceId;
@@ -434,50 +416,34 @@ export class Components {
       label:button?this.definitions[scope.id]?.title??tr("components.tool",{},"工具"):id?shell.ui.views.find(v=>v.id===id)?.title??tr("components.page",{},"页面"):tr("components.tab.group",{},"标签组"),
       valid:()=>!this.disposed&&this.hostVisible&&this.shells.get(shell.workspace.context.workspaceId)===shell&&!shell.node.hidden&&!shell.node.inert&&this.state?.window.activeWorkspace===shell.workspace.context.workspaceId&&shell.ui.host?.id===hostId&&shell.ui.host.revision===revision&&JSON.stringify(shell.workspace.context)===context&&!affected.some(view=>this.closeBlocked.has(view)||this.transfers.some(t=>t.viewIds.includes(view)))&&(!instance||this.definitions[button?.dataset.toolKey??shell.ui.views.find(v=>v.id===id)?.definitionKey??'']?.pluginInstanceId===instance),
       start:()=>this.closeMenu(),confirm:(token,operation)=>this.confirmMove(token,operation),
-      local:button?{preview:point=>{if(point)target=this.toolDrop(shell,point.x,point.y,scope.id);this.previewTool(shell,point?target:undefined);},commit:async()=>{if(target)await this.moveTool(shell,scope.id,target.side,target.beforeKey,revision);}}:undefined,
+      local:button?{preview:point=>{if(point)target=this.toolDrop(shell,point.x,point.y,scope.id);this.previewTool(shell,point?target:undefined);},commit:async()=>{if(target)await this.moveTool(shell,scope.id,target.side,target.zone,target.beforeKey,revision);}}:undefined,
     });
   };
   cancelSizeGesture() { this.splitGesture?.cancel(); }
   private cancelGestures=()=>{this.tabClose.cancel();this.closeMenu();this.cancelSizeGesture();void this.drag.cancel();};
   private toolMenuEvent=(event:MouseEvent|KeyboardEvent)=>{
     if(event instanceof KeyboardEvent && event.key!=='ContextMenu' && !(event.shiftKey&&event.key==='F10'))return;
-    const button=(event.target as Element).closest<HTMLElement>('[data-tool-key]');
+    const element=event.target as Element,button=element.closest<HTMLElement>('[data-tool-key]')??element.closest<HTMLElement>('[data-panel-zone]')?.querySelector<HTMLElement>('[data-component-action="collapse"]');
     const shell=this.shells.get(button?.closest<HTMLElement>('.server-workbench')?.dataset.id??'');
-    if(!button||!shell)return;event.preventDefault();this.toolMenu(shell,button.dataset.toolKey!,button,event instanceof KeyboardEvent);
+    if(!button||!shell)return;event.preventDefault();this.toolMenu(shell,(button.dataset.toolKey??button.dataset.key)!,button,event instanceof KeyboardEvent);
   };
-  private toolDrop(shell:Shell,x:number,y:number,key:string) {
-    for(const side of ['left','right']) {
-      const rail=shell.node.querySelector<HTMLElement>(`.${side}-rail`)!,r=rail.getBoundingClientRect();
-      if(x<r.left||x>r.right||y<r.top||y>r.bottom)continue;
-      const before=[...rail.querySelectorAll<HTMLElement>('[data-tool-key]')].find(button=>button.dataset.toolKey!==key&&y<button.getBoundingClientRect().top+button.offsetHeight/2);
-      return {side,beforeKey:before?.dataset.toolKey??null};
-    }
-  }
-  private previewTool(shell:Shell,target?:{side:string;beforeKey:string|null}) {
-    for(const rail of shell.node.querySelectorAll<HTMLElement>('.workbench-rail')){delete rail.dataset.toolDrop;rail.querySelector('.tool-insertion')?.remove();}
-    if(!target)return;const rail=shell.node.querySelector<HTMLElement>(`.${target.side}-rail`)!;rail.dataset.toolDrop='true';
-    const before=target.beforeKey?rail.querySelector<HTMLElement>(`[data-tool-key="${CSS.escape(target.beforeKey)}"]`):undefined;
-    const line=document.createElement('span');line.className='tool-insertion';line.setAttribute('aria-hidden','true');
-    line.style.top=`${before?before.offsetTop:Math.max(4,...[...rail.querySelectorAll<HTMLElement>('[data-tool-key]')].map(b=>b.offsetTop+b.offsetHeight+3))}px`;rail.append(line);
-  }
+  private toolDrop(shell:Shell,x:number,y:number,key:string){return shell.sidebar.hit(x,y,key);}
+  private previewTool(shell:Shell,target?:DockLocation&{beforeKey:string|null}){shell.sidebar.preview(target);}
   private layoutKey=(event:KeyboardEvent)=>{
     if(event.key==='Escape'&&this.splitGesture){event.preventDefault();this.splitGesture.cancel();return;}
     if(!(event.ctrlKey||event.metaKey)||!event.altKey)return;const shell=this.shells.get(this.state?.window.activeWorkspace??'');if(!shell?.ui.host)return;
     if(['h','v'].includes(event.key.toLowerCase())){event.preventDefault();void this.run(()=>this.perform(shell,{op:'split',groupId:shell.ui.host!.focusedGroupId,axis:event.key.toLowerCase()==='h'?'x':'y'}));}
     if(event.key.toLowerCase()==='z'){event.preventDefault();void this.run(()=>this.perform(shell,{op:'zoom',groupId:shell.ui.host!.focusedGroupId}));}
   };
-  private geometry(shell: Shell, widths = this.widths(shell.workspace)) {
-    const rails = ["left", "right"].reduce((sum, side) => sum + shell.node.querySelector(`.${side}-rail`)!.getBoundingClientRect().width, 0);
-    const a = shell.ui.views.find(v => v.id === shell.ui.left), b = shell.ui.views.find(v => v.id === shell.ui.right);
+  cancelSidebarGestures(){for(const shell of this.shells.values())shell.sidebar.cancel();}
+  get sidebarBusy(){return [...this.shells.values()].some(s=>s.sidebar.busy);}
+  private cancelResize(){this.cancelSidebarGestures();}
+  private geometry(shell:Shell){
+    const rails=['left','right'].reduce((sum,side)=>sum+shell.node.querySelector('.'+side+'-rail')!.getBoundingClientRect().width,0);
     const minimum=shell.ui.host&&!shell.ui.host.zoomGroupId?centerMinimum(shell.ui.host.center).width:320;
-    return panelGeometry(shell.node.getBoundingClientRect().width - rails - Math.max(320,minimum), widths, Boolean(shell.ui.left), Boolean(shell.ui.right), (a?.lastUsed ?? 0) >= (b?.lastUsed ?? 0) ? "left" : "right");
+    return shell.sidebar.layout(shell.node.clientWidth-rails-Math.max(320,minimum),shell.node.clientHeight);
   }
-  panelWidth(id: string, side: PanelSide, width?: number, otherWidth?: number) {
-    const shell = this.shells.get(id); if (!shell || shell.node.hidden || shell.node.inert) return;
-    const widths = this.widths(shell.workspace);
-    const geometry = this.geometry(shell, width === undefined ? widths : { ...widths, [`${side}Width`]: width, drag: { side, otherWidth: otherWidth ?? shell.node.querySelector(`.${side === "left" ? "right" : "left"}-panel`)!.getBoundingClientRect().width } });
-    return geometry[side] ? geometry[`${side}Width`] : undefined;
-  }
+  async flushLayouts(){await Promise.all([...this.shells.values()].map(s=>s.sidebar.flush()));}
   scheduleLayout(id: string) {
     const shell = this.shells.get(id); if (!shell || shell.layoutFrame !== undefined || this.disposed) return;
     shell.layoutFrame = requestAnimationFrame(() => { shell.layoutFrame = undefined; if (!this.disposed && this.shells.get(id) === shell) this.position(shell); });
@@ -492,7 +458,7 @@ export class Components {
     if(!this.hostVisible) {
       cancelMotion(shell.node);
       for(const group of shell.node.querySelectorAll('.view-group'))cancelMotion(group);
-      shell.motionKey=undefined;shell.layoutBefore=undefined;shell.closingSides=undefined;
+      shell.motionKey=undefined;shell.layoutBefore=undefined;shell.closingSlots=undefined;
       for(const surface of shell.surfaces.values()) {
         const dialog=surface.node.querySelector<HTMLDialogElement>('dialog');
         if(dialog?.open)dialog.close();
@@ -503,31 +469,30 @@ export class Components {
     }
     const r = this.surfaceLayer.getBoundingClientRect(), w = shell.ui;
     const center=shell.node.querySelector<HTMLElement>(".workbench-center")!;
-    if (r.height > 0) { const capacity = Math.max(1, Math.floor((r.height - 80) / 38)); if (shell.railCapacity !== capacity) { shell.railCapacity = capacity; queueMicrotask(() => this.paint(shell)); return; } }
-    let widths = this.widths(shell.workspace), geometry = this.geometry(shell, widths);
-    if (widths.drag && (!geometry[widths.drag.side] || shell.node.hidden || shell.node.inert)) { this.cancelResize(); widths = this.widths(shell.workspace); geometry = this.geometry(shell, widths); }
-    const { left, right } = geometry;
-    const key=JSON.stringify([w.host?.center,w.host?.zoomGroupId,geometry.leftWidth,geometry.rightWidth,left,right,shell.node.clientWidth,shell.node.clientHeight]);
+    const widths=shell.sidebar.widths(),geometry=this.geometry(shell);
+    const {left,right}=geometry;
+    const key=JSON.stringify([w.host?.center,w.host?.zoomGroupId,geometry.leftWidth,geometry.rightWidth,left,right,w.host?.sidebars,shell.node.clientWidth,shell.node.clientHeight]);
     const changed=key!==shell.motionKey;
     const before=shell.layoutBefore??captureMotion(shell.node,'.view-group');shell.layoutBefore=undefined;
     const columns=getComputedStyle(shell.node).gridTemplateColumns;
-    const animate=changed&&Boolean(shell.motionKey)&&!widths.drag&&!this.splitGesture&&!shell.node.hidden;
+    const animate=changed&&Boolean(shell.motionKey)&&!shell.sidebar.busy&&!this.splitGesture&&!shell.node.hidden;
     if(changed){cancelMotion(shell.node);for(const group of shell.node.querySelectorAll('.view-group'))cancelMotion(group);}
     shell.node.classList.toggle("left-open", left); shell.node.classList.toggle("right-open", right);
     for (const side of ["left", "right"] as const) {
       for (const [name, value] of [[`--${side}-width`, widths[`${side}Width`]], [`--effective-${side}-width`, geometry[`${side}Width`]]] as const) {
         if (shell.node.style.getPropertyValue(name) !== `${value}px`) shell.node.style.setProperty(name, `${value}px`);
       }
-      const handle = shell.node.querySelector(`[data-resize="${side}"]`)!;
+      const handle=shell.node.querySelector('[data-sidebar-size="width"][data-side="'+side+'"]')!;
       handle.setAttribute("aria-valuemin", "160"); handle.setAttribute("aria-valuemax", "480"); handle.setAttribute("aria-valuenow", String(geometry[`${side}Width`]));
       const panel=shell.node.querySelector<HTMLElement>(`.${side}-panel`)!;
       panel.inert=!geometry[side];panel.setAttribute('aria-hidden',String(!geometry[side]));
     }
     if(changed){
-      shell.closingSides={left:!left?(shell.renderedSides?.left??shell.closingSides?.left??null):null,right:!right?(shell.renderedSides?.right??shell.closingSides?.right??null):null};
-      const active=new Set([left?w.left:null,right?w.right:null,...Object.values(w.host?.groups??{}).map(group=>group.activeViewId)]);
-      for(const side of ['left','right'] as const)if(active.has(shell.closingSides[side]))shell.closingSides[side]=null;
-      shell.renderedSides={left:w.left,right:w.right};shell.motionKey=key;
+      const rendered=new Map(shell.sidebar.slots().map(([id,slot])=>[slot.closest<HTMLElement>('[data-panel-zone]')!.dataset.side+':'+slot.closest<HTMLElement>('[data-panel-zone]')!.dataset.panelZone,id]));
+      const active=new Set([...rendered.values(),...Object.values(w.host?.groups??{}).map(g=>g.activeViewId)]);
+      const closing=new Map<string,{id:string;slot:Element}>();
+      for(const [slotKey,id] of shell.renderedSlots??[]){if(!active.has(id)){const [side,zone]=slotKey.split(':');const slot=shell.node.querySelector('.'+side+'-panel [data-panel-zone="'+zone+'"] .component-slot');if(slot)closing.set(slotKey,{id,slot});}}
+      shell.closingSlots=closing;shell.renderedSlots=rendered;shell.motionKey=key;
     }
     const centerSize=`${center.clientWidth}:${center.clientHeight}`;
     if(shell.node.dataset.centerSize!==centerSize&&!shell.node.getAnimations().some(a=>a.id==='sd-motion:layout')){shell.node.dataset.centerSize=centerSize;this.paintCenter(shell);}
@@ -549,7 +514,7 @@ export class Components {
       }
       const id = surface.view.id;
       const group=Object.values(w.host?.groups??{}).find(g=>g.activeViewId===id);
-      const slot = group ? shell.node.querySelector(`.view-group[data-group="${CSS.escape(group.id)}"] .central-slot`) : (id === w.left && left || id===shell.closingSides?.left) ? shell.node.querySelector(".left-panel .component-slot") : (id === w.right && right || id===shell.closingSides?.right) ? shell.node.querySelector(".right-panel .component-slot") : null;
+      const slot=group?shell.node.querySelector('.view-group[data-group="'+CSS.escape(group.id)+'"] .central-slot'):shell.sidebar.slots().find(([view])=>view===id)?.[1]??[...(shell.closingSlots?.values()??[])].find(v=>v.id===id)?.slot;
       if (slot) placements.set(surface, slot.getBoundingClientRect());
     }
     for (const surface of shell.surfaces.values()) {
@@ -564,7 +529,7 @@ export class Components {
         continue;
       }
       const s = placements.get(surface);
-      const closing=surface.view.id===shell.closingSides?.left||surface.view.id===shell.closingSides?.right;
+      const closing=[...(shell.closingSlots?.values()??[])].some(v=>v.id===surface.view.id);
       const visible = Boolean(this.hostVisible && s && s.width > 0 && s.height > 0 && !closing && !shell.node.hidden && !shell.node.classList.contains("incoming-component-workspace"));
       if(closing)surface.node.inert=true;else surface.node.inert=this.movingViews.has(surface.view.id)||Boolean(surface.readOnly)||this.closeBlocked.has(surface.view.id);
       surface.node.hidden = !this.hostVisible||!s||s.width<=0||s.height<=0||shell.node.hidden;
@@ -577,11 +542,11 @@ export class Components {
     }
     const moving=[shell.node,...center.querySelectorAll('.view-group')].some(node=>node.getAnimations().some(a=>a.id.startsWith('sd-motion:')&&a.playState==='running'));
     if(moving)this.scheduleLayout(shell.workspace.context.workspaceId);
-    else if(shell.closingSides){shell.closingSides=undefined;for(const side of ['left','right'])if(!geometry[side as PanelSide])shell.node.querySelector(`.${side}-panel header`)!.replaceChildren();}
+    else if(shell.closingSlots)shell.closingSlots=undefined;
   }
   setHostVisible(visible:boolean) {
     if(this.hostVisible===visible)return;
-    this.hostVisible=visible;this.focusEpoch++;this.cancelGestures();this.closeMenu();this.closeTabPicker();
+    this.hostVisible=visible;this.focusEpoch++;this.cancelGestures();this.cancelResize();this.closeMenu();this.closeTabPicker();
     for(const shell of this.shells.values()){
       for(const surface of shell.surfaces.values()){
         surface.focusPending=undefined;
@@ -729,13 +694,12 @@ export class Components {
     if(result?.viewId&&result.windowId&&result.windowId!==this.state?.window.id&&this.focusEpoch===focusEpoch){await this.call("workbench_locate_view",{context:shell.workspace.context,viewId:result.viewId});}
     return result;
   }
-  private sideTools(shell:Shell,side:string) {return (shell.ui.tools??[]).filter(t=>t.location?.hostId===shell.ui.host?.id&&t.location?.side===side).sort((a,b)=>(a.location?.order??0)-(b.location?.order??0));}
-  private moveTool(shell:Shell,key:string,side:string,beforeKey:string|null=null,revision=shell.ui.host!.revision) {
+  private moveTool(shell:Shell,key:string,side:PanelSide,zone:PanelZone,beforeKey:string|null=null,revision=shell.ui.host!.revision) {
     const pendingKey=`${shell.workspace.context.workspaceId}:tool:${key}`,pending=this.pendingMoves.get(pendingKey);if(pending)return pending;
     const requestId=crypto.randomUUID(),focusEpoch=this.focusEpoch,entry=shell.ui.tools?.find(t=>t.key===key);
     const job=(async()=>{
       let result:ToolResult;
-      try{result=await this.invoke<ToolResult>('action',{context:shell.workspace.context,action:{op:'moveTool',requestId,key,side,beforeKey,revision}});}
+      try{result=await this.invoke<ToolResult>('action',{context:shell.workspace.context,action:{op:'moveTool',requestId,hostId:shell.ui.host!.id,key,side,zone,beforeKey,revision}});}
       catch(error){const receipt=await this.invoke<ToolResult>('moveStatus',{id:requestId}).catch(()=>null);if(!receipt)throw error;result=receipt;}
       await this.refresh();
       if(result.status!=='completed')throw new Error(result.error??tr("components.tool.position.changed.please.retry",{},"工具位置已改变，请重新操作"));
@@ -747,17 +711,23 @@ export class Components {
     })().finally(()=>this.pendingMoves.delete(pendingKey));
     this.pendingMoves.set(pendingKey,job);return job;
   }
-  private toolMenu(shell:Shell,key:string,anchor:HTMLElement,keyboard=false) {
-    this.cancelGestures();
-    const entry=shell.ui.tools?.find(t=>t.key===key),side=entry?.location?.side,host=shell.ui.host;if(!entry||!side||!host)return;
-    const keys=this.sideTools(shell,side).map(t=>t.key),index=keys.indexOf(key),revision=host.revision;
-    this.showMenu(anchor,[
-      {label:side==='left'?tr("components.move.right",{},"移到右侧"):tr("components.move.left",{},"移到左侧"),action:()=>this.moveTool(shell,key,side==='left'?'right':'left',null,revision)},
-      {label:tr("components.move.up",{},"上移"),disabled:index<=0,action:()=>this.moveTool(shell,key,side,keys[index-1],revision)},
-      {label:tr("components.move.down",{},"下移"),disabled:index<0||index>=keys.length-1,action:()=>this.moveTool(shell,key,side,keys[index+2]??null,revision)},
-      {label:tr("components.pin.entry.to.top",{},"入口置顶"),disabled:index===0,action:()=>this.moveTool(shell,key,side,keys[0],revision)},
-      {label:entry.pinned?tr("components.unpin",{},"取消固定"):tr("components.pin.entry",{},"固定入口"),separatorBefore:true,action:()=>this.perform(shell,{op:'preference',key,pinned:!entry.pinned})},
-    ],false,undefined,keyboard,anchor,()=>shell.ui.host?.revision===revision&&!this.pendingMoves.has(`${shell.workspace.context.workspaceId}:tool:${key}`));
+  private toolMenu(shell:Shell,key:string,anchor:HTMLElement,keyboard=false){
+    this.cancelGestures();const host=shell.ui.host,location=host&&toolLocation(host,key);if(!host||!location)return;
+    const {side,zone}=location,keys=host.sidebars[side][zone].entries.map(e=>e.definitionKey),index=keys.indexOf(key),revision=host.revision;
+    const entry=shell.ui.tools?.find(t=>t.key===key);
+    this.showMenu(anchor,[...dockLocations.map(l=>({label:tr('sidebar.move.'+l.side+'.'+l.zone),checked:l.side===side&&l.zone===zone,action:()=>this.moveTool(shell,key,l.side,l.zone,null,revision)})),
+      {label:tr('components.move.up'),disabled:index<=0,action:()=>this.moveTool(shell,key,side,zone,keys[index-1],revision)},
+      {label:tr('components.move.down'),disabled:index<0||index>=keys.length-1,action:()=>this.moveTool(shell,key,side,zone,keys[index+2]??null,revision)},
+      ...(entry?[{label:entry.pinned?tr('components.unpin'):tr('components.pin.entry'),separatorBefore:true,action:()=>this.perform(shell,{op:'preference',key,pinned:!entry.pinned})}]:[])
+    ],false,undefined,keyboard,anchor,()=>shell.ui.host?.revision===revision);
+  }
+  private async sidebarAction(shell:Shell,action:Record<string,unknown>){
+    const requestId=crypto.randomUUID();let result:ToolResult;
+    try{result=await this.invoke<ToolResult>('action',{context:shell.workspace.context,action:{...action,requestId}});}
+    catch(error){const receipt=await this.invoke<ToolResult>('moveStatus',{id:requestId}).catch(()=>null);if(!receipt)throw error;result=receipt;}
+    await this.refresh();if(result.status!=='completed')throw new Error(result.error??tr('sidebar.changed'));
+    if(result.persistence==='failed')this.notify(tr('components.layout.changed.but.could.not.be.saved.it'));
+    return result;
   }
   private canSplit(shell:Shell,id:string,axis:'x'|'y') {
     const minimum=centerMinimum(withSplit(shell.ui.host!.center,id,axis));
@@ -771,15 +741,28 @@ export class Components {
     const groupId=anchor.closest<HTMLElement>("[data-group]")?.dataset.group;
     if(action==="hidden-groups"){this.hiddenGroupsMenu(shell,anchor,keyboard);return;}
     if (["toggle", "locate"].includes(action) && !this.definitions[key]?.available) { this.notify(tr("components.component.unavailable.check.application.status",{},"组件不可用，请查看应用状态")); return; }
-    if (["toggle", "locate", "collapse"].includes(action)) { await this.perform(shell, { op: action, key, side: key }); if (this.focusEpoch === focusEpoch && this.state?.window.activeWorkspace === id) this.focus(shell, action === "collapse" ? undefined : key); return; }
+    if(action==='unavailable'){if(this.onPluginRequested)this.onPluginRequested(this.definitions[key]?.pluginId);else this.notify(tr('sidebar.unavailable'));return;}
+    if(['toggle','locate','collapse'].includes(action)){
+      const location=shell.ui.host&&toolLocation(shell.ui.host,key);if(!location)return;
+      const previous=this.interactedViews.get(id),hiddenView=shell.sidebar.requested(location);
+      const hide=action==='collapse'||action==='toggle'&&shell.sidebar.visible(location)&&!!shell.sidebar.requested(location)&&shell.ui.host!.sidebars[location.side][location.zone].expandedKey===key;
+      if(!hide)shell.sidebar.prefer(location);
+      await this.sidebarAction(shell,{op:hide?'hideSidebarTool':'showSidebarTool',key,...location,hostId:shell.ui.host!.id,revision:shell.ui.host!.revision});
+      if(this.focusEpoch===focusEpoch&&this.state?.window.activeWorkspace===id){if(!hide)this.focus(shell,key);else if(!keyboard){if(previous===hiddenView)this.focusCurrent();else if(previous){const surface=shell.surfaces.get(previous);if(surface?.visible)this.focusSurface(surface);}}else anchor.focus({preventScroll:true});}return;
+    }
     if (action === "pages") { if(groupId)this.pagesPicker(shell,groupId,anchor);return; }
     if (action === "select") { const target=this.pageTarget(shell,key);if(target)await this.selectPage(target,key,'content');return; }
     if (action === "close") { const target=this.pageTarget(shell,key);if(target)await this.closePageTab(target,key);return; }
-    if (action === "more") {
-      this.showMenu(anchor,(shell.ui.tools??[]).map(t=>{
-        const d=this.definitions[t.key],local=t.location?.hostId===shell.ui.host?.id,side=t.location?.side;
-        const position=!t.location?tr("components.not.open",{},"未打开"):!local?tr("components.other.window",{},"其他窗口"):side?`${side==='left'?tr("components.left.2",{},"左侧"):tr("components.right.2",{},"右侧")} · ${t.active?tr("components.expand",{},"展开"):tr("components.collapse",{},"收起")}`:tr("components.main.area",{},"主区域");
-        return {label:`${d.title} · ${position}`,disabled:!t.available,action:()=>this.perform(shell,{op:'open',key:t.key}),extra:local&&side?{label:t.pinned?tr("components.unpin",{},"取消固定"):tr("components.pin.entry",{},"固定入口"),action:()=>this.perform(shell,{op:'preference',key:t.key,pinned:!t.pinned})}:local&&t.viewId?{label:tr("components.dock.on.the",{value0:(key==='left'?tr("components.left",{},"左"):tr("components.right",{},"右"))},"停靠到{value0}侧"),action:()=>this.perform(shell,{op:'dock',viewId:t.viewId,side:key})}:undefined};
+    if(action==='more'){
+      const tools=[...(shell.ui.tools??[])];const rank=(entry:ToolEntry)=>{const l=entry.location;if(!l)return 8;if(l.hostId!==shell.ui.host?.id)return 7;if(l.side===key)return l.zone==='bottom'?1:0;if(l.side)return l.zone==='bottom'?3:2;return 6;};tools.sort((a,b)=>rank(a)-rank(b)||(a.location?.order??0)-(b.location?.order??0));
+      this.showMenu(anchor,tools.map(entry=>{
+        const d=this.definitions[entry.key],l=entry.location,local=l?.hostId===shell.ui.host?.id;
+        const position=!l?tr('components.not.open'):!local?tr('components.other.window'):l.side?tr('sidebar.location.'+l.side+'.'+l.zone)+' · '+(entry.active?tr('components.expand'):tr('components.collapse')):tr('components.main.area');
+        return {label:(d?.title??entry.key)+' · '+position+(!entry.available?' · '+tr('sidebar.unavailable'):''),action:async()=>{
+          if(!entry.available){if(this.onPluginRequested)this.onPluginRequested(d?.pluginId);else this.notify(tr('sidebar.unavailable'));return;}
+          if(local&&l?.side&&l.zone)shell.sidebar.prefer({side:l.side,zone:l.zone});
+          await this.perform(shell,{op:'open',key:entry.key});if(local)this.focus(shell,entry.key);
+        },extra:entry.available&&local&&l?.side?{label:entry.pinned?tr('components.unpin'):tr('components.pin.entry'),action:()=>this.perform(shell,{op:'preference',key:entry.key,pinned:!entry.pinned})}:undefined};
       }),true,undefined,keyboard);return;
     }
 
@@ -845,7 +828,7 @@ export class Components {
     return result;
   }
   private focus(shell: Shell, key?: string) {
-    const selected = shell.ui.views.find(v => v.definitionKey === key && (this.definitions[v.definitionKey]?.container === "dialog" || [shell.ui.left, shell.ui.right, shell.ui.editor].includes(v.id)));
+    const selected = shell.ui.views.find(v => v.definitionKey === key && (this.definitions[v.definitionKey]?.container === "dialog" || [...(shell.ui.host?dockLocations.map(l=>activeTool(shell.ui.host!,l)):[]),shell.ui.editor].includes(v.id)));
     if (selected) { const surface = shell.surfaces.get(selected.id); if (surface) this.focusSurface(surface,true); }
     else shell.node.querySelector<HTMLElement>(`[data-key="${CSS.escape(key ?? "")}"]`)?.focus();
   }
@@ -954,6 +937,6 @@ export class Components {
   }
   private async run(action: () => Promise<unknown>) { try { await action(); } catch (error) { this.notify(String(error)); } }
   private removeSurface(s: Surface) { if(s.token)void this.invoke("detach",{surfaceId:s.token}).catch(()=>{}); s.deferred.clear();s.flushing?.done(tr("components.original.ui.was.unloaded.input.cannot.be.confirmed",{},"原有界面已卸载，输入无法确认"));clearTimeout(s.timeout); if(s.token)this.clipboard.discard(s.token); this.shared.detach(s.token); this.data.detach(s.token); this.post(s, { type: "unmount" }); s.node.remove(); }
-  private destroy(shell: Shell) { if(this.drag.source?.workspaceId===shell.workspace.context.workspaceId)void this.drag.cancel();shell.region.dispose(); for(const saved of shell.tabStrips?.values()??[])saved.strip?.dispose(); if (shell.layoutFrame !== undefined) cancelAnimationFrame(shell.layoutFrame); shell.observer.disconnect(); for (const f of shell.surfaces.values()) this.removeSurface(f); shell.node.remove(); }
+  private destroy(shell: Shell) { if(this.drag.source?.workspaceId===shell.workspace.context.workspaceId)void this.drag.cancel();shell.sidebar.dispose();shell.region.dispose(); for(const saved of shell.tabStrips?.values()??[])saved.strip?.dispose(); if (shell.layoutFrame !== undefined) cancelAnimationFrame(shell.layoutFrame); shell.observer.disconnect(); for (const f of shell.surfaces.values()) this.removeSurface(f); shell.node.remove(); }
   dispose() { this.tabClose.dispose();this.content.removeEventListener("contextmenu",this.toolMenuEvent);this.content.removeEventListener("keydown",this.toolMenuEvent);this.cancelGestures();window.removeEventListener("blur",this.cancelGestures);this.surfaceLayer.remove(); this.creation.dispose(); this.shared.dispose();this.content.removeEventListener("pointerdown",this.dragDown);document.removeEventListener("keydown",this.layoutKey); this.settingsListener?.();this.locateListener?.(); this.fileDrop.dispose(); this.disposed = true; this.closeMenu(); window.removeEventListener("message", this.message); document.removeEventListener("pointerdown", this.outside); document.removeEventListener("pointerdown", this.interaction, true); document.removeEventListener("keydown", this.interaction, true); this.themeUnsubscribe?.();this.localeUnsubscribe?.(); for (const shell of this.shells.values()) this.destroy(shell); }
 }

@@ -440,7 +440,12 @@ impl AppCore {
                             .side
                             .clone();
                         let h = w.host_mut(&op.window)?;
-                        h.dock(view, &key, &side, false)?;
+                        h.dock(
+                            view,
+                            &key,
+                            crate::workbench_layout::DockLocation::top(&side)?,
+                            false,
+                        )?;
                     }
                 }
                 let views: Vec<_> = self
@@ -612,6 +617,38 @@ impl AppCore {
             }
             if self.operation(id).phase == Phase::Finalizing {
                 let op = self.operation(id);
+                // Preserve metadata-only tool entries before removing a live Host.
+                if matches!(&op.target, Target::Window { .. } | Target::Host { .. }) {
+                    let mut state = self.workbench_state();
+                    let workspace_ids: Vec<_> = state
+                        .ui
+                        .workspaces
+                        .iter()
+                        .filter(|(id, w)| {
+                            w.hosts.contains_key(&op.window) && !op.ending_workspaces.contains(id)
+                        })
+                        .map(|(id, _)| id.clone())
+                        .collect();
+                    for workspace in workspace_ids {
+                        let w = state.ui.workspaces.get_mut(&workspace).unwrap();
+                        let mut slots = w.hosts[&op.window].sidebars.clone();
+                        for (_, g) in slots.groups_mut() {
+                            g.entries.retain(|e| e.view_id.is_none());
+                            g.expanded_key = None;
+                        }
+                        let target = w
+                            .hosts
+                            .keys()
+                            .filter(|id| id.as_str() != op.window)
+                            .min_by_key(|id| (id.as_str() != "main", *id))
+                            .cloned();
+                        if let Some(target) = target {
+                            let host = w.hosts.get_mut(&target).unwrap();
+                            host.merge_tool_slots(&slots, true)?;
+                            host.revision += 1;
+                        }
+                    }
+                }
                 match &op.target {
                     Target::Workspace { id } => {
                         let mut workspaces = self.workspace_state();

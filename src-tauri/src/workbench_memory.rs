@@ -3,7 +3,7 @@ use crate::localization::{text, Language, SourceText};
 use crate::{
     component_ui::{Preference, Registered, WorkspaceUi},
     storage,
-    workbench_layout::{Host, Node},
+    workbench_layout::{DockLocation, Host, Node},
     workspaces::{Context, Layout},
 };
 use serde::{Deserialize, Serialize};
@@ -22,21 +22,59 @@ pub struct Bounds {
     pub height: f64,
 }
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Placement {
+    Sidebar {
+        #[serde(flatten)]
+        location: DockLocation,
+        order: u32,
+    },
+    Center {
+        group: String,
+    },
+}
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Tool {
-    pub group: Option<String>,
-    pub side: Option<String>,
+    pub placement: Placement,
     pub visible: bool,
-    #[serde(default)]
-    pub order: Option<u32>,
+}
+impl Tool {
+    pub fn group(&self) -> Option<&str> {
+        match &self.placement {
+            Placement::Center { group } => Some(group),
+            _ => None,
+        }
+    }
+    pub fn location(&self) -> Option<DockLocation> {
+        match self.placement {
+            Placement::Sidebar { location, .. } => Some(location),
+            _ => None,
+        }
+    }
+    pub fn order(&self) -> Option<u32> {
+        match self.placement {
+            Placement::Sidebar { order, .. } => Some(order),
+            _ => None,
+        }
+    }
+}
+fn half() -> f64 {
+    0.5
 }
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct SavedHost {
     pub slot: u32,
+    #[serde(default, skip_serializing)]
+    legacy_sides: Vec<String>,
     pub center: Node,
     pub layout: Layout,
     pub tools: BTreeMap<String, Tool>,
+    #[serde(default = "half")]
+    pub left_ratio: f64,
+    #[serde(default = "half")]
+    pub right_ratio: f64,
     pub bounds: Option<Bounds>,
 }
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -54,7 +92,7 @@ struct Document {
 impl Default for Document {
     fn default() -> Self {
         Self {
-            schema_version: 2,
+            schema_version: 3,
             servers: BTreeMap::new(),
         }
     }
@@ -67,6 +105,7 @@ pub struct Memory {
     document: Document,
     pub error: Option<String>,
     blocked: bool,
+    imported: bool,
 }
 
 #[derive(Clone)]
@@ -107,15 +146,28 @@ fn raw(error: impl ToString) -> SourceText {
     )
 }
 
+pub(crate) fn declared_containers(
+    plugins: &[crate::model::PluginView],
+) -> BTreeMap<String, String> {
+    plugins
+        .iter()
+        .flat_map(|plugin| {
+            plugin.manifest.ui.iter().flat_map(move |ui| {
+                ui.views.iter().map(move |view| {
+                    (
+                        format!("{}:{}", plugin.manifest.id, view.id),
+                        view.container.clone(),
+                    )
+                })
+            })
+        })
+        .collect()
+}
 impl SavedHost {
     pub fn seed_order(&self, host: &mut Host, preferences: &BTreeMap<String, Preference>) {
-        for tools in [&mut host.left, &mut host.right] {
-            if tools
-                .entries
-                .iter()
-                .all(|e| self.tools[&e.definition_key].order.is_none())
-            {
-                tools.entries.sort_by_key(|e| {
+        for side in &self.legacy_sides {
+            if let Ok(location) = DockLocation::top(side) {
+                host.sidebars.group_mut(location).entries.sort_by_key(|e| {
                     (
                         preferences
                             .get(&e.definition_key)
@@ -126,6 +178,11 @@ impl SavedHost {
                 });
             }
         }
+    }
+    pub fn compatible(mut self, containers: &BTreeMap<String, String>) -> Self {
+        self.tools
+            .retain(|key, _| containers.get(key).is_none_or(|kind| kind == "sidebar"));
+        self
     }
     pub fn seed(&self, id: String) -> Result<Host, String> {
         let mut host = Host::new(id);
@@ -166,22 +223,23 @@ impl SavedHost {
             );
         }
         host.focused_group_id = host.ordered_groups()[0].clone();
+        host.sidebars.left.ratio = self.left_ratio;
+        host.sidebars.right.ratio = self.right_ratio;
         let mut tools: Vec<_> = self
             .tools
             .iter()
-            .filter(|(_, t)| t.side.is_some())
+            .filter(|(_, t)| t.location().is_some())
             .collect();
-        tools.sort_by_key(|(key, t)| (t.order.unwrap_or(u32::MAX), *key));
+        tools.sort_by_key(|(key, t)| (t.order().unwrap_or(u32::MAX), *key));
         for (key, tool) in tools {
-            let side = if tool.side.as_deref() == Some("left") {
-                &mut host.left
-            } else {
-                &mut host.right
-            };
-            side.entries.push(crate::workbench_layout::ToolSlot {
+            let group = host.sidebars.group_mut(tool.location().unwrap());
+            group.entries.push(crate::workbench_layout::ToolSlot {
                 definition_key: key.clone(),
                 view_id: None,
             });
+            if tool.visible {
+                group.expanded_key = Some(key.clone());
+            }
         }
         host.validate()?;
         Ok(host)
@@ -193,11 +251,9 @@ impl SavedHost {
     ) -> Option<crate::workbench_move::Destination> {
         let tool = self.tools.get(key)?;
         Some(crate::workbench_move::Destination {
-            group_id: tool
-                .group
-                .as_ref()
-                .map(|group| format!("{}-{group}", host.id)),
-            side: tool.side.clone(),
+            group_id: tool.group().map(|g| format!("{}-{g}", host.id)),
+            side: tool.location().map(|l| l.side_name().to_owned()),
+            zone: tool.location().map(|l| l.zone_name().to_owned()),
             ..Default::default()
         })
     }
@@ -206,15 +262,15 @@ impl SavedHost {
             let Some(tool) = self.tools.get(key) else {
                 continue;
             };
-            if let Some(group) = &tool.group {
+            if let Some(group) = tool.group() {
                 host.place(
                     view,
                     &format!("{}-{group}", host.id),
                     usize::MAX,
                     tool.visible,
                 )?;
-            } else if let Some(side) = &tool.side {
-                host.dock(view, key, side, tool.visible)?;
+            } else if let Some(location) = tool.location() {
+                host.dock(view, key, location, tool.visible)?;
             }
         }
         Ok(())
@@ -259,52 +315,42 @@ impl SavedHost {
                     .is_some_and(|d| d.definition.container == "sidebar")
                     && host.contains(&v.id)
             })
-            .map(|v| {
-                let group = host.group_of(&v.id);
-                let side = if host.left.view_ids().contains(&v.id) {
-                    Some("left".into())
-                } else if host.right.view_ids().contains(&v.id) {
-                    Some("right".into())
-                } else {
-                    None
-                };
-                let visible = group
-                    .as_ref()
-                    .is_some_and(|g| host.groups[g].active_view_id.as_ref() == Some(&v.id))
-                    || host.left.active_view_id.as_ref() == Some(&v.id)
-                    || host.right.active_view_id.as_ref() == Some(&v.id);
-                (
+            .filter_map(|v| {
+                let group = host.group_of(&v.id)?;
+                Some((
                     v.definition_key.clone(),
                     Tool {
-                        group: group.map(|g| groups[&g].clone()),
-                        side,
-                        visible,
-                        order: None,
+                        visible: host.groups[&group].active_view_id.as_ref() == Some(&v.id),
+                        placement: Placement::Center {
+                            group: groups[&group].clone(),
+                        },
                     },
-                )
+                ))
             })
             .collect();
-        for (side, slots) in [("left", &host.left), ("right", &host.right)] {
+        for (location, slots) in host.sidebars.groups() {
             for (order, entry) in slots.entries.iter().enumerate() {
                 tools.insert(
                     entry.definition_key.clone(),
                     Tool {
-                        group: None,
-                        side: Some(side.into()),
-                        visible: entry.view_id.is_some() && entry.view_id == slots.active_view_id,
-                        order: Some(order as u32),
+                        placement: Placement::Sidebar {
+                            location,
+                            order: order as u32,
+                        },
+                        visible: slots.expanded_key.as_ref() == Some(&entry.definition_key),
                     },
                 );
             }
         }
-        let mut layout = host.layout.clone();
-        layout.left_open = host.left.active_view_id.is_some();
-        layout.right_open = host.right.active_view_id.is_some();
+        let layout = host.layout.clone();
         Self {
             slot: host.layout_slot,
+            legacy_sides: vec![],
             center: normalize(&host.center, &groups, &mut 0),
             layout,
             tools,
+            left_ratio: host.sidebars.left.ratio,
+            right_ratio: host.sidebars.right.ratio,
             bounds: host.bounds.clone(),
         }
     }
@@ -322,10 +368,8 @@ impl SavedHost {
         if self.tools.iter().any(|(key, t)| {
             key.len() > 256
                 || key.is_empty()
-                || t.order.is_some_and(|o| o >= 128 || t.side.is_none())
-                || !(t.group.is_some() ^ t.side.is_some())
-                || t.group.as_ref().is_some_and(|g| !groups.contains(g))
-                || t.side.as_ref().is_some_and(|s| s != "left" && s != "right")
+                || t.order().is_some_and(|o| o >= 128)
+                || t.group().is_some_and(|g| !groups.iter().any(|id| id == g))
         }) || self.bounds.as_ref().is_some_and(|b| {
             !b.width.is_finite()
                 || !b.height.is_finite()
@@ -337,30 +381,110 @@ impl SavedHost {
                 "保存的工具位置或窗口尺寸无效",
             ));
         }
-        for side in ["left", "right"] {
-            let orders: Vec<_> = self
+        for (location, _) in host.sidebars.groups() {
+            let tools: Vec<_> = self
                 .tools
                 .values()
-                .filter(|t| t.side.as_deref() == Some(side))
-                .filter_map(|t| t.order)
+                .filter(|t| t.location() == Some(location))
                 .collect();
+            let orders: Vec<_> = tools.iter().filter_map(|t| t.order()).collect();
             if orders
                 .iter()
                 .collect::<std::collections::HashSet<_>>()
                 .len()
                 != orders.len()
+                || tools.iter().filter(|t| t.visible).count() > 1
             {
-                return Err(source("memory.duplicateOrder", "保存的工具顺序重复"));
+                return Err(source(
+                    "memory.duplicateOrder",
+                    "保存的工具区域顺序或选择重复",
+                ));
             }
         }
         host.validate().map_err(raw)
     }
+}
+fn migrate(value: &mut serde_json::Value) -> Result<(), SourceText> {
+    let version = value["schemaVersion"]
+        .as_u64()
+        .ok_or_else(|| source("memory.invalidVersion", "布局版本无效"))?;
+    if version == 3 {
+        return Ok(());
+    }
+    if ![1, 2].contains(&version) {
+        return Err(source("memory.invalidVersion", "布局版本无效"));
+    }
+    let servers = value["servers"]
+        .as_object_mut()
+        .ok_or_else(|| source("memory.invalidLayout", "保存的工作台布局无效"))?;
+    for server in servers.values_mut() {
+        let hosts = server["hosts"]
+            .as_object_mut()
+            .ok_or_else(|| source("memory.invalidLayout", "保存的工作台布局无效"))?;
+        for host in hosts.values_mut() {
+            host["leftRatio"] = serde_json::json!(0.5);
+            host["rightRatio"] = serde_json::json!(0.5);
+            let legacy_sides: Vec<_> = ["left", "right"]
+                .into_iter()
+                .filter(|side| {
+                    host["tools"].as_object().is_some_and(|tools| {
+                        let group: Vec<_> = tools
+                            .values()
+                            .filter(|t| t["side"].as_str() == Some(*side))
+                            .collect();
+                        !group.is_empty() && group.iter().all(|t| t["order"].is_null())
+                    })
+                })
+                .collect();
+            host["legacySides"] = serde_json::json!(legacy_sides);
+            let tools = host["tools"]
+                .as_object_mut()
+                .ok_or_else(|| source("memory.invalidPlacement", "保存的工具位置无效"))?;
+            let mut order = 0u32;
+            let mut selected = std::collections::HashSet::new();
+            let mut keys: Vec<_> = tools.keys().cloned().collect();
+            keys.sort_by_key(|key| {
+                (
+                    tools[key]["order"].as_u64().unwrap_or(u64::MAX),
+                    key.clone(),
+                )
+            });
+            for key in keys {
+                let t = &mut tools[&key];
+                let group = t["group"].as_str().map(str::to_owned);
+                let side = t["side"].as_str().map(str::to_owned);
+                let placement = match (group, side) {
+                    (Some(group), None) => serde_json::json!({"kind":"center","group":group}),
+                    (None, Some(side)) => {
+                        DockLocation::top(&side).map_err(raw)?;
+                        let ordinal = t["order"].as_u64().unwrap_or(order as u64);
+                        if ordinal >= 128 {
+                            return Err(source("memory.invalidPlacement", "保存的工具顺序无效"));
+                        }
+                        if t["visible"] == true && !selected.insert(side.clone()) {
+                            t["visible"] = serde_json::json!(false);
+                        }
+                        order += 1;
+                        serde_json::json!({"kind":"sidebar","side":side,"zone":"top","order":ordinal})
+                    }
+                    _ => return Err(source("memory.invalidPlacement", "保存的工具位置无效")),
+                };
+                let visible = t["visible"]
+                    .as_bool()
+                    .ok_or_else(|| source("memory.invalidPlacement", "保存的工具显示状态无效"))?;
+                *t = serde_json::json!({"placement":placement,"visible":visible});
+            }
+        }
+    }
+    value["schemaVersion"] = serde_json::json!(3);
+    Ok(())
 }
 impl Memory {
     pub fn open(root: &Path) -> Self {
         Self::open_localized(root, Language::ZhCn)
     }
     pub fn open_localized(root: &Path, language: Language) -> Self {
+        let mut imported = false;
         let loaded = (|| -> Result<Document, SourceText> {
             let bytes = match fs::read(root.join("workbench-layout.json")) {
                 Ok(v) => v,
@@ -372,8 +496,11 @@ impl Memory {
             if bytes.len() > 1024 * 1024 {
                 return Err(source("memory.fileLimit", "布局文件超过 1 MiB"));
             }
-            let mut doc: Document = serde_json::from_slice(&bytes).map_err(raw)?;
-            if ![1, 2].contains(&doc.schema_version) || doc.servers.len() > 1024 {
+            let mut value: serde_json::Value = serde_json::from_slice(&bytes).map_err(raw)?;
+            imported = value["schemaVersion"].as_u64() != Some(3);
+            migrate(&mut value)?;
+            let mut doc: Document = serde_json::from_value(value).map_err(raw)?;
+            if doc.schema_version != 3 || doc.servers.len() > 1024 {
                 return Err(source("memory.invalidVersion", "布局版本或服务器数量无效"));
             }
             for server in doc.servers.values() {
@@ -388,6 +515,19 @@ impl Memory {
                         return Err(source("memory.inconsistentSlot", "布局槽不一致"));
                     }
                     host.validate_source()?;
+                }
+            }
+            if !imported {
+                for server in doc.servers.values() {
+                    let mut keys = std::collections::HashSet::new();
+                    if server
+                        .hosts
+                        .values()
+                        .flat_map(|h| h.tools.keys())
+                        .any(|key| !keys.insert(key))
+                    {
+                        return Err(source("memory.invalidPlacement", "保存的工具存在重复位置"));
+                    }
                 }
             }
             for server in doc.servers.values_mut() {
@@ -413,6 +553,7 @@ impl Memory {
             language,
             error: error_source.as_ref().map(|source| source.render(language)),
             blocked: error_source.is_some(),
+            imported,
             error_source,
             root: root.into(),
             document,
@@ -427,6 +568,18 @@ impl Memory {
             .as_ref()
             .map(|source| source.render(language))
             .or_else(|| self.error.clone())
+    }
+    pub(crate) fn reconcile_containers(&mut self, containers: &BTreeMap<String, String>) {
+        for server in self.document.servers.values_mut() {
+            for host in server.hosts.values_mut() {
+                let count = host.tools.len();
+                host.tools
+                    .retain(|key, _| containers.get(key).is_none_or(|kind| kind == "sidebar"));
+                if host.tools.len() != count {
+                    self.imported = true;
+                }
+            }
+        }
     }
     pub fn primary(&self, server: &str) -> Option<SavedHost> {
         let s = self.document.servers.get(server)?;
@@ -466,7 +619,7 @@ impl Memory {
             }));
         }
         let mut next = self.document.clone();
-        next.schema_version = 2;
+        next.schema_version = 3;
         for c in contexts {
             let Some(w) = workspaces.get(&c.workspace_id) else {
                 continue;
@@ -478,27 +631,44 @@ impl Memory {
                     let mut groups = vec![];
                     captured.center.groups(&mut groups);
                     for (key, tool) in &previous.tools {
-                        if !definitions.get(key).is_some_and(|d| d.available) {
+                        if !definitions
+                            .get(key)
+                            .is_some_and(|d| d.available || d.definition.container != "sidebar")
+                        {
                             let mut tool = tool.clone();
-                            if tool.group.as_ref().is_some_and(|g| !groups.contains(g)) {
-                                tool.group = None;
-                                tool.side = Some("left".into());
+                            if tool
+                                .group()
+                                .is_some_and(|g| !groups.iter().any(|id| id == g))
+                            {
+                                tool.placement = Placement::Sidebar {
+                                    location: DockLocation::LEFT_TOP,
+                                    order: 127,
+                                };
                                 tool.visible = false;
                             }
                             captured.tools.entry(key.clone()).or_insert(tool);
                         }
                     }
                 }
-                for side in ["left", "right"] {
+                for location in [
+                    DockLocation::LEFT_TOP,
+                    DockLocation::LEFT_BOTTOM,
+                    DockLocation::RIGHT_TOP,
+                    DockLocation::RIGHT_BOTTOM,
+                ] {
                     let mut keys: Vec<_> = captured
                         .tools
                         .iter()
-                        .filter(|(_, t)| t.side.as_deref() == Some(side))
-                        .map(|(key, t)| (t.order.unwrap_or(u32::MAX), key.clone()))
+                        .filter(|(_, t)| t.location() == Some(location))
+                        .map(|(key, t)| (t.order().unwrap_or(u32::MAX), key.clone()))
                         .collect();
                     keys.sort();
                     for (order, (_, key)) in keys.into_iter().enumerate() {
-                        captured.tools.get_mut(&key).unwrap().order = Some(order as u32);
+                        if let Placement::Sidebar { order: o, .. } =
+                            &mut captured.tools.get_mut(&key).unwrap().placement
+                        {
+                            *o = order as u32;
+                        }
                     }
                 }
                 entry.hosts.insert(h.layout_slot, captured);
@@ -524,7 +694,7 @@ impl Memory {
                 entry.primary = host.layout_slot;
             }
         }
-        if next == self.document {
+        if next == self.document && !self.imported {
             return Ok(());
         }
         let result: Result<(), SourceText> = (|| {
@@ -551,6 +721,7 @@ impl Memory {
         match result {
             Ok(()) => {
                 self.document = next;
+                self.imported = false;
                 self.error = None;
                 self.error_source = None;
                 Ok(())
@@ -761,47 +932,10 @@ mod tests {
                 .as_nanos()
         ));
         fs::create_dir_all(&root).unwrap();
-        let saved = SavedHost {
-            slot: 1,
-            center: Node::Group {
-                group_id: "g0".into(),
-            },
-            layout: Layout::default(),
-            bounds: None,
-            tools: BTreeMap::from([
-                (
-                    "a".into(),
-                    Tool {
-                        group: None,
-                        side: Some("right".into()),
-                        visible: false,
-                        order: None,
-                    },
-                ),
-                (
-                    "b".into(),
-                    Tool {
-                        group: None,
-                        side: Some("right".into()),
-                        visible: false,
-                        order: None,
-                    },
-                ),
-            ]),
-        };
-        let mut duplicate = saved.clone();
-        duplicate.slot = 0;
-        let document = Document {
-            schema_version: 1,
-            servers: BTreeMap::from([(
-                "server".into(),
-                Server {
-                    primary: 1,
-                    hosts: BTreeMap::from([(0, duplicate), (1, saved.clone())]),
-                },
-            )]),
-        };
-        storage::write_json(&root.join("workbench-layout.json"), &document).unwrap();
+        let host = serde_json::json!({"slot":1,"center":{"type":"group","groupId":"g0"},"layout":{"leftWidth":280,"rightWidth":280,"leftOpen":false,"rightOpen":false},"bounds":null,"tools":{"a":{"group":null,"side":"right","visible":false,"order":1},"b":{"group":null,"side":"right","visible":false,"order":0}}});
+        let mut duplicate = host.clone();
+        duplicate["slot"] = serde_json::json!(0);
+        storage::write_json(&root.join("workbench-layout.json"),&serde_json::json!({"schemaVersion":1,"servers":{"server":{"primary":1,"hosts":{"0":duplicate,"1":host}}}})).unwrap();
         let original = fs::read(root.join("workbench-layout.json")).unwrap();
         let mut memory = Memory::open(&root);
         assert!(memory.error.is_none());
@@ -812,6 +946,7 @@ mod tests {
             .unwrap()
             .tools
             .is_empty());
+        let saved = memory.primary("server").unwrap();
         let mut host = saved.seed("runtime-host".into()).unwrap();
         let prefs = BTreeMap::from([
             (
@@ -837,7 +972,9 @@ mod tests {
         ]);
         saved.seed_order(&mut host, &prefs);
         assert_eq!(
-            host.right
+            host.sidebars
+                .right
+                .top
                 .entries
                 .iter()
                 .map(|e| e.definition_key.as_str())
@@ -863,8 +1000,11 @@ mod tests {
                 &BTreeMap::from([("workspace".into(), "main".into())]),
             )
             .unwrap();
-        assert_eq!(memory.document.schema_version, 2);
-        assert_eq!(memory.primary("server").unwrap().tools["b"].order, Some(0));
+        assert_eq!(memory.document.schema_version, 3);
+        assert_eq!(
+            memory.primary("server").unwrap().tools["b"].order(),
+            Some(0)
+        );
         assert_eq!(
             fs::read(root.join("workbench-layout.json.bak")).unwrap(),
             original
@@ -882,7 +1022,10 @@ mod tests {
             .tools
             .get_mut("a")
             .unwrap()
-            .order = Some(0);
+            .placement = Placement::Sidebar {
+            location: DockLocation::RIGHT_TOP,
+            order: 0,
+        };
         storage::write_json(&root.join("workbench-layout.json"), &invalid).unwrap();
         assert!(Memory::open(&root).error.is_some());
         fs::remove_dir_all(root).unwrap();

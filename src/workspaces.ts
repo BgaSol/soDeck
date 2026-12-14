@@ -8,20 +8,16 @@ import {projectTabs, sameContext, type HostTabTarget, type TabAction, type TabNa
 import {TabCloseGesture} from './tab-close-gesture';
 import { CloseCoordinator, type HostInputs } from "./close";
 import { attachMenuPosition, type MenuPosition, type MenuReference } from "./menu-position.js";
-import type { PanelSide, PanelWidths } from "./panel-layout";
 import { TabStrip } from './tab-strip';
 import { TabPicker } from './tab-picker';
 import { WorkbenchDrag, type DropPreview, type DragEvent } from './workbench-drag';
 
 export interface Context { workspaceId: string; serverId: string; connectionId: string; generation: number }
-export interface Layout { leftOpen: boolean; rightOpen: boolean; leftWidth: number; rightWidth: number }
+export interface Layout { leftWidth: number; rightWidth: number }
 export interface Workspace { context: Context; name: string; endpoint: string; connected: boolean; windowId: string; layout: Layout; viewIds: string[]; activeViewId: string | null }
 interface WorkspaceWindow {id:string;role:string;workspaceIds:string[];activeWorkspace:string|null;ready:boolean}
 export interface Projection { revision: number; window: WorkspaceWindow; workspaces: Workspace[]; incoming: Workspace | null; incomingWorkspaces?:Workspace[]; windows?:WorkspaceWindow[] }
 type Invoke = <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
-interface PanelGesture { id: string; side: PanelSide; pointer: number; x: number; initial: number; width: number; otherWidth: number; handle: HTMLElement; focus?: HTMLElement }
-interface WidthChange { width: number; sequence: number }
-interface WidthState { values: Partial<Record<PanelSide, WidthChange>>; flight?: Promise<void>; failed?: boolean }
 
 /** Each view is rendered from its own immutable context; no global active server API. */
 export class Workspaces {
@@ -38,9 +34,6 @@ export class Workspaces {
   private menuAnchor?: HTMLElement;
   private menuPosition?: MenuPosition;
   private drag: WorkbenchDrag;
-  private panelGesture?: PanelGesture;
-  private widths = new Map<string, WidthState>();
-  private widthSequence = 0;
   private moving = new Set<string>();
   private disposed = false;
   private events = new AbortController();
@@ -53,6 +46,7 @@ export class Workspaces {
   private snapshotValid=false;
   private closeBlocked=false;
   onNavigationChanged?:()=>void;
+  onPluginRequested?:(id?:string)=>void;
 
   constructor(private tabs: HTMLElement, private content: HTMLElement, private notify: (message: string) => void, private call: Invoke = invoke) {
     this.drag = new WorkbenchDrag(call, notify, preview => this.renderDrop(preview));
@@ -70,8 +64,9 @@ export class Workspaces {
       const accepted=await this.closer.request(target,expected);
       await this.refresh();
       return accepted;
-    }, workspace => this.displayWidths(workspace), () => this.finishResize(true), this.drag);
+    }, this.drag);
     this.components.onNavigationChanged=()=>this.onNavigationChanged?.();
+    this.components.onPluginRequested=id=>this.onPluginRequested?.(id);
     this.tabClose=new TabCloseGesture(tabs,tab=>{
       const target=this.components.hostTabTarget(tab.dataset.id??'');if(!target)return;
       return {valid:()=>this.canCloseServerTab(target),close:()=>this.run(()=>this.closeServerTab(target))};
@@ -105,10 +100,6 @@ export class Workspaces {
     content.addEventListener("surface-interaction", () => this.closeMenu(), {signal: this.events.signal});
     content.addEventListener('tab-geometry-changed', () => this.report(), {signal:this.events.signal});
     document.addEventListener("keydown", event => this.key(event), {signal: this.events.signal});
-    content.addEventListener("pointerdown", event => this.resize(event), {signal: this.events.signal});
-    content.addEventListener("pointermove", event => this.resizeMove(event), {signal: this.events.signal});
-    content.addEventListener("pointerup", event => { if (event.pointerId === this.panelGesture?.pointer) this.finishResize(false, event); }, {signal: this.events.signal});
-    for (const name of ["pointercancel", "lostpointercapture"] as const) content.addEventListener(name, event => { if (event.pointerId === this.panelGesture?.pointer) this.finishResize(true); }, {signal: this.events.signal});
     window.addEventListener("blur", () => {this.finishResize(true);this.closeMenu();}, {signal: this.events.signal});
     this.observer = new MutationObserver(() => this.report());
     this.observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["open", "hidden", "inert"] });
@@ -126,8 +117,6 @@ export class Workspaces {
         const state=ui.workspace;
         if(this.disposed)return;
         if (!this.state || state.revision >= this.state.revision) {
-          if (this.panelGesture && state.window.activeWorkspace !== this.panelGesture.id) this.finishResize(true);
-          for (const [id, widths] of this.widths) if (!state.workspaces.some(w => w.context.workspaceId === id) || (widths.failed && !widths.flight)) this.widths.delete(id);
           this.state = state; await this.components.sync(state,ui); this.drag.validate(); this.snapshotValid=true;this.render();
         }
       } while (this.again);
@@ -140,9 +129,9 @@ export class Workspaces {
   private selectingHost?: ()=>void;
   private blockHost?: (blocked:boolean)=>void;
   setHostCallbacks(changed:(state:Projection)=>void,selected:()=>void,blocked:(blocked:boolean)=>void,selecting:()=>void) {this.projectionChanged=changed;this.selectedHost=selected;this.blockHost=blocked;this.selectingHost=selecting;}
-  setHostVisible(visible:boolean) {this.hostVisible=visible;this.drag.setVisible(visible);this.finishResize(true);this.closeMenu();this.components.setHostVisible(visible);if(this.state)this.render();}
+  setHostVisible(visible:boolean) {if(this.hostVisible===visible)return;this.hostVisible=visible;this.drag.setVisible(visible);this.finishResize(true);this.closeMenu();this.components.setHostVisible(visible);if(this.state)this.render();}
   navigation(management:boolean,enabled:boolean):TabNavigation {
-    const blocked=this.closeBlocked||this.drag.busy||!!this.panelGesture||this.moving.size>0||!!document.querySelector('dialog[open], #overlay:not([hidden]), #server-picker:popover-open');
+    const blocked=this.closeBlocked||this.drag.busy||this.components.sidebarBusy||this.moving.size>0||!!document.querySelector('dialog[open], #overlay:not([hidden]), #server-picker:popover-open');
     return projectTabs(this.state,management,enabled&&this.snapshotValid&&!blocked,this.components.navigation());
   }
   async navigateTabs(action:TabAction){
@@ -209,7 +198,7 @@ export class Workspaces {
   private canCloseServerTab(target:HostTabTarget|undefined) {
     return !!target&&!this.disposed&&this.hasServerTab(target)
       &&!this.closeBlocked&&!this.closingTabs.has(target.context.workspaceId)&&!this.moving.has(target.context.workspaceId)
-      &&!this.drag.busy&&!this.panelGesture&&!document.querySelector('dialog[open], #overlay:not([hidden]), .modal-backdrop:not([hidden])');
+      &&!this.drag.busy&&!this.components.sidebarBusy&&!document.querySelector('dialog[open], #overlay:not([hidden]), .modal-backdrop:not([hidden])');
   }
   private async closeServerTab(target:HostTabTarget) {
     if(!this.canCloseServerTab(target))return;
@@ -258,18 +247,9 @@ export class Workspaces {
       event.preventDefault();this.openMenu(tab.dataset.id!,tab.querySelector<HTMLElement>('.server-tab-select')!);return;
     }
     if (event.key === "Escape") {
-      if (this.panelGesture) { event.preventDefault(); this.finishResize(true); }
+      if (this.components.sidebarBusy) { event.preventDefault(); this.finishResize(true); }
       for (const id of this.moving) void this.call("workspace_cancel_move", { id }).catch(error => this.notify(String(error)));
       if (this.menu) { event.preventDefault(); const anchor = this.menuAnchor; this.closeMenu(); (anchor?.isConnected ? anchor : this.tabs.querySelector<HTMLElement>('[aria-selected="true"]'))?.focus({ preventScroll: true }); }
-      return;
-    }
-    if ((event.target as HTMLElement).matches("[data-resize]")) {
-      const w = this.current(); if (!w || !["ArrowLeft", "ArrowRight"].includes(event.key)) return;
-      event.preventDefault(); this.finishResize(true); const side = (event.target as HTMLElement).dataset.resize as PanelSide;
-      const delta = (event.key === "ArrowRight" ? 16 : -16) * (side === "left" ? 1 : -1);
-      const initial = this.components.panelWidth(w.context.workspaceId, side);
-      const width = initial === undefined ? undefined : this.components.panelWidth(w.context.workspaceId, side, initial + delta);
-      if (width !== undefined && width !== initial) this.setWidth(w.context.workspaceId, side, width);
       return;
     }
     if (!this.tabs.contains(event.target as Node) && (event.target as HTMLElement).id !== "catalog-tab") return;
@@ -318,89 +298,11 @@ export class Workspaces {
     const rect = target.getBoundingClientRect();
     await this.call("workspace_surface", { dragToken, surface: { x: rect.x, y: rect.y, width: rect.width, height: rect.height, groups:this.components.dropZones(),docks:this.components.dockZones(),blocked: Boolean(document.querySelector('dialog[open], #overlay:not([hidden])')), tabs: [...this.tabs.querySelectorAll<HTMLElement>(".server-tab")].map(tab => { const r = tab.getBoundingClientRect(); return { id: tab.dataset.id!, center: r.x + r.width / 2 }; }) } });
   }
-  private resize(event: PointerEvent) {
-    const handle = (event.target as Element).closest<HTMLElement>("[data-resize]");
-    if (handle) void this.drag.cancel(); const w = this.current();
-    if (!handle || !w || event.button !== 0 || !event.isPrimary || this.panelGesture || this.moving.has(w.context.workspaceId)) return;
-    const side = handle.dataset.resize as PanelSide;
-    if (this.components.panelWidth(w.context.workspaceId, side) === undefined) return;
-    const initial = handle.closest(".server-workbench")!.querySelector(`.${side}-panel`)!.getBoundingClientRect().width;
-    event.preventDefault(); handle.setPointerCapture(event.pointerId);
-    const focus = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
-    handle.focus({ preventScroll: true });
-    const otherWidth = handle.closest(".server-workbench")!.querySelector(`.${side === "left" ? "right" : "left"}-panel`)!.getBoundingClientRect().width;
-    this.panelGesture = { id: w.context.workspaceId, side, pointer: event.pointerId, x: event.clientX, initial, width: initial, otherWidth, handle, focus };
-    document.body.classList.add("panel-resizing");
-  }
-  private resizeMove(event: PointerEvent) {
-    const g = this.panelGesture; if (!g || g.pointer !== event.pointerId) return;
-    const width = this.components.panelWidth(g.id, g.side, g.initial + (event.clientX - g.x) * (g.side === "left" ? 1 : -1), g.otherWidth);
-    if (width === undefined) { this.finishResize(true); return; }
-    g.width = width; this.components.scheduleLayout(g.id);
-  }
-  private finishResize(cancel: boolean, event?: PointerEvent) {
-    const g = this.panelGesture; if (!g) return;
-    if (event) this.resizeMove(event);
-    if (this.panelGesture !== g) return;
-    this.panelGesture = undefined; document.body.classList.remove("panel-resizing");
-    if (g.handle.hasPointerCapture(g.pointer)) g.handle.releasePointerCapture(g.pointer);
-    if (document.hasFocus() && document.activeElement === g.handle && g.focus?.isConnected) g.focus.focus({ preventScroll: true });
-    if (!cancel && g.width !== g.initial && !this.disposed) this.setWidth(g.id, g.side, g.width);
-    this.components.scheduleLayout(g.id);
-  }
-  private displayWidths(workspace: Workspace): PanelWidths {
-    const id = workspace.context.workspaceId, values = this.widths.get(id)?.values;
-    const widths: PanelWidths = { leftWidth: values?.left?.width ?? workspace.layout.leftWidth, rightWidth: values?.right?.width ?? workspace.layout.rightWidth };
-    const g = this.panelGesture;
-    if (g?.id === id) { widths[`${g.side}Width`] = g.width; widths.drag = { side: g.side, otherWidth: g.otherWidth }; }
-    return widths;
-  }
-  private setWidth(id: string, side: PanelSide, width: number) {
-    let state = this.widths.get(id);
-    if (!state) { state = { values: {} }; this.widths.set(id, state); }
-    state.values[side] = { width, sequence: ++this.widthSequence }; state.failed = false;
-    this.components.scheduleLayout(id);
-    if (!state.flight) this.startSave(id, state);
-  }
-  private startSave(id: string, state: WidthState) {
-    state.flight = this.saveWidths(id, state).finally(() => {
-      state.flight = undefined;
-      if (this.disposed || this.widths.get(id) !== state) return;
-      if (Object.keys(state.values).length && !state.failed) this.startSave(id, state);
-      else if (!state.failed) this.widths.delete(id);
-    });
-  }
-  private async saveWidths(id: string, pending: WidthState) {
-    while (!this.disposed && this.widths.get(id) === pending && !pending.failed) {
-      const next = Object.entries(pending.values)[0] as [PanelSide, WidthChange] | undefined; if (!next) break;
-      const [side, change] = next;
-      try {
-        const result = await this.call<{ revision: number; layout: Layout }>("workspace_layout", { id, side, width: change.width });
-        if (this.disposed || this.widths.get(id) !== pending) return;
-        if (this.state && result.revision >= this.state.revision) {
-          const workspace = this.state.workspaces.find(w => w.context.workspaceId === id);
-          if (workspace) workspace.layout = result.layout;
-          this.state.revision = result.revision;
-        }
-      } catch (error) {
-        if (this.disposed || this.widths.get(id) !== pending) return;
-        try { await this.refresh(); } catch { pending.failed = true; }
-        const confirmed = this.state?.workspaces.find(w => w.context.workspaceId === id)?.layout[`${side}Width`];
-        if (pending.failed || confirmed !== change.width) this.notify(`${pending.failed ? t("workspaces.panel.width.save.is.unconfirmed",{},"面板宽度保存状态未确认") : t("workspaces.panel.width.was.not.saved",{},"面板宽度未保存")}：${String(error)}`);
-      }
-      if (this.disposed || this.widths.get(id) !== pending) return;
-      if (!pending.failed && pending.values[side]?.sequence === change.sequence) delete pending.values[side];
-      this.components.scheduleLayout(id);
-    }
-    if (!this.disposed) await this.refresh().catch(() => {});
-  }
-  private async flushLayouts() {
-    while ([...this.widths.values()].some(state => state.flight)) await Promise.all([...this.widths.values()].map(state => state.flight));
-    if ([...this.widths.values()].some(state => state.failed)) throw new Error(t("workspaces.panel.width.save.is.unconfirmed.try.again",{},"面板宽度保存状态未确认，请重试"));
-  }
+  private finishResize(_cancel:boolean){this.components?.cancelSidebarGestures();}
+  private flushLayouts(){return this.components.flushLayouts();}
   dispose() {this.stopLocale();
     if(this.disposed)return;
-    this.tabClose.dispose();this.drag.dispose();this.finishResize(true);this.disposed=true;this.widths.clear();this.events.abort();clearTimeout(this.reportTimer);
+    this.tabClose.dispose();this.drag.dispose();this.finishResize(true);this.disposed=true;this.events.abort();clearTimeout(this.reportTimer);
     this.observer.disconnect();this.resizeObserver.disconnect();this.closeMenu();this.strip?.dispose();
     this.tabRegion.dispose();this.closer.dispose();this.components.dispose();
   }

@@ -41,16 +41,12 @@ pub struct ConnectedSession {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Layout {
-    pub left_open: bool,
-    pub right_open: bool,
     pub left_width: u16,
     pub right_width: u16,
 }
 impl Default for Layout {
     fn default() -> Self {
         Self {
-            left_open: true,
-            right_open: false,
             left_width: 280,
             right_width: 280,
         }
@@ -97,12 +93,6 @@ pub struct Projection {
     pub incoming: Option<Workspace>,
     pub incoming_workspaces: Vec<Workspace>,
     pub windows: Vec<WorkspaceWindow>,
-}
-
-#[derive(Clone, Debug, Serialize)]
-pub struct LayoutCommit {
-    pub revision: u64,
-    pub layout: Layout,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -848,70 +838,6 @@ impl AppCore {
             }
         }
         Ok(projection)
-    }
-    pub fn workspace_resize(
-        &self,
-        window: &str,
-        id: &str,
-        side: &str,
-        width: u16,
-    ) -> Result<LayoutCommit, String> {
-        if !(160..=480).contains(&width) || !["left", "right"].contains(&side) {
-            return Err(crate::localization::text(
-                self.locale().language,
-                "workspace.invalidPanel",
-                &serde_json::json!({}),
-                "面板宽度或方向无效",
-            ));
-        }
-        let mut _workbench = self.workbench_state();
-        let crate::workbench::State {
-            workspaces: state,
-            ui,
-            ..
-        } = &mut *_workbench;
-
-        state.movable(window, id)?;
-        if self.is_closing() || ui.frozen(id) || ui.lifecycle.window_closing(window) {
-            return Err(crate::localization::text(
-                self.locale().language,
-                "workspace.workspaceClosing",
-                &serde_json::json!({}),
-                "工作区正在关闭",
-            ));
-        }
-        let mut layout = ui
-            .workspaces
-            .get(id)
-            .and_then(|w| w.hosts.get(window))
-            .map(|h| h.layout.clone())
-            .unwrap_or(state.owned(window, id)?.layout.clone());
-        let (mut left, mut right) = ui.widths();
-        if side == "left" {
-            layout.left_width = width;
-            left = width;
-        } else {
-            layout.right_width = width;
-            right = width;
-        }
-        // Hold ownership through persistence; a rejected move/close cannot change defaults.
-        ui.save_widths(left, right)?;
-        state.workspaces.get_mut(id).unwrap().layout = layout.clone();
-        if let Some(host) = ui
-            .workspaces
-            .get_mut(id)
-            .and_then(|w| w.hosts.get_mut(window))
-        {
-            host.layout = layout.clone();
-        }
-        state.revision += 1;
-        let result = LayoutCommit {
-            revision: state.revision,
-            layout,
-        };
-        drop(_workbench);
-        self.workspace_changed();
-        Ok(result)
     }
     pub fn workspace_changed(&self) {
         self.prune_connection_records();

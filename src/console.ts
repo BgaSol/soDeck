@@ -59,6 +59,7 @@ const state: views.ViewState = {
   sourceDrafts: {},
 };
 
+workspaces.onPluginRequested=id=>{state.plugin=id??'';state.pluginTab='installed';shell.navigate('plugins');};
 const hostDrafts = new HostDrafts(() => snapshot, state, renderPage);
 const logsPage = new LogsPage();
 const messagesPage = new MessagesPage(id => {

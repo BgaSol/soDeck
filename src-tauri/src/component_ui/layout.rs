@@ -21,18 +21,16 @@ impl Runtime {
         window: &str,
         group: Option<&str>,
         view: Option<&str>,
-        side: Option<&str>,
+        location: Option<DockLocation>,
     ) -> Result<(), String> {
         if self.lifecycle.host_closing(workspace,window)
             || view.is_some_and(|v|self.lifecycle.view_frozen(v))
             || self.lifecycle.operations.values().any(|o|!o.phase.terminal()&&o.adopted_by.is_none()&&o.window==window&&matches!(&o.target,crate::lifecycle::Target::Group{id,workspace_id} if workspace_id==workspace && group==Some(id))) {
             return Err(self.text("component.feedback.the.page.or.tab.group.is.closing",&json!({}),"页面或标签组正在关闭"));
         }
-        if self
-            .transfers
-            .values()
-            .any(|t| t.movement.workspace_id == workspace && t.blocks(window, group, view, side))
-        {
+        if self.transfers.values().any(|t| {
+            t.movement.workspace_id == workspace && t.blocks(window, group, view, location)
+        }) {
             return Err(self.text(
                 "component.feedback.the.page.or.destination.tab.group.is.transferring",
                 &json!({}),
@@ -67,30 +65,7 @@ impl Runtime {
             w.return_locations.retain(|id, _| !ids.contains(id));
             for host in w.hosts.values_mut() {
                 for id in ids {
-                    let slot = [&host.left, &host.right].into_iter().enumerate().find_map(
-                        |(side, tools)| {
-                            tools
-                                .entries
-                                .iter()
-                                .position(|e| e.view_id.as_ref() == Some(id))
-                                .map(|at| (side, at, tools.entries[at].definition_key.clone()))
-                        },
-                    );
-                    host.remove(id);
-                    if let Some((side, at, key)) = slot {
-                        let tools = if side == 0 {
-                            &mut host.left
-                        } else {
-                            &mut host.right
-                        };
-                        tools.entries.insert(
-                            at.min(tools.entries.len()),
-                            crate::workbench_layout::ToolSlot {
-                                definition_key: key,
-                                view_id: None,
-                            },
-                        );
-                    }
+                    host.release(id);
                 }
             }
             if w.focused_view_id
@@ -332,7 +307,7 @@ impl Runtime {
                 .or_else(|| {
                     w.hosts
                         .iter()
-                        .find(|(_, h)| h.tool_side(key).is_some())
+                        .find(|(_, h)| h.tool_location(key).is_some())
                         .map(|(id, _)| id.clone())
                 })
                 .unwrap_or_else(|| window.into())
@@ -352,8 +327,8 @@ impl Runtime {
             .host(&actual_window)?;
         let destination_group = group.unwrap_or(&host.focused_group_id);
         if d.definition.container == "sidebar"
-            && host.tool_side(key).is_none()
-            && host.left.entries.len() + host.right.entries.len() >= 128
+            && host.tool_location(key).is_none()
+            && host.sidebars.entries().count() >= 128
         {
             return Err(self.text(
                 "component.feedback.this.workspace.has.reached.its.tool.slot.limit",
@@ -367,7 +342,10 @@ impl Runtime {
             Some(destination_group),
             None,
             if d.definition.container == "sidebar" {
-                host.tool_side(key).or(Some(&d.definition.default_side))
+                Some(
+                    host.tool_location(key)
+                        .unwrap_or(DockLocation::top(&d.definition.default_side)?),
+                )
             } else {
                 None
             },
@@ -423,8 +401,8 @@ impl Runtime {
         if host.contains(&selected) {
             host.select(&selected)?;
         } else if d.definition.container == "sidebar" {
-            let side = host.tool_side(key).unwrap_or(&side).to_owned();
-            host.dock(&selected, key, &side, true)?;
+            let location = host.tool_location(key).unwrap_or(DockLocation::top(&side)?);
+            host.dock(&selected, key, location, true)?;
         } else if d.definition.container == "editor" {
             let group = group
                 .filter(|id| host.groups.contains_key(*id))
@@ -468,6 +446,7 @@ impl Runtime {
 impl AppCore {
     pub(crate) fn reconcile_ui(&self) -> Result<(), String> {
         let plugins = self.snapshot().plugins;
+        let containers = crate::workbench_memory::declared_containers(&plugins);
         let mut _workbench = self.workbench_state();
         let crate::workbench::State {
             workspaces,
@@ -481,6 +460,7 @@ impl AppCore {
                 commands.stop_instance(&p.manifest.id, instance);
             }
         }
+        ui.memory.reconcile_containers(&containers);
         let mut restored = Vec::new();
         let mut startup_commands = Vec::new();
         let live = workspaces.ids();
@@ -610,6 +590,38 @@ impl AppCore {
             )?;
             ui.preferences = preferences;
         }
+        // Definitions may change container across plugin upgrades; live ordinary pages remain reachable.
+        let sidebar_keys: HashSet<_> = containers
+            .iter()
+            .filter(|(_, kind)| kind.as_str() == "sidebar")
+            .map(|(key, _)| key.clone())
+            .collect();
+        let known_keys: HashSet<_> = containers.keys().cloned().collect();
+        for w in ui.workspaces.values_mut() {
+            for host in w.hosts.values_mut() {
+                let invalid: Vec<_> = host
+                    .sidebars
+                    .entries()
+                    .filter(|e| {
+                        known_keys.contains(&e.definition_key)
+                            && !sidebar_keys.contains(&e.definition_key)
+                    })
+                    .cloned()
+                    .collect();
+                for slot in invalid {
+                    if let Some(view) = slot.view_id {
+                        let group = host.focused_group_id.clone();
+                        host.place(&view, &group, usize::MAX, false)?;
+                    } else if let Some(location) = host.tool_location(&slot.definition_key) {
+                        let g = host.sidebars.group_mut(location);
+                        g.hide(&slot.definition_key);
+                        g.entries
+                            .retain(|e| e.definition_key != slot.definition_key);
+                        host.revision += 1;
+                    }
+                }
+            }
+        }
         for context in &contexts {
             let id = &context.workspace_id;
             if ui.frozen(id) || self.is_closing() {
@@ -642,7 +654,11 @@ impl AppCore {
                     })?
                     .layout
                     .clone();
-                if let Some(saved) = ui.memory.primary(&context.server_id) {
+                if let Some(saved) = ui
+                    .memory
+                    .primary(&context.server_id)
+                    .map(|saved| saved.compatible(&containers))
+                {
                     host = saved.seed(host.id.clone())?;
                     saved.seed_order(&mut host, &prefs);
                     restored.push((id.clone(), window.clone(), saved));
@@ -697,17 +713,26 @@ impl AppCore {
                         continue;
                     }
                     let state = &ui.workspaces[id];
-                    let side = state
-                        .host(&window)?
-                        .tool_side(&d.key)
-                        .or_else(|| state.preferences.get(&d.key).map(|p| p.side.as_str()))
-                        .unwrap_or("left");
+                    let location =
+                        state
+                            .host(&window)?
+                            .tool_location(&d.key)
+                            .unwrap_or(DockLocation::top(
+                                state
+                                    .preferences
+                                    .get(&d.key)
+                                    .map(|p| p.side.as_str())
+                                    .unwrap_or("left"),
+                            )?);
                     let occupied = if d.definition.container == "editor" {
                         state.host(&window)?.active_view().is_some()
-                    } else if side == "left" {
-                        state.host(&window)?.left.active_view_id.is_some()
                     } else {
-                        state.host(&window)?.right.active_view_id.is_some()
+                        state
+                            .host(&window)?
+                            .sidebars
+                            .group(location)
+                            .expanded_key
+                            .is_some()
                     };
                     if policy != "none" && !occupied {
                         if let Some(action_id) = &d.definition.create_action_id {
@@ -898,7 +923,7 @@ impl AppCore {
                         .into_iter()
                         .find(|h| h.slot == host.layout_slot)
                 }) {
-                    projected["unavailableTools"]=json!(saved.tools.iter().filter(|(key,_)|!ui.definitions.get(*key).is_some_and(|d|d.available)).map(|(key,t)|json!({"key":key,"groupId":t.group.as_ref().map(|g|format!("{}-{g}",host.id)),"side":t.side})).collect::<Vec<_>>());
+                    projected["unavailableTools"]=json!(saved.tools.iter().filter(|(key,_)|!ui.definitions.get(*key).is_some_and(|d|d.available)).map(|(key,t)|json!({"key":key,"groupId":t.group().map(|g|format!("{}-{g}",host.id)),"side":t.location().map(|l|l.side_name()),"zone":t.location().map(|l|l.zone_name())})).collect::<Vec<_>>());
                 }
             }
             displayed.insert(id, projected);
@@ -954,7 +979,10 @@ impl AppCore {
                 return self.command_host_request(window,&json!({"op":"submit","name":command,"context":context,"requestId":action["requestId"],"actionKey":key,"groupId":action["groupId"],"payload":action["params"]})).map_err(|e|e.to_string());
             }
         }
-        if action["op"] == "moveTool" {
+        if matches!(
+            action["op"].as_str(),
+            Some("moveTool" | "sidebarSize" | "showSidebarTool" | "hideSidebarTool")
+        ) {
             return self.ui_move_tool(window, context, action);
         }
         let mut _workbench = self.workbench_state();
@@ -1035,7 +1063,12 @@ impl AppCore {
                 window,
                 group,
                 view,
-                action["side"].as_str(),
+                action["side"]
+                    .as_str()
+                    .map(|side| {
+                        DockLocation::parse(side, action["zone"].as_str().ok_or("缺少工具区域")?)
+                    })
+                    .transpose()?,
             )?;
             if let Some(source) = action["sourceGroupId"].as_str() {
                 ui.layout_admission(&context.workspace_id, window, Some(source), None, None)?;
@@ -1162,42 +1195,32 @@ impl AppCore {
                                 "只有此工作台的工具可以停靠",
                             ));
                         }
-                        let side = action["side"].as_str().unwrap_or_else(|| {
-                            if host.left.view_ids().iter().any(|id| id == view) {
-                                "left"
-                            } else if host.right.view_ids().iter().any(|id| id == view) {
-                                "right"
-                            } else {
-                                &w.preferences[&w
-                                    .views
-                                    .iter()
-                                    .find(|v| v.id == view)
-                                    .unwrap()
-                                    .definition_key]
-                                    .side
-                            }
-                        });
-                        let key = &w
+                        let key = w
                             .views
                             .iter()
                             .find(|v| v.id == view)
                             .unwrap()
-                            .definition_key;
-                        if host.tool_side(key).is_some() {
-                            host.move_tool(key, side, action["beforeKey"].as_str())?;
+                            .definition_key
+                            .clone();
+                        let location = if let Some(side) = action["side"].as_str() {
+                            DockLocation::parse(
+                                side,
+                                action["zone"].as_str().ok_or("缺少工具区域")?,
+                            )?
                         } else {
-                            host.dock(view, key, side, op != "hideTool")?;
+                            host.tool_location(&key)
+                                .unwrap_or(DockLocation::top(&w.preferences[&key].side)?)
+                        };
+                        if host.tool_location(&key).is_some() {
+                            host.move_tool(&key, location, action["beforeKey"].as_str())?;
+                        } else {
+                            host.dock(view, &key, location, op != "hideTool")?;
                         }
                         if op == "hideTool" {
-                            if side == "left" && host.left.active_view_id.as_deref() == Some(view) {
-                                host.left.active_view_id = None;
-                            } else if side == "right"
-                                && host.right.active_view_id.as_deref() == Some(view)
-                            {
-                                host.right.active_view_id = None;
-                            }
+                            host.hide_tool(&key)?;
                         }
                     }
+
                     "splitRatio" => host.resize(
                         action["splitId"].as_str().ok_or_else(|| {
                             self.text(
@@ -1317,32 +1340,18 @@ impl AppCore {
                     )
                 })?;
                 let host = state.host(window)?;
-                let current = [&host.left.active_view_id, &host.right.active_view_id]
-                    .into_iter()
-                    .filter_map(|id| id.as_ref())
-                    .find(|id| {
-                        state
-                            .views
-                            .iter()
-                            .any(|v| &v.id == *id && v.definition_key == key)
-                    })
-                    .cloned();
+
                 let toggled = op == "toggle"
                     && d.definition.container == "sidebar"
-                    && current.as_ref().is_some_and(|id| {
-                        state
-                            .views
-                            .iter()
-                            .any(|v| &v.id == id && v.definition_key == key)
+                    && host.tool_location(key).is_some_and(|l| {
+                        host.sidebars.group(l).expanded_key.as_deref() == Some(key)
                     });
                 if toggled {
-                    let w = ui.workspaces.get_mut(&context.workspace_id).unwrap();
-                    if w.host(window)?.left.active_view_id == current {
-                        w.host_mut(window)?.left.active_view_id = None;
-                    } else {
-                        w.host_mut(window)?.right.active_view_id = None;
-                    }
-                    w.host_mut(window)?.revision += 1;
+                    ui.workspaces
+                        .get_mut(&context.workspace_id)
+                        .unwrap()
+                        .host_mut(window)?
+                        .hide_tool(key)?;
                 } else {
                     let id = ui.open_view(
                         context,
@@ -1415,6 +1424,11 @@ impl AppCore {
                 w.focused_window_id = Some(window.into());
             }
             "collapse" => {
+                let location = DockLocation::parse(
+                    action["side"].as_str().ok_or("缺少停靠侧")?,
+                    action["zone"].as_str().ok_or("缺少工具区域")?,
+                )?;
+                ui.layout_admission(&context.workspace_id, window, None, None, Some(location))?;
                 let w = ui
                     .workspaces
                     .get_mut(&context.workspace_id)
@@ -1425,17 +1439,11 @@ impl AppCore {
                             "组件工作区已关闭",
                         )
                     })?;
-                match action["side"].as_str() {
-                    Some("left") => w.host_mut(window)?.left.active_view_id = None,
-                    Some("right") => w.host_mut(window)?.right.active_view_id = None,
-                    _ => {
-                        return Err(self.text(
-                            "component.feedback.invalid.sidebar",
-                            &json!({}),
-                            "无效侧栏",
-                        ))
-                    }
+                let key = action["key"].as_str().ok_or("缺少工具 key")?;
+                if w.host(window)?.tool_location(key) != Some(location) {
+                    return Err("工具位置已改变".into());
                 }
+                w.host_mut(window)?.hide_tool(key)?;
                 w.host_mut(window)?.revision += 1;
             }
             "preference" | "recommend" => {

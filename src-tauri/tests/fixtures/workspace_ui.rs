@@ -35,6 +35,7 @@ fn dispatch(
         let kind = p["viewType"].as_str().ok_or("缺少视图类型")?;
         let title = match kind {
             "files" => "文件".into(),
+            "spare-one" | "spare-two" => kind.to_string(),
             "forwarding" => "网络转发".into(),
             "dialog" => "弹窗夹具".into(),
             "terminal" | "alternative" => {

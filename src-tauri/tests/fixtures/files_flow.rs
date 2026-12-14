@@ -212,7 +212,7 @@ async fn openssh_files_plugin() {
         .unwrap();
     f.core.ui_action("main", &context, json!({"op":"open","key":"sodeck.files:files","requestId":"files-fixture"})).unwrap();
     let state = f.core.ui_snapshot("main").unwrap();
-    let browser = state["workspaces"][&context.workspace_id]["left"]
+    let browser = state["workspaces"][&context.workspace_id]["host"]["sidebars"]["left"]["top"]["activeViewId"]
         .as_str()
         .unwrap();
     let mounted = f.core.ui_attach("main", browser).unwrap();

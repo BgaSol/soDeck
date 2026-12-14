@@ -1,6 +1,7 @@
+import type {PanelSide,PanelZone} from './workbench-model';
 import {t,ht} from './localization.ts';
 export type Point = { x: number; y: number };
-export type DropTarget = { kind: 'strip'; windowId: string; index: number } | { kind: 'group'; windowId: string; groupId: string; edge: string; index: number } | { kind: 'dock'; windowId: string; workspaceId: string; side: string; beforeToolKey?: string | null } | { kind: 'outside'; x: number; y: number } | { kind: 'invalid' };
+export type DropTarget = { kind: 'strip'; windowId: string; index: number } | { kind: 'group'; windowId: string; groupId: string; edge: string; index: number } | { kind: 'dock'; windowId: string; workspaceId: string; side: PanelSide; zone:PanelZone;hostId:string;revision:number; beforeToolKey?: string | null } | { kind: 'outside'; x: number; y: number } | { kind: 'invalid' };
 export type DropPreview = DropTarget & { point?: Point | null };
 export type DragEvent = { revision: number; token: string } & ({ kind: 'update'; target: DropTarget; point?: Point | null } | { kind: 'end' });
 type Call = <T>(command: string, args?: Record<string, unknown>) => Promise<T>;

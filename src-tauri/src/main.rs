@@ -1262,7 +1262,6 @@ fn run() -> Result<(), String> {
             windows::workspace_ready,
             windows::workspace_surface,
             windows::workspace_activate,
-            windows::workspace_layout,
             windows::workspace_move,
             windows::workbench_move,
             windows::workbench_return_window,

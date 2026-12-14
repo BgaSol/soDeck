@@ -297,7 +297,7 @@ good、warning、error 分别辅助成功、需关注和错误文字。success-b
 
 核心壳占满视口（100dvh），顶栏与底栏固定在中间工作区域之外。当前核心 #app 覆盖为顶栏（44px）、底栏（26px）、工作标签条（38px）、状态条（26px）、常用点击尺寸（28px）。公共 shared.css 的工作标签条为（36px）、状态条为（32px），插件仍使用公共值。公共 token 与核心尺寸的边界见 [公共界面源码说明](packages/ui/README.md)。
 
-管理台使用一列功能导航（192px）加弹性内容，设置分类展开在同一侧栏中；内容上沿直接展示页面工具栏或内容。有活动工作区时，“返回工作台”位于导航底部。普通页面内边距为（20px 24px），设置为（28px），设置正文最大宽（680px），导航与正文分别滚动。工作台默认是左右入口栏（各 42px）加弹性中央区，侧面板宽度由宿主布局计算，CSS 的有效宽度回退为（220px）。布局依据 [console.css](src/console.css)、[settings.css](src/settings.css)、[workspaces.css](src/workspaces.css) 与 [components.css](src/components.css)。
+管理台使用一列功能导航（192px）加弹性内容，设置分类展开在同一侧栏中；内容上沿直接展示页面工具栏或内容。有活动工作区时，“返回工作台”位于导航底部。普通页面内边距为（20px 24px），设置为（28px），设置正文最大宽（680px），导航与正文分别滚动。工作台默认是左右入口栏（各 42px）加弹性中央区；每侧入口分上下两组，内容最多上下两块，共享该侧宽度。独立窗口只为持有工具入口的一侧保留图标栏。侧面板宽度由宿主布局计算，CSS 的有效宽度回退为（220px）。布局依据 [console.css](src/console.css)、[settings.css](src/settings.css)、[workspaces.css](src/workspaces.css) 与 [components.css](src/components.css)。
 
 连接目录上方是搜索、分体新增与可见刷新的紧凑工具栏，不设服务器/SOCKS5 分类页签。列表和详情各自滚动，默认详情宽度为 max（290px，36%）。节点卡片仅保留（48px）最小高度的紧凑布局。节点间隔（4px），卡片内边距（5px 9px），层级缩进（20px）；卡片外留（24px）连线区域，粗指针下为（32px）。卡片内部的前置箭头宽（24px），叶节点保留等宽占位；粗指针下箭头点击区域至少（44px × 44px），占位同步加宽。列表内边距（12px 14px 24px）。本机起点占（32px）并留（8px）下间距。连接树几何依据 [servers.css](src/servers.css)。
 
@@ -358,7 +358,7 @@ good、warning、error 分别辅助成功、需关注和错误文字。success-b
 
 顶栏 SoDeck 恢复最近的管理页；主窗口的加号以“连接服务器”标明用途。管理台侧栏默认宽（192px），≤900px 时为（176px），panel 中性底与（1px、border 30% 混合）的分隔线。一级导航项最小高（36px），默认字重（500）、muted 文字，图标（16px / 1.75）；当前目的地使用 aria-current、主题选中底、text 文字与（600）字重，常驻状态不加描边，键盘焦点保留（2px）accent 轮廓。消息分组上方留（14px），设置位于状态之后且上方留（12px），更新与末尾的返回入口靠底部。设置父项使用 aria-expanded，子项在同一侧栏缩进（22px），最小高（31px）、字号（12px）、图标（14px），只有当前设置页显示这层列表。≤640px 一级入口换行、子项单独横向滚动，导航限高（132px）。消息和更新角标为（18px）高、（10px）字号，选中和悬停分开表达。顶栏继续保留服务器会话标签及消息、设置快捷入口。管理台隐藏整个工作台宿主及插件窄侧栏，返回工作台或选择会话后恢复；操作规则见[工作台](docs/features/workbench.md#管理台导航)。
 
-宿主可见性切换保留会话、页面、Surface 与草稿，不等于关闭或销毁。左右窄侧栏只承载 sidebar 插件贡献；终端由中央新建动作和工作标签使用。宿主按贡献容器类型处理隐藏与关闭，规范依据 [shell.ts](src/shell.ts)、[workspaces.ts](src/workspaces.ts) 与 [components.ts](src/components.ts)，完整行为见 [工作台](docs/features/workbench.md)。
+宿主可见性切换保留会话、页面、Surface 与草稿，不等于关闭或销毁。左右窄侧栏只承载 sidebar 插件贡献，上区靠顶、下区靠底，图标分组位置不随内容比例移动；终端由中央新建动作和工作标签使用。宿主按贡献容器类型处理隐藏与关闭，规范依据 [shell.ts](src/shell.ts)、[workspaces.ts](src/workspaces.ts) 与 [components.ts](src/components.ts)，完整行为见 [工作台](docs/features/workbench.md)。
 
 ### Workspace Tabs
 

@@ -1,5 +1,10 @@
 //! Display transfer reservations. Business identities remain in their workspace.
-use crate::{component_ui::SurfacePhase, workbench_layout::Host, workspaces::Move, AppCore};
+use crate::{
+    component_ui::SurfacePhase,
+    workbench_layout::{DockLocation, Host},
+    workspaces::Move,
+    AppCore,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -15,13 +20,25 @@ pub enum Scope {
 pub struct Destination {
     pub group_id: Option<String>,
     pub side: Option<String>,
+    pub zone: Option<String>,
     pub index: Option<usize>,
     pub edge: Option<String>,
     pub before_tool_key: Option<String>,
     pub source_revision: Option<u64>,
+    pub target_host_id: Option<String>,
+    pub target_revision: Option<u64>,
     pub source_context: Option<crate::workspaces::Context>,
     #[serde(default)]
     pub return_to_source: bool,
+}
+impl Destination {
+    pub fn dock_location(&self) -> Result<Option<DockLocation>, String> {
+        match (self.side.as_deref(), self.zone.as_deref()) {
+            (None, None) => Ok(None),
+            (Some(side), Some(zone)) => DockLocation::parse(side, zone).map(Some),
+            _ => Err("停靠位置需要侧别和区域".into()),
+        }
+    }
 }
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -29,6 +46,7 @@ pub struct ReturnLocation {
     pub window_id: String,
     pub group_id: Option<String>,
     pub side: Option<String>,
+    pub zone: Option<String>,
     pub previous_view_id: Option<String>,
     pub next_view_id: Option<String>,
     pub previous_tool_key: Option<String>,
@@ -39,38 +57,14 @@ impl ReturnLocation {
         let group_id = group
             .map(str::to_owned)
             .or_else(|| view.and_then(|v| host.group_of(v)));
-        let side = view
-            .and_then(|v| {
-                if host.left.view_ids().iter().any(|id| id == v) {
-                    Some("left")
-                } else if host.right.view_ids().iter().any(|id| id == v) {
-                    Some("right")
-                } else {
-                    None
-                }
-            })
-            .map(str::to_owned);
+        let location = view.and_then(|v| host.sidebars.view_location(v));
         let ids = group_id
             .as_ref()
             .and_then(|id| host.groups.get(id))
             .map(|g| g.view_ids.clone())
-            .or_else(|| {
-                side.as_ref().map(|s| {
-                    if s == "left" {
-                        host.left.view_ids()
-                    } else {
-                        host.right.view_ids()
-                    }
-                })
-            });
+            .or_else(|| location.map(|l| host.sidebars.group(l).view_ids()));
         let at = view.and_then(|v| ids.as_ref()?.iter().position(|id| id == v));
-        let tools = side.as_deref().map(|s| {
-            if s == "left" {
-                &host.left.entries
-            } else {
-                &host.right.entries
-            }
-        });
+        let tools = location.map(|l| &host.sidebars.group(l).entries);
         let slot = view.and_then(|view| {
             tools?
                 .iter()
@@ -79,7 +73,8 @@ impl ReturnLocation {
         Self {
             window_id: window.into(),
             group_id,
-            side,
+            side: location.map(|l| l.side_name().into()),
+            zone: location.map(|l| l.zone_name().into()),
             previous_view_id: at
                 .and_then(|i| i.checked_sub(1))
                 .and_then(|i| ids.as_ref()?.get(i).cloned()),
@@ -159,25 +154,33 @@ fn move_fingerprint(
     )
     .to_vec()
 }
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Reservation {
+    Host,
+    Group(String),
+    Dock(DockLocation),
+}
 impl Transfer {
-    fn reservations(&self, window: &str) -> Vec<String> {
+    fn reservations(&self, window: &str) -> Vec<Reservation> {
         if window == self.movement.source {
             if self.source_after.is_none() {
-                return vec!["*".into()];
+                return vec![Reservation::Host];
             }
             self.views
                 .iter()
-                .map(|id| {
-                    self.source_before.group_of(id).unwrap_or_else(|| {
-                        if self.source_before.left.view_ids().contains(id) {
-                            "@left".into()
-                        } else {
-                            "@right".into()
-                        }
-                    })
+                .filter_map(|id| {
+                    self.source_before
+                        .group_of(id)
+                        .map(Reservation::Group)
+                        .or_else(|| {
+                            self.source_before
+                                .sidebars
+                                .view_location(id)
+                                .map(Reservation::Dock)
+                        })
                 })
                 .chain(match &self.scope {
-                    Scope::Group { id } => Some(id.clone()),
+                    Scope::Group { id } => Some(Reservation::Group(id.clone())),
                     _ => None,
                 })
                 .collect()
@@ -185,24 +188,24 @@ impl Transfer {
             if self.close_owner.is_some() {
                 self.views
                     .iter()
-                    .map(|id| {
-                        if self.target_after.left.view_ids().contains(id) {
-                            "@left".into()
-                        } else {
-                            "@right".into()
-                        }
+                    .filter_map(|id| {
+                        self.target_after
+                            .sidebars
+                            .view_location(id)
+                            .map(Reservation::Dock)
                     })
                     .collect()
-            } else if let Some(side) = &self.destination.side {
-                vec![format!("@{side}")]
+            } else if let Ok(Some(location)) = self.destination.dock_location() {
+                vec![Reservation::Dock(location)]
             } else if matches!(self.scope, Scope::Host) {
-                vec!["*".into()]
+                vec![Reservation::Host]
             } else {
                 vec![self
                     .destination
                     .group_id
                     .clone()
-                    .unwrap_or_else(|| "*".into())]
+                    .map(Reservation::Group)
+                    .unwrap_or(Reservation::Host)]
             }
         } else {
             vec![]
@@ -222,7 +225,9 @@ impl Transfer {
                 let b = other.reservations(window);
                 !a.is_empty()
                     && !b.is_empty()
-                    && (a.iter().chain(&b).any(|k| k == "*") || a.iter().any(|k| b.contains(k)))
+                    && (a.contains(&Reservation::Host)
+                        || b.contains(&Reservation::Host)
+                        || a.iter().any(|k| b.contains(k)))
             })
     }
     pub(crate) fn blocks(
@@ -230,19 +235,19 @@ impl Transfer {
         window: &str,
         group: Option<&str>,
         view: Option<&str>,
-        side: Option<&str>,
+        location: Option<DockLocation>,
     ) -> bool {
         let keys = self.reservations(window);
         !keys.is_empty()
-            && (keys.iter().any(|k| k == "*")
-                || group.is_some_and(|g| keys.iter().any(|k| k == g))
-                || side.is_some_and(|s| keys.contains(&format!("@{s}")))
+            && (keys.contains(&Reservation::Host)
+                || group.is_some_and(|g| keys.contains(&Reservation::Group(g.into())))
+                || location.is_some_and(|l| keys.contains(&Reservation::Dock(l)))
                 || view.is_some_and(|v| self.views.iter().any(|id| id == v)))
     }
     fn check_portion(&self, window: &str, current: &Host, before: &Host) -> Result<(), String> {
         for key in self.reservations(window) {
-            let equal = match key.as_str() {
-                "*" => {
+            let equal = match key {
+                Reservation::Host => {
                     current.center == before.center
                         && current.groups.keys().eq(before.groups.keys())
                         && current.groups.iter().all(|(id, g)| {
@@ -251,22 +256,22 @@ impl Transfer {
                                 .get(id)
                                 .is_some_and(|b| g.view_ids == b.view_ids)
                         })
-                        && current.left.entries == before.left.entries
-                        && current.right.entries == before.right.entries
+                        && current.sidebars == before.sidebars
                         && current.dialogs == before.dialogs
                 }
-                "@left" => current.left.entries == before.left.entries,
-                "@right" => current.right.entries == before.right.entries,
-                id => current
+                Reservation::Dock(location) => {
+                    current.sidebars.group(location) == before.sidebars.group(location)
+                }
+                Reservation::Group(id) => current
                     .groups
-                    .get(id)
-                    .zip(before.groups.get(id))
+                    .get(&id)
+                    .zip(before.groups.get(&id))
                     .is_some_and(|(a, b)| {
                         a.view_ids == b.view_ids && a.explicit_empty == b.explicit_empty
                     }),
             };
             if !equal {
-                return Err("交接页面或目标标签组已改变".into());
+                return Err("交接页面或目标区域已改变".into());
             }
         }
         Ok(())
@@ -287,11 +292,10 @@ impl Transfer {
                 target.dock(
                     view,
                     self.target_after.tool_key(view).ok_or("工具槽位已改变")?,
-                    if self.target_after.left.view_ids().contains(view) {
-                        "left"
-                    } else {
-                        "right"
-                    },
+                    self.target_after
+                        .sidebars
+                        .view_location(view)
+                        .ok_or("工具区域已改变")?,
                     false,
                 )?;
             }
@@ -302,11 +306,11 @@ impl Transfer {
                     format!("split-{}", self.movement.token),
                 )?,
                 Scope::View { id } => {
-                    if let Some(side) = &self.destination.side {
+                    if let Some(location) = self.destination.dock_location()? {
                         let key = self.target_after.tool_key(id).ok_or("工具槽位已改变")?;
-                        target.dock(id, key, side, true)?;
+                        target.dock(id, key, location, true)?;
                         if let Some(before) = self.destination.before_tool_key.as_deref() {
-                            target.move_tool(key, side, Some(before))?;
+                            target.move_tool(key, location, Some(before))?;
                         }
                     } else {
                         let mut group = self
@@ -405,8 +409,7 @@ impl Transfer {
                 source_after.layout = source.layout.clone();
                 source_after.layout_slot = source.layout_slot;
                 source_after.bounds = source.bounds.clone();
-                source_after.left = source.left.clone();
-                source_after.right = source.right.clone();
+                source_after.sidebars = source.sidebars.clone();
             }
         } else {
             for view in &self.views {
@@ -490,12 +493,10 @@ impl AppCore {
         };
         if let Some(side) = &book.side {
             destination.side = Some(side.clone());
+            destination.zone = book.zone.clone();
             if let Some(host) = target_host {
-                let tools = if side == "left" {
-                    &host.left.entries
-                } else {
-                    &host.right.entries
-                };
+                let location = destination.dock_location()?.ok_or("工具区域已改变")?;
+                let tools = &host.sidebars.group(location).entries;
                 destination.before_tool_key = book
                     .next_tool_key
                     .as_ref()
@@ -694,8 +695,11 @@ impl AppCore {
             let mut target_after = target_host.clone();
             for id in &views {
                 source_after.remove(id);
-                let side = &w.preferences[&ui.resource_view(id)?.definition_key].side;
-                target_after.dock(id, &ui.resource_view(id)?.definition_key, side, false)?;
+                let key = &ui.resource_view(id)?.definition_key;
+                let location = source_host
+                    .tool_location(key)
+                    .unwrap_or(DockLocation::top(&w.preferences[key].side)?);
+                target_after.dock(id, key, location, false)?;
             }
             let token = self.next_id();
             let movement = Move {
@@ -870,6 +874,17 @@ impl AppCore {
         }
         let mut source_after = source_host.clone();
         let current_target = w.hosts.get(target);
+        if destination
+            .target_host_id
+            .as_ref()
+            .is_some_and(|id| current_target.is_none_or(|h| &h.id != id))
+            || destination
+                .target_revision
+                .is_some_and(|revision| current_target.is_none_or(|h| h.revision != revision))
+        {
+            return Err("目标工具区域已改变".into());
+        }
+        destination.dock_location()?;
         let target_revision = current_target.map(|h| h.revision);
         let mut target_after = current_target.cloned().unwrap_or_else(|| {
             let mut h = Host::new(format!("{id}@{target}"));
@@ -918,10 +933,10 @@ impl AppCore {
                     return Err("只有工具视图可以停靠到侧栏".into());
                 }
                 source_after.remove(view);
-                if let Some(side) = &destination.side {
-                    target_after.dock(view, &v.definition_key, side, true)?;
+                if let Some(location) = destination.dock_location()? {
+                    target_after.dock(view, &v.definition_key, location, true)?;
                     if let Some(before) = destination.before_tool_key.as_deref() {
-                        target_after.move_tool(&v.definition_key, side, Some(before))?;
+                        target_after.move_tool(&v.definition_key, location, Some(before))?;
                     }
                 } else {
                     let mut group = destination
@@ -966,8 +981,7 @@ impl AppCore {
                     source_after.layout_slot = source_host.layout_slot;
                     source_after.layout = source_host.layout.clone();
                     source_after.bounds = source_host.bounds.clone();
-                    source_after.left = source_host.left.clone();
-                    source_after.right = source_host.right.clone();
+                    source_after.sidebars = source_host.sidebars.clone();
                 }
                 let mut portion = Host::new(format!("portion-{token}"));
                 portion.groups.clear();
@@ -1037,9 +1051,7 @@ impl AppCore {
             scope: scope.clone(),
             source_after: if matches!(scope, Scope::Host)
                 || (source != "main"
-                    && source_after.view_ids().is_empty()
-                    && source_after.left.entries.is_empty()
-                    && source_after.right.entries.is_empty()
+                    && !source_after.has_content()
                     && source_after.groups.len() == 1)
             {
                 None
