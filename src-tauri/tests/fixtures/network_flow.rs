@@ -467,7 +467,7 @@ async fn network_business(
     assert_eq!(payload["received"], "262148");
     // Collapsing/reopening preserves exact listener identity.
     f.core
-        .ui_action("main", context, json!({"op":"collapse","side":"right"}))
+        .ui_action("main", context, json!({"op":"collapse","key":"sodeck.network-proxy:manager","side":"right","zone":"top"}))
         .unwrap();
     f.core
         .ui_action(

@@ -45,7 +45,7 @@ async fn openssh_system_status_plugin(){
     assert!(first["filesystemSummary"]["primary"].is_number(),"{first}");
     assert!(overview["total"].as_u64().unwrap()<=raw["total"].as_u64().unwrap());
     for row in overview["items"].as_array().unwrap(){assert_eq!(row["displayGroup"],"primary");assert!(row["mountKey"].is_string());assert!(row["spaceWarning"].is_boolean());}
-    f.core.ui_action("main",&context,json!({"op":"collapse","side":"right"})).unwrap();tokio::time::sleep(Duration::from_secs(7)).await;
+    f.core.ui_action("main",&context,json!({"op":"collapse","key":"sodeck.system-status:overview","side":"right","zone":"top"})).unwrap();tokio::time::sleep(Duration::from_secs(7)).await;
     let later=f.core.ui_event("main",token,json!({"action":"snapshot"})).unwrap();assert!(later["groups"][1]["observedAt"].as_u64().unwrap()>before,"hidden panel stopped sampling");
     f.core.ui_event("main",token,json!({"action":"pause"})).unwrap();tokio::time::sleep(Duration::from_secs(1)).await;let paused=f.core.ui_event("main",token,json!({"action":"snapshot"})).unwrap();assert_eq!(paused["paused"],true);
     f.core.ui_event("main",token,json!({"action":"resume"})).unwrap();tokio::time::sleep(Duration::from_secs(7)).await;let resumed=f.core.ui_event("main",token,json!({"action":"snapshot"})).unwrap();assert_eq!(resumed["paused"],false);assert!(resumed["groups"][1]["observedAt"].as_u64().unwrap()>later["groups"][1]["observedAt"].as_u64().unwrap(),"resume did not restart sampling");
