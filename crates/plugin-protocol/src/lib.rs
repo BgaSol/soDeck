@@ -150,12 +150,15 @@ mod tests {
         assert!(supports("2.0"));
         assert!(supports("2.1"));
         assert!(supports("2.3"));
-        for v in ["1", "1.0", "2", "2.00", "2.4", "2.0.0", "3.0", "2.-1", ""] {
+        assert!(supports("2.4"));
+        for v in ["1", "1.0", "2", "2.00", "2.5", "2.0.0", "3.0", "2.-1", ""] {
             assert!(!supports(v), "{v}");
         }
         assert!(compatible("2.1", "2.0"));
         assert!(!compatible("2.0", "2.1"));
         assert!(!compatible("3.0", "2.0"));
+        assert!(compatible("2.4", "2.3"));
+        assert!(!compatible("2.3", "2.4"));
     }
     #[test]
     fn errors_keep_domain_facts() {

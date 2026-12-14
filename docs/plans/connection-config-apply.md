@@ -21,19 +21,31 @@
 
 2026-12-14 本机 Windows x86_64 已通过类型与核心/六插件格式检查、310 项工程脚本、核心完整测试，以及六插件 Rust 检查与测试。新增配置切换 12 项集成测试通过；目录测试 20 项通过，包含 SOCKS5 改地址沿用兼容凭据、改账号不沿用的回归。
 
-真实 OpenSSH 文件集成及完整文件 UI、终端输入/启动、编辑器 UI、连接/目录/工作区 UI 和本机 MSI/NSIS 构建已通过。当前正在完成最终前端修改后的完整 UI 复验。初次完整 UI 在剪贴板测试遇到普通页面被不必要地读取工作区身份，已收紧为仅历史页处理；须以复验结果为准。Windows 下并行重新链接正在运行的夹具会被系统拒绝；相关核心/夹具测试串行执行，编译中断不计为通过。
+真实 OpenSSH 文件集成及完整文件 UI、终端输入/启动、编辑器 UI、连接/目录/工作区 UI 和本机 MSI/NSIS 构建已通过。最终完整 UI、正式前端及 MSI/NSIS 打包复验也已通过。初次完整 UI 在剪贴板测试遇到普通页面被不必要地读取工作区身份，已收紧为仅历史页处理并完整复验。终端 UI 新增历史重挂载与连续新建测试，修复原输出被拒绝读取，确认新终端不重放原命令；文件 UI 验证取消交接后历史仍只读。Windows 下并行重新链接正在运行的夹具会被系统拒绝；相关核心/夹具测试串行执行，编译中断不计为通过。
 
 仍须完成：
 
-1. 最后修改后的完整 UI、终端/编辑器及正式前端复验；检查文档链接和 diff。
-2. 推送同一源码后运行现有 `Check` 的 `suite=all`，覆盖五平台源码及实际业务流程；失败按实际原因修复或明确保留环境限制。
-3. 核心与六插件分别运行现有打包工作流，`publish=false`；保留五平台原生构建及实际包启动/退出结果。ARM64 使用原生 ARM64 runner，不以交叉编译替代。
-4. 对明确来源的核心、终端、文件及网络候选包运行原生远程组合验收，核对 WebView、PTY、文件、网络及关闭链路。源包缺失或 runner 无容量时保留待验收，不能记为通过。
+1. 推送同一源码后运行现有 `Check` 的 `suite=all`，覆盖五平台源码及实际业务流程；失败按实际原因修复或明确保留环境限制。
+2. 核心与六插件分别运行现有打包工作流，`publish=false`；保留五平台原生构建及实际包启动/退出结果。ARM64 使用原生 ARM64 runner，不以交叉编译替代。
+3. 对明确来源的核心、终端、文件及网络候选包运行原生远程组合验收，核对 WebView、PTY、文件、网络及关闭链路。源包缺失或 runner 无容量时保留待验收，不能记为通过。
 
 本次不执行生产服务器、真实 VPN/休眠、所有外部 SSH 实现、正式版本升级、netem 或实体 IME/DPI/读屏专项。历史内容仅本次运行有界保留；不新增永久会话档案或通用任务编排系统。
 
 ## 收束
 
-后续实际运行链接及验证范围在本节更新。普通测试成为回归，不将日志复制到多份文档。源码验收与发行分开陈述；没有完成的原生/设备验收继续明确保留。
+源码已推送：[39e7d5c](https://github.com/BgaSol/soDeck/commit/39e7d5c65074ac4f7cfa4b3cf9dcdb69d4284ff1)。原始远端运行如下，尚在进行，不能作为已通过结果：
+
+| 范围 | 原始运行 |
+| --- | --- |
+| 完整源码与业务 | [Check](https://github.com/BgaSol/soDeck/actions/runs/49223960672) |
+| 核心五平台包 | [Package SoDeck](https://github.com/BgaSol/soDeck/actions/runs/49223969758) |
+| 终端 | [Package plugin](https://github.com/BgaSol/soDeck/actions/runs/49223978331) |
+| 文件 | [Package plugin](https://github.com/BgaSol/soDeck/actions/runs/49223985080) |
+| 网络 | [Package plugin](https://github.com/BgaSol/soDeck/actions/runs/49223992461) |
+| 系统状态 | [Package plugin](https://github.com/BgaSol/soDeck/actions/runs/49223998024) |
+| Docker | [Package plugin](https://github.com/BgaSol/soDeck/actions/runs/49224005203) |
+| MCP | [Package plugin](https://github.com/BgaSol/soDeck/actions/runs/49224010673) |
+
+首轮远端 Linux 两架构在共享协议测试中失败：旧测试仍将 2.4 当作超前版本。运行时版本检查正确，测试改为接纳 2.4、拒绝 2.5，并补齐新旧核心兼容边界；另行复验，不将首轮失败记为通过。普通测试成为回归，不将日志复制到多份文档。源码验收与发行分开陈述；没有完成的原生/设备验收继续明确保留。
 
 正式发行时由核心版本记录和各插件 CHANGELOG 接收对应组件的包来源提交、原始打包 run、Release 与实际验证/跳过范围。约定验收完成并安置有效信息后，修复正式文档引用并删除本计划，不另建完成计划归档。
