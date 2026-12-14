@@ -1,0 +1,736 @@
+{
+  "component": "files",
+  "version": "0.16.0",
+  "apiVersion": "2.4",
+  "source": "dbacdd364dfc1ffc4228fb92f3d8f5cd82ca52a2",
+  "packageRun": {
+    "id": 49232248727,
+    "source": "dbacdd364dfc1ffc4228fb92f3d8f5cd82ca52a2",
+    "url": "https://github.com/BgaSol/soDeck/actions/runs/49232248727",
+    "attempt": 1,
+    "conclusion": "success",
+    "jobs": [
+      {
+        "name": "select",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/49232248727/job/151458663140",
+        "steps": []
+      },
+      {
+        "name": "macos-aarch64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/49232248727/job/151458855794",
+        "steps": []
+      },
+      {
+        "name": "linux-x86_64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/49232248727/job/151458855820",
+        "steps": []
+      },
+      {
+        "name": "windows-aarch64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/49232248727/job/151458855827",
+        "steps": []
+      },
+      {
+        "name": "windows-x86_64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/49232248727/job/151458855878",
+        "steps": []
+      },
+      {
+        "name": "linux-aarch64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/49232248727/job/151458856360",
+        "steps": []
+      },
+      {
+        "name": "verify-linux-x86_64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/49232248727/job/151462803676",
+        "steps": [
+          {
+            "name": "Verify actual native plugin archive",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "name": "verify-macos-aarch64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/49232248727/job/151462803687",
+        "steps": [
+          {
+            "name": "Verify actual native plugin archive",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "name": "verify-windows-x86_64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/49232248727/job/151462803707",
+        "steps": [
+          {
+            "name": "Verify actual native plugin archive",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "name": "verify-windows-aarch64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/49232248727/job/151462803723",
+        "steps": [
+          {
+            "name": "Verify actual native plugin archive",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "name": "verify-linux-aarch64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/49232248727/job/151462803760",
+        "steps": [
+          {
+            "name": "Verify actual native plugin archive",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "name": "release",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/49232248727/job/151463054262",
+        "steps": [
+          {
+            "name": "Bind results to the package bytes",
+            "conclusion": "success"
+          }
+        ]
+      }
+    ]
+  },
+  "check": {
+    "id": 49232134629,
+    "source": "dbacdd364dfc1ffc4228fb92f3d8f5cd82ca52a2",
+    "url": "https://github.com/BgaSol/soDeck/actions/runs/49232134629",
+    "attempt": 1,
+    "conclusion": "success",
+    "jobs": [
+      {
+        "name": "select",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/49232134629/job/151458568285",
+        "steps": []
+      },
+      {
+        "name": "checks",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/49232134629/job/151458674710",
+        "steps": []
+      },
+      {
+        "name": "browser",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/49232134629/job/151458674758",
+        "steps": [
+          {
+            "name": "Run npm run ci:test -- ui:test",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run npm run ci:test -- terminal:input:test",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run npm run ci:test -- terminal:history:test",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "name": "integration-network-linux-x86_64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/49232134629/job/151458674762",
+        "steps": [
+          {
+            "name": "Real network plugin, independent SOCKS server and curl",
+            "conclusion": "success"
+          },
+          {
+            "name": "Real files plugin and SFTP",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Real terminal plugin and PTY",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Actual Docker Engine, directory collaboration and OpenSSH",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Docker UI and source process regression",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "MCP remote investigation and process regression",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Three real plugins and shared state communication",
+            "conclusion": "skipped"
+          }
+        ]
+      },
+      {
+        "name": "native-windows-aarch64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/49232134629/job/151458674795",
+        "steps": [
+          {
+            "name": "Shared plugin client source tests",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Native core source tests",
+            "conclusion": "success"
+          },
+          {
+            "name": "Native network plugin source tests",
+            "conclusion": "success"
+          },
+          {
+            "name": "Native files plugin source tests",
+            "conclusion": "success"
+          },
+          {
+            "name": "Native terminal plugin source tests",
+            "conclusion": "success"
+          },
+          {
+            "name": "Native system status plugin source tests",
+            "conclusion": "success"
+          },
+          {
+            "name": "Native Docker plugin source tests",
+            "conclusion": "success"
+          },
+          {
+            "name": "Native MCP plugin source tests",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "name": "integration-business-linux-x86_64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/49232134629/job/151458674811",
+        "steps": [
+          {
+            "name": "Real network plugin, independent SOCKS server and curl",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Real files plugin and SFTP",
+            "conclusion": "success"
+          },
+          {
+            "name": "Real terminal plugin and PTY",
+            "conclusion": "success"
+          },
+          {
+            "name": "Actual Docker Engine, directory collaboration and OpenSSH",
+            "conclusion": "success"
+          },
+          {
+            "name": "Docker UI and source process regression",
+            "conclusion": "success"
+          },
+          {
+            "name": "MCP remote investigation and process regression",
+            "conclusion": "success"
+          },
+          {
+            "name": "Three real plugins and shared state communication",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "name": "native-windows-x86_64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/49232134629/job/151458674822",
+        "steps": [
+          {
+            "name": "Shared plugin client source tests",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Native core source tests",
+            "conclusion": "success"
+          },
+          {
+            "name": "Native network plugin source tests",
+            "conclusion": "success"
+          },
+          {
+            "name": "Native files plugin source tests",
+            "conclusion": "success"
+          },
+          {
+            "name": "Native terminal plugin source tests",
+            "conclusion": "success"
+          },
+          {
+            "name": "Native system status plugin source tests",
+            "conclusion": "success"
+          },
+          {
+            "name": "Native Docker plugin source tests",
+            "conclusion": "success"
+          },
+          {
+            "name": "Native MCP plugin source tests",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "name": "native-linux-x86_64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/49232134629/job/151458674833",
+        "steps": [
+          {
+            "name": "Shared plugin client source tests",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Native core source tests",
+            "conclusion": "success"
+          },
+          {
+            "name": "Native network plugin source tests",
+            "conclusion": "success"
+          },
+          {
+            "name": "Native files plugin source tests",
+            "conclusion": "success"
+          },
+          {
+            "name": "Native terminal plugin source tests",
+            "conclusion": "success"
+          },
+          {
+            "name": "Native system status plugin source tests",
+            "conclusion": "success"
+          },
+          {
+            "name": "Native Docker plugin source tests",
+            "conclusion": "success"
+          },
+          {
+            "name": "Native MCP plugin source tests",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "name": "integration-network-linux-aarch64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/49232134629/job/151458674875",
+        "steps": [
+          {
+            "name": "Real network plugin, independent SOCKS server and curl",
+            "conclusion": "success"
+          },
+          {
+            "name": "Real files plugin and SFTP",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Real terminal plugin and PTY",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Actual Docker Engine, directory collaboration and OpenSSH",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Docker UI and source process regression",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "MCP remote investigation and process regression",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Three real plugins and shared state communication",
+            "conclusion": "skipped"
+          }
+        ]
+      },
+      {
+        "name": "native-macos-aarch64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/49232134629/job/151458674906",
+        "steps": [
+          {
+            "name": "Shared plugin client source tests",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Native core source tests",
+            "conclusion": "success"
+          },
+          {
+            "name": "Native network plugin source tests",
+            "conclusion": "success"
+          },
+          {
+            "name": "Native files plugin source tests",
+            "conclusion": "success"
+          },
+          {
+            "name": "Native terminal plugin source tests",
+            "conclusion": "success"
+          },
+          {
+            "name": "Native system status plugin source tests",
+            "conclusion": "success"
+          },
+          {
+            "name": "Native Docker plugin source tests",
+            "conclusion": "success"
+          },
+          {
+            "name": "Native MCP plugin source tests",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "name": "native-linux-aarch64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/49232134629/job/151458674981",
+        "steps": [
+          {
+            "name": "Shared plugin client source tests",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Native core source tests",
+            "conclusion": "success"
+          },
+          {
+            "name": "Native network plugin source tests",
+            "conclusion": "success"
+          },
+          {
+            "name": "Native files plugin source tests",
+            "conclusion": "success"
+          },
+          {
+            "name": "Native terminal plugin source tests",
+            "conclusion": "success"
+          },
+          {
+            "name": "Native system status plugin source tests",
+            "conclusion": "success"
+          },
+          {
+            "name": "Native Docker plugin source tests",
+            "conclusion": "success"
+          },
+          {
+            "name": "Native MCP plugin source tests",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "name": "netem",
+        "conclusion": "skipped",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/49232134629/job/151458676580",
+        "steps": []
+      },
+      {
+        "name": "desktop",
+        "conclusion": "skipped",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/49232134629/job/151458677025",
+        "steps": []
+      },
+      {
+        "name": "format",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/49232134629/job/151465677223",
+        "steps": [
+          {
+            "name": "Report executed and skipped checks; reject failed or missing selected jobs",
+            "conclusion": "success"
+          }
+        ]
+      }
+    ]
+  },
+  "release": {
+    "id": 481235439,
+    "tag": "plugin-files-v0.16.0",
+    "url": "https://github.com/BgaSol/soDeck/releases/tag/plugin-files-v0.16.0",
+    "draft": false,
+    "publishedAt": "2026-12-14T07:31:07Z"
+  },
+  "manifest": {
+    "id": "sodeck.files",
+    "version": "0.16.0",
+    "apiVersion": "2.4",
+    "notes": "# files 0.16.0\n\n连接配置切换时保护草稿，原编辑页保留为只读；新连接同路径文件另开，原正文不能保存到新目标。\n\n要求核心 2.18.0 或更高版本（API 2.4）。先更新核心，再更新插件并重启生效。\n\n未新增生产依赖，核心和插件独立发行。五平台原生打包、实际包生命周期及同源检查范围见[版本记录](https://github.com/BgaSol/soDeck/blob/main/docs/releases/v2.18.0.md)。Windows 两架构额外深度编辑器专项尚未完成；真实公网／VPN／休眠、正式旧版升级和实体设备专项未执行，不把基础验收视为这些专项通过。\n",
+    "platforms": {
+      "aarch64-apple-darwin": {
+        "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-files-v0.16.0/sodeck-files_0.16.0_aarch64-apple-darwin.tar.gz",
+        "sha256": "91ef4b086dd6087fbb5f5881d7359134f8cb3aee6a8a58311cf3b96f322c2d65"
+      },
+      "aarch64-pc-windows-msvc": {
+        "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-files-v0.16.0/sodeck-files_0.16.0_aarch64-pc-windows-msvc.zip",
+        "sha256": "460e3e6d579ca5a7628ea0e42a9f6e8f7ae71b223bca3137b555ea5df76b99dd"
+      },
+      "aarch64-unknown-linux-gnu": {
+        "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-files-v0.16.0/sodeck-files_0.16.0_aarch64-unknown-linux-gnu.tar.gz",
+        "sha256": "83cd7bf6b847d96b769bc36486e0afa6d3888f441f84fd6caba7189f51efb263"
+      },
+      "x86_64-pc-windows-msvc": {
+        "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-files-v0.16.0/sodeck-files_0.16.0_x86_64-pc-windows-msvc.zip",
+        "sha256": "1953f1d2dbbd5915042983d264844481a8797c43f0c67c603d833eb389715060"
+      },
+      "x86_64-unknown-linux-gnu": {
+        "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-files-v0.16.0/sodeck-files_0.16.0_x86_64-unknown-linux-gnu.tar.gz",
+        "sha256": "4c92c2d80441379a3d81784a6be7cbcc474d29f1f28ef842086452d974fde035"
+      }
+    }
+  },
+  "latestCoreBefore": "v2.17.0",
+  "reports": [
+    {
+      "id": "sodeck.files",
+      "version": "0.16.0",
+      "target": "x86_64-pc-windows-msvc",
+      "commit": "dbacdd364dfc1ffc4228fb92f3d8f5cd82ca52a2",
+      "sha256": "1953f1d2dbbd5915042983d264844481a8797c43f0c67c603d833eb389715060",
+      "runId": "49232248727",
+      "toolCommit": "dbacdd364dfc1ffc4228fb92f3d8f5cd82ca52a2",
+      "passed": true,
+      "pluginIcons": [
+        "folder",
+        "log"
+      ],
+      "dataDirectory": {
+        "unicode": true,
+        "extended": true,
+        "length": 353
+      },
+      "localization": {
+        "independentResources": true,
+        "orderedProcessCallbacks": true,
+        "viewContextPreserved": true
+      },
+      "calls": [
+        "files.open",
+        "files.close"
+      ]
+    },
+    {
+      "id": "sodeck.files",
+      "version": "0.16.0",
+      "target": "aarch64-pc-windows-msvc",
+      "commit": "dbacdd364dfc1ffc4228fb92f3d8f5cd82ca52a2",
+      "sha256": "460e3e6d579ca5a7628ea0e42a9f6e8f7ae71b223bca3137b555ea5df76b99dd",
+      "runId": "49232248727",
+      "toolCommit": "dbacdd364dfc1ffc4228fb92f3d8f5cd82ca52a2",
+      "passed": true,
+      "pluginIcons": [
+        "folder",
+        "log"
+      ],
+      "dataDirectory": {
+        "unicode": true,
+        "extended": true,
+        "length": 353
+      },
+      "localization": {
+        "independentResources": true,
+        "orderedProcessCallbacks": true,
+        "viewContextPreserved": true
+      },
+      "calls": [
+        "files.open",
+        "files.close"
+      ]
+    },
+    {
+      "id": "sodeck.files",
+      "version": "0.16.0",
+      "target": "x86_64-unknown-linux-gnu",
+      "commit": "dbacdd364dfc1ffc4228fb92f3d8f5cd82ca52a2",
+      "sha256": "4c92c2d80441379a3d81784a6be7cbcc474d29f1f28ef842086452d974fde035",
+      "runId": "49232248727",
+      "toolCommit": "dbacdd364dfc1ffc4228fb92f3d8f5cd82ca52a2",
+      "passed": true,
+      "pluginIcons": [
+        "folder",
+        "log"
+      ],
+      "dataDirectory": {
+        "unicode": true,
+        "extended": false,
+        "length": 317
+      },
+      "localization": {
+        "independentResources": true,
+        "orderedProcessCallbacks": true,
+        "viewContextPreserved": true
+      },
+      "calls": [
+        "files.open",
+        "files.close"
+      ]
+    },
+    {
+      "id": "sodeck.files",
+      "version": "0.16.0",
+      "target": "aarch64-unknown-linux-gnu",
+      "commit": "dbacdd364dfc1ffc4228fb92f3d8f5cd82ca52a2",
+      "sha256": "83cd7bf6b847d96b769bc36486e0afa6d3888f441f84fd6caba7189f51efb263",
+      "runId": "49232248727",
+      "toolCommit": "dbacdd364dfc1ffc4228fb92f3d8f5cd82ca52a2",
+      "passed": true,
+      "pluginIcons": [
+        "folder",
+        "log"
+      ],
+      "dataDirectory": {
+        "unicode": true,
+        "extended": false,
+        "length": 317
+      },
+      "localization": {
+        "independentResources": true,
+        "orderedProcessCallbacks": true,
+        "viewContextPreserved": true
+      },
+      "calls": [
+        "files.open",
+        "files.close"
+      ]
+    },
+    {
+      "id": "sodeck.files",
+      "version": "0.16.0",
+      "target": "aarch64-apple-darwin",
+      "commit": "dbacdd364dfc1ffc4228fb92f3d8f5cd82ca52a2",
+      "sha256": "91ef4b086dd6087fbb5f5881d7359134f8cb3aee6a8a58311cf3b96f322c2d65",
+      "runId": "49232248727",
+      "toolCommit": "dbacdd364dfc1ffc4228fb92f3d8f5cd82ca52a2",
+      "passed": true,
+      "pluginIcons": [
+        "folder",
+        "log"
+      ],
+      "dataDirectory": {
+        "unicode": true,
+        "extended": false,
+        "length": 361
+      },
+      "localization": {
+        "independentResources": true,
+        "orderedProcessCallbacks": true,
+        "viewContextPreserved": true
+      },
+      "calls": [
+        "files.open",
+        "files.close"
+      ]
+    }
+  ],
+  "assets": [
+    {
+      "name": "plugin-update.json",
+      "size": 2070,
+      "sha256": "c70922337a70bee7d879257f2e6e9373dd787690c583a4e1bd50f8014ea4c5ec",
+      "id": 878383730,
+      "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-files-v0.16.0/plugin-update.json",
+      "anonymous": true
+    },
+    {
+      "name": "sodeck-files_0.16.0_aarch64-apple-darwin.tar.gz",
+      "size": 2244024,
+      "sha256": "91ef4b086dd6087fbb5f5881d7359134f8cb3aee6a8a58311cf3b96f322c2d65",
+      "id": 878355768,
+      "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-files-v0.16.0/sodeck-files_0.16.0_aarch64-apple-darwin.tar.gz",
+      "anonymous": true
+    },
+    {
+      "name": "sodeck-files_0.16.0_aarch64-pc-windows-msvc.zip",
+      "size": 2273958,
+      "sha256": "460e3e6d579ca5a7628ea0e42a9f6e8f7ae71b223bca3137b555ea5df76b99dd",
+      "id": 878355534,
+      "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-files-v0.16.0/sodeck-files_0.16.0_aarch64-pc-windows-msvc.zip",
+      "anonymous": true
+    },
+    {
+      "name": "sodeck-files_0.16.0_aarch64-unknown-linux-gnu.tar.gz",
+      "size": 2253755,
+      "sha256": "83cd7bf6b847d96b769bc36486e0afa6d3888f441f84fd6caba7189f51efb263",
+      "id": 878355675,
+      "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-files-v0.16.0/sodeck-files_0.16.0_aarch64-unknown-linux-gnu.tar.gz",
+      "anonymous": true
+    },
+    {
+      "name": "sodeck-files_0.16.0_x86_64-pc-windows-msvc.zip",
+      "size": 2341068,
+      "sha256": "1953f1d2dbbd5915042983d264844481a8797c43f0c67c603d833eb389715060",
+      "id": 878355408,
+      "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-files-v0.16.0/sodeck-files_0.16.0_x86_64-pc-windows-msvc.zip",
+      "anonymous": true
+    },
+    {
+      "name": "sodeck-files_0.16.0_x86_64-unknown-linux-gnu.tar.gz",
+      "size": 2335740,
+      "sha256": "4c92c2d80441379a3d81784a6be7cbcc474d29f1f28ef842086452d974fde035",
+      "id": 878355617,
+      "url": "https://github.com/BgaSol/soDeck/releases/download/plugin-files-v0.16.0/sodeck-files_0.16.0_x86_64-unknown-linux-gnu.tar.gz",
+      "anonymous": true
+    }
+  ],
+  "local": {
+    "typeAndFormat": "passed",
+    "scripts": 310,
+    "documents": "passed",
+    "coreTests": {
+      "passed": 493,
+      "failed": 0,
+      "ignored": 22
+    }
+  },
+  "retries": [],
+  "implementationCandidates": "https://github.com/BgaSol/soDeck/blob/main/docs/releases/v2.18.0-candidates.json",
+  "scope": [
+    "Five native plugin builds and actual archive architecture/resources/lifecycle/startup/exit",
+    "Same-source selected source/UI/business Check"
+  ],
+  "limitations": [
+    "Windows x86_64/ARM64 additional deep editor automation remains blocked by unavailable WebView2 debugging endpoint; basic remote package validation is separate",
+    "No netem, production server/VPN/sleep, formal old-version upgrade, native clipboard/default handler, physical IME/DPI/screen reader/Touch Bar or real logout/login tests",
+    "This release-source Check skipped Windows desktop/SSH, separate shared-client tests and netem; implementation-stage runs are recorded separately",
+    "Newly versioned archives were not rerun in optional native remote combination or formal installed-version upgrade"
+  ],
+  "publicValidation": {
+    "verifiedAt": "2026-12-14T07:32:58.589Z",
+    "anonymous": true,
+    "assetCount": 6,
+    "latestCoreTag": "v2.18.0"
+  }
+}

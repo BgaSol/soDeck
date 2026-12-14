@@ -1,0 +1,2131 @@
+{
+  "component": "core",
+  "version": "2.18.0",
+  "apiVersion": "2.4",
+  "source": "dbacdd364dfc1ffc4228fb92f3d8f5cd82ca52a2",
+  "packageRun": {
+    "id": 49232214938,
+    "source": "dbacdd364dfc1ffc4228fb92f3d8f5cd82ca52a2",
+    "url": "https://github.com/BgaSol/soDeck/actions/runs/49232214938",
+    "attempt": 1,
+    "conclusion": "success",
+    "jobs": [
+      {
+        "name": "preflight",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/49232214938/job/151458557852",
+        "steps": []
+      },
+      {
+        "name": "macos-aarch64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/49232214938/job/151458703805",
+        "steps": [
+          {
+            "name": "Build installer",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "name": "linux-aarch64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/49232214938/job/151458703857",
+        "steps": [
+          {
+            "name": "Build installer",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "name": "linux-x86_64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/49232214938/job/151458703862",
+        "steps": [
+          {
+            "name": "Build installer",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "name": "windows-aarch64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/49232214938/job/151458703863",
+        "steps": [
+          {
+            "name": "Build installer",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "name": "windows-x86_64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/49232214938/job/151458703868",
+        "steps": [
+          {
+            "name": "Build installer",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "name": "verify-windows-x86_64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/49232214938/job/151465276934",
+        "steps": [
+          {
+            "name": "Verify actual native packages",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "name": "verify-macos-aarch64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/49232214938/job/151465276952",
+        "steps": [
+          {
+            "name": "Verify actual native packages",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "name": "verify-linux-aarch64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/49232214938/job/151465276957",
+        "steps": [
+          {
+            "name": "Verify actual native packages",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "name": "verify-linux-x86_64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/49232214938/job/151465276980",
+        "steps": [
+          {
+            "name": "Verify actual native packages",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "name": "verify-windows-aarch64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/49232214938/job/151465277032",
+        "steps": [
+          {
+            "name": "Verify actual native packages",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "name": "metadata",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/49232214938/job/151466734592",
+        "steps": [
+          {
+            "name": "Bind results to the original package bytes",
+            "conclusion": "success"
+          }
+        ]
+      }
+    ]
+  },
+  "check": {
+    "id": 49232134629,
+    "source": "dbacdd364dfc1ffc4228fb92f3d8f5cd82ca52a2",
+    "url": "https://github.com/BgaSol/soDeck/actions/runs/49232134629",
+    "attempt": 1,
+    "conclusion": "success",
+    "jobs": [
+      {
+        "name": "select",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/49232134629/job/151458568285",
+        "steps": []
+      },
+      {
+        "name": "checks",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/49232134629/job/151458674710",
+        "steps": []
+      },
+      {
+        "name": "browser",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/49232134629/job/151458674758",
+        "steps": [
+          {
+            "name": "Run npm run ci:test -- ui:test",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run npm run ci:test -- terminal:input:test",
+            "conclusion": "success"
+          },
+          {
+            "name": "Run npm run ci:test -- terminal:history:test",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "name": "integration-network-linux-x86_64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/49232134629/job/151458674762",
+        "steps": [
+          {
+            "name": "Real network plugin, independent SOCKS server and curl",
+            "conclusion": "success"
+          },
+          {
+            "name": "Real files plugin and SFTP",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Real terminal plugin and PTY",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Actual Docker Engine, directory collaboration and OpenSSH",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Docker UI and source process regression",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "MCP remote investigation and process regression",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Three real plugins and shared state communication",
+            "conclusion": "skipped"
+          }
+        ]
+      },
+      {
+        "name": "native-windows-aarch64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/49232134629/job/151458674795",
+        "steps": [
+          {
+            "name": "Shared plugin client source tests",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Native core source tests",
+            "conclusion": "success"
+          },
+          {
+            "name": "Native network plugin source tests",
+            "conclusion": "success"
+          },
+          {
+            "name": "Native files plugin source tests",
+            "conclusion": "success"
+          },
+          {
+            "name": "Native terminal plugin source tests",
+            "conclusion": "success"
+          },
+          {
+            "name": "Native system status plugin source tests",
+            "conclusion": "success"
+          },
+          {
+            "name": "Native Docker plugin source tests",
+            "conclusion": "success"
+          },
+          {
+            "name": "Native MCP plugin source tests",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "name": "integration-business-linux-x86_64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/49232134629/job/151458674811",
+        "steps": [
+          {
+            "name": "Real network plugin, independent SOCKS server and curl",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Real files plugin and SFTP",
+            "conclusion": "success"
+          },
+          {
+            "name": "Real terminal plugin and PTY",
+            "conclusion": "success"
+          },
+          {
+            "name": "Actual Docker Engine, directory collaboration and OpenSSH",
+            "conclusion": "success"
+          },
+          {
+            "name": "Docker UI and source process regression",
+            "conclusion": "success"
+          },
+          {
+            "name": "MCP remote investigation and process regression",
+            "conclusion": "success"
+          },
+          {
+            "name": "Three real plugins and shared state communication",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "name": "native-windows-x86_64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/49232134629/job/151458674822",
+        "steps": [
+          {
+            "name": "Shared plugin client source tests",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Native core source tests",
+            "conclusion": "success"
+          },
+          {
+            "name": "Native network plugin source tests",
+            "conclusion": "success"
+          },
+          {
+            "name": "Native files plugin source tests",
+            "conclusion": "success"
+          },
+          {
+            "name": "Native terminal plugin source tests",
+            "conclusion": "success"
+          },
+          {
+            "name": "Native system status plugin source tests",
+            "conclusion": "success"
+          },
+          {
+            "name": "Native Docker plugin source tests",
+            "conclusion": "success"
+          },
+          {
+            "name": "Native MCP plugin source tests",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "name": "native-linux-x86_64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/49232134629/job/151458674833",
+        "steps": [
+          {
+            "name": "Shared plugin client source tests",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Native core source tests",
+            "conclusion": "success"
+          },
+          {
+            "name": "Native network plugin source tests",
+            "conclusion": "success"
+          },
+          {
+            "name": "Native files plugin source tests",
+            "conclusion": "success"
+          },
+          {
+            "name": "Native terminal plugin source tests",
+            "conclusion": "success"
+          },
+          {
+            "name": "Native system status plugin source tests",
+            "conclusion": "success"
+          },
+          {
+            "name": "Native Docker plugin source tests",
+            "conclusion": "success"
+          },
+          {
+            "name": "Native MCP plugin source tests",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "name": "integration-network-linux-aarch64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/49232134629/job/151458674875",
+        "steps": [
+          {
+            "name": "Real network plugin, independent SOCKS server and curl",
+            "conclusion": "success"
+          },
+          {
+            "name": "Real files plugin and SFTP",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Real terminal plugin and PTY",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Actual Docker Engine, directory collaboration and OpenSSH",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Docker UI and source process regression",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "MCP remote investigation and process regression",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Three real plugins and shared state communication",
+            "conclusion": "skipped"
+          }
+        ]
+      },
+      {
+        "name": "native-macos-aarch64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/49232134629/job/151458674906",
+        "steps": [
+          {
+            "name": "Shared plugin client source tests",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Native core source tests",
+            "conclusion": "success"
+          },
+          {
+            "name": "Native network plugin source tests",
+            "conclusion": "success"
+          },
+          {
+            "name": "Native files plugin source tests",
+            "conclusion": "success"
+          },
+          {
+            "name": "Native terminal plugin source tests",
+            "conclusion": "success"
+          },
+          {
+            "name": "Native system status plugin source tests",
+            "conclusion": "success"
+          },
+          {
+            "name": "Native Docker plugin source tests",
+            "conclusion": "success"
+          },
+          {
+            "name": "Native MCP plugin source tests",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "name": "native-linux-aarch64",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/49232134629/job/151458674981",
+        "steps": [
+          {
+            "name": "Shared plugin client source tests",
+            "conclusion": "skipped"
+          },
+          {
+            "name": "Native core source tests",
+            "conclusion": "success"
+          },
+          {
+            "name": "Native network plugin source tests",
+            "conclusion": "success"
+          },
+          {
+            "name": "Native files plugin source tests",
+            "conclusion": "success"
+          },
+          {
+            "name": "Native terminal plugin source tests",
+            "conclusion": "success"
+          },
+          {
+            "name": "Native system status plugin source tests",
+            "conclusion": "success"
+          },
+          {
+            "name": "Native Docker plugin source tests",
+            "conclusion": "success"
+          },
+          {
+            "name": "Native MCP plugin source tests",
+            "conclusion": "success"
+          }
+        ]
+      },
+      {
+        "name": "netem",
+        "conclusion": "skipped",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/49232134629/job/151458676580",
+        "steps": []
+      },
+      {
+        "name": "desktop",
+        "conclusion": "skipped",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/49232134629/job/151458677025",
+        "steps": []
+      },
+      {
+        "name": "format",
+        "conclusion": "success",
+        "url": "https://github.com/BgaSol/soDeck/actions/runs/49232134629/job/151465677223",
+        "steps": [
+          {
+            "name": "Report executed and skipped checks; reject failed or missing selected jobs",
+            "conclusion": "success"
+          }
+        ]
+      }
+    ]
+  },
+  "release": {
+    "id": 481242437,
+    "tag": "v2.18.0",
+    "url": "https://github.com/BgaSol/soDeck/releases/tag/v2.18.0",
+    "draft": false,
+    "publishedAt": "2026-12-14T07:28:37Z"
+  },
+  "manifest": {
+    "id": "sodeck.core",
+    "version": "2.18.0",
+    "apiVersion": "2.4",
+    "notes": "# SoDeck 2.18.0\n\n修改活跃连接的地址、认证或实际中转后，先保护草稿并保存，再结束原资源并按新配置重新连接。展示信息和仅凭据记住位置的修改不中断连接。失败或取消保留新配置，不自动回退或重放命令。\n\nAPI 2.4 增加连接结束与页面保留。旧终端输出与旧文件正文保留为原目标的只读历史；新目标同路径另开页面，旧正文不能保存到新目标。旧插件照常运行，但缺少声明且仍有受影响页面时，需要先正常关闭页面再改参数。\n\n未新增生产依赖，核心和插件独立发行。五平台原生打包、实际包生命周期及同源检查范围见[版本记录](https://github.com/BgaSol/soDeck/blob/main/docs/releases/v2.18.0.md)。Windows 两架构额外深度编辑器专项尚未完成；真实公网／VPN／休眠、正式旧版升级和实体设备专项未执行，不把基础验收视为这些专项通过。\n",
+    "platforms": {
+      "x86_64-pc-windows-msvc": {
+        "url": "https://github.com/BgaSol/soDeck/releases/download/v2.18.0/SoDeck_2.18.0_x64-setup.exe",
+        "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTT0JaaTJOWDdGalJVM3NMWDE5bExSV25KQUxQZDhtODNTRWlvYmlaWlRPaVdyREdnbkdmRi9XVE9IcXdLWCtkNXdCWjQ2MzNKcFcweXh5ZWhNWnFid3BNZFRXYjh2Z2dFPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MjMyMTUwCWZpbGU6U29EZWNrXzIuMTguMF94NjQtc2V0dXAuZXhlCXZlcnNpb246Mi4xOC4wCmdabVIvZWpROU1QNERvZ2ovZitROTh1SmozeE5aaU1yeDlaSVU3b044SDNGbWtMOEtLLzdkcVJMK001RE9sREhDYzVUY1I3Sm95YlJ6cCtCNnV4eENRPT0K"
+      },
+      "aarch64-pc-windows-msvc": {
+        "url": "https://github.com/BgaSol/soDeck/releases/download/v2.18.0/SoDeck_2.18.0_arm64-setup.exe",
+        "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTT0JaaTJOWDdGalRWVS9zMXB1RTgyRzlhdjRLUFdpS01JSXVqdFhwd3M3c0lIV3I2d2FZQytrRkhhNkx4RkorT3lpU1M2ZVN2bzk3ZFVTcXFXTEhlWUgzR29QYXJzc1EwPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MjMyMTM0CWZpbGU6U29EZWNrXzIuMTguMF9hcm02NC1zZXR1cC5leGUJdmVyc2lvbjoyLjE4LjAKWFd1TzFsS1VVRzlKRnY1cCtmRlp1dEFVRWNyVGEwZVNMd0UvV1dOQUNieUZRa2RIRXQ0ZGg3eFREbG01MHdSa3c3b3ZxdENpcTcyNHlyMmk4c2RSRFE9PQo="
+      },
+      "x86_64-unknown-linux-gnu": {
+        "url": "https://github.com/BgaSol/soDeck/releases/download/v2.18.0/SoDeck_2.18.0_amd64.AppImage",
+        "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTT0JaaTJOWDdGamE1d2tMcGQ1TVl2bEFzY1o1TjgyNGw2T0JpZWtSUkczN1VnelZQcUZPeXBHc3VnVWpPYldiWmJLZUgzSnY0Q3dJZFYwSVM3MmNLdXB0MmszVGptR3djPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MjMyMTM2CWZpbGU6U29EZWNrXzIuMTguMF9hbWQ2NC5BcHBJbWFnZQl2ZXJzaW9uOjIuMTguMAozdkhjWEthTWx5OUpKeXV6UFdZZDNCUlZxWFBDdnZ1SFJmb2ZPS0w5cXhtdUpGWDE4aEdqaXlLa0k1TVc0MWJpTVMyQmxUeHBONDBpSzdLY2h3bDJDQT09Cg=="
+      },
+      "aarch64-unknown-linux-gnu": {
+        "url": "https://github.com/BgaSol/soDeck/releases/download/v2.18.0/SoDeck_2.18.0_aarch64.AppImage",
+        "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTT0JaaTJOWDdGalRCY1pjeWFWOXNDcU5TeE5uVk9wOG5kR2diakFuVXFMOTB3blBwdWs2RlNYeHd4OHJ6STFlQ05GL1I2NVdmbEhPdm50Uy83NDQ5T1B2SUdaczlmeHdNPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MjMyMjI2CWZpbGU6U29EZWNrXzIuMTguMF9hYXJjaDY0LkFwcEltYWdlCXZlcnNpb246Mi4xOC4wCktCMnpmNXlQNmlvazlVc1p4UDB5eHRYRXhtcVpMTkFrbTk4Z2p5SHc1ZDhTSEFWSDlLSFlNT0lTcm1wSVNPanZyRU5OdlArUW10djJlNXJBNUwwTkFBPT0K"
+      },
+      "aarch64-apple-darwin": {
+        "url": "https://github.com/BgaSol/soDeck/releases/download/v2.18.0/SoDeck_2.18.0_aarch64.app.tar.gz",
+        "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTT0JaaTJOWDdGalVkalU4ckJERGQvU1ZucG1PMGlkcno1bTB3ZGV6U0lvNnBoTDFSbHA5NFZtNDg1TmwxbzdQNU14MkNRM1k3aHdIczZlMm5vMG1yWTczcnFsOVV1Rmd3PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MjMyNzM5CWZpbGU6U29EZWNrLmFwcC50YXIuZ3oJdmVyc2lvbjoyLjE4LjAKbXp0Sm52c2cyRmR2ZWxEU1dURVJMNmFlUm1QQ2ZYY2pzWTlhNjg4YXEweTdESFA1V2FjTU1HTmtqRmtKTVJCVzFmVHdpdnMzOC9xZzIrQ1pPQ2NlQWc9PQo="
+      }
+    }
+  },
+  "latestCoreBefore": "v2.17.0",
+  "reports": [
+    {
+      "id": "sodeck.core",
+      "version": "2.18.0",
+      "target": "x86_64-pc-windows-msvc",
+      "commit": "dbacdd364dfc1ffc4228fb92f3d8f5cd82ca52a2",
+      "rpmRelease": "1",
+      "files": [
+        {
+          "name": "SoDeck_2.18.0_x64-setup.exe",
+          "size": 8805325,
+          "sha256": "e0c2cd539c5f09abebe9f341ecec7041a5bb0fb8d307f676b4b6f1b074fe5bc6"
+        },
+        {
+          "name": "SoDeck_2.18.0_x64-setup.exe.sig",
+          "size": 436,
+          "sha256": "eec9fcb38dc6f158ae702f1fed9a80a5c1ee737b289249abc64097a6f2495cca"
+        }
+      ],
+      "toolCommit": "dbacdd364dfc1ffc4228fb92f3d8f5cd82ca52a2",
+      "passed": true,
+      "windowsInstallModes": [
+        {
+          "mode": "CurrentUser",
+          "hive": "HKCU",
+          "install": "C:\\Users\\runneradmin\\AppData\\Local\\Programs\\SoDeck",
+          "passed": true
+        },
+        {
+          "mode": "AllUsers",
+          "hive": "HKLM",
+          "install": "C:\\Program Files\\SoDeck",
+          "passed": true
+        }
+      ],
+      "pluginIconsNative": true,
+      "logsMessagesNative": true,
+      "workbenchSelectionNative": {
+        "styles": true,
+        "childText": true,
+        "childField": true,
+        "hostDiagnostic": true,
+        "input": "DOM selection; no physical pointer or clipboard"
+      },
+      "updatesNative": {
+        "discovery": true,
+        "readsDuringCommit": true,
+        "navigation": true,
+        "controlSettled": true,
+        "network": false,
+        "installer": false
+      },
+      "localizationNative": {
+        "initialLanguage": true,
+        "languages": [
+          "en",
+          "zh-CN"
+        ],
+        "windows": 2,
+        "retainedShell": true,
+        "systemPreference": true,
+        "physicalIme": false,
+        "touchBarHardware": false
+      },
+      "serverSharingNative": true,
+      "desktopShellNative": true,
+      "weatherAmbienceNative": {
+        "kinds": 7,
+        "themes": 3,
+        "windows": 2,
+        "actualAnimation": true,
+        "visibility": true,
+        "publicNetwork": false
+      },
+      "desktopStartupNative": true,
+      "loginRegistrationIoNative": true,
+      "loginRestartNative": true
+    },
+    {
+      "id": "sodeck.core",
+      "version": "2.18.0",
+      "target": "aarch64-pc-windows-msvc",
+      "commit": "dbacdd364dfc1ffc4228fb92f3d8f5cd82ca52a2",
+      "rpmRelease": "1",
+      "files": [
+        {
+          "name": "SoDeck_2.18.0_arm64-setup.exe",
+          "size": 7654883,
+          "sha256": "71efe26c177d61753b7e51b3ae7fdc18c80f2e1f307558ec94557ab6f9aa9931"
+        },
+        {
+          "name": "SoDeck_2.18.0_arm64-setup.exe.sig",
+          "size": 440,
+          "sha256": "e28c28d64f08216086dc68eb6238792ac0669bc26d515ca11382c8aaf2afc707"
+        }
+      ],
+      "toolCommit": "dbacdd364dfc1ffc4228fb92f3d8f5cd82ca52a2",
+      "passed": true,
+      "windowsInstallModes": [
+        {
+          "mode": "CurrentUser",
+          "hive": "HKCU",
+          "install": "C:\\Users\\runneradmin\\AppData\\Local\\Programs\\SoDeck",
+          "passed": true
+        },
+        {
+          "mode": "AllUsers",
+          "hive": "HKLM",
+          "install": "C:\\Program Files\\SoDeck",
+          "passed": true
+        }
+      ],
+      "pluginIconsNative": true,
+      "logsMessagesNative": true,
+      "workbenchSelectionNative": {
+        "styles": true,
+        "childText": true,
+        "childField": true,
+        "hostDiagnostic": true,
+        "input": "DOM selection; no physical pointer or clipboard"
+      },
+      "updatesNative": {
+        "discovery": true,
+        "readsDuringCommit": true,
+        "navigation": true,
+        "controlSettled": true,
+        "network": false,
+        "installer": false
+      },
+      "localizationNative": {
+        "initialLanguage": true,
+        "languages": [
+          "en",
+          "zh-CN"
+        ],
+        "windows": 2,
+        "retainedShell": true,
+        "systemPreference": true,
+        "physicalIme": false,
+        "touchBarHardware": false
+      },
+      "serverSharingNative": true,
+      "desktopShellNative": true,
+      "weatherAmbienceNative": {
+        "kinds": 7,
+        "themes": 3,
+        "windows": 2,
+        "actualAnimation": true,
+        "visibility": true,
+        "publicNetwork": false
+      },
+      "desktopStartupNative": true,
+      "loginRegistrationIoNative": true,
+      "loginRestartNative": true
+    },
+    {
+      "id": "sodeck.core",
+      "version": "2.18.0",
+      "target": "x86_64-unknown-linux-gnu",
+      "commit": "dbacdd364dfc1ffc4228fb92f3d8f5cd82ca52a2",
+      "rpmRelease": "1",
+      "files": [
+        {
+          "name": "SoDeck_2.18.0_amd64.deb",
+          "size": 12780782,
+          "sha256": "ae3856370f15aa5ecde45ec06bfc4a20c399cc8c72d109832dc1c69a71f21807"
+        },
+        {
+          "name": "SoDeck_2.18.0_amd64.deb.sig",
+          "size": 432,
+          "sha256": "ba5707ce60071bdbec3862334bce374519c37ee79e23dd938f7f55d37ceff5a8"
+        },
+        {
+          "name": "SoDeck-2.18.0-1.x86_64.rpm",
+          "size": 12785005,
+          "sha256": "615eed0391ec5f0da6bc95b92f6824ce11544b848abcb044e07f521cf463e282"
+        },
+        {
+          "name": "SoDeck-2.18.0-1.x86_64.rpm.sig",
+          "size": 436,
+          "sha256": "2e1c0b44db680b0b6f5358786bfe51a8cac9adff5ee6e5a1ef89353d4c32672d"
+        },
+        {
+          "name": "SoDeck_2.18.0_amd64.AppImage",
+          "size": 90221048,
+          "sha256": "a9996ad9670c03c89b8865c8b130cc73f649996e4e4b36ccd91e0d48c1221c1c"
+        },
+        {
+          "name": "SoDeck_2.18.0_amd64.AppImage.sig",
+          "size": 440,
+          "sha256": "41256df7044b9a61275307791b9d7ce1d368355189dddac724160fd3ede2057c"
+        }
+      ],
+      "toolCommit": "dbacdd364dfc1ffc4228fb92f3d8f5cd82ca52a2",
+      "passed": true,
+      "rpm": {
+        "file": "SoDeck-2.18.0-1.x86_64.rpm",
+        "sha256": "615eed0391ec5f0da6bc95b92f6824ce11544b848abcb044e07f521cf463e282",
+        "target": "x86_64-unknown-linux-gnu",
+        "version": "2.18.0",
+        "release": "1",
+        "image": "registry.fedoraproject.org/fedora@sha256:60ab130c75f57f3e6d2120946f4d0ced31315877b2a7eaee2ee2da8a39d73fe1",
+        "fedora": "44",
+        "passed": true,
+        "requires": [
+          "libayatana-appindicator3.so.1()(64bit)",
+          "libgtk-3.so.0()(64bit)",
+          "libwebkit2gtk-4.1.so.0()(64bit)",
+          "rpmlib(CompressedFileNames) <= 3.0.4-1",
+          "rpmlib(FileDigests) <= 4.6.0-1",
+          "rpmlib(PayloadFilesHavePrefix) <= 4.0-1"
+        ],
+        "installed": true,
+        "linked": true,
+        "resources": true,
+        "launched": true,
+        "reinstalled": true,
+        "persisted": true,
+        "uninstalled": true,
+        "dataRetained": true
+      },
+      "pluginIconsNative": true,
+      "logsMessagesNative": true,
+      "workbenchSelectionNative": {
+        "styles": true,
+        "childText": true,
+        "childField": true,
+        "hostDiagnostic": true,
+        "input": "DOM selection; no physical pointer or clipboard"
+      },
+      "updatesNative": {
+        "discovery": true,
+        "readsDuringCommit": true,
+        "navigation": true,
+        "controlSettled": true,
+        "network": false,
+        "installer": false
+      },
+      "localizationNative": {
+        "initialLanguage": true,
+        "languages": [
+          "en",
+          "zh-CN"
+        ],
+        "windows": 2,
+        "retainedShell": true,
+        "systemPreference": true,
+        "physicalIme": false,
+        "touchBarHardware": false
+      },
+      "serverSharingNative": true,
+      "desktopShellNative": true,
+      "weatherAmbienceNative": {
+        "kinds": 7,
+        "themes": 3,
+        "windows": 2,
+        "actualAnimation": true,
+        "visibility": true,
+        "publicNetwork": false
+      },
+      "desktopStartupNative": true,
+      "loginRegistrationIoNative": true,
+      "loginRestartNative": true
+    },
+    {
+      "id": "sodeck.core",
+      "version": "2.18.0",
+      "target": "aarch64-unknown-linux-gnu",
+      "commit": "dbacdd364dfc1ffc4228fb92f3d8f5cd82ca52a2",
+      "rpmRelease": "1",
+      "files": [
+        {
+          "name": "SoDeck_2.18.0_arm64.deb",
+          "size": 11930046,
+          "sha256": "54da953737dd602fa8054a4039f884e5f5b186003d567fd6994843b56201226e"
+        },
+        {
+          "name": "SoDeck_2.18.0_arm64.deb.sig",
+          "size": 432,
+          "sha256": "dbf28c11e56a4226ee921f1f18a12a2bb4ce19ce1f499a15aee35fed036b511f"
+        },
+        {
+          "name": "SoDeck-2.18.0-1.aarch64.rpm",
+          "size": 11932057,
+          "sha256": "ce953d517779edd83377a876ae94d7472693a48ed12a435dfd399b90bc1a87a3"
+        },
+        {
+          "name": "SoDeck-2.18.0-1.aarch64.rpm.sig",
+          "size": 436,
+          "sha256": "50cefa934cf69d0202a31c6f1a3ccd0cd1387931331cc5fab4c6708d775e1af6"
+        },
+        {
+          "name": "SoDeck_2.18.0_aarch64.AppImage",
+          "size": 87513608,
+          "sha256": "b5b0ddf0440975792cc48d240a4a67ed3f07763de8b8fdfbcea4e1e5176a8061"
+        },
+        {
+          "name": "SoDeck_2.18.0_aarch64.AppImage.sig",
+          "size": 440,
+          "sha256": "400d119d6da925201bcb6e3bb867e123d0ff6f1c45742a22aec5bc48a85b5f49"
+        }
+      ],
+      "toolCommit": "dbacdd364dfc1ffc4228fb92f3d8f5cd82ca52a2",
+      "passed": true,
+      "rpm": {
+        "file": "SoDeck-2.18.0-1.aarch64.rpm",
+        "sha256": "ce953d517779edd83377a876ae94d7472693a48ed12a435dfd399b90bc1a87a3",
+        "target": "aarch64-unknown-linux-gnu",
+        "version": "2.18.0",
+        "release": "1",
+        "image": "registry.fedoraproject.org/fedora@sha256:137d3eb68f9eb500092733590e5989a0f3b6f2a14886b5c6dfb5c3d67dd4483d",
+        "fedora": "44",
+        "passed": true,
+        "requires": [
+          "libayatana-appindicator3.so.1()(64bit)",
+          "libgtk-3.so.0()(64bit)",
+          "libwebkit2gtk-4.1.so.0()(64bit)",
+          "rpmlib(CompressedFileNames) <= 3.0.4-1",
+          "rpmlib(FileDigests) <= 4.6.0-1",
+          "rpmlib(PayloadFilesHavePrefix) <= 4.0-1"
+        ],
+        "installed": true,
+        "linked": true,
+        "resources": true,
+        "launched": true,
+        "reinstalled": true,
+        "persisted": true,
+        "uninstalled": true,
+        "dataRetained": true
+      },
+      "pluginIconsNative": true,
+      "logsMessagesNative": true,
+      "workbenchSelectionNative": {
+        "styles": true,
+        "childText": true,
+        "childField": true,
+        "hostDiagnostic": true,
+        "input": "DOM selection; no physical pointer or clipboard"
+      },
+      "updatesNative": {
+        "discovery": true,
+        "readsDuringCommit": true,
+        "navigation": true,
+        "controlSettled": true,
+        "network": false,
+        "installer": false
+      },
+      "localizationNative": {
+        "initialLanguage": true,
+        "languages": [
+          "en",
+          "zh-CN"
+        ],
+        "windows": 2,
+        "retainedShell": true,
+        "systemPreference": true,
+        "physicalIme": false,
+        "touchBarHardware": false
+      },
+      "serverSharingNative": true,
+      "desktopShellNative": true,
+      "weatherAmbienceNative": {
+        "kinds": 7,
+        "themes": 3,
+        "windows": 2,
+        "actualAnimation": true,
+        "visibility": true,
+        "publicNetwork": false
+      },
+      "desktopStartupNative": true,
+      "loginRegistrationIoNative": true,
+      "loginRestartNative": true
+    },
+    {
+      "id": "sodeck.core",
+      "version": "2.18.0",
+      "target": "aarch64-apple-darwin",
+      "commit": "dbacdd364dfc1ffc4228fb92f3d8f5cd82ca52a2",
+      "rpmRelease": "1",
+      "files": [
+        {
+          "name": "SoDeck_2.18.0_aarch64.dmg",
+          "size": 11437933,
+          "sha256": "5224b8222733ce13dbd09a63bffd8aaa51f1919c362d5f0eb8a7f0e4ae91f7c4"
+        },
+        {
+          "name": "SoDeck_2.18.0_aarch64.app.tar.gz",
+          "size": 11753646,
+          "sha256": "e325e09dc618531ea451c4833c8351955a738fdf7f37d6ebb56f870e245e273d"
+        },
+        {
+          "name": "SoDeck_2.18.0_aarch64.app.tar.gz.sig",
+          "size": 424,
+          "sha256": "239eb04a4ceda91bcd657e7db3b5e8cf2cdb1ddb5215f2e5edb056ae0c3f79e0"
+        }
+      ],
+      "toolCommit": "dbacdd364dfc1ffc4228fb92f3d8f5cd82ca52a2",
+      "passed": true,
+      "macosLoginServiceNative": true,
+      "macosBundleIdentityNative": true,
+      "pluginIconsNative": true,
+      "logsMessagesNative": true,
+      "workbenchSelectionNative": {
+        "styles": true,
+        "childText": true,
+        "childField": true,
+        "hostDiagnostic": true,
+        "input": "DOM selection; no physical pointer or clipboard"
+      },
+      "updatesNative": {
+        "discovery": true,
+        "readsDuringCommit": true,
+        "navigation": true,
+        "controlSettled": true,
+        "network": false,
+        "installer": false
+      },
+      "localizationNative": {
+        "initialLanguage": true,
+        "languages": [
+          "en",
+          "zh-CN"
+        ],
+        "windows": 2,
+        "retainedShell": true,
+        "systemPreference": true,
+        "physicalIme": false,
+        "touchBarHardware": false
+      },
+      "serverSharingNative": true,
+      "desktopShellNative": true,
+      "weatherAmbienceNative": {
+        "kinds": 7,
+        "themes": 3,
+        "windows": 2,
+        "actualAnimation": true,
+        "visibility": true,
+        "publicNetwork": false
+      },
+      "desktopStartupNative": true,
+      "loginRegistrationIoNative": true,
+      "loginRestartNative": true,
+      "macosApplicationPolicyNative": true
+    }
+  ],
+  "assets": [
+    {
+      "name": "core-update.json",
+      "size": 4100,
+      "sha256": "3332c622555ecb1f3e466445120790eee1e1657cf5ed7e3f0893bca84f5072d0",
+      "id": 878396278,
+      "url": "https://github.com/BgaSol/soDeck/releases/download/v2.18.0/core-update.json",
+      "anonymous": true
+    },
+    {
+      "name": "SoDeck_2.18.0_aarch64.app.tar.gz",
+      "size": 11753646,
+      "sha256": "e325e09dc618531ea451c4833c8351955a738fdf7f37d6ebb56f870e245e273d",
+      "id": 878382582,
+      "url": "https://github.com/BgaSol/soDeck/releases/download/v2.18.0/SoDeck_2.18.0_aarch64.app.tar.gz",
+      "anonymous": true
+    },
+    {
+      "name": "SoDeck_2.18.0_aarch64.app.tar.gz.sig",
+      "size": 424,
+      "sha256": "239eb04a4ceda91bcd657e7db3b5e8cf2cdb1ddb5215f2e5edb056ae0c3f79e0",
+      "id": 878382651,
+      "url": "https://github.com/BgaSol/soDeck/releases/download/v2.18.0/SoDeck_2.18.0_aarch64.app.tar.gz.sig",
+      "anonymous": true
+    },
+    {
+      "name": "SoDeck_2.18.0_aarch64.AppImage",
+      "size": 87513608,
+      "sha256": "b5b0ddf0440975792cc48d240a4a67ed3f07763de8b8fdfbcea4e1e5176a8061",
+      "id": 878383106,
+      "url": "https://github.com/BgaSol/soDeck/releases/download/v2.18.0/SoDeck_2.18.0_aarch64.AppImage",
+      "anonymous": true
+    },
+    {
+      "name": "SoDeck_2.18.0_aarch64.AppImage.sig",
+      "size": 440,
+      "sha256": "400d119d6da925201bcb6e3bb867e123d0ff6f1c45742a22aec5bc48a85b5f49",
+      "id": 878383310,
+      "url": "https://github.com/BgaSol/soDeck/releases/download/v2.18.0/SoDeck_2.18.0_aarch64.AppImage.sig",
+      "anonymous": true
+    },
+    {
+      "name": "SoDeck_2.18.0_aarch64.dmg",
+      "size": 11437933,
+      "sha256": "5224b8222733ce13dbd09a63bffd8aaa51f1919c362d5f0eb8a7f0e4ae91f7c4",
+      "id": 878382504,
+      "url": "https://github.com/BgaSol/soDeck/releases/download/v2.18.0/SoDeck_2.18.0_aarch64.dmg",
+      "anonymous": true
+    },
+    {
+      "name": "SoDeck_2.18.0_amd64.AppImage",
+      "size": 90221048,
+      "sha256": "a9996ad9670c03c89b8865c8b130cc73f649996e4e4b36ccd91e0d48c1221c1c",
+      "id": 878383827,
+      "url": "https://github.com/BgaSol/soDeck/releases/download/v2.18.0/SoDeck_2.18.0_amd64.AppImage",
+      "anonymous": true
+    },
+    {
+      "name": "SoDeck_2.18.0_amd64.AppImage.sig",
+      "size": 440,
+      "sha256": "41256df7044b9a61275307791b9d7ce1d368355189dddac724160fd3ede2057c",
+      "id": 878384013,
+      "url": "https://github.com/BgaSol/soDeck/releases/download/v2.18.0/SoDeck_2.18.0_amd64.AppImage.sig",
+      "anonymous": true
+    },
+    {
+      "name": "SoDeck_2.18.0_amd64.deb",
+      "size": 12780782,
+      "sha256": "ae3856370f15aa5ecde45ec06bfc4a20c399cc8c72d109832dc1c69a71f21807",
+      "id": 878383491,
+      "url": "https://github.com/BgaSol/soDeck/releases/download/v2.18.0/SoDeck_2.18.0_amd64.deb",
+      "anonymous": true
+    },
+    {
+      "name": "SoDeck_2.18.0_amd64.deb.sig",
+      "size": 432,
+      "sha256": "ba5707ce60071bdbec3862334bce374519c37ee79e23dd938f7f55d37ceff5a8",
+      "id": 878383595,
+      "url": "https://github.com/BgaSol/soDeck/releases/download/v2.18.0/SoDeck_2.18.0_amd64.deb.sig",
+      "anonymous": true
+    },
+    {
+      "name": "SoDeck_2.18.0_arm64-setup.exe",
+      "size": 7654883,
+      "sha256": "71efe26c177d61753b7e51b3ae7fdc18c80f2e1f307558ec94557ab6f9aa9931",
+      "id": 878382696,
+      "url": "https://github.com/BgaSol/soDeck/releases/download/v2.18.0/SoDeck_2.18.0_arm64-setup.exe",
+      "anonymous": true
+    },
+    {
+      "name": "SoDeck_2.18.0_arm64-setup.exe.sig",
+      "size": 440,
+      "sha256": "e28c28d64f08216086dc68eb6238792ac0669bc26d515ca11382c8aaf2afc707",
+      "id": 878382757,
+      "url": "https://github.com/BgaSol/soDeck/releases/download/v2.18.0/SoDeck_2.18.0_arm64-setup.exe.sig",
+      "anonymous": true
+    },
+    {
+      "name": "SoDeck_2.18.0_arm64.deb",
+      "size": 11930046,
+      "sha256": "54da953737dd602fa8054a4039f884e5f5b186003d567fd6994843b56201226e",
+      "id": 878382811,
+      "url": "https://github.com/BgaSol/soDeck/releases/download/v2.18.0/SoDeck_2.18.0_arm64.deb",
+      "anonymous": true
+    },
+    {
+      "name": "SoDeck_2.18.0_arm64.deb.sig",
+      "size": 432,
+      "sha256": "dbf28c11e56a4226ee921f1f18a12a2bb4ce19ce1f499a15aee35fed036b511f",
+      "id": 878382901,
+      "url": "https://github.com/BgaSol/soDeck/releases/download/v2.18.0/SoDeck_2.18.0_arm64.deb.sig",
+      "anonymous": true
+    },
+    {
+      "name": "SoDeck_2.18.0_x64-setup.exe",
+      "size": 8805325,
+      "sha256": "e0c2cd539c5f09abebe9f341ecec7041a5bb0fb8d307f676b4b6f1b074fe5bc6",
+      "id": 878383350,
+      "url": "https://github.com/BgaSol/soDeck/releases/download/v2.18.0/SoDeck_2.18.0_x64-setup.exe",
+      "anonymous": true
+    },
+    {
+      "name": "SoDeck_2.18.0_x64-setup.exe.sig",
+      "size": 436,
+      "sha256": "eec9fcb38dc6f158ae702f1fed9a80a5c1ee737b289249abc64097a6f2495cca",
+      "id": 878383432,
+      "url": "https://github.com/BgaSol/soDeck/releases/download/v2.18.0/SoDeck_2.18.0_x64-setup.exe.sig",
+      "anonymous": true
+    },
+    {
+      "name": "SoDeck-2.18.0-1.aarch64.rpm",
+      "size": 11932057,
+      "sha256": "ce953d517779edd83377a876ae94d7472693a48ed12a435dfd399b90bc1a87a3",
+      "id": 878382948,
+      "url": "https://github.com/BgaSol/soDeck/releases/download/v2.18.0/SoDeck-2.18.0-1.aarch64.rpm",
+      "anonymous": true
+    },
+    {
+      "name": "SoDeck-2.18.0-1.aarch64.rpm.sig",
+      "size": 436,
+      "sha256": "50cefa934cf69d0202a31c6f1a3ccd0cd1387931331cc5fab4c6708d775e1af6",
+      "id": 878383042,
+      "url": "https://github.com/BgaSol/soDeck/releases/download/v2.18.0/SoDeck-2.18.0-1.aarch64.rpm.sig",
+      "anonymous": true
+    },
+    {
+      "name": "SoDeck-2.18.0-1.x86_64.rpm",
+      "size": 12785005,
+      "sha256": "615eed0391ec5f0da6bc95b92f6824ce11544b848abcb044e07f521cf463e282",
+      "id": 878383671,
+      "url": "https://github.com/BgaSol/soDeck/releases/download/v2.18.0/SoDeck-2.18.0-1.x86_64.rpm",
+      "anonymous": true
+    },
+    {
+      "name": "SoDeck-2.18.0-1.x86_64.rpm.sig",
+      "size": 436,
+      "sha256": "2e1c0b44db680b0b6f5358786bfe51a8cac9adff5ee6e5a1ef89353d4c32672d",
+      "id": 878383765,
+      "url": "https://github.com/BgaSol/soDeck/releases/download/v2.18.0/SoDeck-2.18.0-1.x86_64.rpm.sig",
+      "anonymous": true
+    }
+  ],
+  "local": {
+    "typeAndFormat": "passed",
+    "scripts": 310,
+    "documents": "passed",
+    "coreTests": {
+      "passed": 493,
+      "failed": 0,
+      "ignored": 22
+    }
+  },
+  "retries": [],
+  "implementationCandidates": "https://github.com/BgaSol/soDeck/blob/main/docs/releases/v2.18.0-candidates.json",
+  "scope": [
+    "Five native builds, official updater signatures and actual EXE/DEB/RPM/AppImage/DMG/updater archive verification",
+    "Architecture/resources/startup/data reopen/exit",
+    "Same-source selected source/UI/business Check"
+  ],
+  "limitations": [
+    "Windows x86_64/ARM64 additional deep editor automation remains blocked by unavailable WebView2 debugging endpoint; basic remote package validation is separate",
+    "No netem, production server/VPN/sleep, formal old-version official updater upgrade, native clipboard/default handler, physical IME/DPI/screen reader/Touch Bar or real logout/login tests",
+    "This release-source Check skipped Windows desktop/SSH, separate shared-client tests and netem; implementation-stage runs are recorded separately",
+    "Newly versioned archives were not rerun in optional native remote combination or formal installed-version official updater upgrade"
+  ],
+  "weatherPrimaryReports": [
+    {
+      "target": "x86_64-pc-windows-msvc",
+      "checks": [
+        {
+          "animated": false,
+          "kind": "snow",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "snow",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "rain",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "rain",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "snow",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "snow",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "storm",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "storm",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "rain",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "dopamine",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "rain",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "dopamine",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "cloudy",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "dopamine",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "cloudy",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "dopamine",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "overcast",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "overcast",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "fog",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "fog",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "clear",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "clear",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "workspace-weather-probe"
+        }
+      ]
+    },
+    {
+      "target": "aarch64-pc-windows-msvc",
+      "checks": [
+        {
+          "animated": true,
+          "kind": "snow",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "main"
+        },
+        {
+          "animated": true,
+          "kind": "snow",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": true,
+          "kind": "rain",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "main"
+        },
+        {
+          "animated": true,
+          "kind": "rain",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": true,
+          "kind": "snow",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "main"
+        },
+        {
+          "animated": true,
+          "kind": "snow",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": true,
+          "kind": "storm",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "main"
+        },
+        {
+          "animated": true,
+          "kind": "storm",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": true,
+          "kind": "rain",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dopamine",
+          "window": "main"
+        },
+        {
+          "animated": true,
+          "kind": "rain",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dopamine",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "cloudy",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dopamine",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "cloudy",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dopamine",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "overcast",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "overcast",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "fog",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "fog",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "clear",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "clear",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "workspace-weather-probe"
+        }
+      ]
+    },
+    {
+      "target": "x86_64-unknown-linux-gnu",
+      "checks": [
+        {
+          "animated": true,
+          "kind": "snow",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "main"
+        },
+        {
+          "animated": true,
+          "kind": "snow",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": true,
+          "kind": "rain",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "main"
+        },
+        {
+          "animated": true,
+          "kind": "rain",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": true,
+          "kind": "snow",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "main"
+        },
+        {
+          "animated": true,
+          "kind": "snow",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": true,
+          "kind": "storm",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "main"
+        },
+        {
+          "animated": true,
+          "kind": "storm",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": true,
+          "kind": "rain",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dopamine",
+          "window": "main"
+        },
+        {
+          "animated": true,
+          "kind": "rain",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dopamine",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "cloudy",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dopamine",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "cloudy",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dopamine",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "overcast",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "overcast",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "fog",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "fog",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "clear",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "clear",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "workspace-weather-probe"
+        }
+      ]
+    },
+    {
+      "target": "aarch64-unknown-linux-gnu",
+      "checks": [
+        {
+          "animated": true,
+          "kind": "snow",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "main"
+        },
+        {
+          "animated": true,
+          "kind": "snow",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": true,
+          "kind": "rain",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "main"
+        },
+        {
+          "animated": true,
+          "kind": "rain",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": true,
+          "kind": "snow",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "main"
+        },
+        {
+          "animated": true,
+          "kind": "snow",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": true,
+          "kind": "storm",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "main"
+        },
+        {
+          "animated": true,
+          "kind": "storm",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": true,
+          "kind": "rain",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dopamine",
+          "window": "main"
+        },
+        {
+          "animated": true,
+          "kind": "rain",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dopamine",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "cloudy",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dopamine",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "cloudy",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dopamine",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "overcast",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "overcast",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "fog",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "fog",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "clear",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "clear",
+          "ok": true,
+          "reducedMotion": false,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "workspace-weather-probe"
+        }
+      ]
+    },
+    {
+      "target": "aarch64-apple-darwin",
+      "checks": [
+        {
+          "animated": false,
+          "kind": "snow",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "snow",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "rain",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "rain",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "snow",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "snow",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "storm",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "storm",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "rain",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "dopamine",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "rain",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "dopamine",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "cloudy",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "dopamine",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "cloudy",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "dopamine",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "overcast",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "overcast",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "fog",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "fog",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "light",
+          "window": "workspace-weather-probe"
+        },
+        {
+          "animated": false,
+          "kind": "clear",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "main"
+        },
+        {
+          "animated": false,
+          "kind": "clear",
+          "ok": true,
+          "reducedMotion": true,
+          "retainedOwner": true,
+          "theme": "dark",
+          "window": "workspace-weather-probe"
+        }
+      ]
+    }
+  ],
+  "weatherReceipts": [
+    {
+      "file": "macos-login/login-data/weather-native.json",
+      "sha256": "f38fd1081cd2eac493b83c654e9bf64e7897174377eeb7eccf4a3b078ed9a192",
+      "checks": 18,
+      "passed": true
+    },
+    {
+      "file": "rpm/aarch64-unknown-linux-gnu/installed-weather/weather-aarch64-unknown-linux-gnu-reopen.json",
+      "sha256": "b802aec6837ec0918ad05971f92e5255eb7692aeda6f8b87f531dde71e64b142",
+      "checks": 18,
+      "passed": true
+    },
+    {
+      "file": "rpm/aarch64-unknown-linux-gnu/installed-weather/weather-aarch64-unknown-linux-gnu.json",
+      "sha256": "b802aec6837ec0918ad05971f92e5255eb7692aeda6f8b87f531dde71e64b142",
+      "checks": 18,
+      "passed": true
+    },
+    {
+      "file": "rpm/aarch64-unknown-linux-gnu/reinstalled-weather/weather-aarch64-unknown-linux-gnu-reopen.json",
+      "sha256": "b802aec6837ec0918ad05971f92e5255eb7692aeda6f8b87f531dde71e64b142",
+      "checks": 18,
+      "passed": true
+    },
+    {
+      "file": "rpm/aarch64-unknown-linux-gnu/reinstalled-weather/weather-aarch64-unknown-linux-gnu.json",
+      "sha256": "b802aec6837ec0918ad05971f92e5255eb7692aeda6f8b87f531dde71e64b142",
+      "checks": 18,
+      "passed": true
+    },
+    {
+      "file": "rpm/x86_64-unknown-linux-gnu/installed-weather/weather-x86_64-unknown-linux-gnu-reopen.json",
+      "sha256": "b802aec6837ec0918ad05971f92e5255eb7692aeda6f8b87f531dde71e64b142",
+      "checks": 18,
+      "passed": true
+    },
+    {
+      "file": "rpm/x86_64-unknown-linux-gnu/installed-weather/weather-x86_64-unknown-linux-gnu.json",
+      "sha256": "b802aec6837ec0918ad05971f92e5255eb7692aeda6f8b87f531dde71e64b142",
+      "checks": 18,
+      "passed": true
+    },
+    {
+      "file": "rpm/x86_64-unknown-linux-gnu/reinstalled-weather/weather-x86_64-unknown-linux-gnu-reopen.json",
+      "sha256": "b802aec6837ec0918ad05971f92e5255eb7692aeda6f8b87f531dde71e64b142",
+      "checks": 18,
+      "passed": true
+    },
+    {
+      "file": "rpm/x86_64-unknown-linux-gnu/reinstalled-weather/weather-x86_64-unknown-linux-gnu.json",
+      "sha256": "b802aec6837ec0918ad05971f92e5255eb7692aeda6f8b87f531dde71e64b142",
+      "checks": 18,
+      "passed": true
+    },
+    {
+      "file": "weather-aarch64-apple-darwin-reopen.json",
+      "sha256": "f38fd1081cd2eac493b83c654e9bf64e7897174377eeb7eccf4a3b078ed9a192",
+      "checks": 18,
+      "passed": true
+    },
+    {
+      "file": "weather-aarch64-apple-darwin.json",
+      "sha256": "f38fd1081cd2eac493b83c654e9bf64e7897174377eeb7eccf4a3b078ed9a192",
+      "checks": 18,
+      "passed": true
+    },
+    {
+      "file": "weather-aarch64-pc-windows-msvc-reopen.json",
+      "sha256": "b802aec6837ec0918ad05971f92e5255eb7692aeda6f8b87f531dde71e64b142",
+      "checks": 18,
+      "passed": true
+    },
+    {
+      "file": "weather-aarch64-pc-windows-msvc.json",
+      "sha256": "b802aec6837ec0918ad05971f92e5255eb7692aeda6f8b87f531dde71e64b142",
+      "checks": 18,
+      "passed": true
+    },
+    {
+      "file": "weather-aarch64-unknown-linux-gnu-reopen.json",
+      "sha256": "b802aec6837ec0918ad05971f92e5255eb7692aeda6f8b87f531dde71e64b142",
+      "checks": 18,
+      "passed": true
+    },
+    {
+      "file": "weather-aarch64-unknown-linux-gnu.json",
+      "sha256": "b802aec6837ec0918ad05971f92e5255eb7692aeda6f8b87f531dde71e64b142",
+      "checks": 18,
+      "passed": true
+    },
+    {
+      "file": "weather-x86_64-pc-windows-msvc-reopen.json",
+      "sha256": "f38fd1081cd2eac493b83c654e9bf64e7897174377eeb7eccf4a3b078ed9a192",
+      "checks": 18,
+      "passed": true
+    },
+    {
+      "file": "weather-x86_64-pc-windows-msvc.json",
+      "sha256": "f38fd1081cd2eac493b83c654e9bf64e7897174377eeb7eccf4a3b078ed9a192",
+      "checks": 18,
+      "passed": true
+    },
+    {
+      "file": "weather-x86_64-unknown-linux-gnu-reopen.json",
+      "sha256": "b802aec6837ec0918ad05971f92e5255eb7692aeda6f8b87f531dde71e64b142",
+      "checks": 18,
+      "passed": true
+    },
+    {
+      "file": "weather-x86_64-unknown-linux-gnu.json",
+      "sha256": "b802aec6837ec0918ad05971f92e5255eb7692aeda6f8b87f531dde71e64b142",
+      "checks": 18,
+      "passed": true
+    }
+  ],
+  "publicValidation": {
+    "verifiedAt": "2026-12-14T07:30:54.581Z",
+    "anonymous": true,
+    "assetCount": 20,
+    "latestCoreTag": "v2.18.0"
+  },
+  "relatedWingetValidation": "https://github.com/BgaSol/soDeck/blob/main/docs/releases/v2.18.0-winget.json"
+}

@@ -3,7 +3,9 @@
 - 接入连接配置切换，保留原请求与任务归属；活跃连接参数修改须到桌面处理，不将任务转投新会话。
 - 使用 API 2.4 的连接结束约定，要求核心 2.18.0 或更高版本；先更新核心，再更新插件并重启生效。
 
-2026-12-14 准备独立发行，待本版本五平台原生打包、实际包验证和同源检查完成后发布。未新增生产依赖；跨组件与剩余专项范围见[核心版本记录](../../docs/releases/v2.18.0.md)。
+2026-12-14 已正式发行 [mcp 0.16.0](https://github.com/BgaSol/soDeck/releases/tag/plugin-mcp-v0.16.0)，显式使用 `--latest=false`，仓库 Latest 保持核心 2.18.0。包来源 [dbacdd3](https://github.com/BgaSol/soDeck/commit/dbacdd364dfc1ffc4228fb92f3d8f5cd82ca52a2)；[原始独立打包与实际包验收](https://github.com/BgaSol/soDeck/actions/runs/49232291066)的 Windows x86_64/ARM64、Linux x86_64/ARM64、macOS ARM64 原生构建及包内架构、资源、生命周期、启动/退出全部首次通过。
+
+直接发布同一份草稿归档，仅同步说明和清单 notes；六个公开附件均匿名完整下载，大小/SHA-256、五平台清单与原包一致。[永久附件及原生报告](release-evidence/v0.16.0-assets.json)。[同源源码与业务 Check](https://github.com/BgaSol/soDeck/actions/runs/49232134629)通过所选检查；本次未重跑升版后实际包的远程组合、正式旧版升级或实体设备专项。未新增生产依赖；Check 实际选择、实现阶段候选及 Windows 深度编辑器剩余专项见[核心版本记录](../../docs/releases/v2.18.0.md)。
 
 # 0.15.0
 
