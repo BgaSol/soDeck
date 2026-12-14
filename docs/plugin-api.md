@@ -1,6 +1,6 @@
 # 外置插件 API 2.4
 
-当前分支的 2.4 扩展尚未发行；验收范围见[连接配置整改计划](plans/connection-config-apply.md)。
+当前分支的 2.4 扩展尚未发行；验收范围见[源码验收记录](releases/unreleased-connection-config.md)。
 
 本文定义当前核心与插件的唯一 SDK 基线。功能操作见[功能索引](README.md)，工程与打包见[开发指南](development.md)。插件是可信扩展，分进程用于生命周期与故障恢复；不声明权限列表，不引入授权或沙箱流程。
 

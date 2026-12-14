@@ -1,0 +1,452 @@
+{
+  "status": "verification-only-unpublished",
+  "sourceCommit": "39e7d5c65074ac4f7cfa4b3cf9dcdb69d4284ff1",
+  "packageRun": "https://github.com/BgaSol/soDeck/actions/runs/49223969758",
+  "release": null,
+  "coreApiVersion": "2.4",
+  "reports": [
+    {
+      "id": "sodeck.core",
+      "version": "2.17.0",
+      "target": "aarch64-apple-darwin",
+      "commit": "39e7d5c65074ac4f7cfa4b3cf9dcdb69d4284ff1",
+      "rpmRelease": "1",
+      "files": [
+        {
+          "name": "SoDeck_2.17.0_aarch64.dmg",
+          "size": 11437932,
+          "sha256": "77ebfd83f5707c12587985159930926b86f8f1916b13295cacb052de21804d36"
+        },
+        {
+          "name": "SoDeck_2.17.0_aarch64.app.tar.gz",
+          "size": 11753645,
+          "sha256": "6614d116ab8ae884a11d1346c4990337cbf42659883bfe44f42bf6b860f78c52"
+        },
+        {
+          "name": "SoDeck_2.17.0_aarch64.app.tar.gz.sig",
+          "size": 424,
+          "sha256": "4ca5bc199ed01090798beec5f71c0c13cf39123895518caae6f5f987affdd2b6"
+        }
+      ],
+      "toolCommit": "39e7d5c65074ac4f7cfa4b3cf9dcdb69d4284ff1",
+      "passed": true,
+      "macosLoginServiceNative": true,
+      "macosBundleIdentityNative": true,
+      "pluginIconsNative": true,
+      "logsMessagesNative": true,
+      "workbenchSelectionNative": {
+        "styles": true,
+        "childText": true,
+        "childField": true,
+        "hostDiagnostic": true,
+        "input": "DOM selection; no physical pointer or clipboard"
+      },
+      "updatesNative": {
+        "discovery": true,
+        "readsDuringCommit": true,
+        "navigation": true,
+        "controlSettled": true,
+        "network": false,
+        "installer": false
+      },
+      "localizationNative": {
+        "initialLanguage": true,
+        "languages": [
+          "en",
+          "zh-CN"
+        ],
+        "windows": 2,
+        "retainedShell": true,
+        "systemPreference": true,
+        "physicalIme": false,
+        "touchBarHardware": false
+      },
+      "serverSharingNative": true,
+      "desktopShellNative": true,
+      "weatherAmbienceNative": {
+        "kinds": 7,
+        "themes": 3,
+        "windows": 2,
+        "actualAnimation": true,
+        "visibility": true,
+        "publicNetwork": false
+      },
+      "desktopStartupNative": true,
+      "loginRegistrationIoNative": true,
+      "loginRestartNative": true,
+      "macosApplicationPolicyNative": true
+    },
+    {
+      "id": "sodeck.core",
+      "version": "2.17.0",
+      "target": "aarch64-pc-windows-msvc",
+      "commit": "39e7d5c65074ac4f7cfa4b3cf9dcdb69d4284ff1",
+      "rpmRelease": "1",
+      "files": [
+        {
+          "name": "SoDeck_2.17.0_arm64-setup.exe",
+          "size": 7654729,
+          "sha256": "8830a5cb5474601d8cd6966b0ce19825bb6ea43fdffe19cd6345e16c6f19896a"
+        },
+        {
+          "name": "SoDeck_2.17.0_arm64-setup.exe.sig",
+          "size": 440,
+          "sha256": "b7002e215fe0ce0b84ce92fe3e6d15975f33b2d1aecc28d827297b93d482b6fb"
+        }
+      ],
+      "toolCommit": "39e7d5c65074ac4f7cfa4b3cf9dcdb69d4284ff1",
+      "passed": true,
+      "windowsInstallModes": [
+        {
+          "mode": "CurrentUser",
+          "hive": "HKCU",
+          "install": "C:\\Users\\runneradmin\\AppData\\Local\\Programs\\SoDeck",
+          "passed": true
+        },
+        {
+          "mode": "AllUsers",
+          "hive": "HKLM",
+          "install": "C:\\Program Files\\SoDeck",
+          "passed": true
+        }
+      ],
+      "pluginIconsNative": true,
+      "logsMessagesNative": true,
+      "workbenchSelectionNative": {
+        "styles": true,
+        "childText": true,
+        "childField": true,
+        "hostDiagnostic": true,
+        "input": "DOM selection; no physical pointer or clipboard"
+      },
+      "updatesNative": {
+        "discovery": true,
+        "readsDuringCommit": true,
+        "navigation": true,
+        "controlSettled": true,
+        "network": false,
+        "installer": false
+      },
+      "localizationNative": {
+        "initialLanguage": true,
+        "languages": [
+          "en",
+          "zh-CN"
+        ],
+        "windows": 2,
+        "retainedShell": true,
+        "systemPreference": true,
+        "physicalIme": false,
+        "touchBarHardware": false
+      },
+      "serverSharingNative": true,
+      "desktopShellNative": true,
+      "weatherAmbienceNative": {
+        "kinds": 7,
+        "themes": 3,
+        "windows": 2,
+        "actualAnimation": true,
+        "visibility": true,
+        "publicNetwork": false
+      },
+      "desktopStartupNative": true,
+      "loginRegistrationIoNative": true,
+      "loginRestartNative": true
+    },
+    {
+      "id": "sodeck.core",
+      "version": "2.17.0",
+      "target": "aarch64-unknown-linux-gnu",
+      "commit": "39e7d5c65074ac4f7cfa4b3cf9dcdb69d4284ff1",
+      "rpmRelease": "1",
+      "files": [
+        {
+          "name": "SoDeck_2.17.0_arm64.deb",
+          "size": 11930062,
+          "sha256": "61bdf9622511a2c533b74f664bfd392e33d419972f8a77b8955dace73fd35abf"
+        },
+        {
+          "name": "SoDeck_2.17.0_arm64.deb.sig",
+          "size": 432,
+          "sha256": "094566999aa33f9b6421c63eb72a5f90e8e9a642fbf7c8105440dfac493e9708"
+        },
+        {
+          "name": "SoDeck-2.17.0-1.aarch64.rpm",
+          "size": 11932057,
+          "sha256": "dec1bd248dc3931d16b16f9865f2130cf28bf7823253757a889417f8fe430e8e"
+        },
+        {
+          "name": "SoDeck-2.17.0-1.aarch64.rpm.sig",
+          "size": 436,
+          "sha256": "a91daf850011e79786eb9ef15d19e9d2fae8856a90a902a83b4a8289047933d1"
+        },
+        {
+          "name": "SoDeck_2.17.0_aarch64.AppImage",
+          "size": 87513608,
+          "sha256": "d79da8cd115cb28eb748d059571bd3dedae9830c530f06456b40112f7bf5c3ac"
+        },
+        {
+          "name": "SoDeck_2.17.0_aarch64.AppImage.sig",
+          "size": 440,
+          "sha256": "4bec182b64d16db42ae77b859d7d5d58a4233e9cac0544e441cd8fa9120ece0d"
+        }
+      ],
+      "toolCommit": "39e7d5c65074ac4f7cfa4b3cf9dcdb69d4284ff1",
+      "passed": true,
+      "rpm": {
+        "file": "SoDeck-2.17.0-1.aarch64.rpm",
+        "sha256": "dec1bd248dc3931d16b16f9865f2130cf28bf7823253757a889417f8fe430e8e",
+        "target": "aarch64-unknown-linux-gnu",
+        "version": "2.17.0",
+        "release": "1",
+        "image": "registry.fedoraproject.org/fedora@sha256:137d3eb68f9eb500092733590e5989a0f3b6f2a14886b5c6dfb5c3d67dd4483d",
+        "fedora": "44",
+        "passed": true,
+        "requires": [
+          "libayatana-appindicator3.so.1()(64bit)",
+          "libgtk-3.so.0()(64bit)",
+          "libwebkit2gtk-4.1.so.0()(64bit)",
+          "rpmlib(CompressedFileNames) <= 3.0.4-1",
+          "rpmlib(FileDigests) <= 4.6.0-1",
+          "rpmlib(PayloadFilesHavePrefix) <= 4.0-1"
+        ],
+        "installed": true,
+        "linked": true,
+        "resources": true,
+        "launched": true,
+        "reinstalled": true,
+        "persisted": true,
+        "uninstalled": true,
+        "dataRetained": true
+      },
+      "pluginIconsNative": true,
+      "logsMessagesNative": true,
+      "workbenchSelectionNative": {
+        "styles": true,
+        "childText": true,
+        "childField": true,
+        "hostDiagnostic": true,
+        "input": "DOM selection; no physical pointer or clipboard"
+      },
+      "updatesNative": {
+        "discovery": true,
+        "readsDuringCommit": true,
+        "navigation": true,
+        "controlSettled": true,
+        "network": false,
+        "installer": false
+      },
+      "localizationNative": {
+        "initialLanguage": true,
+        "languages": [
+          "en",
+          "zh-CN"
+        ],
+        "windows": 2,
+        "retainedShell": true,
+        "systemPreference": true,
+        "physicalIme": false,
+        "touchBarHardware": false
+      },
+      "serverSharingNative": true,
+      "desktopShellNative": true,
+      "weatherAmbienceNative": {
+        "kinds": 7,
+        "themes": 3,
+        "windows": 2,
+        "actualAnimation": true,
+        "visibility": true,
+        "publicNetwork": false
+      },
+      "desktopStartupNative": true,
+      "loginRegistrationIoNative": true,
+      "loginRestartNative": true
+    },
+    {
+      "id": "sodeck.core",
+      "version": "2.17.0",
+      "target": "x86_64-pc-windows-msvc",
+      "commit": "39e7d5c65074ac4f7cfa4b3cf9dcdb69d4284ff1",
+      "rpmRelease": "1",
+      "files": [
+        {
+          "name": "SoDeck_2.17.0_x64-setup.exe",
+          "size": 8790748,
+          "sha256": "8b6e7ef4a0910388951ebffd87f1de5b95a61a0c4c4cf0ae558bed773c0075c7"
+        },
+        {
+          "name": "SoDeck_2.17.0_x64-setup.exe.sig",
+          "size": 436,
+          "sha256": "379c37a60903666e622b284864544a08811e1513cd063c8e373adf284c54d547"
+        }
+      ],
+      "toolCommit": "39e7d5c65074ac4f7cfa4b3cf9dcdb69d4284ff1",
+      "passed": true,
+      "windowsInstallModes": [
+        {
+          "mode": "CurrentUser",
+          "hive": "HKCU",
+          "install": "C:\\Users\\runneradmin\\AppData\\Local\\Programs\\SoDeck",
+          "passed": true
+        },
+        {
+          "mode": "AllUsers",
+          "hive": "HKLM",
+          "install": "C:\\Program Files\\SoDeck",
+          "passed": true
+        }
+      ],
+      "pluginIconsNative": true,
+      "logsMessagesNative": true,
+      "workbenchSelectionNative": {
+        "styles": true,
+        "childText": true,
+        "childField": true,
+        "hostDiagnostic": true,
+        "input": "DOM selection; no physical pointer or clipboard"
+      },
+      "updatesNative": {
+        "discovery": true,
+        "readsDuringCommit": true,
+        "navigation": true,
+        "controlSettled": true,
+        "network": false,
+        "installer": false
+      },
+      "localizationNative": {
+        "initialLanguage": true,
+        "languages": [
+          "en",
+          "zh-CN"
+        ],
+        "windows": 2,
+        "retainedShell": true,
+        "systemPreference": true,
+        "physicalIme": false,
+        "touchBarHardware": false
+      },
+      "serverSharingNative": true,
+      "desktopShellNative": true,
+      "weatherAmbienceNative": {
+        "kinds": 7,
+        "themes": 3,
+        "windows": 2,
+        "actualAnimation": true,
+        "visibility": true,
+        "publicNetwork": false
+      },
+      "desktopStartupNative": true,
+      "loginRegistrationIoNative": true,
+      "loginRestartNative": true
+    },
+    {
+      "id": "sodeck.core",
+      "version": "2.17.0",
+      "target": "x86_64-unknown-linux-gnu",
+      "commit": "39e7d5c65074ac4f7cfa4b3cf9dcdb69d4284ff1",
+      "rpmRelease": "1",
+      "files": [
+        {
+          "name": "SoDeck_2.17.0_amd64.deb",
+          "size": 12780784,
+          "sha256": "115dcadfb363618c12828c311a4aa7325f23b6456903060842f0cefbb0a4f777"
+        },
+        {
+          "name": "SoDeck_2.17.0_amd64.deb.sig",
+          "size": 432,
+          "sha256": "81565307c4ee78b8c1f9e1c6f806afcbf794d20492bc0122646ea162927b645c"
+        },
+        {
+          "name": "SoDeck-2.17.0-1.x86_64.rpm",
+          "size": 12785011,
+          "sha256": "5161538241753bd80bda91944d761e7d8c25c3ab62a7c35ec410a84541e9c27d"
+        },
+        {
+          "name": "SoDeck-2.17.0-1.x86_64.rpm.sig",
+          "size": 436,
+          "sha256": "53841e3626201046d57d8a135fd809e573b9f0b3c2e272fff55c25a8139da213"
+        },
+        {
+          "name": "SoDeck_2.17.0_amd64.AppImage",
+          "size": 90221048,
+          "sha256": "0c2cb721ba68f5913b5a13d02ef5de173a729c4b9591f3b1fe14f07b8232f886"
+        },
+        {
+          "name": "SoDeck_2.17.0_amd64.AppImage.sig",
+          "size": 440,
+          "sha256": "c6fb43d5d5c5c8abf5f1032967384e42f15ce8d2831a51154333e3700156be0e"
+        }
+      ],
+      "toolCommit": "39e7d5c65074ac4f7cfa4b3cf9dcdb69d4284ff1",
+      "passed": true,
+      "rpm": {
+        "file": "SoDeck-2.17.0-1.x86_64.rpm",
+        "sha256": "5161538241753bd80bda91944d761e7d8c25c3ab62a7c35ec410a84541e9c27d",
+        "target": "x86_64-unknown-linux-gnu",
+        "version": "2.17.0",
+        "release": "1",
+        "image": "registry.fedoraproject.org/fedora@sha256:60ab130c75f57f3e6d2120946f4d0ced31315877b2a7eaee2ee2da8a39d73fe1",
+        "fedora": "44",
+        "passed": true,
+        "requires": [
+          "libayatana-appindicator3.so.1()(64bit)",
+          "libgtk-3.so.0()(64bit)",
+          "libwebkit2gtk-4.1.so.0()(64bit)",
+          "rpmlib(CompressedFileNames) <= 3.0.4-1",
+          "rpmlib(FileDigests) <= 4.6.0-1",
+          "rpmlib(PayloadFilesHavePrefix) <= 4.0-1"
+        ],
+        "installed": true,
+        "linked": true,
+        "resources": true,
+        "launched": true,
+        "reinstalled": true,
+        "persisted": true,
+        "uninstalled": true,
+        "dataRetained": true
+      },
+      "pluginIconsNative": true,
+      "logsMessagesNative": true,
+      "workbenchSelectionNative": {
+        "styles": true,
+        "childText": true,
+        "childField": true,
+        "hostDiagnostic": true,
+        "input": "DOM selection; no physical pointer or clipboard"
+      },
+      "updatesNative": {
+        "discovery": true,
+        "readsDuringCommit": true,
+        "navigation": true,
+        "controlSettled": true,
+        "network": false,
+        "installer": false
+      },
+      "localizationNative": {
+        "initialLanguage": true,
+        "languages": [
+          "en",
+          "zh-CN"
+        ],
+        "windows": 2,
+        "retainedShell": true,
+        "systemPreference": true,
+        "physicalIme": false,
+        "touchBarHardware": false
+      },
+      "serverSharingNative": true,
+      "desktopShellNative": true,
+      "weatherAmbienceNative": {
+        "kinds": 7,
+        "themes": 3,
+        "windows": 2,
+        "actualAnimation": true,
+        "visibility": true,
+        "publicNetwork": false
+      },
+      "desktopStartupNative": true,
+      "loginRegistrationIoNative": true,
+      "loginRestartNative": true
+    }
+  ]
+}

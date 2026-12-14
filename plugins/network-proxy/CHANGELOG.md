@@ -2,7 +2,8 @@
 
 - 连接配置切换时停止旧运行、临时检查和监听；规则保留，新连接后手动启动。
 - 使用 API 2.4 的连接结束约定，需相应核心；核心与插件继续独立发行。
-- 当前源码及验证范围见[连接配置整改计划](../../docs/plans/connection-config-apply.md)，未创建 Release。
+- 验收候选工程版本 0.10.0，包来源 [39e7d5c](https://github.com/BgaSol/soDeck/commit/39e7d5c65074ac4f7cfa4b3cf9dcdb69d4284ff1)；[原始打包运行](https://github.com/BgaSol/soDeck/actions/runs/49223992461)的 Windows x86_64/ARM64、Linux x86_64/ARM64、macOS ARM64 原生构建及独立包启动、生命周期和退出全部通过，ARM64 使用原生 runner。
+- 所有包仅用于验收，publish 关闭，未创建 Release 或替换原有正式附件。跨组件及剩余专项范围见[源码验收记录](../../docs/releases/unreleased-connection-config.md)。
 
 # 0.10.0
 

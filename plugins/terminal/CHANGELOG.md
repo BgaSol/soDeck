@@ -2,7 +2,8 @@
 
 - 连接配置切换后保留原连接只读输出；新建终端由用户明确发起，原命令不重放。
 - 使用 API 2.4 的连接结束约定，需相应核心；核心与插件继续独立发行。
-- 当前源码及验证范围见[连接配置整改计划](../../docs/plans/connection-config-apply.md)，未创建 Release。
+- 验收候选工程版本 0.13.0，包来源 [39e7d5c](https://github.com/BgaSol/soDeck/commit/39e7d5c65074ac4f7cfa4b3cf9dcdb69d4284ff1)；[原始打包运行](https://github.com/BgaSol/soDeck/actions/runs/49223978331)的 Windows x86_64/ARM64、Linux x86_64/ARM64、macOS ARM64 原生构建及独立包启动、生命周期和退出全部通过，ARM64 使用原生 runner。
+- 所有包仅用于验收，publish 关闭，未创建 Release 或替换原有正式附件。跨组件及剩余专项范围见[源码验收记录](../../docs/releases/unreleased-connection-config.md)。
 
 # 0.13.0
 
