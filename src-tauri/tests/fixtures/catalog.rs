@@ -443,6 +443,21 @@ fn main() {
                 args["revision"].as_u64().unwrap(),
                 serde_json::from_value(args["change"].clone()).unwrap(),
             ),
+            "connection_configuration_request" => Ok(json!(core.connection_configuration_request(
+                args["window"].as_str().unwrap_or("main"),
+                args["requestId"].as_str().unwrap()
+            ))),
+            "preview_catalog_change" => core.preview_catalog_change(
+                args["revision"].as_u64().unwrap(),
+                serde_json::from_value(args["change"].clone()).unwrap(),
+            ),
+            "apply_connection_configuration" => core.apply_connection_configuration(
+                args["window"].as_str().unwrap_or("main"),
+                args["requestId"].as_str().unwrap(),
+                args["revision"].as_u64().unwrap(),
+                serde_json::from_value(args["change"].clone()).unwrap(),
+                serde_json::from_value(args["targets"].clone()).unwrap(),
+            ),
             "recover_catalog" => core.recover_catalog(),
             "workspace_fixture_open" => core
                 .accept_connected(sodeck::workspaces::ConnectedSession {

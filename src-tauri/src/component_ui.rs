@@ -63,6 +63,8 @@ pub struct Definition {
     pub background_on_workspace: bool,
     #[serde(default)]
     pub location_provider: Option<String>,
+    #[serde(default)]
+    pub connection_change: Option<String>,
 }
 fn left() -> String {
     "left".into()
@@ -153,6 +155,12 @@ impl Declaration {
         for d in &self.views {
             if let Some(entry) = &d.entry {
                 resource_localized(language, root, entry)?;
+            }
+            if d.connection_change
+                .as_deref()
+                .is_some_and(|policy| !matches!(policy, "retain" | "refresh"))
+            {
+                return Err("无效的连接切换行为声明".into());
             }
             if d.id.is_empty()
                 || d.id.len() > 80
@@ -260,6 +268,8 @@ pub struct View {
     pub error: Option<String>,
     pub last_used: u64,
     pub ui_requested: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ended_target: Option<crate::workspaces::ConnectionTarget>,
 }
 #[derive(Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]

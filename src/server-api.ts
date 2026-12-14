@@ -31,9 +31,16 @@ export type Change =
   | { op: "saveServer" | "saveProxy"; draft: Record<string, unknown> }
   | { op: "deleteServer" | "deleteProxy" | "copyProxy" | "deleteTag"; id: string }
   | { op: "saveTag"; id: string | null; name: string };
+export interface AffectedConnection {serverId:string;attemptId:string;context:unknown;windowId:string;endpoint:string;state:string;error?:string}
+export interface ChangePreview {revision:number;unchanged:boolean;targets:AffectedConnection[]}
+export interface ApplyOperation {id:string;phase:string;error?:string;configurationApply?:{saved:boolean;selectedId:string|null;targets:AffectedConnection[]}}
 export const serverApi = {
   read: () => invoke<Catalog>("server_catalog"),
   change: (revision: number, change: Change) => invoke<{ catalog: Catalog; selectedId: string | null }>("change_catalog", { revision, change }),
+  preview: (revision:number,change:Change) => invoke<ChangePreview>('preview_catalog_change',{revision,change}),
+  apply: (requestId:string,revision:number,change:Change,targets:AffectedConnection[]) => invoke<{state:'accepted'|'requiresReview';operation?:ApplyOperation;preview?:ChangePreview}>('apply_connection_configuration',{requestId,revision,change,targets}),
+  applyRequest: (requestId:string) => invoke<ApplyOperation|null>('connection_configuration_request',{requestId}),
+  applyStatus: (operationId:string) => invoke<ApplyOperation>('close_status',{operationId}),
   recover: () => invoke<Catalog>("recover_catalog"),
 };
 export type ServerApi = typeof serverApi;

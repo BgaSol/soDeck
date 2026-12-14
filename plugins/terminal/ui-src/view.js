@@ -15,14 +15,15 @@ import {createReading} from './reading/view.js';
   let id,offset=0,inputSequence=0,chain=Promise.resolve(),inputChain=Promise.resolve(),disposed=false,caughtUp=false,restoring=false,visible=false,enabled=false;
   let savedOffset=0,lastSave=0,escape='normal',utf8=0,inputPending=0,mountKey='';
   let transferFrozen=false,readOnly=false,inputError,restoredDisplay;
-  let ended=false,disconnected=false,opening=false,surfaceReady=false,createParams={};
+  let workspaceConnected=false,ended=false,disconnected=false,opening=false,surfaceReady=false,createParams={};
   let snapshotJob,commandTimer,commandPending=false;
+  const targetUnavailable=()=>disconnected&&!(contextInvalid&&workspaceConnected);
   let mounted,initialSize,startup,startedHere=false,prepared=false,startJob,startTimer,startDelay=250,contextInvalid=false;
   async function commandStatus(result) {
     if(disposed)return;
     clearTimeout(commandTimer);
     commandPending=result?.status==='pending';
-    newTerminal.disabled=disconnected||commandPending;
+    newTerminal.disabled=targetUnavailable()||commandPending;
     if(commandPending){status.hidden=false;status.textContent=t("startup.pending", {}, "终端请求待确认");clearTimeout(commandTimer);commandTimer=setTimeout(()=>{if(!disposed&&surfaceReady&&!readOnly&&!transferFrozen)void sodeck.request('event',{action:'terminalCommandStatus'}).then(commandStatus).catch(error=>{fail(error);commandTimer=setTimeout(()=>commandStatus({status:'pending'}),1000);});else commandStatus({status:'pending'});},1000);}
     else if(result?.error)fail(result.error.message||result.error);
     else if(result?.status==='completed'){status.hidden=false;status.textContent=t("startup.created", {}, "终端页面已创建");}
@@ -30,10 +31,10 @@ import {createReading} from './reading/view.js';
   let recoveryUnavailable=false;const recoveryNotice=()=>t("history.recoveryUnavailable", {}, "当前终端可继续使用，历史恢复暂不可用；请保留此页面");
   const newTerminal=document.createElement('button');newTerminal.textContent=t("action.newTerminal", {}, "新建终端");newTerminal.hidden=true;newTerminal.className='sd-control';status.after(newTerminal);
   newTerminal.onclick=()=>{
-    if(opening||commandPending||readOnly||transferFrozen||disposed||disconnected||!ended)return;
+    if(opening||commandPending||readOnly||transferFrozen||disposed||(!workspaceConnected&&disconnected)||!ended)return;
     opening=true;newTerminal.disabled=true;
     const requestId=crypto.randomUUID();
-    void sodeck.request('event',{action:'createTerminal',requestId,params:createParams}).then(commandStatus).catch(error=>{fail(error);void commandStatus({status:'pending'});}).finally(()=>{opening=false;newTerminal.disabled=disconnected||commandPending;});
+    void sodeck.request('event',{action:'createTerminal',requestId,params:createParams}).then(commandStatus).catch(error=>{fail(error);void commandStatus({status:'pending'});}).finally(()=>{opening=false;newTerminal.disabled=targetUnavailable()||commandPending;});
   };
   SoDeckMotion.observeMotion(document);
   const encoder=new TextEncoder();
@@ -67,7 +68,7 @@ import {createReading} from './reading/view.js';
     startDelay=Math.min(2000,startDelay*2);
   }
   function bind(data){
-    if(disposed||contextInvalid||!data?.streamId||id)return;
+    if(disposed||(contextInvalid&&!mounted?.connectionEnded)||!data?.streamId||id)return;
     id=data.streamId;initialSize=data.initialSize;startup=data.startup;
     mounted={...mounted,data:{...mounted.data,...data}};
     publication=createLocationPublication(mounted,{client:new SharedState(mounted),restore:value=>location.restore(value),error:fail});
@@ -79,7 +80,7 @@ import {createReading} from './reading/view.js';
     startup=data.startup;initialSize=data.initialSize||initialSize;
     if(data.streamId){bind(data);return;}
     if(startup?.state==='failed'){
-      ended=true;status.classList.remove('starting');fail(startup.error?.message||t("startup.failed", {}, "终端启动失败"));newTerminal.hidden=disconnected;return;
+      ended=true;status.classList.remove('starting');fail(startup.error?.message||t("startup.failed", {}, "终端启动失败"));newTerminal.hidden=targetUnavailable();return;
     }
     status.textContent=startup?.state==='opening'?t("startup.confirming", {}, "正在确认终端启动…"):t("startup.waiting", {}, "等待终端显示…");
   }
@@ -149,9 +150,9 @@ import {createReading} from './reading/view.js';
     reading.update();
   }
   addEventListener('sodeck:mount',event=>{
-    const mount=event.detail;mounted=mount;readOnly=mount.readOnly===true;surfaceReady=false;mountKey=mount.surfaceId+':'+JSON.stringify(mount.context);disconnected=mount.connected===false;visible=mount.visible;theme(mount.tokens);
+    const mount=event.detail;mounted=mount;readOnly=mount.readOnly===true;surfaceReady=false;mountKey=mount.surfaceId+':'+JSON.stringify(mount.context);disconnected=mount.connected===false;contextInvalid=mount.connectionEnded===true;workspaceConnected=mount.workspaceConnected===true;visible=mount.visible;theme(mount.tokens);
     Terminal.strings.promptLabel=t('a11y.input',{},'终端输入');Terminal.strings.tooMuchOutput=t('a11y.tooMuchOutput',{},'输出过多，导航到行末以继续阅读。');terminal.open(host);document.title=t('plugin.name', {}, "终端");terminal.element.querySelector('textarea')?.setAttribute('aria-label',t('a11y.input', {}, "终端输入"));
-    createParams=mount.data.createParams||{};newTerminal.textContent=createParams.launch?.kind==='command'?t("action.reopenTerminal", {}, "重新打开终端"):t("action.newTerminal", {}, "新建终端");if(mount.data.commandPending)void commandStatus({status:'pending'});
+    createParams=contextInvalid?{}:mount.data.createParams||{};newTerminal.textContent=createParams.launch?.kind==='command'?t("action.reopenTerminal", {}, "重新打开终端"):t("action.newTerminal", {}, "新建终端");if(!contextInvalid&&mount.data.commandPending)void commandStatus({status:'pending'});
     startup=mount.data.startup;initialSize=mount.data.initialSize;
     reading.mount(mount);appearance.receive(mount.settings);
     status.classList.add('starting');status.textContent=t("startup.preparing", {}, "正在准备终端…");
@@ -178,7 +179,7 @@ import {createReading} from './reading/view.js';
         search.update(true);markPrepared();if(restoredDisplay?.ui?.atBottom)terminal.scrollToBottom();else if(restoredDisplay?.ui?.viewportY!=null)terminal.scrollToLine(restoredDisplay.ui.viewportY);else if(restoredDisplay?.viewportY!=null)terminal.scrollToLine(restoredDisplay.viewportY);const selection=restoredDisplay?.ui?.selection!==undefined?restoredDisplay.ui.selection:restoredDisplay?.selection;if(selection){const p=selection;terminal.select(p.start.x,p.start.y,(p.end.y-p.start.y)*terminal.cols+p.end.x-p.start.x);}search.restore(restoredDisplay?.ui);restoredDisplay=undefined;if(surfaceReady)void resumeDisplay().catch(fail);
         if(surfaceReady&&!disconnected&&!ended)void publication?.ready().then(()=>location.ready());
       }
-      if(frame.kind==='end'){reading.interrupt();location.unknown(offset,t("state.exited", {}, "终端已退出"));controls.invalidate();enabled=false;ended=true;stopSize();void enqueueSize().catch(()=>{});status.hidden=false;status.textContent=disconnected?t("connection.reopen", {}, "连接已断开，请在工作台重新连接后新建终端。"):frame.metadata?.error||`${t("state.exited", {}, "终端已退出")}${frame.metadata?.exitCode==null?'':` · ${frame.metadata.exitCode}`}`;newTerminal.hidden=disconnected;}
+      if(frame.kind==='end'){reading.interrupt();location.unknown(offset,t("state.exited", {}, "终端已退出"));controls.invalidate();enabled=false;ended=true;stopSize();void enqueueSize().catch(()=>{});status.hidden=false;status.textContent=disconnected?t("connection.reopen", {}, "连接已断开，请在工作台重新连接后新建终端。"):frame.metadata?.error||`${t("state.exited", {}, "终端已退出")}${frame.metadata?.exitCode==null?'':` · ${frame.metadata.exitCode}`}`;newTerminal.hidden=targetUnavailable();}
     }).catch(fail);
   });
   function input(text){const marker=submitMarker;submitMarker=undefined;if(transferFrozen||readOnly||!enabled||restoring||disposed){marker?.dispose();return;}const key=mountKey,bytes=encoder.encode(text);if(inputPending+bytes.length>256*1024){marker?.dispose();fail(t("input.capacity", {}, "输入待发送内容超过 256 KiB，请稍后分段粘贴；本次输入未发送"));return;}inputPending+=bytes.length;location.input(text);let sent=false;inputChain=inputChain.then(async()=>{for(let i=0;i<bytes.length;i+=16384){if(disposed||!enabled||restoring||mountKey!==key)return;await request({op:'write',sequence:inputSequence,data:Array.from(bytes.subarray(i,i+16384))});inputSequence++;}sent=true;}).catch(error=>{if(!disposed&&mountKey===key){enabled=false;inputError=error;fail(error);}}).finally(()=>{reading.submitted(marker,sent&&mountKey===key&&!disposed);inputPending-=bytes.length;});}
@@ -197,8 +198,8 @@ import {createReading} from './reading/view.js';
   addEventListener('sodeck:settingsChanged',event=>{mounted.settings=event.detail.settings;appearance.receive({...event.detail.settings,retry:true});location.settings(event.detail.settings);reading.settings(event.detail.settings);if(!id)void advanceStart();});
   addEventListener('sodeck:contextChanged',()=>{contextInvalid=true;clearTimeout(startTimer);location.invalidate();publication?.invalidate();});
   addEventListener('sodeck:connectionChanged',event=>{if(!event.detail.connected){location.invalidate();publication?.invalidate();reading.interrupt();}});
-  addEventListener('sodeck:contextChanged',()=>{controls.invalidate();enabled=false;stopSize();newTerminal.hidden=disconnected||!ended;status.hidden=false;status.textContent=t("connection.replaced", {}, "连接已更换，请在工作台新建终端；此页保留原输出。");});
-  addEventListener('sodeck:connectionChanged',event=>{disconnected=!event.detail.connected;if(disconnected){clearTimeout(startTimer);controls.invalidate();enabled=false;stopSize();newTerminal.hidden=true;status.hidden=false;status.textContent=t("connection.disconnected", {}, "连接已断开，请在工作台重新连接；此页保留原输出。");}else if(ended){newTerminal.hidden=false;newTerminal.disabled=opening||commandPending;}});
+  addEventListener('sodeck:contextChanged',()=>{controls.invalidate();enabled=false;stopSize();newTerminal.hidden=targetUnavailable()||!ended;status.hidden=false;status.textContent=t("connection.replaced", {}, "连接已更换，请在工作台新建终端；此页保留原输出。");});
+  addEventListener('sodeck:connectionChanged',event=>{if(event.detail.connectionEnded){contextInvalid=true;createParams={};newTerminal.textContent=t("action.newTerminal", {}, "新建终端");}workspaceConnected=event.detail.workspaceConnected===true;disconnected=!event.detail.connected;if(disconnected){clearTimeout(startTimer);controls.invalidate();enabled=false;stopSize();newTerminal.hidden=!(contextInvalid&&workspaceConnected);newTerminal.disabled=opening||commandPending;status.hidden=false;status.textContent=contextInvalid?t("connection.replaced", {}, "连接已更换，请在工作台新建终端；此页保留原输出。"):t("connection.disconnected", {}, "连接已断开，请在工作台重新连接；此页保留原输出。");}else if(ended){newTerminal.hidden=false;newTerminal.disabled=opening||commandPending;}});
   function localize(){Terminal.strings.promptLabel=t('a11y.input',{},'终端输入');Terminal.strings.tooMuchOutput=t('a11y.tooMuchOutput',{},'输出过多，导航到行末以继续阅读。');document.title=t('plugin.name', {}, "终端");newTerminal.textContent=createParams.launch?.kind==='command'?t('action.reopenTerminal', {}, "重新打开终端"):t('action.newTerminal', {}, "新建终端");if(terminal.element){terminal.element.querySelector('textarea')?.setAttribute('aria-label',t('a11y.input', {}, "终端输入"));}if(recoveryUnavailable)fail(recoveryNotice());else if(!id&&!ended&&!contextInvalid&&!disconnected)status.textContent=startup?.state==='opening'?t('startup.confirming', {}, "正在确认终端启动…"):t('startup.waiting', {}, "等待终端显示…");search.theme();reading.update();controls.languageChanged();}
   addEventListener('sodeck:localeChanged',localize);
   addEventListener('sodeck:themeChanged',event=>theme(event.detail.tokens));

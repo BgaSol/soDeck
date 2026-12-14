@@ -184,6 +184,19 @@ fn output_status(resource: &ProcessResource, mut value: Value) -> Value {
     value
 }
 impl Processes {
+    pub(crate) fn stop(&self, matches: impl Fn(&Owner) -> bool) {
+        for resource in self
+            .0
+            .lock()
+            .unwrap()
+            .resources
+            .values()
+            .filter(|resource| matches(&resource.owner))
+        {
+            resource.execution.cancel.cancel();
+            resource.execution.changed.notify_waiters();
+        }
+    }
     pub fn cancel(&self, matches: impl Fn(&Owner) -> bool) {
         let mut registry = self.0.lock().unwrap();
         registry.sequences.retain(|_, (owner, _)| !matches(owner));

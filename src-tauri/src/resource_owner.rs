@@ -16,6 +16,7 @@ impl AppCore {
         let view = ui.resource_view(&owner.view)?;
         if self.is_closing()
             || ui.lifecycle.view_frozen(&owner.view)
+            || view.ended_target.is_some()
             || view.context != owner.context
             || view.plugin_instance_id != owner.instance
         {
@@ -64,6 +65,13 @@ impl AppCore {
                 "resources.viewNotOwned",
                 &serde_json::json!({}),
                 "资源视图不属于此插件实例",
+            ));
+        }
+        if v.ended_target.is_some() {
+            return Err(self.text(
+                "connectionChange.ended",
+                &serde_json::json!({}),
+                "原连接已结束，请在当前连接中新建页面",
             ));
         }
         if ui.lifecycle.view_frozen(&v.id) {

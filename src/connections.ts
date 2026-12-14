@@ -13,7 +13,7 @@ export {connectionSummary} from "./connection-presentation";
 type Question = { kind: "credentials"; id: string; nodeIndex: number; name: string; endpoint: string; authentication: string; username: string; privateKeyPath: string | null; message: string | null; remember: boolean }
   | { kind: "hostKey"; id: string; nodeIndex: number; name: string; endpoint: string; algorithm: string; fingerprint: string; previousFingerprint: string | null }
   | { kind: "targetChange"; id: string; previousEndpoint: string; endpoint: string };
-export interface ConnectionView {
+export interface ConnectionView { configurationOperationId?:string;
   lastDisconnection?:DisconnectionSummary|null;
   attemptId: string; serverId: string; windowId: string; state: string; stage: string; nodeIndex: number; nodeCount: number; endpoint: string;
   question: Question | null; context: Context | null; error: { code: string; stage: string; message: string } | null; sentBytes: string; receivedBytes: string;
@@ -112,7 +112,7 @@ export class ConnectionsUi {
     for (const v of views) {
       const old = previous.find(old => old.attemptId === v.attemptId);
       if (old?.state === "connecting" && old.windowId === this.windowId) {
-        if (v.state === "failed") this.notify(v.error?.message ?? t("connections.connection.failed.please.retry",{},"连接失败，请重试"));
+        if (v.state === "failed"&&!v.configurationOperationId) this.notify(v.error?.message ?? t("connections.connection.failed.please.retry",{},"连接失败，请重试"));
       }
     }
     this.acceptIntents();

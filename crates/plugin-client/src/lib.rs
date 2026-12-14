@@ -172,7 +172,7 @@ pub fn run_with_commands(
                             .map_err(|e| RpcError::invalid(e.to_string()))?;
                     if !sodeck_plugin_protocol::compatible(&init.core_api_version, API_VERSION) {
                         return Err(RpcError::invalid(
-                            client.message("apiMismatch", "Core API mismatch; API 2.3 is required"),
+                            client.message("apiMismatch", "Core API mismatch; API 2.4 is required"),
                         ));
                     }
                     client

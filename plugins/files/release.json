@@ -4,7 +4,7 @@
   "description": "浏览服务器目录、上传下载、管理文件，支持 UTF-8 小文本编辑和草稿导出。",
   "icon": "folder",
   "order": 20,
-  "apiVersion": "2.3",
+  "apiVersion": "2.4",
   "binary": "sodeck-files",
   "tagPrefix": "plugin-files-v",
   "ui": {
@@ -19,14 +19,16 @@
         "defaultSide": "left",
         "defaultPinned": true,
         "openOnWorkspace": "reveal",
-        "startupOrder": 10
+        "startupOrder": 10,
+        "connectionChange": "refresh"
       },
       {
         "id": "editor",
         "title": "文件编辑器",
         "icon": "log",
         "container": "editor",
-        "instancePolicy": "perResource"
+        "instancePolicy": "perResource",
+        "connectionChange": "retain"
       }
     ]
   },

@@ -18,7 +18,6 @@ pub(crate) struct Node {
     pub auth: Auth,
     pub trust_scope: String,
     pub save_credentials: Option<bool>,
-    has_saved_secret: bool,
 }
 #[derive(Clone, PartialEq)]
 pub(crate) enum Auth {
@@ -54,17 +53,32 @@ impl Node {
     }
 }
 impl Profile {
+    pub(crate) fn record_ids(&self) -> Vec<String> {
+        self.nodes
+            .iter()
+            .map(|node| node.record_id.clone())
+            .collect()
+    }
+    pub(crate) fn same_connection(&self, other: &Self) -> bool {
+        self.identity == other.identity
+            && self.nodes.len() == other.nodes.len()
+            && self
+                .nodes
+                .iter()
+                .zip(&other.nodes)
+                .all(|(a, b)| a.record_id == b.record_id && a.auth == b.auth)
+    }
     pub(crate) fn route_identity(&self) -> &str {
         &self.nodes.last().expect("target node").trust_scope
     }
     pub fn matches(&self, other: &Self) -> bool {
         self.identity == other.identity
             && self.nodes.len() == other.nodes.len()
-            && self.nodes.iter().zip(&other.nodes).all(|(a, b)| {
-                a.record_id == b.record_id
-                    && a.auth == b.auth
-                    && a.has_saved_secret == b.has_saved_secret
-            })
+            && self
+                .nodes
+                .iter()
+                .zip(&other.nodes)
+                .all(|(a, b)| a.record_id == b.record_id && a.auth == b.auth)
     }
 }
 fn hash(value: &Value) -> String {
@@ -129,7 +143,6 @@ impl ServerStore {
                 auth,
                 trust_scope: String::new(),
                 save_credentials: None,
-                has_saved_secret: s.authentication.secret().is_some(),
             })
         };
         let mut nodes = Vec::new();
@@ -183,7 +196,6 @@ impl ServerStore {
                         auth: Auth::Socks { username, password },
                         trust_scope: String::new(),
                         save_credentials: None,
-                        has_saved_secret: p.authentication.secret().is_some(),
                     }
                 }
             });

@@ -23,13 +23,30 @@ pub(super) async fn run(a: Arc<Attempt>, profile: Profile, keys: Arc<host_keys::
     let outcome = match result {
         Ok(session) => {
             let session = Arc::new(session);
-            let accepted = a
-                .core
-                .upgrade()
-                .ok_or_else(Error::cancelled)
-                .and_then(|core| {
-                    core.adopt_connection(&a, &profile, &authenticated, session.clone())
-                });
+            // Reservations are reversible until persistence succeeds. Recheck inside admission
+            // as well, since a reservation can arrive after the optimistic read.
+            let accepted = loop {
+                let Some(core) = a.core.upgrade() else {
+                    break Err(Error::cancelled());
+                };
+                let blocked = core.ui_state().lifecycle.connection_reserved(
+                    &profile.server_id,
+                    &a.record_ids,
+                    a.apply_operation.as_deref(),
+                );
+                if blocked && !a.cancel.is_cancelled() && !session.is_closed() {
+                    tokio::select! { _=a.cancel.cancelled()=>{}, _=tokio::time::sleep(Duration::from_millis(25))=>{} }
+                    continue;
+                }
+                let result = core.adopt_connection(&a, &profile, &authenticated, session.clone());
+                if result
+                    .as_ref()
+                    .is_err_and(|error| error.code == "configurationChanging")
+                {
+                    continue;
+                }
+                break result;
+            };
             drop(profile);
             drop(authenticated);
             match accepted {

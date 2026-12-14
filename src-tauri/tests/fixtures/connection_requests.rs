@@ -30,7 +30,9 @@ async fn external_connection_requests_share_transport_and_keep_original_identity
     let accepted=call("connections.get",json!({"requestId":"open-b"}));assert_eq!(accepted["receipt"]["state"],"accepted");
     assert_eq!(second.state.auth.load(Ordering::Relaxed),1);
     assert_eq!(call("connections.cancel",json!({"requestId":"open-b"}))["receipt"],accepted["receipt"]);
-    f.password(&second_id,Some("new-password"));
+    let mut password=configuration_draft(&f,&second_id,second.addr.port());password["draft"]["authentication"]["secret"]=json!({"action":"replace","value":"new-password","remember":true});
+    assert!(f.core.change_catalog(f.core.server_catalog()["revision"].as_u64().unwrap(),serde_json::from_value(password).unwrap()).is_err());
+    let mut rename=configuration_draft(&f,&second_id,second.addr.port());rename["draft"]["name"]=json!("renamed");f.change(rename);
     let changed=call("servers.list",json!({"serverId":second_id}));
     assert_eq!(changed["servers"][0]["connection"]["matchesSavedTarget"],true);
     assert_eq!(call("connections.open",json!({"requestId":"reuse","serverId":second_id,"expectedProfileToken":changed["servers"][0]["profileToken"]}))["receipt"],accepted["receipt"]);
@@ -42,6 +44,6 @@ async fn external_connection_requests_share_transport_and_keep_original_identity
     assert_eq!(f.core.connection_views().iter().find(|v|v.server_id==first_id).unwrap().context.as_ref(),Some(&original));
     let mut conflict=input("open-b");conflict["expectedProfileToken"]=json!("different");assert_eq!(call("connections.open",conflict)["rpcError"]["data"]["code"],"requestConflict");
     let paged=call("servers.list",json!({"limit":1}));assert_eq!(paged["hasMore"],true);
-    f.password(&first_id,Some("edited"));assert_eq!(call("servers.list",json!({"limit":1,"cursor":paged["nextCursor"]}))["rpcError"]["data"]["code"],"catalogChanged");
+    let mut rename=configuration_draft(&f,&first_id,first.addr.port());rename["draft"]["name"]=json!("edited");f.change(rename);assert_eq!(call("servers.list",json!({"limit":1,"cursor":paged["nextCursor"]}))["rpcError"]["data"]["code"],"catalogChanged");
     f.core.unload("test.terminal").unwrap();
 }

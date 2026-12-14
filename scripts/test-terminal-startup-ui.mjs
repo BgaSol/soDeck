@@ -30,7 +30,7 @@ try{
     assert.equal(results[3].residual,'%');await page.close();
     console.log(`Actual ${capture.system} ${capture.zsh}: matched dimensions clean; old mismatch reproduced.`);
   }
-  for(const scenario of ['cold-font','font-failure','hidden','candidate','candidate-opening','lost-receipt','silent','restore','restore-latest-size']){
+  for(const scenario of ['cold-font','font-failure','hidden','candidate','candidate-opening','lost-receipt','silent','restore','restore-latest-size','history']){
     const page=await browser.newPage({viewport:{width:640,height:650}}),errors=[];
     page.on('pageerror',e=>errors.push(String(e)));page.setDefaultTimeout(8000);
     let releaseFont;
@@ -45,18 +45,19 @@ try{
     });
     await page.route(url,route=>route.fulfill({contentType:'text/html',body:`<!doctype html><style>html,body,iframe{width:100%;height:100%;border:0;margin:0}</style><iframe></iframe><script>
       const scenario=${JSON.stringify(scenario)},iframe=document.querySelector('iframe'),post=m=>iframe.contentWindow.postMessage({channel:'sodeck-ui-v2',surfaceId:'startup-ui',...m},location.origin);
-      let packet=0,offset=0,cols=scenario==='restore-latest-size'?60:80,rows=24,opened=scenario.startsWith('restore'),first=true;window.starts=[];window.resizes=[];window.reads=0;
+      let packet=0,offset=0,cols=scenario==='restore-latest-size'?60:80,rows=24,opened=scenario.startsWith('restore')||scenario==='history',first=true;window.starts=[];window.resizes=[];window.reads=0;window.created=[];
       const initialCols=cols;
-      const state=()=>({startup:{state:opened?'opened':scenario==='candidate-opening'?'opening':'waitingSize'},streamId:opened?'pty':null,initialSize:opened?{cols:scenario.startsWith('restore')?initialCols:cols,rows}:null,integration:{mode:'off'},createParams:{}});
+      const state=()=>({startup:{state:opened?'opened':scenario==='candidate-opening'?'opening':'waitingSize'},streamId:opened?'pty':null,initialSize:opened?{cols:scenario.startsWith('restore')?initialCols:cols,rows}:null,integration:{mode:'off'},createParams:scenario==='history'?{launch:{kind:'command',command:'must-not-replay'}}:{}});
       const send=(kind,data=[],metadata)=>post({type:'data',data:{kind,data,metadata,packet:++packet,offset:offset+=data.length}});
       window.show=()=>post({type:'visibilityChanged',visible:true});window.own=()=>post({type:'surfaceReady'});
       window.sourceOpened=()=>{cols=61;opened=true;};
       window.changeSettings=()=>post({type:'settingsChanged',settings:{pageId:'appearance',definitionToken:'test',revision:'1',values:{font:{source:'preset',id:'source-code-pro'},fontSize:18}}});
       addEventListener('message',e=>{const m=e.data,p=m.params;if(e.source!==iframe.contentWindow||m.channel!=='sodeck-ui-v2')return;
-        if(m.type==='ready'){post({type:'mount',locale:{preference:'zh-CN',language:'zh-CN',revision:'1'},visible:scenario!=='hidden',readOnly:scenario.startsWith('candidate'),context:{generation:1},data:state()});return;}
+        if(m.type==='ready'){post({type:'mount',locale:{preference:'zh-CN',language:'zh-CN',revision:'1'},visible:scenario!=='hidden',readOnly:scenario.startsWith('candidate'),connected:scenario!=='history',connectionEnded:scenario==='history',workspaceConnected:scenario==='history',context:{generation:1},data:state()});return;}
         if(m.type==='prepared'){window.prepared=true;if(!scenario.startsWith('candidate'))window.own();return;}
         if(m.type!=='request')return;let data={};
         if(m.method==='read'){window.reads++;data=state();}
+        if(m.method==='event'&&p.action==='createTerminal'){window.created.push(p);data={status:'completed'};}
         if(m.method==='event'&&p.action==='startTerminal'){
           window.starts.push(p);cols=p.cols;rows=p.rows;opened=true;data=state();
           if(scenario==='lost-receipt'&&first){first=false;post({type:'response',id:m.id,error:{code:'requestTimeout',message:'lost receipt',data:{dispatch:'unknown'}}});return;}
@@ -72,6 +73,7 @@ try{
               send('data',Array.from(new TextEncoder().encode(text)));
             }
             send('caughtUp');
+            if(scenario==='history')send('end');
           }
         }
         post({type:'response',id:m.id,data});
@@ -91,7 +93,7 @@ try{
     assert.equal(result.row,0,scenario+' prompt stays on first line');
     assert.equal(result.first,scenario==='silent'?'':'mac> ',scenario+' preserves zsh bytes without residual marker');
     const starts=await page.evaluate(()=>window.starts);
-    assert.equal(starts.length,['restore','restore-latest-size','candidate-opening'].includes(scenario)?0:1,scenario+' starts once');
+    assert.equal(starts.length,['restore','restore-latest-size','candidate-opening','history'].includes(scenario)?0:1,scenario+' starts once');
     if(starts.length)assert.equal(starts[0].cols,result.cols);
     if(!scenario.startsWith('restore'))assert.deepEqual(await page.evaluate(()=>window.resizes),[],scenario+' startup requires no corrective resize');
     if(scenario==='restore-latest-size'){
@@ -100,6 +102,13 @@ try{
       assert.equal((await page.evaluate(()=>window.resizes.at(-1))).cols,fitted);
     }
     if(scenario==='lost-receipt')assert(await page.evaluate(()=>window.reads>0));
+    if(scenario==='history'){
+      await child().getByRole('button',{name:'新建终端',exact:true}).click();
+      await page.waitForFunction(()=>window.created.length===1);
+      assert.deepEqual((await page.evaluate(()=>window.created[0])).params,{},'A history page creates a fresh terminal without replaying its original command');
+      await child().getByRole('button',{name:'新建终端',exact:true}).click();
+      await page.waitForFunction(()=>window.created.length===2);
+    }
     assert.deepEqual(errors,[]);releaseFont();await page.close();
     console.log('Terminal startup passed: '+scenario);
   }

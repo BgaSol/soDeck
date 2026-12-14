@@ -847,4 +847,42 @@ async fn openssh_files_plugin() {
         )
         .unwrap();
     f.core.shutdown().unwrap();
+    configuration_file_pages_keep_original_document().await;
+}
+
+async fn configuration_file_pages_keep_original_document() {
+    let f=Fixture::new();
+    let port=std::env::var("SODECK_TEST_SSH_PORT").unwrap().parse().unwrap();
+    let server=f.server("127.0.0.1",port,json!([]));
+    let mut change=configuration_draft(&f,&server,port);
+    change["draft"]["username"]=json!(std::env::var("SODECK_TEST_SSH_USER").unwrap());
+    change["draft"]["authentication"]=json!({"type":"privateKey","privateKeyPath":std::env::var("SODECK_TEST_SSH_KEY").unwrap(),"secret":{"action":"clear"}});
+    f.change(change);
+    let old=connected(&f,&server).await.context.unwrap();
+    f.core.load(std::path::Path::new(&std::env::var("SODECK_TEST_FILES_PLUGIN").unwrap())).unwrap();
+    let remote=f.path.join("connection-original.txt");std::fs::write(&remote,b"original-file-content\n").unwrap();let path=remote.to_str().unwrap().replace('\\',"/");
+    let (token,id)=file_editor(&f,&old,&path);
+    let document=fd(&f.core,&token,&id,json!({"action":"document.load","path":path})).await.unwrap();
+    let mut change=configuration_draft(&f,&server,port);
+    change["draft"]["host"]=json!("localhost");
+    change["draft"]["authentication"]=json!({"type":"privateKey","privateKeyPath":std::env::var("SODECK_TEST_SSH_KEY").unwrap(),"secret":{"action":"keep","remember":true}});
+    let op=apply_configuration(&f,change,"discard").await;
+    assert_eq!(op.phase,sodeck::lifecycle::Phase::Completed,"{:?}",op.error);
+    assert_eq!(op.configuration_apply.unwrap().targets[0].state,"connected");
+    let current=f.core.connection_views()[0].context.clone().unwrap();assert_ne!(old,current);
+    let original=fd(&f.core,&token,&id,json!({"action":"draft.chunk","draftRef":document["draftRef"],"offset":"0"})).await.unwrap();
+    assert_eq!(serde_json::from_value::<Vec<u8>>(original["data"].clone()).unwrap(),b"original-file-content\n");
+    assert!(fd(&f.core,&token,&id,json!({"action":"save.start","requestId":"must-not-write","sequence":"1","expectedContext":old,"expectedDraftRef":document["draftRef"]})).await.is_err());
+    std::fs::write(&remote,b"new-target-content\n").unwrap();
+    let (new_token,new_id)=file_editor(&f,&current,&path);assert_ne!(new_id,id);
+    let fresh=fd(&f.core,&new_token,&new_id,json!({"action":"document.load","path":path})).await.unwrap();
+    let bytes=fd(&f.core,&new_token,&new_id,json!({"action":"draft.chunk","draftRef":fresh["draftRef"],"offset":"0"})).await.unwrap();
+    assert_eq!(serde_json::from_value::<Vec<u8>>(bytes["data"].clone()).unwrap(),b"new-target-content\n");
+    let export=f.path.join("original-export.txt");
+    let (_,task)=f.core.files_export_begin("main",&token,&json!({"id":id,"requestId":"history-export","sequence":"1","expectedDraftRef":document["draftRef"]})).unwrap();
+    let result=f.core.files_export_finish(task.unwrap(),Ok(Some(export.clone()))).await;assert_eq!(result["state"],"completed","{result}");
+    assert_eq!(std::fs::read(export).unwrap(),b"original-file-content\n");
+    let close=f.core.ui_close_prepare("main",vec![current.workspace_id],None).unwrap();
+    f.core.ui_close_finish(close["token"].as_str().unwrap(),serde_json::from_value(close["views"].clone()).unwrap(),"discard").unwrap();
+    f.core.shutdown().unwrap();
 }

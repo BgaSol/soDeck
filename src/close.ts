@@ -6,10 +6,10 @@ import type { HostTabTarget, TabTarget } from './tab-navigation';
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { escape as e } from "./ui";
 
-export type CloseTarget = {kind:"views";ids:string[]} | {kind:"workspace";id:string} | {kind:"host";id:string} | {kind:"group";id:string;workspaceId:string} | {kind:"window";id:string} | {kind:"application";action:"exit"|"restart"|"installAndRestart"|"applyUpdates"};
+export type CloseTarget = {kind:"connections";ids:string[]} | {kind:"views";ids:string[]} | {kind:"workspace";id:string} | {kind:"host";id:string} | {kind:"group";id:string;workspaceId:string} | {kind:"window";id:string} | {kind:"application";action:"exit"|"restart"|"installAndRestart"|"applyUpdates"};
 export interface CloseDraft {id:string;title:string;dirty:boolean;busy:boolean;error?:string}
 export type ExpectedTab = {kind:'host';target:HostTabTarget} | {kind:'page';target:TabTarget};
-interface Operation {updateSummary?:{prepared:string[];interrupted:string[]};id:string;window:string;target:CloseTarget;phase:string;failedStage?:string;revision:number;inputRound:number;decisionRevision:number;decision?:string;workspaces:string[];views:string[];inputs:Record<string,unknown|null>;dirty:CloseDraft[];error?:string;adoptedBy?:string}
+interface Operation {configurationApply?:{saved:boolean;targets:{serverId:string;endpoint:string;state:string;error?:string}[]};updateSummary?:{prepared:string[];interrupted:string[]};id:string;window:string;target:CloseTarget;phase:string;failedStage?:string;revision:number;inputRound:number;decisionRevision:number;decision?:string;workspaces:string[];views:string[];inputs:Record<string,unknown|null>;dirty:CloseDraft[];error?:string;adoptedBy?:string}
 type Call = <T>(command:string,args?:Record<string,unknown>)=>Promise<T>;
 export type HostInputs = (decision:"collect"|"save"|"discard",operationId:string)=>Promise<CloseDraft[]>;
 
@@ -24,6 +24,7 @@ export class CloseCoordinator {
   private listeners:UnlistenFn[]=[];
   private dialog?:HTMLDialogElement;
   private dialogOperation?:string;
+  private applyProgress?:HTMLElement;
   private disposed=false;
   private timer?:ReturnType<typeof setInterval>;
   hostInputs:HostInputs=async()=>[];
@@ -64,13 +65,19 @@ export class CloseCoordinator {
   private receive(op:Operation) {
     if(this.disposed||(!(this.windowId() in op.inputs)&&op.window!==this.windowId()))return;
     if((this.operations.get(op.id)?.revision??0)>op.revision)return;
+    const previous=this.operations.get(op.id);
     this.operations.set(op.id,op);
     const reportKey=`${op.id}/${op.inputRound}`;
     for(const key of this.reporting.keys())if(key.startsWith(`${op.id}/`)&&key!==reportKey)this.reporting.delete(key);
     for(const key of this.reports.keys())if(key.startsWith(`${op.id}/`)&&key!==reportKey)this.reports.delete(key);
     const terminal=["completed","aborted"].includes(op.phase)||Boolean(op.adoptedBy);
     this.updateBlock();
+    this.paintApplyProgress();
     if(terminal) {
+      if(op.configurationApply?.saved&&previous&&!['completed','aborted'].includes(previous.phase)){
+        const failed=op.configurationApply.targets.filter(target=>target.state==='failed');
+        if(failed.length)this.notify(t('connectionChange.partial',{count:failed.length},'{count} 台服务器重新连接失败；配置已保存，可在连接页重试'));
+      }
       this.automaticDecisions.delete(op.id);
       if(this.dialogOperation===op.id)this.dismissDialog();
       for(const key of this.reporting.keys())if(key.startsWith(`${op.id}/`))this.reporting.delete(key);
@@ -80,6 +87,14 @@ export class CloseCoordinator {
     }
     if(op.inputs[this.windowId()]===null && (op.phase==="preparing"||op.decision))void this.report(op);
     if(op.window===this.windowId() && op.phase!=="preparing")this.paint(op);
+  }
+  private paintApplyProgress(){
+    const operations=[...this.operations.values()].filter(op=>op.window===this.windowId()&&op.configurationApply?.saved&&op.phase==='cleaning'&&!op.adoptedBy);
+    if(!operations.length){this.applyProgress?.remove();this.applyProgress=undefined;return;}
+    if(!this.applyProgress){this.applyProgress=document.createElement('aside');this.applyProgress.className='configuration-apply-progress connection-card';this.applyProgress.setAttribute('aria-label',t('connectionChange.progress',{},'连接配置生效进度'));document.body.append(this.applyProgress);
+      this.applyProgress.addEventListener('click',event=>{const id=(event.target as Element).closest<HTMLElement>('[data-apply-cancel]')?.dataset.applyCancel;const op=id?this.operations.get(id):undefined;if(op)void this.decide(op,'cancel');});}
+    const labels:Record<string,string>={pending:t('connectionChange.pending',{},'等待切换'),connecting:t('connectionChange.connecting',{},'正在连接'),connected:t('connectionChange.connected',{},'已连接'),failed:t('connectionChange.failed',{},'连接失败'),cancelled:t('connectionChange.cancelledAttempt',{},'已取消')};
+    updateDOM(this.applyProgress,operations.map(op=>`<div data-dom-key="${e(op.id)}"><p role="status">${ht('connectionChange.switching',{},'配置已保存，正在结束旧资源并重新连接…')}</p><details><summary>${ht('connectionChange.resultCount',{count:op.configurationApply!.targets.filter(t=>t.state==='connected').length,total:op.configurationApply!.targets.length},'{count}/{total} 台已连接')}</summary><ul>${op.configurationApply!.targets.map(target=>`<li>${e(target.endpoint)} · ${e(labels[target.state]??target.state)}${target.error?` · ${e(target.error)}`:''}</li>`).join('')}</ul></details><button data-apply-cancel="${e(op.id)}">${ht('connectionChange.cancelRemaining',{},'取消未完成重连')}</button></div>`).join(''));
   }
   private report(op:Operation) {
     const key=`${op.id}/${op.inputRound}`;
@@ -114,8 +129,9 @@ export class CloseCoordinator {
     return false;
   }
   private paint(op:Operation) {
+    if(op.configurationApply?.saved&&op.phase==='cleaning'){if(this.dialogOperation===op.id)this.dismissDialog();return;}
     // A clean tab close needs no modal: even a brief dialog blurs input inside an iframe.
-    if(!this.dialog&&!op.error&&!op.dirty.length&&op.phase!=='failed'&&this.automaticDecisions.get(op.id)!=='failed'&&(op.target.kind==='views'||op.target.kind==='host')) {
+    if(!this.dialog&&!op.error&&!op.dirty.length&&op.phase!=='failed'&&this.automaticDecisions.get(op.id)!=='failed'&&(op.target.kind==='views'||op.target.kind==='host'||op.target.kind==='connections')) {
       if(op.phase==='deciding'&&!op.decision&&this.automaticDecisions.get(op.id)!==op.decisionRevision){
         this.automaticDecisions.set(op.id,op.decisionRevision);void this.decide(op,'discard');
       }
@@ -143,8 +159,8 @@ export class CloseCoordinator {
     const restarting = op.target.kind === "application" && op.target.action !== "exit";
     const interruption = op.updateSummary?.interrupted.length ? `<p>${ht("close.updates.that.are.not.ready.will.pause.and",{},"尚未准备好的更新将中断，重新打开后继续：")}</p><ul>${op.updateSummary.interrupted.map(name=>`<li>${e(name)}</li>`).join("")}</ul>` : "";
     const prepared = restarting && op.updateSummary?.prepared.length ? `<p>${ht("close.apply.now",{},"本次应用：")}</p><ul>${op.updateSummary.prepared.map(name=>`<li>${e(name)}</li>`).join("")}</ul><p>${ht("close.current.connections.and.tasks.will.end",{},"当前连接和任务会结束。")}</p>` : "";
-    const title = op.target.kind === "application" ? restarting ? t("close.restart.and.apply",{},"重启并应用") : t("close.close.application",{},"关闭应用") : op.target.kind === "window" ? t("close.close.window",{},"关闭窗口") : op.target.kind === "host" ? t("close.close.server.tab",{},"关闭服务器标签") : op.target.kind === "workspace" ? t("close.close.workspace",{},"关闭工作区") : t("close.close.component.page",{},"关闭组件页面");
-    updateDOM(this.dialog,`<h2>${title}</h2><p role="status">${labels[op.phase]??t("close.closing",{},"正在关闭…")}</p>${prepared}${interruption}${op.error?`<p class="error-box" role="alert">${e(op.error)}</p>`:""}<ul>${op.dirty.map(v=>`<li>${e(v.title)}${v.busy?t("close.task.running",{}," · 任务运行中"):""}${v.error?` · ${e(v.error)}`:""}</li>`).join("")}</ul><footer>${op.phase==="preparing"||op.phase==="deciding"?`<button data-decision="cancel">${ht("close.cancel",{},"取消")}</button>${op.phase==="deciding"&&!op.decision?`<button data-decision="discard">${op.dirty.length ? t("close.discard.and.close",{},"放弃并关闭") : restarting ? t("close.restart.and.apply",{},"重启并应用") : t("close.continue.quitting",{},"继续退出")}</button>${op.dirty.length ? `<button class="primary" data-decision="save" ${op.error?"disabled":""}>${ht("close.save.and.close",{},"保存并关闭")}</button>` : ""}`:""}`:op.phase==="failed"?`<button data-decision="retry">${ht("close.continue.closing",{},"继续完成关闭")}</button>${op.target.kind!=="application"||op.failedStage==="finalizing"?`<button data-decision="exit">${ht("close.quit.application",{},"退出应用")}</button>`:""}`:""}</footer>`);if(entering)enterMotion(this.dialog);
+    const title = op.target.kind === "connections" ? t("connectionChange.title",{},"保存并重新连接") : op.target.kind === "application" ? restarting ? t("close.restart.and.apply",{},"重启并应用") : t("close.close.application",{},"关闭应用") : op.target.kind === "window" ? t("close.close.window",{},"关闭窗口") : op.target.kind === "host" ? t("close.close.server.tab",{},"关闭服务器标签") : op.target.kind === "workspace" ? t("close.close.workspace",{},"关闭工作区") : t("close.close.component.page",{},"关闭组件页面");
+    updateDOM(this.dialog,`<h2>${title}</h2><p role="status">${op.configurationApply?(op.configurationApply.saved?t("connectionChange.switching",{},"配置已保存，正在结束旧资源并重新连接…"):t("connectionChange.protect",{},"处理未保存内容后，将结束旧连接；终端、传输和代理会中断。")):labels[op.phase]??t("close.closing",{},"正在关闭…")}</p>${prepared}${interruption}${op.error?`<p class="error-box" role="alert">${e(op.error)}</p>`:""}<ul>${op.dirty.map(v=>`<li>${e(v.title)}${v.busy?t("close.task.running",{}," · 任务运行中"):""}${v.error?` · ${e(v.error)}`:""}</li>`).join("")}</ul><footer>${op.phase==="preparing"||op.phase==="deciding"?`<button data-decision="cancel">${ht("close.cancel",{},"取消")}</button>${op.phase==="deciding"&&!op.decision?`<button data-decision="discard" ${op.configurationApply&&op.error?"disabled":""}>${op.configurationApply?t("connectionChange.discard",{},"放弃修改、停止任务并保存重连"):op.dirty.length ? t("close.discard.and.close",{},"放弃并关闭") : restarting ? t("close.restart.and.apply",{},"重启并应用") : t("close.continue.quitting",{},"继续退出")}</button>${op.dirty.length ? `<button class="primary" data-decision="save" ${op.error?"disabled":""}>${op.configurationApply?ht("connectionChange.saveDrafts",{},"保存到原服务器并重新连接"):ht("close.save.and.close",{},"保存并关闭")}</button>` : ""}`:""}`:op.phase==="failed"?`<button data-decision="retry">${op.configurationApply?ht("connectionChange.continue",{},"继续清理与连接"):ht("close.continue.closing",{},"继续完成关闭")}</button>${!op.configurationApply&&(op.target.kind!=="application"||op.failedStage==="finalizing")?`<button data-decision="exit">${ht("close.quit.application",{},"退出应用")}</button>`:""}`:""}${op.configurationApply?.saved&&!["completed","aborted"].includes(op.phase)?`<button data-decision="cancel">${ht("connectionChange.cancelRemaining",{},"取消未完成重连")}</button>`:""}</footer>`);if(entering)enterMotion(this.dialog);
     if(op.phase==="deciding"&&!op.decision&&!op.error&&!op.dirty.length&&!op.updateSummary?.interrupted.length&&this.automaticDecisions.get(op.id)!=='failed')void this.decide(op,"discard");
     if(focus)this.dialog.querySelector<HTMLButtonElement>(`[data-decision="${CSS.escape(focus)}"]`)?.focus();
   }
@@ -156,5 +172,5 @@ export class CloseCoordinator {
     if(this.dialog){exitMotion(this.dialog);this.dialog.close();this.dialog.remove();}
     this.dialog=undefined;this.dialogOperation=undefined;
   }
-  dispose(){this.stopLocale();this.disposed=true;clearInterval(this.timer);this.listeners.forEach(fn=>fn());this.dismissDialog();this.automaticDecisions.clear();this.reporting.clear();this.reports.clear();this.operations.clear();}
+  dispose(){this.stopLocale();this.disposed=true;clearInterval(this.timer);this.listeners.forEach(fn=>fn());this.dismissDialog();this.applyProgress?.remove();this.automaticDecisions.clear();this.reporting.clear();this.reports.clear();this.operations.clear();}
 }

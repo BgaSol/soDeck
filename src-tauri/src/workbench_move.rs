@@ -1260,8 +1260,12 @@ impl AppCore {
                 return Err("交接期间关闭状态已改变".into());
             }
             for (id, context, instance) in &t.identities {
-                workspaces.validate_identity(context)?;
                 let v = ui.resource_view(id)?;
+                if v.ended_target.is_none() {
+                    workspaces.validate_identity(context)?;
+                } else if !workspaces.ids().contains(&context.workspace_id) {
+                    return Err("工作台已关闭".into());
+                }
                 if &v.context != context
                     || &v.plugin_instance_id != instance
                     || ui

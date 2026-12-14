@@ -25,6 +25,7 @@ pub struct EditorView {
     observed: u64,
     query: u64,
     opening: bool,
+    connection_ended: bool,
     facts: Value,
 }
 impl EditorView {
@@ -46,11 +47,13 @@ impl EditorView {
             observed: 0,
             query: 0,
             opening: false,
+            connection_ended: false,
             facts: Value::Null,
         }
     }
     fn update_dirty(&mut self) {
-        self.dirty = self.revision != self.saved || self.edit_revision != self.staged_edit_revision;
+        self.dirty = !self.connection_ended
+            && (self.revision != self.saved || self.edit_revision != self.staged_edit_revision);
     }
     fn project(&mut self, facts: &Value, query: u64) {
         if query < self.observed {
@@ -70,7 +73,7 @@ impl EditorView {
         self.update_dirty();
     }
     fn response(&self, data: Option<Value>) -> Value {
-        json!({"data":data.unwrap_or_else(||json!({"fileId":self.id,"path":self.path,"cursor":self.cursor,"scroll":self.scroll,"revision":self.revision,"editRevision":self.edit_revision,"editorState":self.editor_state})),"metadata":{"title":self.title,"dirty":self.dirty,"busy":self.busy}})
+        json!({"data":data.unwrap_or_else(||json!({"fileId":self.id,"connectionEnded":self.connection_ended,"path":self.path,"cursor":self.cursor,"scroll":self.scroll,"revision":self.revision,"editRevision":self.edit_revision,"editorState":self.editor_state})),"metadata":{"title":self.title,"dirty":self.dirty,"busy":self.busy}})
     }
     fn require_staged(&self) -> Result<(), String> {
         if self.edit_revision != self.staged_edit_revision {
@@ -348,7 +351,15 @@ impl EditorHost {
             }
             return Ok(json!({}));
         }
-        entry.lock().unwrap().context = p["context"].clone();
+        if entry.lock().unwrap().context != p["context"] {
+            return Err("编辑视图的连接上下文已改变".into());
+        }
+        if method == "ui.endConnection" {
+            let mut v = entry.lock().unwrap();
+            v.connection_ended = true;
+            v.update_dirty();
+            return Ok(v.response(None));
+        }
         let mut result = None;
         match method {
             "ui.createView" | "ui.getView" => {}
@@ -365,6 +376,9 @@ impl EditorHost {
                 }
                 let v = entry.lock().unwrap().clone();
                 if method == "ui.save" && v.dirty && !v.busy {
+                    if v.connection_ended {
+                        return Err("原连接已结束，不能继续保存".into());
+                    }
                     v.require_staged()?;
                     before_write(&p["context"], &v.path)?;
                     if job["state"] == "unknown" {

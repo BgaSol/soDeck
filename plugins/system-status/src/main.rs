@@ -87,7 +87,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 a.mount(id, &p["context"])?;
             }
-            "ui.disposeView" => {
+            "ui.disposeView" | "ui.endConnection" => {
                 a.views.remove(id);
                 return Ok(json!({}));
             }

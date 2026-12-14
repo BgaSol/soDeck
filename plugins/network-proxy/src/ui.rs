@@ -51,7 +51,7 @@ pub fn handle(
         service.context(id, context);
         return service.response(id);
     }
-    if method == "ui.disposeView" {
+    if method == "ui.disposeView" || method == "ui.endConnection" {
         service.dispose(id);
         return Ok(json!({}));
     }

@@ -10,6 +10,7 @@ use tokio::sync::Notify;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum StopIntent {
     Manual,
+    ConfigurationChanged,
     Lifecycle,
     Attempt,
 }
@@ -222,6 +223,8 @@ impl EndTracker {
         let reason = if let Some(intent) = intent {
             Failure::new(if intent == StopIntent::Manual {
                 "manualDisconnect"
+            } else if intent == StopIntent::ConfigurationChanged {
+                "configurationChanged"
             } else {
                 "applicationClosed"
             })

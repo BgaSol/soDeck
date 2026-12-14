@@ -145,7 +145,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if matches!(method, "ui.beforeClose" | "ui.save") {
             return Ok(json!({"allow":true}));
         }
-        if method == "ui.disposeView" {
+        if method == "ui.disposeView" || method == "ui.endConnection" {
             app.dispose(view, &p["context"])?;
             return Ok(json!({}));
         }

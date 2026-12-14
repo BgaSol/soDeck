@@ -21,7 +21,9 @@ impl AppCore {
                 )
             })?;
         let v = state.ui.resource_view(&s.view)?;
-        state.workspaces.validate_identity(&v.context)?;
+        if v.ended_target.is_none() {
+            state.workspaces.validate_identity(&v.context)?;
+        }
         if state.ui.workspaces[&v.context.workspace_id]
             .view_window(&v.id)
             .as_deref()
@@ -429,7 +431,7 @@ impl AppCore {
             },
         );
         Ok(
-            json!({"inputEpoch":token,"surfaceId":token,"view":view,"data":data["data"],"readOnly":candidate,"capabilities":{"viewRead":true}}),
+            json!({"inputEpoch":token,"surfaceId":token,"view":view,"data":data["data"],"readOnly":candidate,"connectionEnded":view.ended_target.is_some(),"capabilities":{"viewRead":true}}),
         )
     }
     pub fn ui_surface_ready(&self, window: &str, token: &str) -> Result<(), String> {

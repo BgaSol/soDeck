@@ -153,6 +153,10 @@ impl AppCore {
                 o.ended_at = Some(crate::core::now());
                 o.error = Some("窗口已消失，关闭已取消；页面与任务已恢复".into());
             } else {
+                if o.configuration_apply.is_some() {
+                    o.cancel = true;
+                    continue;
+                }
                 continuing.extend(
                     o.views
                         .iter()

@@ -94,6 +94,12 @@ Shell 拥有当前管理页/工作台导航意图及应用快照、网络计量�
 
 宿主内部 `change_catalog` 的 `saveServer.draft.copyFromId` 是可选凭据来源，仅允许 `id` 为空且 `authentication.secret.action` 为 `keep` 的新增服务器使用；缺省或 null 保持普通新增/编辑行为。核心在接受的目录修订内校验来源 SSH 资料存在、认证方式与私钥路径匹配且有可用密码/口令，从来源 ID 读取后按目标 remember 复制到目标 ID 的持久或运行期存储；主机、端口、账号和路径可修改。来源不被移动或修改，后续目标凭据各自独立；目录/标签与运行期映射一次提交，失败均不提交。字段只用于本次提交，不持久化、不给插件或公开目录返回，也不提供秘密读取接口；宿主已退役立即落盘的 `copyServer`，`copyProxy` 保留。此为核心捆绑宿主命令，不改变插件 RPC 或目录 schema。
 
+目录写入在 `servers/change.rs` 内分为私有候选准备与原子提交；规范化、Patch、凭据与标签处理共用实现。`connections/apply.rs` 扫描活跃 Attempt 的非敏感节点 ID／连接形状，再比较候选与当前有效认证；不保留已连接 Profile 的秘密副本，不发布凭据散列，主机信任范围保持原语义。
+
+配置切换复用 lifecycle 的 Operation、范围冻结、输入与指定保存、回执及真实资源排空。工作区进入新 Context，历史阅读 View 保留原 Context 和目标摘要；显示归属由 workspaceId／Host／Group 确定，远端资格仍检查活动 Context，不能改写 Owner 迁移资源。正常目录入口拒绝没有此操作的活跃连接参数修改。
+
+终端 Replay、文件 Document 和原任务回执留在原资源中，远端停止与最终页面释放分开；第二次切换不回收更早历史页。历史页不参与新连接的 perResource 去重／后台初始化；桌面打开页面的请求键包含完整 Context，不能只按 workspaceId 去重。跨域锁顺序保持 `servers → connections.registry → workbench`，磁盘 IO、RPC 和等待不持有 workbench／连接注册表锁。功能见[连接](features/connections.md#修改资料后生效)，声明见[插件 API](plugin-api.md#连接结束与页面保留)。
+
 Owner/Context、任务结束和 UI 输入权是不同约束：
 
 - [resource_owner.rs](../src-tauri/src/resource_owner.rs) 校验资源调用者及当前接纳状态。

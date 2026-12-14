@@ -10,10 +10,10 @@ impl AppCore {
             false
         }
     }
-    fn operation(&self, id: &str) -> Operation {
+    pub(crate) fn operation(&self, id: &str) -> Operation {
         self.ui_state().lifecycle.operations[id].clone()
     }
-    fn close_views(&self, id: &str) -> Vec<View> {
+    pub(crate) fn close_views(&self, id: &str) -> Vec<View> {
         let ui = self.ui_state();
         ui.lifecycle.operations[id]
             .views
@@ -21,7 +21,7 @@ impl AppCore {
             .filter_map(|id| ui.resource_view(id).ok().cloned())
             .collect()
     }
-    fn close_mutate(&self, id: &str, change: impl FnOnce(&mut Operation)) {
+    pub(crate) fn close_mutate(&self, id: &str, change: impl FnOnce(&mut Operation)) {
         let progress = {
             let mut ui = self.ui_state();
             let op = ui.lifecycle.operations.get_mut(id).unwrap();
@@ -48,6 +48,9 @@ impl AppCore {
         self.close_changed(id);
     }
     pub(crate) fn close_abort(&self, id: &str) {
+        if self.operation(id).configuration_apply.is_some() {
+            self.close_mutate(id, |op| op.orphaned = false);
+        }
         if self.close_handed_off(id) {
             return;
         }
@@ -133,6 +136,9 @@ impl AppCore {
         }
         self.close_mutate(id, |o| {
             o.phase = Phase::Aborted;
+            if let Some(apply) = &mut o.configuration_apply {
+                apply.prepared = None;
+            }
             o.working = false;
             o.ended_at = Some(crate::core::now());
         });
@@ -151,7 +157,12 @@ impl AppCore {
             self.close_abort(id);
         }
     }
-    fn wait_calls(&self, id: &str, views: &[View], budget: Duration) -> Result<(), String> {
+    pub(crate) fn wait_calls(
+        &self,
+        id: &str,
+        views: &[View],
+        budget: Duration,
+    ) -> Result<(), String> {
         let deadline = Instant::now() + budget;
         while views.iter().any(|v| v.calls.active() > 0)
             || self
@@ -223,8 +234,25 @@ impl AppCore {
                 }
             }
         }
-        let mut dirty:Vec<Value>=self.close_views(id).iter().filter(|v|v.dirty||v.busy||v.error.is_some())
-            .map(|v|json!({"id":v.id,"title":v.title,"dirty":v.dirty,"busy":v.busy,"error":v.error})).collect();
+        let mut dirty: Vec<Value> = self
+            .close_views(id)
+            .iter()
+            .filter(|v| v.dirty || v.busy || v.error.is_some())
+            .map(|v| {
+                let title = op
+                    .configuration_apply
+                    .as_ref()
+                    .and_then(|apply| {
+                        apply
+                            .targets
+                            .iter()
+                            .find(|t| t.server_id == v.context.server_id)
+                    })
+                    .map(|t| format!("{} · {}", v.title, t.endpoint))
+                    .unwrap_or_else(|| v.title.clone());
+                json!({"id":v.id,"title":title,"dirty":v.dirty,"busy":v.busy,"error":v.error})
+            })
+            .collect();
         for (window, report) in op
             .inputs
             .iter()
@@ -255,6 +283,20 @@ impl AppCore {
         }
     }
     pub(crate) fn close_execute(&self, id: &str, decision: &str) {
+        if self
+            .operation(id)
+            .configuration_apply
+            .as_ref()
+            .is_some_and(|apply| !apply.saved)
+            && self.operation(id).orphaned
+        {
+            self.close_mutate(id, |op| {
+                op.orphaned = false;
+                op.cancel = true;
+            });
+            self.close_abort(id);
+            return;
+        }
         if self.close_handed_off(id) {
             return;
         }
@@ -266,7 +308,13 @@ impl AppCore {
                 o.phase = Phase::Cleaning;
             });
         }
-        if self.operation(id).cancel {
+        if self.operation(id).cancel
+            && !self
+                .operation(id)
+                .configuration_apply
+                .as_ref()
+                .is_some_and(|apply| apply.saved)
+        {
             self.close_abort(id);
             return;
         }
@@ -356,10 +404,18 @@ impl AppCore {
                 if self.operation(id).cancel {
                     return Err("关闭已取消".into());
                 }
+                if self.operation(id).configuration_apply.is_some() {
+                    self.commit_connection_configuration(id)?;
+                }
                 self.close_mutate(id, |o| {
                     o.phase = Phase::Cleaning;
                     o.error = None;
                 });
+            }
+            if self.operation(id).configuration_apply.is_some()
+                && self.operation(id).phase == Phase::Cleaning
+            {
+                return self.execute_connection_configuration(id);
             }
             if self.operation(id).phase == Phase::Cleaning {
                 self.finish_close_tool_returns(id)?;
@@ -589,7 +645,7 @@ impl AppCore {
                             }
                         }
                     }
-                    Target::Views { .. } => {}
+                    Target::Views { .. } | Target::Connections { .. } => {}
                 }
                 if !matches!(op.target, Target::Views { .. }) {
                     for workspace in &op.ending_workspaces {

@@ -31,6 +31,7 @@ pub(crate) struct Terminal {
     cancel: CancellationToken,
     tasks: Arc<crate::resource_tasks::Tasks>,
     next_input: Mutex<HashMap<String, u64>>,
+    retired: std::sync::atomic::AtomicBool,
 }
 impl Terminal {
     fn enqueue_write(&self, data: Vec<u8>) -> Result<oneshot::Receiver<InputOutcome>, String> {
@@ -103,10 +104,24 @@ impl Terminals {
             .find(|(_, t)| t.owner.view == view)
             .map(|(id, t)| (id.clone(), t.output.clone()))
     }
+    pub(crate) fn retire(&self, matches: impl Fn(&Owner) -> bool) {
+        for t in self
+            .entries
+            .lock()
+            .unwrap()
+            .values()
+            .filter(|t| matches(&t.owner))
+        {
+            t.retired.store(true, std::sync::atomic::Ordering::Release);
+            t.tasks.close();
+            t.cancel.cancel();
+        }
+    }
     pub(crate) fn cancel(&self, matches: impl Fn(&Owner) -> bool) {
         let mut entries = self.entries.lock().unwrap();
         entries.retain(|_, t| {
             if matches(&t.owner) {
+                t.retired.store(false, std::sync::atomic::Ordering::Release);
                 t.tasks.close();
                 t.cancel.cancel();
                 !t.tasks.finished()
@@ -117,7 +132,11 @@ impl Terminals {
     }
     pub(crate) fn pending(&self, matches: impl Fn(&Owner) -> bool) -> usize {
         let mut entries = self.entries.lock().unwrap();
-        entries.retain(|_, t| !t.cancel.is_cancelled() || !t.tasks.finished());
+        entries.retain(|_, t| {
+            t.retired.load(std::sync::atomic::Ordering::Acquire)
+                || !t.cancel.is_cancelled()
+                || !t.tasks.finished()
+        });
         entries
             .values()
             .filter(|t| matches(&t.owner) && !t.tasks.finished())
@@ -268,7 +287,11 @@ impl AppCore {
         let output = Arc::new(Replay::journaled_localized(recovery, Arc::downgrade(self))?);
         let admission = self.resource_admission(&owner)?;
         let mut entries = self.terminals.entries.lock().unwrap();
-        entries.retain(|_, terminal| !terminal.cancel.is_cancelled() || !terminal.tasks.finished());
+        entries.retain(|_, terminal| {
+            terminal.retired.load(std::sync::atomic::Ordering::Acquire)
+                || !terminal.cancel.is_cancelled()
+                || !terminal.tasks.finished()
+        });
         if let Some((id, _)) = entries
             .iter()
             .find(|(_, t)| t.owner.view == view && t.owner.instance == instance)
@@ -292,6 +315,7 @@ impl AppCore {
             cancel: execution.cancel.clone(),
             tasks: Arc::new(crate::resource_tasks::Tasks::default()),
             next_input: Mutex::new(HashMap::new()),
+            retired: std::sync::atomic::AtomicBool::new(false),
         });
         let task = terminal.tasks.enter_localized(self.locale().language)?;
         entries.insert(id.clone(), terminal.clone());
@@ -392,8 +416,17 @@ impl AppCore {
                 let window = window.to_string();
                 let token = token.to_string();
                 let check = token.clone();
-                let task = terminal.tasks.enter_localized(self.locale().language)?;
-                let cancel = terminal.cancel.clone();
+                let retired = terminal.retired.load(std::sync::atomic::Ordering::Acquire);
+                let task = if retired {
+                    None
+                } else {
+                    Some(terminal.tasks.enter_localized(self.locale().language)?)
+                };
+                let cancel = if retired {
+                    CancellationToken::new()
+                } else {
+                    terminal.cancel.clone()
+                };
                 tauri::async_runtime::spawn(async move {
                     let _task = task;
                     tokio::select! {biased; _=cancel.cancelled()=>{}, _=output.subscribe(token, sink, move || {
@@ -529,6 +562,7 @@ mod tests {
                 cancel: execution.cancel.clone(),
                 tasks: Arc::new(crate::resource_tasks::Tasks::default()),
                 next_input: Mutex::new(HashMap::new()),
+                retired: std::sync::atomic::AtomicBool::new(false),
             },
             rx,
         )

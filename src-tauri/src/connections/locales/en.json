@@ -126,5 +126,8 @@
   "end.expired": "This disconnection record expired. Check the current connection state.",
   "end.internalError.summary": "Connection handling failed",
   "end.internalError.explanation": "The core could not finish connection handling normally.",
-  "end.internalError.hint": "Try reconnecting. Copy diagnostics if this repeats."
+  "end.internalError.hint": "Try reconnecting. Copy diagnostics if this repeats.",
+  "end.configurationChanged.summary": "Connection configuration changed",
+  "end.configurationChanged.explanation": "SoDeck ended the original connection to apply the saved configuration.",
+  "end.configurationChanged.hint": "The connection uses the saved configuration. Previous operations are not replayed."
 }

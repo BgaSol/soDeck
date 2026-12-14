@@ -1,5 +1,5 @@
 //! Local server directory. This module does not open network connections.
-mod change;
+pub(crate) mod change;
 pub(crate) mod connection_profile;
 mod localization;
 mod managed_keys;
@@ -161,6 +161,7 @@ pub(crate) struct ServerStore {
     sessions: HashMap<String, String>,
     pub error: Option<String>,
     load_error: Option<LoadError>,
+    migration_pending: bool,
 }
 impl ServerStore {
     pub(crate) fn workspace_names(&self) -> HashMap<String, String> {
@@ -237,7 +238,12 @@ impl ServerStore {
         let error = load_error
             .as_ref()
             .map(|e| Self::load_error_message(e, Language::ZhCn));
+        let migration_pending = fs::read(&path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+            .is_some_and(|value| value["schemaVersion"] == 1);
         let store = Self {
+            migration_pending,
             path,
             catalog,
             sessions: HashMap::new(),
@@ -316,6 +322,7 @@ impl ServerStore {
         write_json(language, &self.path, &c)?;
         self.catalog = c;
         self.sessions = sessions;
+        self.migration_pending = false;
         Ok(())
     }
 }
@@ -399,6 +406,20 @@ impl AppCore {
             return Err(text(language, "catalog.closing", json!({}), "应用正在关闭"));
         }
         let mut store = self.servers.lock().unwrap();
+        if self
+            .connections
+            .views()
+            .iter()
+            .any(|v| matches!(v.state.as_str(), "connected" | "connecting"))
+            || self
+                .ui_state()
+                .lifecycle
+                .operations
+                .values()
+                .any(|op| op.configuration_apply.is_some() && !op.phase.terminal())
+        {
+            return Err("连接仍在使用，请先关闭工作区后恢复目录".into());
+        }
         if store.error.is_none() {
             return Err(text(
                 language,
@@ -467,7 +488,7 @@ fn effective_secret(
 }
 
 impl AppCore {
-    fn publish_catalog_changed(&self) {
+    pub(crate) fn publish_catalog_changed(&self) {
         self.changed();
         self.workspace_changed();
         self.event("server-catalog-changed", Value::Null);

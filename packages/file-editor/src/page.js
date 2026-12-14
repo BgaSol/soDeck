@@ -16,6 +16,7 @@ export function mountRemoteFileEditor({root,mount,configureDownloads}) {
  let id,codeEditor,status,transfers,cancelButton,eol='\n',bom=false,loaded=false,positionTimer,draft,saveRequest,exportRequest,saveSequence=0n,exportSequence=0n,flushTicket=0;
  const jobWatches=new Map();
  const request=(method,params)=>sodeck.request(method,params);
+ let connectionEnded=false;
  let activated=false,readOnly=false,transferFrozen=false,composing=false,mountData;
  let settingsSnapshot,settingsEpoch=0,disposed=false,statusMessage;
  async function applySettings(snapshot,force=false){
@@ -39,13 +40,13 @@ export function mountRemoteFileEditor({root,mount,configureDownloads}) {
   const result=await request('data',{op:'files',id,action,...args});
   return result;
  };
- const event=args=>!activated||readOnly||transferFrozen?(args.action==='navigation'?Promise.resolve({}):Promise.reject(new Error(t('page.transfer')))):request('event',args);
+ const event=args=>!activated||readOnly||transferFrozen||connectionEnded?(args.action==='navigation'?Promise.resolve({}):Promise.reject(new Error(t('page.transfer')))):request('event',args);
  function message(text,error=false){statusMessage=undefined;if(status){setMotionText(status,text);status.classList.toggle('error',error);}if(error)void event({action:'error',message:String(text).slice(0,2048)}).catch(()=>{});}
  function showState(key,args={}){message(t(key,args));statusMessage={key,args};}
  function perform(fn){return Promise.resolve().then(fn).catch(e=>message(e.message,true));}
  const size=n=>n==null?'':Number(n)<1024?`${n} B`:`${(Number(n)/1024).toFixed(1)} KiB`;
  function button(key,fn,cls=''){const b=document.createElement('button');b.dataset.editorAction=key;b.textContent=t(key);b.className='sd-control '+cls;b.addEventListener('click',()=>void perform(fn));return b;}
- async function project(){if(loaded)await event({action:'editorState',editRevision:draft.state().revision});}
+ async function project(){if(loaded&&!connectionEnded)await event({action:'editorState',editRevision:draft.state().revision});}
  async function watchJob(kind,operation){
   clearTimeout(jobWatches.get(kind)?.timer);
   const watch={};jobWatches.set(kind,watch);if(cancelButton)cancelButton.hidden=false;
@@ -82,7 +83,7 @@ export function mountRemoteFileEditor({root,mount,configureDownloads}) {
  }
  async function download(target){await transfers.download([target]);}
  function encoded(){return codeEditor.bytes();}
- async function flushPosition(){clearTimeout(positionTimer);if(codeEditor&&activated&&!readOnly&&!transferFrozen)await event({action:'position',cursor:codeEditor.selection().active,scroll:Math.round(codeEditor.editor.getScrollTop()),editorState:codeEditor.state()});}
+ async function flushPosition(){clearTimeout(positionTimer);if(codeEditor&&activated&&!connectionEnded&&!readOnly&&!transferFrozen)await event({action:'position',cursor:codeEditor.selection().active,scroll:Math.round(codeEditor.editor.getScrollTop()),editorState:codeEditor.state()});}
  function position(){clearTimeout(positionTimer);if(activated&&!transferFrozen)positionTimer=setTimeout(()=>void flushPosition().catch(()=>{}),150);}
  function stage(){draft?.change();}
  async function save(){
@@ -93,7 +94,7 @@ export function mountRemoteFileEditor({root,mount,configureDownloads}) {
  }
  function theme(tokens){for(const [name,value]of Object.entries(tokens||{}))document.documentElement.style.setProperty('--'+name,value);codeEditor?.theme(tokens||{});}
  async function init(m){
-  loaded=false;activated=false;readOnly=Boolean(m.readOnly);mountData=m;root.inert=readOnly;
+  loaded=false;activated=false;readOnly=Boolean(m.readOnly);connectionEnded=Boolean(m.connectionEnded||m.data.connectionEnded);mountData=m;root.inert=readOnly;
   settingsSnapshot=m.settings;
   id=m.data.fileId;theme(m.tokens);root.replaceChildren();
   status=document.createElement('div');status.className='status';status.setAttribute('role','status');
@@ -122,7 +123,7 @@ export function mountRemoteFileEditor({root,mount,configureDownloads}) {
    draft=createDraftSync({data,read:encoded,info,editRevision:m.data.editRevision||0,changed:()=>{void project().catch(e=>message(e.message,true));},error:e=>message(e.message,true)});
    codeEditor=new FileEditor({host:editorHost,footer,path:m.data.path,text:text.replaceAll('\r\n','\n'),bom,eol,state:m.data.editorState,cursor:m.data.cursor,scroll:m.data.scroll,notify:message,change:stage,position,save:()=>void perform(save)});codeEditor.theme(m.tokens||{});loaded=true;
    await applySettings(settingsSnapshot||{pageId:'editor',values:{font:{source:'preset',id:'jetbrains-mono'},fontSize:14,lineHeight:1.5,wordWrap:false,tabSize:4}},true);
-   codeEditor.readOnly(readOnly||!activated);editorHost.dataset.ready='true';
+   codeEditor.readOnly(connectionEnded||readOnly||!activated);editorHost.dataset.ready='true';
    message('UTF-8'+(bom?' BOM':'')+(eol==='\r\n'?' · CRLF':' · LF')+' · '+size(info.size));
   }
   sodeck.prepared(true,false);
@@ -141,6 +142,7 @@ export function mountRemoteFileEditor({root,mount,configureDownloads}) {
  addEventListener('sodeck:textMenuError',e=>message(e.detail,true));
  addEventListener('sodeck:focus',()=>codeEditor?.focus());
  addEventListener('sodeck:visibilityChanged',e=>{transfers?.visibility(e.detail.visible);codeEditor?.visibility(e.detail.visible);});
+ addEventListener('sodeck:connectionChanged',e=>{if(e.detail.connectionEnded){connectionEnded=true;codeEditor?.readOnly(true);for(const b of root.querySelectorAll('[data-editor-action="action.save"],[data-editor-action="action.download"]'))b.disabled=true;message(t('connection.changed'));}});
  addEventListener('sodeck:contextChanged',e=>{mountData.context=e.detail.context;transfers?.invalidate();message(t('connection.changed'));});
  addEventListener('sodeck:flush',async e=>{
   const ticket=++flushTicket;
@@ -149,19 +151,20 @@ export function mountRemoteFileEditor({root,mount,configureDownloads}) {
    if(e.detail.freeze===true){root.inert=true;codeEditor?.readOnly(true);}
    await draft?.flush();await project();await flushPosition();
    if(disposed||ticket!==flushTicket)return;
-   transferFrozen=e.detail.freeze===true;root.inert=readOnly||transferFrozen;codeEditor?.readOnly(readOnly||transferFrozen);
+   transferFrozen=e.detail.freeze===true;root.inert=readOnly||transferFrozen;codeEditor?.readOnly(connectionEnded||readOnly||transferFrozen);
    sodeck.flushed(e.detail.id);
   }catch(error){
    if(disposed||ticket!==flushTicket)return;
-   transferFrozen=false;root.inert=readOnly;codeEditor?.readOnly(readOnly);
+   transferFrozen=false;root.inert=readOnly;codeEditor?.readOnly(connectionEnded||readOnly);
    sodeck.flushed(e.detail.id,error.message);
   }
  });
  addEventListener('sodeck:surfaceReady',()=>{
-  activated=true;readOnly=false;transferFrozen=false;root.inert=false;codeEditor?.readOnly(false);
+  activated=true;readOnly=false;transferFrozen=false;root.inert=false;codeEditor?.readOnly(connectionEnded);
+  if(connectionEnded){for(const b of root.querySelectorAll('[data-editor-action="action.save"],[data-editor-action="action.download"]'))b.disabled=true;message(t('connection.changed'));}
   if(draft)void data('save.status').then(job=>{saveRequest=job.request||undefined;saveSequence=BigInt(job.draft?.saveSequence||saveSequence);if(saveRequest)return watchJob('save',saveRequest);}).catch(error=>message(error.message,true));
  });
- addEventListener('sodeck:transferCancelled',()=>{flushTicket++;transferFrozen=false;root.inert=readOnly;codeEditor?.readOnly(readOnly);});
+ addEventListener('sodeck:transferCancelled',()=>{flushTicket++;transferFrozen=false;root.inert=readOnly;codeEditor?.readOnly(connectionEnded||readOnly);});
  function dispose(){if(disposed)return;disposed=true;flushTicket++;settingsEpoch++;draft?.dispose();for(const watch of jobWatches.values())clearTimeout(watch.timer);clearTimeout(positionTimer);codeEditor?.dispose();transfers?.dispose();for(const [type,fn]of listeners)window.removeEventListener(type,fn);mounted=false;}
  addEventListener('sodeck:unmount',dispose);
  addEventListener('unload',dispose);

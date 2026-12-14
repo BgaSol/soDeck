@@ -4,7 +4,7 @@
   "description": "通过当前服务器建立本地 TCP 转发和 SOCKS5 代理，按规则查看连接与流量。",
   "icon": "network",
   "order": 30,
-  "apiVersion": "2.3",
+  "apiVersion": "2.4",
   "binary": "sodeck-network-proxy",
   "tagPrefix": "plugin-network-proxy-v",
   "ui": {
@@ -20,7 +20,8 @@
         "defaultPinned": true,
         "openOnWorkspace": "none",
         "startupOrder": 30,
-        "backgroundOnWorkspace": true
+        "backgroundOnWorkspace": true,
+        "connectionChange": "refresh"
       }
     ]
   },

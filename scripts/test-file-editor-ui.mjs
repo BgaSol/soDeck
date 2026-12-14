@@ -195,6 +195,13 @@ try{
  assert.match(await page.evaluate(()=>realEditor.value()),/中文 Save 导出草稿/,'File content is preserved verbatim');
  await page.evaluate(()=>changeLanguage('en'));assert.equal(await page.getByRole('button',{name:'Export draft',exact:true}).count(),1);
  assert.equal(await page.evaluate(()=>requests.filter(r=>r.params.action==='draft.describe').length),1,'Language switches do not reload the document');
+ await page.evaluate(()=>dispatchEvent(new CustomEvent('sodeck:connectionChanged',{detail:{connected:false,connectionEnded:true,workspaceConnected:true}})));
+ const originalHistory=await page.evaluate(()=>realEditor.value());
+ await page.evaluate(()=>{dispatchEvent(new CustomEvent('sodeck:transferCancelled'));realEditor.focus();});
+ await page.keyboard.press('Control+End');await page.keyboard.type('must-not-change-history');
+ assert.equal(await page.evaluate(()=>realEditor.value()),originalHistory,'Cancelling a move or close cannot make original-connection history editable');
+ assert(await page.getByRole('button',{name:'Save',exact:true}).isDisabled());
+ assert(await page.getByRole('button',{name:'Export draft',exact:true}).isEnabled());
  await page.evaluate(()=>pageEditor.dispose());
  assert.deepEqual(errors,[]);console.log('File editor passed: real input/undo, byte limits, current-model search, dense full navigation, syntax, minimap, clipboard, state, narrow themes, owned menus and production-page language continuity');
 }catch(error){console.log(await page.evaluate(()=>({status:document.querySelector('.status')?.textContent,html:document.body.innerHTML.slice(-4000)})));throw error;}finally{await browser.close();await vite.close();const target=path.resolve(menuDirectory);assert.equal(path.dirname(target),path.resolve(os.tmpdir()));assert(path.basename(target).startsWith('sodeck-editor-menu-'));fs.rmSync(target,{recursive:true,force:true});}

@@ -310,8 +310,11 @@ fn catalog_dates_preserve_existing_creation_times_and_refresh_copies() {
     )
     .unwrap();
     let core = f.open();
-    change(&core, edit(&core, &server_id)).unwrap();
+    let mut changed_server = edit(&core, &server_id);
+    changed_server["draft"]["name"] = json!("updated display name");
+    change(&core, changed_server).unwrap();
     let mut proxy_draft = proxy();
+    proxy_draft["draft"]["name"] = json!("updated proxy name");
     proxy_draft["draft"]["id"] = json!(proxy_id);
     change(&core, proxy_draft).unwrap();
     change(&core, copy(&core, &server_id)).unwrap();
@@ -491,6 +494,29 @@ fn proxy_credentials_are_separate_and_not_copied() {
         core.server_catalog()["proxies"][0]["authentication"]["hasSavedSecret"],
         true
     );
+}
+#[test]
+fn editing_proxy_endpoint_keeps_compatible_credentials_but_not_a_changed_account() {
+    let f = Fixture::new();
+    let core = f.open();
+    let mut draft = proxy();
+    draft["draft"]["authentication"] = json!({"type":"usernamePassword","username":"proxy-user","secret":{"action":"replace","value":"proxy-test-secret","remember":true}});
+    let proxy_id = id(change(&core, draft).unwrap());
+    let mut record = core.server_catalog()["proxies"][0].clone();
+    record["host"] = json!("replacement.internal");
+    record["port"] = json!(2080);
+    record["authentication"] = json!({"type":"usernamePassword","username":"proxy-user","secret":{"action":"keep","remember":false}});
+    change(&core, json!({"op":"saveProxy","draft":record})).unwrap();
+    assert!(!f.disk().to_string().contains("proxy-test-secret"));
+    record = core.server_catalog()["proxies"][0].clone();
+    assert_eq!(record["id"], proxy_id);
+    record["authentication"] = json!({"type":"usernamePassword","username":"proxy-user","secret":{"action":"keep","remember":true}});
+    change(&core, json!({"op":"saveProxy","draft":record})).unwrap();
+    assert!(f.disk().to_string().contains("proxy-test-secret"));
+    record = core.server_catalog()["proxies"][0].clone();
+    record["authentication"] = json!({"type":"usernamePassword","username":"different-user","secret":{"action":"keep","remember":true}});
+    change(&core, json!({"op":"saveProxy","draft":record})).unwrap();
+    assert!(!f.disk().to_string().contains("proxy-test-secret"));
 }
 #[test]
 fn bad_routes_and_stale_revisions_do_not_mutate() {

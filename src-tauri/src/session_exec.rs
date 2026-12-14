@@ -147,6 +147,18 @@ impl Executions {
     pub(crate) fn reap(&self) {
         reap(&mut self.0.lock().unwrap());
     }
+    pub(crate) fn stop(&self, matches: impl Fn(&Owner) -> bool) {
+        for task in self
+            .0
+            .lock()
+            .unwrap()
+            .tasks
+            .values()
+            .filter(|task| matches(&task.owner))
+        {
+            task.stop();
+        }
+    }
     pub(crate) fn cancel(&self, matches: impl Fn(&Owner) -> bool) {
         let mut registry = self.0.lock().unwrap();
         registry.watermarks.retain(|_, (owner, _)| !matches(owner));

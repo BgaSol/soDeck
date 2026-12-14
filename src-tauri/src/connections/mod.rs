@@ -1,5 +1,6 @@
 //! Core-owned connection attempts. Registry locks never span network or user waits.
 mod admission;
+pub mod apply;
 mod runtime;
 mod termination;
 pub use termination::{DisconnectionRecord, DisconnectionSummary};
@@ -196,6 +197,7 @@ pub struct DesktopConnectionView {
     #[serde(flatten)]
     pub attempt: View,
     pub last_disconnection: Option<DisconnectionSummary>,
+    pub configuration_operation_id: Option<String>,
 }
 struct State {
     view: View,
@@ -208,6 +210,8 @@ struct State {
 pub(crate) struct Attempt {
     state: Mutex<State>,
     identity: String,
+    record_ids: Vec<String>,
+    apply_operation: Option<String>,
     pub(crate) route_identity: String,
     source_window: String,
     expected_context: Option<Context>,
@@ -528,7 +532,13 @@ impl AppCore {
         context: &Context,
     ) -> Result<Arc<route::Session>, String> {
         let registry = self.connections.registry.lock().unwrap();
-        self.workspace_state().validate_context(context)?;
+        {
+            let state = self.workbench_state();
+            state.workspaces.validate_context(context)?;
+            if state.ui.lifecycle.context_retiring(context) {
+                return Err("连接配置已保存，原连接正在结束".into());
+            }
+        }
         registry
             .attempt(&context.server_id)
             .filter(|a| a.view().context.as_ref() == Some(context))
@@ -567,6 +577,7 @@ impl AppCore {
             .values()
             .map(|slot| DesktopConnectionView {
                 attempt: slot.attempt.view(),
+                configuration_operation_id: slot.attempt.apply_operation.clone(),
                 last_disconnection: slot
                     .last_disconnection
                     .as_ref()
@@ -631,7 +642,7 @@ impl AppCore {
         }
     }
     pub fn start_connection(self: &Arc<Self>, window: &str, server: &str) -> Result<View, String> {
-        self.select_connection(window, server, None, None)
+        self.select_connection(window, server, None, None, None)
             .map_err(|e| e.localized(self.locale().language).message)
     }
     pub fn reconnect_connection(
@@ -639,7 +650,7 @@ impl AppCore {
         window: &str,
         context: &Context,
     ) -> Result<View, String> {
-        self.select_connection(window, &context.server_id, None, Some(context))
+        self.select_connection(window, &context.server_id, None, Some(context), None)
             .map_err(|e| e.localized(self.locale().language).message)
     }
     fn select_connection(
@@ -648,6 +659,7 @@ impl AppCore {
         server: &str,
         external: Option<(RequestKey, OpenInput, Arc<crate::plugins::Instance>)>,
         expected: Option<&Context>,
+        apply_operation: Option<&str>,
     ) -> Result<View, Error> {
         if self.is_closing() {
             return Err(Error::source(
@@ -671,10 +683,26 @@ impl AppCore {
             .connection_snapshot_localized(self.locale().language, server)
             .map_err(|e| Error::new("serverNotFound", e))?;
         let mut registry = self.connections.registry.lock().unwrap();
+        if self.ui_state().lifecycle.connection_reserved(
+            server,
+            &profile.record_ids(),
+            apply_operation,
+        ) {
+            return Err(Error::source(
+                "resourceBusy",
+                "configurationChanging",
+                serde_json::json!({}),
+                "连接配置正在应用，请等待原操作完成",
+            ));
+        }
         if let Some(context) = expected {
-            self.workspace_state()
-                .validate_owned(window, context)
-                .map_err(|message| Error::new("workspaceChanged", message))?;
+            let state = self.workspace_state();
+            let valid = if apply_operation.is_some() {
+                state.validate_identity(context)
+            } else {
+                state.validate_owned(window, context)
+            };
+            valid.map_err(|message| Error::new("workspaceChanged", message))?;
         }
         if let Some((key, input, caller)) = &external {
             if caller.view().status != crate::model::PluginStatus::Running {
@@ -811,8 +839,12 @@ impl AppCore {
         // Keep the expected identity check in the same critical section as the retry snapshot.
         // A workspace can close between the earlier duplicate-attempt check and this lock.
         if let Some(context) = expected {
-            w.validate_owned(window, context)
-                .map_err(|message| Error::new("workspaceChanged", message))?;
+            let valid = if apply_operation.is_some() {
+                w.validate_identity(context)
+            } else {
+                w.validate_owned(window, context)
+            };
+            valid.map_err(|message| Error::new("workspaceChanged", message))?;
         }
         w.projection(window)
             .map_err(|e| Error::new("noWindow", e))?;
@@ -825,7 +857,7 @@ impl AppCore {
                     "此服务器已有连接，请前往工作台",
                 ));
             }
-            if workbench.ui.frozen(&existing.context.workspace_id) {
+            if workbench.ui.frozen(&existing.context.workspace_id) && apply_operation.is_none() {
                 return Err(Error::source(
                     "workspaceClosing",
                     "workspaceConfirming",
@@ -838,9 +870,15 @@ impl AppCore {
         let previous_endpoint = w
             .by_server(server)
             .filter(|w| {
-                w.target_identity
-                    .as_ref()
-                    .is_some_and(|i| i != &profile.identity)
+                apply_operation.is_none()
+                    && !registry.attempt(server).is_some_and(|previous| {
+                        previous.apply_operation.is_some()
+                            && previous.identity == profile.identity
+                            && previous.record_ids == profile.record_ids()
+                    })
+                    && w.target_identity
+                        .as_ref()
+                        .is_some_and(|i| i != &profile.identity)
             })
             .map(|w| w.endpoint.clone());
         drop(workbench);
@@ -869,6 +907,8 @@ impl AppCore {
                 question_sequence: 0,
             }),
             identity: profile.identity.clone(),
+            record_ids: profile.record_ids(),
+            apply_operation: apply_operation.map(str::to_owned),
             route_identity: profile.route_identity().into(),
             source_window: window.into(),
             expected_context,
@@ -1040,6 +1080,8 @@ mod cancellation_tests {
     #[tokio::test]
     async fn cancelled_socket_error_in_same_poll_keeps_cancelled_outcome() {
         let a = Attempt {
+            record_ids: vec![],
+            apply_operation: None,
             state: Mutex::new(State {
                 view: View {
                     attempt_id: "test".into(),

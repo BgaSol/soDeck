@@ -41,6 +41,13 @@ impl AppCore {
         if ui.lifecycle.window_closing(&a.source_window) {
             return Err(Error::cancelled());
         }
+        if ui.lifecycle.connection_reserved(
+            &profile.server_id,
+            &profile.record_ids(),
+            a.apply_operation.as_deref(),
+        ) {
+            return Err(Error::new("configurationChanging", "连接配置正在应用"));
+        }
         let existing = workspaces.by_server(&profile.server_id).cloned();
         if existing.as_ref().map(|w| &w.context) != a.expected_context.as_ref() {
             return Err(Error::source(
@@ -52,7 +59,7 @@ impl AppCore {
         }
         if existing
             .as_ref()
-            .is_some_and(|w| ui.frozen(&w.context.workspace_id))
+            .is_some_and(|w| ui.frozen(&w.context.workspace_id) && a.apply_operation.is_none())
         {
             return Err(Error::source(
                 "workspaceClosing",

@@ -59,6 +59,11 @@ impl AppCore {
         if expected != &context {
             return Err(error("staleContext", "连接代次已改变"));
         }
+        if let Some(target) = &view.ended_target {
+            return Ok(
+                json!({"context":context,"target":{"name":target.name,"protocol":target.protocol,"host":target.host,"port":target.port,"username":target.username,"endpoint":target.endpoint()},"state":"disconnected","closing":false,"capabilities":[],"targetSource":"lastConnected"}),
+            );
+        }
         let closing = state.ui.lifecycle.view_frozen(&view.id);
         target_context_facts(&registry, &state, &context, closing)
     }

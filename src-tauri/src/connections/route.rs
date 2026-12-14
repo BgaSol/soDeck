@@ -181,6 +181,7 @@ pub(super) async fn connect(
         path: serde_json::json!(profile.nodes.iter().map(|n|serde_json::json!({"kind":if n.is_ssh(){"ssh"}else{"socks5"},"host":n.host,"port":n.port})).collect::<Vec<_>>()),
         cancel: a.cancel.clone(),
         target: ConnectionTarget {
+            name: target.name.clone(),
             protocol: "ssh".into(),
             host: target.host.clone(),
             port: target.port,

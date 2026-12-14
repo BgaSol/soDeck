@@ -154,6 +154,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             return Ok(json!({"data":result}));
         }
 
+        if method == "ui.endConnection" {
+            return Ok(json!({"metadata":{"dirty":false,"busy":false}}));
+        }
         if method == "ui.disposeView" {
             tickets.lock().unwrap().remove(view);
             terminals.dispose(client, view)?;

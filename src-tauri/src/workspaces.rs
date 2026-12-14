@@ -6,8 +6,9 @@ use std::collections::HashMap;
 pub use sodeck_plugin_protocol::Context;
 
 /// Non-sensitive identity of an authenticated connection, retained by its workspace.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct ConnectionTarget {
+    pub name: String,
     pub protocol: String,
     pub host: String,
     pub port: u16,
@@ -933,7 +934,9 @@ impl AppCore {
         self.terminals
             .cancel(|owner| live.get(&owner.view) != Some(&owner.context));
         self.executions
-            .cancel(|owner| live.get(&owner.view) != Some(&owner.context));
+            .stop(|owner| live.get(&owner.view) != Some(&owner.context));
+        self.executions
+            .cancel(|owner| !live.contains_key(&owner.view));
         // Old command captures remain readable after reconnect; their SSH session cancels execution.
         self.command_processes
             .cancel(|owner| !live.contains_key(&owner.view));

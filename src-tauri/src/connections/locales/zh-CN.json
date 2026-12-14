@@ -126,5 +126,8 @@
   "end.expired": "这次断线记录已过期，请查看当前连接状态",
   "end.internalError.summary": "连接处理异常",
   "end.internalError.explanation": "核心连接处理未能正常完成。",
-  "end.internalError.hint": "可以尝试重新连接；反复发生时复制诊断。"
+  "end.internalError.hint": "可以尝试重新连接；反复发生时复制诊断。",
+  "end.configurationChanged.summary": "连接配置已修改",
+  "end.configurationChanged.explanation": "SoDeck 为应用新配置主动结束了原连接。",
+  "end.configurationChanged.hint": "连接将使用保存的新配置；原操作不会自动重做。"
 }

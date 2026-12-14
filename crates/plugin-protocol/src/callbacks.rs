@@ -59,6 +59,8 @@ pub enum Callback {
     BeforeClose(View),
     #[serde(rename = "ui.save")]
     Save(View),
+    #[serde(rename = "ui.endConnection")]
+    EndConnection(View),
     #[serde(rename = "ui.disposeView")]
     DisposeView(View),
 }
@@ -76,6 +78,7 @@ impl Callback {
                 | "ui.event"
                 | "ui.beforeClose"
                 | "ui.save"
+                | "ui.endConnection"
                 | "ui.disposeView"
         ) {
             return Err(ApiError::method_not_found());
@@ -91,6 +94,7 @@ impl Callback {
             | Self::Event(v)
             | Self::BeforeClose(v)
             | Self::Save(v)
+            | Self::EndConnection(v)
             | Self::DisposeView(v)
                 if v.view_id.is_empty() =>
             {
@@ -127,6 +131,7 @@ impl Callback {
             Self::Event(v) => part!(v, "ui.event"),
             Self::BeforeClose(v) => part!(v, "ui.beforeClose"),
             Self::Save(v) => part!(v, "ui.save"),
+            Self::EndConnection(v) => part!(v, "ui.endConnection"),
             Self::DisposeView(v) => part!(v, "ui.disposeView"),
         }
     }

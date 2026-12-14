@@ -25,9 +25,9 @@ import { sameContext, type HostTabTarget, type TabTarget, type PageNavigation } 
 import { TabCloseGesture } from './tab-close-gesture';
 
 type Call = <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
-interface Definition { iconUrl?:string|null; key: string; id: string; pluginId: string; pluginName: string; pluginInstanceId: string; title: string; icon: string; container: string; instancePolicy: string; entry: string; available: boolean;  }
+interface Definition {createActionId?:string; iconUrl?:string|null; key: string; id: string; pluginId: string; pluginName: string; pluginInstanceId: string; title: string; icon: string; container: string; instancePolicy: string; entry: string; available: boolean;  }
 interface Preference { side: string; pinned: boolean; startup: string; order: number }
-interface View { resourceKey?: string; id: string; definitionKey: string; pluginInstanceId: string; context: Context; title: string; dirty: boolean; busy: boolean; error?: string; lastUsed: number; uiRequested?: boolean }
+interface View { endedTarget?:{name:string;host:string;port:number;username?:string};resourceKey?: string; id: string; definitionKey: string; pluginInstanceId: string; context: Context; title: string; dirty: boolean; busy: boolean; error?: string; lastUsed: number; uiRequested?: boolean }
 export type CenterNode = {type:"group";groupId:string}|{type:"split";id:string;axis:"x"|"y";ratio:number;first:CenterNode;second:CenterNode};
 export interface ViewGroup {id:string;viewIds:string[];activeViewId:string|null;explicitEmpty:boolean}
 export interface WorkbenchHost {id:string;center:CenterNode;groups:Record<string,ViewGroup>;left:{viewIds:string[];activeViewId:string|null};right:{viewIds:string[];activeViewId:string|null};dialogs?:string[];focusedGroupId:string;zoomGroupId:string|null;revision:number}
@@ -77,6 +77,7 @@ export class Components {
   private pendingMoves=new Map<string,Promise<void>>();
   private creation:PageCreation;
   private defaultAction?: ActionDefinition;
+  private actions:Record<string,ActionDefinition>={};
   private layoutError?: string;
   layoutSaveFailed=false;
   private focusEpoch = 0;
@@ -125,6 +126,7 @@ export class Components {
     if (this.disposed) return;
     this.state = state; this.definitions = ui.definitions; this.transfers=ui.transfers??[];
     this.layoutSaveFailed=Boolean(ui.layoutSaveError);
+    this.actions=ui.actions??{};
     this.defaultAction = ui.defaultCreateAction ? ui.actions?.[ui.defaultCreateAction] : undefined;
     if (ui.error && ui.error !== this.layoutError) { this.layoutError = ui.error; this.notify(ui.error); }
     const incomingWorkspaces=state.incomingWorkspaces??(state.incoming?[state.incoming]:[]);
@@ -142,7 +144,7 @@ export class Components {
         node.querySelectorAll(".component-slot").forEach(slot => observer.observe(slot));
         shell = { region: new DomRegion(node, () => this.paint(shell!)), node, surfaces: new Map(), observer, workspace: w, ui: empty() }; this.shells.set(id, shell); this.content.append(node);
       }
-      if (shell.workspace.connected !== w.connected) for (const surface of shell.surfaces.values()) this.post(surface, {type: "connectionChanged", connected: w.connected});
+      if (shell.workspace.connected !== w.connected) for (const surface of shell.surfaces.values()) this.post(surface, {type: "connectionChanged", connected: w.connected&&!surface.view.endedTarget,workspaceConnected:w.connected});
       shell.workspace = w; shell.ui = ui.workspaces[id] ?? empty();
 
       const incoming = incomingWorkspaces.some(w=>w.context.workspaceId===id) && !state.workspaces.some(w=>w.context.workspaceId===id);
@@ -190,7 +192,7 @@ export class Components {
       }
       if (!surface) {
         const host = document.createElement("div"); host.className = "component-surface"; host.dataset.viewId = v.id; host.setAttribute("aria-busy", "true");
-        const frame = document.createElement("iframe"); frame.title = `${v.title} · ${shell.workspace.name}`;
+        const frame = document.createElement("iframe"); frame.title = this.viewTitle(v)+(v.endedTarget?"":` · ${shell.workspace.name}`);
         frame.allow = "clipboard-write";
         frame.src = new URL(`${d.pluginId}/${d.entry}`, convertFileSrc("", "sodeck-plugin")).href;
         if(d.container === "dialog") {
@@ -209,13 +211,19 @@ export class Components {
       if(surface.transferEpoch!==epoch&&epoch){this.removeSurface(surface);shell.surfaces.delete(v.id);queueMicrotask(()=>this.paint(shell));continue;}
       surface.transferEpoch=epoch;
       surface.readOnly=Boolean(transfer);
+      if(v.endedTarget&&!surface.view.endedTarget)this.post(surface,{type:'connectionChanged',connected:false,workspaceConnected:shell.workspace.connected,connectionEnded:true,target:v.endedTarget});
       surface.view = v;
-      surface.frame.title = `${v.title} · ${shell.workspace.name}`;
+      surface.frame.title = this.viewTitle(v)+(v.endedTarget?"":` · ${shell.workspace.name}`);
       const modal=surface.node.querySelector<HTMLDialogElement>('.plugin-view-dialog');
       if(modal){modal.setAttribute('aria-label',v.title);modal.querySelector('header span')!.textContent=v.title;modal.querySelector('header button')!.setAttribute('aria-label',tr('components.close.dialog'));}
       if (!d.available) this.surfaceError(surface, tr("components.plugin.stopped.page.state.is.preserved.check.application",{},"插件已停止，页面状态仍保留。请查看应用状态与日志。"));
     }
     this.scheduleLayout(shell.workspace.context.workspaceId);
+  }
+  private viewTitle(view:View) {
+    const target=view.endedTarget;if(!target)return view.title;
+    const host=target.host.includes(':')?`[${target.host}]`:target.host;
+    return `${view.title} · ${tr('connectionChange.history',{},'原连接')} ${target.name} (${target.username?target.username+'@':''}${host}:${target.port})`;
   }
   private paintCenter(shell:Shell) {
     if(this.splitGesture?.shell===shell)return;
@@ -232,7 +240,7 @@ export class Components {
       const missing=(shell.ui.unavailableTools??[]).filter(t=>t.groupId===id);
       const create=this.createState({context:shell.workspace.context,hostId:host.id,groupId:id});
       const canCreate=create.enabled,createTitle=create.reason||create.title;
-      return `<section class="view-group ${host.focusedGroupId===id?'focused':''}" data-group="${e(id)}" aria-label="${ht("components.tab.group",{},"标签组")}"><header class="component-tabs sd-tab-strip sd-edge-bottom" tabindex="0" aria-label="${ht("components.split.tab.bar",{},"分屏标签栏")}"><div class="tab-navigation"><div class="component-tab-list" role="tablist" aria-label="${ht("components.pages.in.tab.group",{},"标签组页面")}">${missing.map(t=>`<button class="sd-quiet" data-tab-id="missing:${e(t.key)}" disabled title="${ht("components.is.not.installed.or.enabled",{value1:(e(t.key))},"{value1} 未安装或未启用")}">${icon('plug')}${e(t.key)}</button>`).join('')}${pages.map(v=>`<div class="component-tab sd-tab ${g.activeViewId===v.id?'selected':''}" data-motion="item" data-view="${e(v.id)}" data-tab-id="${e(v.id)}" title="${e(v.title)} · ${ht(this.definitions[v.definitionKey]?.container==='sidebar'?'tabs.middle.hide':'tabs.middle.close')}"><button role="tab" aria-selected="${g.activeViewId===v.id}" tabindex="${g.activeViewId===v.id?0:-1}" data-component-action="select" data-key="${e(v.id)}" title="${e(v.title)} · ${ht(this.definitions[v.definitionKey]?.container==='sidebar'?'tabs.middle.hide':'tabs.middle.close')}">${icon(resourceIcon(this.definitions[v.definitionKey]?.iconUrl,this.definitions[v.definitionKey]?.icon))}<span>${e(v.title)}${v.dirty?' ●':''}</span></button><button class="sd-icon" data-component-action="close" data-key="${e(v.id)}" ${this.canClosePageTab({context:shell.workspace.context,hostId:host.id,groupId:id},v.id)?'':'disabled'} aria-label="${this.definitions[v.definitionKey]?.container==='sidebar'?tr("components.hide",{},"隐藏"):tr("components.close",{},"关闭")} ${e(v.title)}">${icon('close')}</button></div>`).join('')}</div>${tabControls(tr("components.pages.in.this.group",{},"本组页面"),'components.pages.in.this.group')}</div><button class="sd-icon" data-component-action="create" title="${e(createTitle)}" aria-label="${e(this.defaultAction?.title||tr("components.new.page",{},"新建页面"))}" ${canCreate?'':'disabled'}>${icon('plus')}</button></header><div class="component-slot central-slot">${missing.map(t=>`<div class="unavailable-tool" role="status">${icon('plug')}<span>${ht("components.is.not.installed.or.enabled.tool.position.is",{value1:(e(t.key))},"{value1} 未安装或未启用；已保留此工具位置。")}</span></div>`).join('')}${pages.length?'':`<div class="workspace-empty"><p>${shell.workspace.connected?tr("components.click.to.create.a.page.or.drag.a",{},"点击＋新建，或拖入标签。"):tr("components.disconnected.you.can.still.arrange.splits",{},"连接已断开；仍可整理分屏。")}</p></div>`}</div></section>`;
+      return `<section class="view-group ${host.focusedGroupId===id?'focused':''}" data-group="${e(id)}" aria-label="${ht("components.tab.group",{},"标签组")}"><header class="component-tabs sd-tab-strip sd-edge-bottom" tabindex="0" aria-label="${ht("components.split.tab.bar",{},"分屏标签栏")}"><div class="tab-navigation"><div class="component-tab-list" role="tablist" aria-label="${ht("components.pages.in.tab.group",{},"标签组页面")}">${missing.map(t=>`<button class="sd-quiet" data-tab-id="missing:${e(t.key)}" disabled title="${ht("components.is.not.installed.or.enabled",{value1:(e(t.key))},"{value1} 未安装或未启用")}">${icon('plug')}${e(t.key)}</button>`).join('')}${pages.map(v=>`<div class="component-tab sd-tab ${g.activeViewId===v.id?'selected':''}" data-motion="item" data-view="${e(v.id)}" data-tab-id="${e(v.id)}" title="${e(this.viewTitle(v))} · ${ht(this.definitions[v.definitionKey]?.container==='sidebar'?'tabs.middle.hide':'tabs.middle.close')}"><button role="tab" aria-selected="${g.activeViewId===v.id}" tabindex="${g.activeViewId===v.id?0:-1}" data-component-action="select" data-key="${e(v.id)}" title="${e(this.viewTitle(v))} · ${ht(this.definitions[v.definitionKey]?.container==='sidebar'?'tabs.middle.hide':'tabs.middle.close')}">${icon(resourceIcon(this.definitions[v.definitionKey]?.iconUrl,this.definitions[v.definitionKey]?.icon))}<span>${e(this.viewTitle(v))}${v.dirty?' ●':''}</span></button><button class="sd-icon" data-component-action="close" data-key="${e(v.id)}" ${this.canClosePageTab({context:shell.workspace.context,hostId:host.id,groupId:id},v.id)?'':'disabled'} aria-label="${this.definitions[v.definitionKey]?.container==='sidebar'?tr("components.hide",{},"隐藏"):tr("components.close",{},"关闭")} ${e(this.viewTitle(v))}">${icon('close')}</button></div>`).join('')}</div>${tabControls(tr("components.pages.in.this.group",{},"本组页面"),'components.pages.in.this.group')}</div><button class="sd-icon" data-component-action="create" title="${e(createTitle)}" aria-label="${e(this.defaultAction?.title||tr("components.new.page",{},"新建页面"))}" ${canCreate?'':'disabled'}>${icon('plus')}</button></header><div class="component-slot central-slot">${missing.map(t=>`<div class="unavailable-tool" role="status">${icon('plug')}<span>${ht("components.is.not.installed.or.enabled.tool.position.is",{value1:(e(t.key))},"{value1} 未安装或未启用；已保留此工具位置。")}</span></div>`).join('')}${pages.length?'':`<div class="workspace-empty"><p>${shell.workspace.connected?tr("components.click.to.create.a.page.or.drag.a",{},"点击＋新建，或拖入标签。"):tr("components.disconnected.you.can.still.arrange.splits",{},"连接已断开；仍可整理分屏。")}</p></div>`}</div></section>`;
     };
     const render=(n:CenterNode,width:number,height:number):string=>{
       if(n.type==='group')return group(n.groupId);
@@ -609,13 +617,13 @@ export class Components {
         surface.token = result.surfaceId; surface.readOnly=result.readOnly;
         this.shared.attach(result.surfaceId,result.view.context,message=>this.post(surface,message));
         const settings = await this.call("settings_for_surface", {surfaceId: result.surfaceId});
-        this.post(surface, { type: "mount", locale:locale(), readOnly:result.readOnly, capabilities:result.capabilities, connected: this.shells.get(surface.view.context.workspaceId)?.workspace.connected, context: result.view.context, serverName: this.shells.get(surface.view.context.workspaceId)?.workspace.name, viewId: surface.view.id, viewType: surface.view.definitionKey.split(":")[1], data: result.data, tokens: this.tokens(), settings, visible: surface.visible });
+        this.post(surface, { type: "mount", locale:locale(), readOnly:result.readOnly, capabilities:result.capabilities, connected: !surface.view.endedTarget&&this.shells.get(surface.view.context.workspaceId)?.workspace.connected, connectionEnded:!!surface.view.endedTarget,workspaceConnected:this.shells.get(surface.view.context.workspaceId)?.workspace.connected, context: result.view.context, serverName: surface.view.endedTarget?.name??this.shells.get(surface.view.context.workspaceId)?.workspace.name, viewId: surface.view.id, viewType: surface.view.definitionKey.split(":")[1], data: result.data, tokens: this.tokens(), settings, visible: surface.visible });
         surface.frame.dataset.surfaceId = result.surfaceId;
       }).catch(error => this.surfaceError(surface, String(error)));
       return;
     }
     if (!surface.token || message.surfaceId !== surface.token) return;
-    if (message.type === "interaction") { if (surface.visible && !surface.readOnly && !this.movingViews.has(surface.view.id)) { if(this.interactedViews.get(surface.view.context.workspaceId)!==surface.view.id)this.activateSurface(surface); void this.invoke("action",{context:surface.view.context,action:{op:"focus",viewId:surface.view.id}}).catch(()=>{}); this.focusEpoch++; if(document.activeElement===surface.frame)this.clipboard.retain(surface.token); this.closeMenu(); this.content.dispatchEvent(new Event("surface-interaction")); } return; }
+    if (message.type === "interaction") { if (surface.visible && !surface.readOnly && !this.movingViews.has(surface.view.id)) { if(this.interactedViews.get(surface.view.context.workspaceId)!==surface.view.id)this.activateSurface(surface); void this.invoke("action",{context:surface.view.endedTarget?(this.shells.get(surface.view.context.workspaceId)?.workspace.context??surface.view.context):surface.view.context,action:{op:"focus",viewId:surface.view.id}}).catch(()=>{}); this.focusEpoch++; if(document.activeElement===surface.frame)this.clipboard.retain(surface.token); this.closeMenu(); this.content.dispatchEvent(new Event("surface-interaction")); } return; }
     if (message.type === "prepared") { surface.flushable = message.flush === true; surface.acceptsLocalFiles = message.localFiles === true; clearTimeout(surface.timeout); void this.invoke("ready", { surfaceId: surface.token }).then(async () => { surface.mounted = true; surface.node.removeAttribute("aria-busy"); this.scheduleLayout(surface.view.context.workspaceId); await this.refreshSettings(surface); await this.refresh(); if(surface.activationPending===this.focusEpoch&&surface.visible)this.activateSurface(surface);if (surface.focusPending === this.focusEpoch && surface.visible) this.focusSurface(surface); }).catch(error => this.surfaceError(surface, String(error))); return; }
     if (message.type === "flushed" && surface.flushing && surface.flushing.id === message.id) { surface.flushing.done(message.error); return; }
     if (message.type !== "request" || typeof message.id !== "string") return;
@@ -677,6 +685,11 @@ export class Components {
         return !ids.length||this.requestClose({kind:"views",ids});
       })().then(accepted=>this.post(surface,{type:"viewsClosed",ticket,accepted})).catch(error=>this.post(surface,{type:"viewsClosed",ticket,error:surfaceError(error)}));
       return;
+    }
+    if(message.method==='event'&&surface.view.endedTarget&&message.params?.action==='createTerminal'){
+      const shell=this.shells.get(surface.view.context.workspaceId),target=shell?this.pageTarget(shell):undefined;
+      const definition=this.definitions[surface.view.definitionKey], action=this.actions[`${definition.pluginId}:${definition.createActionId}`];
+      void (target&&action?.available?this.creation.create(target,action,this.noteUserIntent()):Promise.reject(new Error(tr('connectionChange.newTerminalUnavailable',{},'当前连接无法新建终端')))).then(()=>this.post(surface,{type:'response',id:requestId,data:{status:'completed'}})).catch(error=>this.post(surface,{type:'response',id:requestId,error:surfaceError(error)}));return;
     }
     if (message.method === "data") {
       void this.data.request(surface.token, message.params, data => this.post(surface, {type: "data", data}))

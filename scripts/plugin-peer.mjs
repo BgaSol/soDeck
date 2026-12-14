@@ -38,7 +38,7 @@ export function pluginPeer(executable, core, { args = [], timeout = 10000 } = {}
   return {
     child,
     initialize({dataDirectory = '.', settings = [], coreVersion = '2.0.0', coreApiVersion = currentPluginApi(), locale = {preference:'zh-CN',language:'zh-CN',revision:'1'}} = {}) {
-      return this.request('initialize', {coreApiVersion, coreVersion, dataDirectory, settings, ...(coreApiVersion==='2.3'?{locale}:{})});
+      return this.request('initialize', {coreApiVersion, coreVersion, dataDirectory, settings, ...(Number(coreApiVersion.split('.')[1])>=3?{locale}:{})});
     },
     request(method, params = {}) {
       if (failure) return Promise.reject(failure);

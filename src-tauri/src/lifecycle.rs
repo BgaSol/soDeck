@@ -14,6 +14,9 @@ pub enum Target {
     Views {
         ids: Vec<String>,
     },
+    Connections {
+        ids: Vec<String>,
+    },
     Workspace {
         id: String,
     },
@@ -160,6 +163,7 @@ pub struct UpdateCloseSummary {
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Operation {
+    pub configuration_apply: Option<crate::connections::apply::ConfigurationApply>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub update_summary: Option<UpdateCloseSummary>,
     pub id: String,
@@ -219,6 +223,47 @@ pub(crate) struct Lifecycle {
     pub(crate) operations: HashMap<String, Operation>,
 }
 impl Lifecycle {
+    pub(crate) fn catalog_reserved(&self, records: &[String]) -> bool {
+        self.operations.values().any(|op| {
+            !op.phase.terminal()
+                && op.adopted_by.is_none()
+                && op
+                    .configuration_apply
+                    .as_ref()
+                    .is_some_and(|apply| apply.records.iter().any(|r| records.contains(r)))
+        })
+    }
+    pub(crate) fn context_retiring(&self, context: &crate::workspaces::Context) -> bool {
+        self.operations.values().any(|op| {
+            !op.phase.terminal()
+                && op.adopted_by.is_none()
+                && op.configuration_apply.as_ref().is_some_and(|apply| {
+                    apply.saved
+                        && apply
+                            .targets
+                            .iter()
+                            .any(|t| t.context.as_ref() == Some(context))
+                })
+        })
+    }
+    pub(crate) fn connection_reserved(
+        &self,
+        server: &str,
+        records: &[String],
+        own: Option<&str>,
+    ) -> bool {
+        self.operations.values().any(|op| {
+            !op.phase.terminal()
+                && op.adopted_by.is_none()
+                && Some(op.id.as_str()) != own
+                && op.configuration_apply.as_ref().is_some_and(|apply| {
+                    apply.targets.iter().any(|t| {
+                        t.server_id == server
+                            && !["connected", "failed", "cancelled"].contains(&t.state.as_str())
+                    }) || !apply.saved && apply.records.iter().any(|r| records.contains(r))
+                })
+        })
+    }
     pub(crate) fn view_frozen(&self, view: &str) -> bool {
         self.operations.values().any(|o| {
             !o.phase.terminal() && o.adopted_by.is_none() && o.views.iter().any(|id| id == view)
@@ -365,7 +410,7 @@ impl AppCore {
         request: &str,
         target: Target,
     ) -> Result<Operation, String> {
-        self.close_prepare_internal(window, request, target, false, None, None)
+        self.close_prepare_internal(window, request, target, false, None, None, None)
     }
     pub fn close_prepare_tab(
         self: &Arc<Self>,
@@ -374,7 +419,7 @@ impl AppCore {
         target: Target,
         expected: ExpectedTab,
     ) -> Result<Operation, String> {
-        self.close_prepare_internal(window, request, target, false, None, Some(expected))
+        self.close_prepare_internal(window, request, target, false, None, Some(expected), None)
     }
     pub(crate) fn close_prepare_with_core(
         self: &Arc<Self>,
@@ -384,7 +429,7 @@ impl AppCore {
         version: Option<&str>,
         expected_tab: Option<ExpectedTab>,
     ) -> Result<Operation, String> {
-        self.close_prepare_internal(window, request, target, false, version, expected_tab)
+        self.close_prepare_internal(window, request, target, false, version, expected_tab, None)
     }
     /// Native events are new user intents. Active targets still coalesce, but
     /// a later click must not inherit a previous event's cancelled receipt.
@@ -395,6 +440,17 @@ impl AppCore {
     ) -> Result<Operation, String> {
         self.close_prepare(window, &self.next_id(), target)
     }
+    pub(crate) fn prepare_connection_configuration(
+        self: &Arc<Self>,
+        window: &str,
+        request: &str,
+        apply: crate::connections::apply::ConfigurationApply,
+    ) -> Result<Operation, String> {
+        let target = Target::Connections {
+            ids: apply.targets.iter().map(|t| t.server_id.clone()).collect(),
+        };
+        self.close_prepare_internal(window, request, target, false, None, None, Some(apply))
+    }
     fn close_prepare_internal(
         self: &Arc<Self>,
         window: &str,
@@ -403,7 +459,11 @@ impl AppCore {
         interrupted: bool,
         core_version: Option<&str>,
         expected_tab: Option<ExpectedTab>,
+        configuration_apply: Option<crate::connections::apply::ConfigurationApply>,
     ) -> Result<Operation, String> {
+        if matches!(target, Target::Connections { .. }) && configuration_apply.is_none() {
+            return Err("invalidConnectionChange".into());
+        }
         if request.is_empty() || request.len() > 128 {
             return Err(self
                 .text(
@@ -427,6 +487,7 @@ impl AppCore {
                 )
                 .into());
         }
+        self.interrupt_configuration_for_close(window, &target)?;
         let mutation = self.mutations.lock().unwrap();
         let mut update_snapshot =
             matches!(target, Target::Application { .. }).then(|| self.update_snapshot());
@@ -450,6 +511,27 @@ impl AppCore {
                     "请等待官方插件安装完成后关闭或重启",
                 )
                 .into());
+        }
+        let server_guard = configuration_apply
+            .as_ref()
+            .map(|_| self.servers.lock().unwrap());
+        let registry_guard = configuration_apply
+            .as_ref()
+            .map(|_| self.connections.registry.lock().unwrap());
+        if let Some(apply) = &configuration_apply {
+            let prepared = apply.prepared.as_ref().ok_or("connectionChangeMissing")?;
+            if crate::connections::Connections::change_impact_locked(
+                registry_guard.as_ref().unwrap(),
+                server_guard.as_ref().unwrap(),
+                prepared,
+            ) != apply.targets
+            {
+                return Err(self.text(
+                    "connectionChange.impactChanged",
+                    &json!({}),
+                    "连接状态已变化，请检查影响范围后再保存",
+                ));
+            }
         }
         let mut _workbench = self.workbench_state();
         _workbench.ui.lifecycle.reap();
@@ -521,7 +603,11 @@ impl AppCore {
             .find(|o| o.window == window && o.request == request)
             .cloned()
         {
-            if op.target != target || op.tab_request != tab_request {
+            if op.target != target
+                || op.tab_request != tab_request
+                || op.configuration_apply.as_ref().map(|a| &a.fingerprint)
+                    != configuration_apply.as_ref().map(|a| &a.fingerprint)
+            {
                 return Err(self
                     .text(
                         "backend.lifecycle.the.target.of.the.same.close.request.cannot",
@@ -539,6 +625,9 @@ impl AppCore {
             .find(|o| o.window == window && o.target == target && !o.phase.terminal())
             .cloned()
         {
+            if configuration_apply.is_some() {
+                return Err("connectionChangeBusy".into());
+            }
             return Ok(op);
         }
         if ui
@@ -559,6 +648,16 @@ impl AppCore {
                 .into());
         }
         let scope: Vec<String> = match &target {
+            Target::Connections { ids } => {
+                let mut scope: Vec<_> = all
+                    .iter()
+                    .filter(|w| ids.contains(&w.context.server_id))
+                    .map(|w| w.context.workspace_id.clone())
+                    .collect();
+                scope.sort();
+                scope.dedup();
+                scope
+            }
             Target::Application { .. } => {
                 all.iter().map(|w| w.context.workspace_id.clone()).collect()
             }
@@ -629,7 +728,7 @@ impl AppCore {
                     }
                     let v = ui.resource_view(id)?;
                     if !all.iter().any(|w| {
-                        w.context == v.context
+                        w.context.workspace_id == v.context.workspace_id
                             && ui.workspaces[&v.context.workspace_id]
                                 .view_window(&v.id)
                                 .as_deref()
@@ -660,7 +759,9 @@ impl AppCore {
         let ending_workspaces: Vec<String> = scope
             .iter()
             .filter(|id| match &target {
-                Target::Application { .. } | Target::Workspace { .. } => true,
+                Target::Application { .. }
+                | Target::Workspace { .. }
+                | Target::Connections { .. } => true,
                 Target::Host { .. } | Target::Window { .. } => {
                     workspaces.host_windows(id).iter().all(|w| w == window)
                 }
@@ -672,6 +773,7 @@ impl AppCore {
             .iter()
             .filter_map(|id| ui.workspaces.get(id))
             .flat_map(|w| &w.views)
+            .filter(|v| !matches!(target, Target::Connections { .. }) || v.ended_target.is_none())
             .filter(|v| match &target {
                 Target::Views { ids } => ids.contains(&v.id),
                 Target::Group { id, workspace_id } => {
@@ -720,6 +822,27 @@ impl AppCore {
             })
             .map(|v| v.id.clone())
             .collect();
+        if configuration_apply
+            .as_ref()
+            .is_some_and(|apply| ui.lifecycle.catalog_reserved(&apply.records))
+        {
+            return Err("connectionChangeBusy".into());
+        }
+        if configuration_apply.is_some() {
+            for view in &views {
+                let policy = ui
+                    .definitions
+                    .get(&view.definition_key)
+                    .and_then(|d| d.definition.connection_change.as_deref());
+                if !matches!(policy, Some("retain" | "refresh")) {
+                    return Err(self.text(
+                        "connectionChange.closeUnsupported",
+                        &json!({"title":view.title}),
+                        "{title} 尚不支持连接切换，请先关闭该页面",
+                    ));
+                }
+            }
+        }
         let mut adopted = Vec::new();
         for op in ui
             .lifecycle
@@ -834,6 +957,7 @@ impl AppCore {
             self.reserve_close_tools(workspaces, ui, window, &id, &returning_tools)?
         };
         let mut op = Operation {
+            configuration_apply,
             tab_request,
             id: id.clone(),
             window: window.into(),
@@ -902,6 +1026,8 @@ impl AppCore {
         }
         self.sync_shared_ui_locked(&ui);
         drop(_workbench);
+        drop(registry_guard);
+        drop(server_guard);
         drop(mutation);
         self.log(None,"info",&self.text("close.targetsReserved", &json!({}), "关闭操作已保留目标"),Some(json!({"operationId":id,"target":target,"workspaces":op.workspaces,"views":op.views})));
         self.close_changed(&id);
@@ -1058,7 +1184,22 @@ impl AppCore {
             if op.phase.terminal() {
                 return Ok(op.clone());
             }
-            if decision == "cancel" && matches!(op.phase, Phase::Preparing | Phase::Deciding) {
+            if decision == "cancel"
+                && op
+                    .configuration_apply
+                    .as_ref()
+                    .is_some_and(|apply| apply.saved)
+            {
+                op.cancel = true;
+                op.revision += 1;
+                let start = op.phase == Phase::Failed && !op.working;
+                if start {
+                    op.phase = Phase::Cleaning;
+                    op.working = true;
+                }
+                start
+            } else if decision == "cancel" && matches!(op.phase, Phase::Preparing | Phase::Deciding)
+            {
                 op.cancel = true;
                 let start = !op.working
                     && !(op.decision.is_some() && op.inputs.values().any(Option::is_none));
@@ -1099,6 +1240,13 @@ impl AppCore {
                             "存在无法确认的状态，请返回处理或明确放弃",
                         )
                         .into());
+                }
+                if op.configuration_apply.is_some() && op.error.is_some() {
+                    return Err(self.text(
+                        "connectionChange.unconfirmedInputs",
+                        &json!({}),
+                        "部分输入或任务状态无法确认，请返回处理后再保存连接配置",
+                    ));
                 }
                 op.decision = Some(decision.into());
                 op.input_round += 1;
@@ -1165,7 +1313,7 @@ impl AppCore {
         std::thread::spawn(move || core.close_execute(&key, "discard"));
         self.close_status(window, id)
     }
-    fn close_changed(&self, id: &str) {
+    pub(crate) fn close_changed(&self, id: &str) {
         let op = self.ui_state().lifecycle.operations.get(id).cloned();
         if let Some(op) = op {
             self.event("core-close-changed", json!(op));

@@ -110,6 +110,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             || (editors.contains(view) && (method != "ui.event" || editor_event))
         {
             if method == "ui.disposeView"
+                || method == "ui.endConnection"
                 || (method == "ui.beforeClose" && p["data"]["cancelTasks"] == true)
             {
                 tasks.cancel_view(view);
@@ -156,6 +157,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         context: p["context"].clone(),
                     },
                 );
+            }
+            if method == "ui.endConnection" && !editors.contains(view) {
+                tasks.cancel_view(view);
+                views.lock().unwrap().remove(view);
+                return Ok(json!({}));
             }
             if method == "ui.disposeView" {
                 views.lock().unwrap().remove(view);

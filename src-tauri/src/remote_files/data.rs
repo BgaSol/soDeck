@@ -35,7 +35,9 @@ impl AppCore {
                 })
                 .ok_or("候选表面不能打开文件")?;
             let view = state.ui.resource_view(&surface.view)?.clone();
-            state.workspaces.validate_owned(window, &view.context)?;
+            if view.ended_target.is_none() {
+                state.workspaces.validate_owned(window, &view.context)?;
+            }
             if state.ui.lifecycle.view_frozen(&view.id) {
                 return Err(localization::text(
                     self.locale().language,
@@ -111,6 +113,9 @@ impl AppCore {
                 .map_err(Into::into);
         }
 
+        if view.ended_target.is_some() {
+            return Err("原连接已结束；此页面仅保留原文件内容".into());
+        }
         let cancel = r.cancel.clone();
         let work = async {
             let mut s = r.state.lock().await;

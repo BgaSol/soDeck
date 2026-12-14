@@ -94,7 +94,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let value = logs.read(id, &p["data"]["read"])?;
             return Ok(json!({"data":value}));
         }
-        if method == "ui.disposeView" {
+        if method == "ui.disposeView" || method == "ui.endConnection" {
             if let Some(pulls) = pull_holder.lock().unwrap().as_ref() {
                 pulls.dispose(id);
             }
@@ -208,6 +208,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .map_err(Into::into);
         }
         let mut a = app.lock().unwrap();
+        if method == "ui.endConnection" {
+            if let Some(v) = a.views.get_mut(id) {
+                v.cancelled = true;
+                v.frozen = true;
+                v.refresh.cancel();
+                v.clear_commands();
+                v.target = None;
+                v.epoch += 1;
+            }
+            return Ok(json!({}));
+        }
         match method {
             "ui.createView" => a.create(&p)?,
             "ui.disposeView" => {

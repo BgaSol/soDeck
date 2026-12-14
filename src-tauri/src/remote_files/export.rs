@@ -68,7 +68,11 @@ impl AppCore {
         }
         let bytes = doc.bytes.clone();
         let task = r.tasks.enter_localized(self.locale().language)?;
-        e.export_cancel = r.cancel.child_token();
+        e.export_cancel = if r.retired.load(std::sync::atomic::Ordering::Acquire) {
+            CancellationToken::new()
+        } else {
+            r.cancel.child_token()
+        };
         let cancel = e.export_cancel.clone();
         e.export_sequence = sequence;
         e.export = json!({"state":"waitingInput", "request":p, "draftRef":p["expectedDraftRef"]});

@@ -2,7 +2,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-pub const API_VERSION: &str = "2.3";
+pub const API_VERSION: &str = "2.4";
 pub const FRAME_LIMIT: usize = 64 * 1024;
 pub const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 

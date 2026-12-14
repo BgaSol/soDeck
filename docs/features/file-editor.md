@@ -30,6 +30,12 @@ Monaco 提供行号、撤销、选区、当前正文搜索、词法颜色和右�
 
 “下载远端”取得服务器当前版本。“导出草稿”在弹出本地对话框前固定本次正文，弹框期间的后续编辑不改变导出字节；同一请求不会重复弹框。导出不依赖远端连接、元数据或光标通知，断线后仍可使用。取消后迟到的路径选择不写入，原生对话框尚未结束时仍算在途任务。显示状态最多 8 KiB，含完整选区、逻辑滚动、搜索和语言覆盖；候选页面只读，交接先冻结输入再等待同步。撤销栈不跨 UI 重挂载持久化，进程崩溃不承诺草稿恢复，关闭释放编辑模型和 Worker。当前没有正则、替换、跨文件搜索或自动保存。
 
+## 连接配置切换
+
+当前 SDK 支持 API 2.4 的 retain 行为，尚未发行。切换前同步最后输入，用户可保存到原服务器，或返回原页导出／处理；明确继续后结束旧 SFTP 和写入资格，保留原地址的只读 Document／草稿。新连接同路径文件另开活动页，旧页不能保存到新目标。
+
+历史页仍能搜索、复制和本地导出，其 Context 不改写，正文读取与导出不重开 SFTP。历史只读与移窗候选 readOnly 分开，页面仍参加自身关闭和应用退出。核心另行核对真实资源结束；声明与兼容见[连接结束与页面保留](../plugin-api.md#连接结束与页面保留)，验证范围见[计划](../plans/connection-config-apply.md)。
+
 ## 组件接入
 
 进程复用 [EditorHost](../../crates/plugin-client/src/file_editor.rs)。初始化由进程 SDK 检查 API 基线；为自己的中央编辑视图调用 `handle`，其他视图继续自身处理。`contains` 识别已登记编辑页，`entries` 供本组件业务冲突检查，`projection/refresh` 读取提交事实。打开和保存前传入短业务检查，文件插件用它保留路径批次阻断；SDK 不在状态锁内执行核心 RPC。
@@ -44,7 +50,7 @@ UI 通过 [openRemoteFile](../../packages/file-editor/src/open.js) 打开文件�
 
 UI SDK 在 [packages/file-editor](../../packages/file-editor/)，依赖和锁文件独立。构建 helper 将 JS、CSS、语言资源、Worker 和许可证复制进使用插件的 ui/file-editor，复用原有菜单、剪贴板及字体打包；核心安装包不携带业务插件，运行时不加载其他插件目录或 CDN。
 
-SDK 源码随使用插件编译和发行，更新 SDK 不会自动修改已发行插件。核心和使用插件统一要求 API 2.2；文件插件原 editor 设置 ID、字段与默认值保持不变。当前范围是会话文件系统的远端普通文本，不提供本地、容器文件、任意内存对象或后台自动打开接口。
+SDK 源码随使用插件编译和发行，更新 SDK 不会自动修改已发行插件。当前 SDK 与使用其连接切换行为的插件要求 API 2.4；文件插件原 editor 设置 ID、字段与默认值保持不变。当前范围是会话文件系统的远端普通文本，不提供本地、容器文件、任意内存对象或后台自动打开接口。
 
 主要回归为 [正文读取](../../scripts/file-document-read.test.mjs)、[草稿同步](../../scripts/file-draft-sync.test.mjs)、[打开与设置](../../scripts/file-editor-sdk.test.mjs)、[独立进程消费方](../../scripts/file-editor-process.test.mjs)、[编辑器 UI](../../scripts/test-file-editor-ui.mjs)和[完整文件 UI](../../scripts/test-files-ui.mjs)。独立消费方属于测试夹具，不发行，不等于第二个业务功能已经交付。
 

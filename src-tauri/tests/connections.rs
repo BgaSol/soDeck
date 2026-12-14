@@ -515,6 +515,7 @@ include!("fixtures/session_target_flow.rs");
 include!("fixtures/connection_requests.rs");
 include!("fixtures/connection_termination.rs");
 include!("fixtures/server_sharing_flow.rs");
+include!("fixtures/connection_configuration.rs");
 struct Fixture {
     core: Arc<AppCore>,
     path: PathBuf,
@@ -972,30 +973,29 @@ async fn credential_save_failure_keeps_old_password_and_can_retry() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn concurrent_password_edit_is_not_overwritten_by_an_old_connection_prompt() {
+async fn active_password_edit_is_rejected_before_it_can_replace_pending_credentials() {
     let f = Fixture::new();
     let target = SshServer::new().await;
     let id = f.server("127.0.0.1", target.addr.port(), json!([]));
     f.password(&id, Some("expired-password"));
     f.core.start_connection("main", &id).unwrap();
     let prompt = credential_prompt(&f).await;
-    f.password(&id, Some("newer-edit"));
-    submit_credentials(&f, &prompt, "secret", true);
-    until(|| f.core.connection_views()[0].state == "failed").await;
-    assert_eq!(
-        f.core.connection_views()[0].error.as_ref().unwrap().code,
-        "profileChanged"
-    );
-    assert_eq!(
-        f.disk()["servers"][0]["authentication"]["savedPassword"],
-        "newer-edit"
-    );
+    let mut edit = configuration_draft(&f, &id, target.addr.port());
+    edit["draft"]["authentication"]["secret"] =
+        json!({"action":"replace","value":"newer-edit","remember":true});
     assert!(f
         .core
-        .workspace_projection("main")
-        .unwrap()
-        .workspaces
-        .is_empty());
+        .change_catalog(
+            f.core.server_catalog()["revision"].as_u64().unwrap(),
+            serde_json::from_value(edit).unwrap()
+        )
+        .is_err());
+    submit_credentials(&f, &prompt, "secret", true);
+    until(|| f.core.connection_views()[0].state == "connected").await;
+    assert_eq!(
+        f.disk()["servers"][0]["authentication"]["savedPassword"],
+        "secret"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1224,13 +1224,14 @@ async fn cancelled_handshake_and_profile_edit_release_the_real_socket() {
     let mut draft = f.core.server_catalog()["servers"][0].clone();
     draft["host"] = json!("changed.invalid");
     draft["authentication"] = json!({"type":"password","secret":{"action":"keep","remember":true}});
-    f.change(json!({"op":"saveServer","draft":draft}));
+    let op = apply_configuration(&f, json!({"op":"saveServer","draft":draft}), "discard").await;
+    assert!(op.configuration_apply.unwrap().saved);
     let mut bytes = vec![];
     tokio::time::timeout(Duration::from_secs(3), socket.read_to_end(&mut bytes))
         .await
         .unwrap()
         .unwrap();
-    until(|| f.core.connection_views()[0].state == "cancelled").await;
+    until(|| f.core.connection_views()[0].state == "failed").await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

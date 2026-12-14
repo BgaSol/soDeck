@@ -134,6 +134,7 @@ impl AppCore {
                         &server,
                         Some((key.clone(), input, caller)),
                         None,
+                        None,
                     ) {
                         Ok(_) => {}
                         Err(e) if e.code == "requestRecorded" => {}

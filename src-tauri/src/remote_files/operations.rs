@@ -18,6 +18,10 @@ pub(super) struct Operations {
     cursors: Mutex<HashMap<String, Arc<cursors::Cursor>>>,
 }
 impl Operations {
+    pub(super) async fn end_connection(&self) {
+        *self.session.lock().await = None;
+        self.cursors.lock().unwrap().clear();
+    }
     pub(super) async fn clear(&self) {
         *self.session.lock().await = None;
         self.registry.lock().unwrap().entries.clear();

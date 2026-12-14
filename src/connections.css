@@ -15,6 +15,7 @@
 .connection-progress > div { display: flex; align-items: center; gap: 12px; }
 .connection-progress span { min-width: 0; overflow-wrap: anywhere; }
 .connection-progress button { flex-shrink: 0; }
+.configuration-apply-progress { position: fixed; right: 12px; bottom: 48px; z-index: 40; max-width: min(460px, calc(100vw - 24px)); max-height: 40dvh; overflow: auto; padding: 12px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; }
 .connection-end-body { user-select: text; }
 .connection-end-body h3 { margin: 20px 0 8px; font-size: 13px; }
 .connection-end-body dl { display: grid; grid-template-columns: max-content minmax(0,1fr); gap: 10px 16px; line-height: 1.6; }

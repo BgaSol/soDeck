@@ -27,12 +27,15 @@ async fn target_facts_follow_authenticated_context_without_catalog_fallback() {
     draft["name"] = json!("renamed");
     draft["port"] = json!(replacement.addr.port());
     draft["authentication"] = json!({"type":"password","secret":{"action":"keep","remember":true}});
-    f.change(json!({"op":"saveServer","draft":draft}));
+    assert!(f.core.change_catalog(f.core.server_catalog()["revision"].as_u64().unwrap(), serde_json::from_value(json!({"op":"saveServer","draft":draft})).unwrap()).is_err());
+    let mut rename = draft.clone(); rename["port"] = json!(ssh.addr.port());
+    f.change(json!({"op":"saveServer","draft":rename}));
     let edited = invoke("session.target.describe", json!({}));
     assert_eq!(edited["target"]["name"], "renamed");
     assert_eq!(edited["target"]["port"], ssh.addr.port());
     f.core.disconnect_connection("main", &first).unwrap();
     until(|| f.core.connection_views()[0].state == "disconnected").await;
+    f.change(json!({"op":"saveServer","draft":draft}));
     let last = invoke("session.target.describe", json!({}));
     assert_eq!(last["targetSource"], "lastConnected");
     assert_eq!(last["target"], edited["target"]);

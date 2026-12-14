@@ -562,6 +562,43 @@ async fn change_catalog(
         .map_err(|e| e.to_string())?
 }
 #[tauri::command]
+fn connection_configuration_request(
+    window: tauri::WebviewWindow,
+    app: State<Application>,
+    request_id: String,
+) -> Option<sodeck::lifecycle::Operation> {
+    app.core
+        .connection_configuration_request(window.label(), &request_id)
+}
+#[tauri::command]
+async fn preview_catalog_change(
+    app: State<'_, Application>,
+    revision: u64,
+    change: sodeck::servers::CatalogChange,
+) -> Result<serde_json::Value, String> {
+    let core = app.core.clone();
+    tauri::async_runtime::spawn_blocking(move || core.preview_catalog_change(revision, change))
+        .await
+        .map_err(|e| e.to_string())?
+}
+#[tauri::command]
+async fn apply_connection_configuration(
+    window: tauri::WebviewWindow,
+    app: State<'_, Application>,
+    request_id: String,
+    revision: u64,
+    change: sodeck::servers::CatalogChange,
+    targets: Vec<sodeck::connections::apply::AffectedConnection>,
+) -> Result<serde_json::Value, String> {
+    let core = app.core.clone();
+    let label = window.label().to_owned();
+    tauri::async_runtime::spawn_blocking(move || {
+        core.apply_connection_configuration(&label, &request_id, revision, change, targets)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+#[tauri::command]
 async fn recover_catalog(app: State<'_, Application>) -> Result<serde_json::Value, String> {
     let core = app.core.clone();
     tauri::async_runtime::spawn_blocking(move || core.recover_catalog())
@@ -1184,6 +1221,9 @@ fn run() -> Result<(), String> {
             preview_server_share,
             import_server_share,
             change_catalog,
+            preview_catalog_change,
+            apply_connection_configuration,
+            connection_configuration_request,
             recover_catalog,
             snapshot,
             login_startup_state,

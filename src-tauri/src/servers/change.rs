@@ -4,7 +4,7 @@ pub use sodeck_plugin_protocol::servers::{
     RouteInput, SecretChange, ServerPatch, WriteAuthentication,
 };
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AuthInput {
     pub r#type: String,
@@ -12,7 +12,7 @@ pub struct AuthInput {
     pub username: Option<String>,
     pub secret: SecretChange,
 }
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ServerInput {
     pub id: Option<String>,
@@ -29,7 +29,7 @@ pub struct ServerInput {
     pub authentication: AuthInput,
     pub route: Vec<RouteStep>,
 }
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProxyInput {
     pub id: Option<String>,
@@ -38,7 +38,7 @@ pub struct ProxyInput {
     pub port: u16,
     pub authentication: AuthInput,
 }
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(tag = "op", rename_all = "camelCase")]
 pub enum CatalogChange {
     SaveServer { draft: ServerInput },
@@ -399,6 +399,137 @@ impl AppCore {
                 ),
             ));
         }
+        let prepared = self.prepare_catalog_change(&store, revision, change)?;
+        let reserved = self
+            .ui_state()
+            .lifecycle
+            .catalog_reserved(&prepared.changed_records(&store));
+        if reserved || !self.connections.change_impact(&store, &prepared).is_empty() {
+            return Err(CatalogError::new(
+                "inUse",
+                self.text(
+                    "connectionChange.desktopRequired",
+                    &json!({}),
+                    "连接资料正在使用，请在桌面保存并重新连接",
+                ),
+            ));
+        }
+        let selected = prepared.selected_id.clone();
+        if prepared.unchanged {
+            return Ok(CatalogChanged {
+                revision,
+                catalog: store.view(language),
+                selected_id: selected,
+            });
+        }
+        let c = prepared.catalog;
+        let sessions = prepared.sessions;
+        validate(&c).map_err(|e| e.message(language))?;
+        store
+            .commit(language, c, sessions)
+            .map_err(|message| CatalogError::new("persistenceFailed", message))?;
+        self.catalog_committed(&store);
+        let view = store.view(language);
+        drop(store);
+        drop(_operation);
+        if let Some(source) = source {
+            self.log(Some(source),"info",&text(language, "change.updated", json!({}), "服务器目录已更新"),Some(json!({"catalogRevision":view["revision"].as_u64().unwrap().to_string(),"serverId":selected})));
+        }
+        self.publish_catalog_changed();
+        Ok(CatalogChanged {
+            revision: view["revision"].as_u64().expect("catalog revision"),
+            catalog: view,
+            selected_id: selected,
+        })
+    }
+}
+
+// The candidate remains private: it contains effective authentication material.
+pub(crate) struct PreparedCatalogChange {
+    catalog: Catalog,
+    sessions: HashMap<String, String>,
+    pub(crate) revision: u64,
+    pub(crate) selected_id: Option<String>,
+    pub(crate) unchanged: bool,
+}
+impl PreparedCatalogChange {
+    pub(crate) fn snapshot(
+        &self,
+        store: &ServerStore,
+        id: &str,
+    ) -> Result<connection_profile::Profile, String> {
+        ServerStore {
+            path: store.path.clone(),
+            catalog: self.catalog.clone(),
+            sessions: self.sessions.clone(),
+            error: None,
+            load_error: None,
+            migration_pending: false,
+        }
+        .connection_snapshot(id)
+    }
+    pub(crate) fn changed_records(&self, store: &ServerStore) -> Vec<String> {
+        let mut result = Vec::new();
+        let old = serde_json::to_value(&store.catalog).unwrap();
+        let new = serde_json::to_value(&self.catalog).unwrap();
+        for id in store
+            .catalog
+            .servers
+            .iter()
+            .map(|s| &s.id)
+            .chain(store.catalog.proxies.iter().map(|s| &s.id))
+        {
+            let record = |v: &Value| {
+                v["servers"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .chain(v["proxies"].as_array().unwrap())
+                    .find(|r| r["id"].as_str() == Some(id))
+                    .cloned()
+            };
+            if record(&old) != record(&new) || store.sessions.get(id) != self.sessions.get(id) {
+                result.push(id.clone());
+            }
+        }
+        result
+    }
+}
+fn equivalent_catalog(a: &Catalog, b: &Catalog) -> bool {
+    fn normalized(c: &Catalog) -> Value {
+        let mut v = serde_json::to_value(c).unwrap();
+        for name in ["servers", "proxies", "tags"] {
+            let rows = v[name].as_array_mut().unwrap();
+            for row in rows.iter_mut() {
+                row.as_object_mut().unwrap().remove("updatedAt");
+            }
+            rows.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
+        }
+        v
+    }
+    normalized(a) == normalized(b)
+}
+impl AppCore {
+    pub(crate) fn prepare_catalog_change(
+        &self,
+        store: &ServerStore,
+        revision: u64,
+        change: CatalogChange,
+    ) -> Result<PreparedCatalogChange, CatalogError> {
+        let language = self.locale().language;
+        if let Some(message) = store.error_message(language) {
+            return Err(CatalogError::new("catalogUnavailable", message));
+        }
+        if store.catalog.revision != revision {
+            return Err(CatalogError::new(
+                "conflict",
+                self.text(
+                    "connectionChange.conflict",
+                    &json!({}),
+                    "目录已更新，请重新读取后再保存。当前输入仍保留。",
+                ),
+            ));
+        }
         let mut c = store.catalog.clone();
         let mut sessions = store.sessions.clone();
         let time = timestamp(language, now())?;
@@ -435,11 +566,10 @@ impl AppCore {
                 let id = d.id.unwrap_or_else(|| self.next_id());
                 let h = host(&d.host).map_err(|e| e.message(language))?;
                 let mut a = auth(language, &d.authentication, false)?;
-                let same = old.as_ref().filter(|p| p.host == h && p.port == d.port);
                 secret(
                     &id,
                     &mut a,
-                    same.map(|p| (p.id.as_str(), &p.authentication)),
+                    old.as_ref().map(|p| (p.id.as_str(), &p.authentication)),
                     &d.authentication.secret,
                     &mut sessions,
                 );
@@ -580,22 +710,40 @@ impl AppCore {
             }
         }
         validate(&c).map_err(|e| e.message(language))?;
-        store
-            .commit(language, c, sessions)
-            .map_err(|message| CatalogError::new("persistenceFailed", message))?;
-        self.catalog_committed(&store);
-        let view = store.view(language);
-        drop(store);
-        drop(_operation);
-        if let Some(source) = source {
-            self.log(Some(source),"info",&text(language, "change.updated", json!({}), "服务器目录已更新"),Some(json!({"catalogRevision":view["revision"].as_u64().unwrap().to_string(),"serverId":selected})));
-        }
-        self.publish_catalog_changed();
-        Ok(CatalogChanged {
-            revision: view["revision"].as_u64().expect("catalog revision"),
-            catalog: view,
+        let unchanged = !store.migration_pending
+            && equivalent_catalog(&store.catalog, &c)
+            && store.sessions == sessions;
+        Ok(PreparedCatalogChange {
+            catalog: c,
+            sessions,
+            revision,
             selected_id: selected,
+            unchanged,
         })
+    }
+    pub(crate) fn commit_prepared_catalog(
+        &self,
+        prepared: &PreparedCatalogChange,
+    ) -> Result<Value, String> {
+        let _mutation = self.mutations.lock().unwrap();
+        let mut store = self.servers.lock().unwrap();
+        if store.catalog.revision != prepared.revision {
+            return Err(self.text(
+                "connectionChange.conflict",
+                &json!({}),
+                "目录已更新，请重新读取后再保存。当前输入仍保留。",
+            ));
+        }
+        if !prepared.unchanged {
+            store.commit(
+                self.locale().language,
+                prepared.catalog.clone(),
+                prepared.sessions.clone(),
+            )?;
+        }
+        // The connection-change operation owns cancellation after the commit.
+        self.workspace_state().rename(&store.workspace_names());
+        Ok(json!({"catalog":store.view(self.locale().language), "selectedId":prepared.selected_id}))
     }
 }
 

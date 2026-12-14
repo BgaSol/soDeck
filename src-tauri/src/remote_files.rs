@@ -56,6 +56,8 @@ struct Resource {
     transports: Arc<crate::resource_tasks::Tasks>,
     done: CancellationToken,
     cleanup_started: std::sync::atomic::AtomicBool,
+    retired: std::sync::atomic::AtomicBool,
+    remote_done: CancellationToken,
     state: tokio::sync::Mutex<State>,
     editor: Mutex<editor::Editor>,
     job: Mutex<Value>,
@@ -123,6 +125,35 @@ impl Files {
             .find(|(_, r)| r.owner.view == view)
             .map(|(id, _)| id.clone())
     }
+    pub(crate) fn retire(&self, predicate: impl Fn(&Owner) -> bool) {
+        for r in self
+            .entries
+            .lock()
+            .unwrap()
+            .values()
+            .filter(|r| predicate(&r.owner))
+        {
+            if r.retired.swap(true, std::sync::atomic::Ordering::AcqRel) {
+                continue;
+            }
+            r.cancel.cancel();
+            r.job_cancel.lock().unwrap().cancel();
+            r.operations.cancel_pending();
+            let resource = r.clone();
+            tauri::async_runtime::spawn(async move {
+                while resource.tasks.active() != 0 {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                *resource.state.lock().await = State::default();
+                resource.operations.end_connection().await;
+                resource.transports.close();
+                while !resource.transports.finished() {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                resource.remote_done.cancel();
+            });
+        }
+    }
     pub(crate) fn cancel(&self, predicate: impl Fn(&Owner) -> bool) {
         self.entries.lock().unwrap().retain(|_, r| {
             if predicate(&r.owner) {
@@ -136,11 +167,20 @@ impl Files {
     pub(crate) fn pending(&self, predicate: impl Fn(&Owner) -> bool) -> usize {
         let mut entries = self.entries.lock().unwrap();
         entries.retain(|_, r| !r.done.is_cancelled());
-        entries.values().filter(|r| predicate(&r.owner)).count()
+        entries
+            .values()
+            .filter(|r| {
+                predicate(&r.owner)
+                    && (!r.retired.load(std::sync::atomic::Ordering::Acquire)
+                        || !r.remote_done.is_cancelled())
+            })
+            .count()
     }
 }
 impl Resource {
     fn close(self: &Arc<Self>) {
+        self.retired
+            .store(false, std::sync::atomic::Ordering::Release);
         // The token is set under the task admission lock before any late worker can enter.
         self.tasks.close();
         if self
@@ -151,6 +191,7 @@ impl Resource {
         }
         self.cancel.cancel();
         self.job_cancel.lock().unwrap().cancel();
+        self.editor.lock().unwrap().export_cancel.cancel();
         self.operations.cancel_pending();
         let resource = self.clone();
         tauri::async_runtime::spawn(async move {
@@ -278,6 +319,8 @@ impl AppCore {
                 transports: transports.clone(),
                 done: CancellationToken::new(),
                 cleanup_started: std::sync::atomic::AtomicBool::new(false),
+                retired: std::sync::atomic::AtomicBool::new(false),
+                remote_done: CancellationToken::new(),
                 state: tokio::sync::Mutex::new(State {
                     transports: transports.clone(),
                     ..State::default()

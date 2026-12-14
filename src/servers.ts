@@ -5,7 +5,7 @@ import {ServerDialogs} from './server-dialogs';
 import {ServerSharing} from './server-sharing';
 import {connectionTree, filterTree, routeTo, targetPath, ancestors, visibleNodes, type ConnectionTree} from './connection-tree';
 import {chooseLocalPath} from "./desktop";
-import { commitTagInput, newDraft, newCopyDraft, newViaDraft, referenced, serverApi, toInput, type Catalog, type Change, type Draft, type ServerApi } from "./server-api";
+import { commitTagInput, newDraft, newCopyDraft, newViaDraft, referenced, serverApi, toInput, type Catalog, type Change, type Draft, type ServerApi, type ChangePreview } from "./server-api";
 import { action, editor, page, type PageState } from "./server-views";
 import { escape as e } from "./ui";
 import { updateDOM } from "./dom-update";
@@ -18,7 +18,7 @@ type EditorIntent={kind:'new-server';path?:string}|{kind:'new-proxy';parent?:Fra
 interface LocalAction {name:string;id:string;path?:string;index?:string}
 
 
-interface Frame {refresh?:()=>void;
+interface Frame {preview?:ChangePreview;previewKey?:string;previewTimer?:ReturnType<typeof setTimeout>;requestId?:string;refresh?:()=>void;
   dialog: HTMLDialogElement; kind: "editor" | "confirm";
   draft?: Draft; initial?: string; proxy?: boolean;
   revision: number; busy: boolean; error: string;
@@ -28,7 +28,7 @@ export class ServerManager {
   private stopLocale=subscribeLocale(()=>withLanguageUpdate(()=>{if(this.catalog)this.tree=connectionTree(this.catalog);this.render();for(const f of this.frames){if(f.kind==='editor')this.renderEditor(f);else f.refresh?.();}}));
   onSelection?:()=>void;
   private connections: ConnectionView[] = [];
-  setConnections(views: ConnectionView[]) { this.connections = views; this.render(); }
+  setConnections(views: ConnectionView[]) { this.connections = views; this.render(); for(const f of this.frames)if(f.draft)this.schedulePreview(f); }
   private catalog?: Catalog;
   private tree?:ConnectionTree;
   connectionActions?:ConnectionActions;
@@ -186,7 +186,15 @@ export class ServerManager {
     else if (f.draft?.copySource) this.host.querySelector<HTMLElement>('.catalog-detail [data-server-action="copy"]')?.focus();
   }
   private renderEditor(f: Frame) {
-    updateDOM(f.dialog, editor(this.catalog!, f.draft!, !!f.proxy, f.error, f.busy, f.dialog.id, f.notice));
+    updateDOM(f.dialog, editor(this.catalog!, f.draft!, !!f.proxy, f.error, f.busy, f.dialog.id, f.notice, f.preview));
+    this.schedulePreview(f);
+  }
+  private schedulePreview(f:Frame) {
+    if(f.busy||!f.draft||!this.api.preview||f!==this.top())return;
+    const change:Change={op:f.proxy?'saveProxy':'saveServer',draft:toInput(f.draft,!!f.proxy)};
+    const key=JSON.stringify([f.revision,change,this.connections.map(v=>[v.serverId,v.attemptId,v.state,v.context])]);
+    if(f.previewKey===key)return; f.previewKey=key; clearTimeout(f.previewTimer);
+    f.previewTimer=setTimeout(()=>{void this.api.preview(f.revision,change).then(preview=>{if(!this.disposed&&f===this.top()&&f.previewKey===key){f.preview=preview;this.renderEditor(f);}}).catch(()=>{});},180);
   }
   private openEditor(intent:EditorIntent,returnPath?:string) {
     const copy=intent.kind==='copy',id='id'in intent?intent.id:undefined;
@@ -275,20 +283,43 @@ export class ServerManager {
         if (d.routed && d.route.some(r => r.kind === "ssh" ? !r.serverId : !r.proxyId)) throw new Error(t("servers.choose.a.saved.entry.for.each.hop",{},"请为每一站选择已保存的资料"));
         if (!/^\d+$/.test(d.port) || +d.port < 1 || +d.port > 65535) throw new Error(t("servers.port.must.be.between.1.and.65535",{},"端口范围为 1–65535"));
         this.renderEditor(f);
-        const id = await this.mutate({ op: f.proxy ? "saveProxy" : "saveServer", draft: toInput(d, !!f.proxy) }, f.revision);
+        const change:Change={op:f.proxy?'saveProxy':'saveServer',draft:toInput(d,!!f.proxy)};
+        const preview=this.api.preview?await this.api.preview(f.revision,change):undefined;
+        let id:string|null;
+        if(preview?.targets.length){
+          if(JSON.stringify(preview.targets)!==JSON.stringify(f.preview?.targets)){f.preview=preview;f.notice=t('connectionChange.review',{},'连接状态已变化，请检查影响范围后再保存');f.busy=false;this.renderEditor(f);return;}
+          f.requestId??=crypto.randomUUID();
+          let result;
+          try{result=await this.api.apply(f.requestId,f.revision,change,preview.targets);}
+          catch(error){
+            while(!this.disposed){
+              try{const operation=await this.api.applyRequest(f.requestId);if(!operation)throw {confirmedAbsent:true};result={state:'accepted' as const,operation};break;}
+              catch(reason){if(reason&&typeof reason==='object'&&'confirmedAbsent'in reason){f.requestId=undefined;throw error;}f.notice=t('connectionChange.confirming',{},'正在确认原保存结果，请勿重复提交');this.renderEditor(f);await new Promise(resolve=>setTimeout(resolve,500));}
+            }
+          }
+          if(!result)return;
+          if(result.state==='requiresReview'){f.preview=result.preview;f.requestId=undefined;f.notice=t('connectionChange.review',{},'连接状态已变化，请检查影响范围后再保存');f.busy=false;this.renderEditor(f);return;}
+          let operation=result.operation!;
+          while(!this.disposed&&!operation.configurationApply?.saved&&!['completed','aborted','failed'].includes(operation.phase)){
+            await new Promise(resolve=>setTimeout(resolve,150));try{operation=await this.api.applyStatus(operation.id);}catch{f.notice=t('connectionChange.confirming',{},'正在确认原保存结果，请勿重复提交');this.renderEditor(f);await new Promise(resolve=>setTimeout(resolve,500));}
+          }
+          if(!operation.configurationApply?.saved){f.requestId=undefined;throw new Error(operation.error||t('connectionChange.cancelled',{},'尚未保存连接配置，原连接保持不变'));}
+          this.acceptCatalog(await this.api.read());id=operation.configurationApply.selectedId;this.render();
+        }else{id=await this.mutate(change,f.revision);}
+
         if(this.disposed||f!==this.top())return;
         this.dismiss(f); const parent = f.parent;
         if (parent===this.top() && parent?.draft) {
           parent.revision = this.catalog!.revision;
           parent.draft.routed = true; parent.draft.route.push({ id: crypto.randomUUID(), kind: "socks5", proxyId: id! }); this.renderEditor(parent);
         } else { const saved=this.catalog!.servers.find(s=>s.id===id);this.selectRecord(id!,d.id&&f.returnPath?f.returnPath:saved?targetPath(saved):undefined); this.render(); }
-        this.notify(f.proxy ? t("servers.proxy.details.saved",{},"代理资料已保存") : !d.id ? t("servers.server.entry.created",{},"服务器资料已创建")+(this.state.query||this.state.tags.length?t("servers.if.hidden.by.filters.click.show.this.entry",{},"；当前筛选未显示时可点击显示此资料"):"") : t("servers.server.details.saved",{},"服务器资料已保存"));
+        this.notify(preview?.targets.length ? t("connectionChange.saved",{},"配置已保存，正在按新配置重新连接") : f.proxy ? t("servers.proxy.details.saved",{},"代理资料已保存") : !d.id ? t("servers.server.entry.created",{},"服务器资料已创建")+(this.state.query||this.state.tags.length?t("servers.if.hidden.by.filters.click.show.this.entry",{},"；当前筛选未显示时可点击显示此资料"):"") : t("servers.server.details.saved",{},"服务器资料已保存"));
         if (d.copySource) this.host.querySelector<HTMLElement>('.catalog-detail [data-connect-server]')?.focus();
       }
     } catch (error) {
       f.error = String(error);
       if (f.kind === "editor") { f.busy = false; this.renderEditor(f); f.dialog.querySelector(".error-box")?.scrollIntoView({ block: "nearest" }); }
-    } finally { f.busy = false; }
+    } finally { f.busy = false; if(!this.disposed&&f===this.top()&&f.kind==='editor')this.renderEditor(f); }
   }
   private focusPath(path:string){
     if(this.disposed)return;

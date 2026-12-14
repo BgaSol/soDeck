@@ -474,6 +474,8 @@ mod tests {
             context: context(),
         });
         let resource = Arc::new(Resource {
+            retired: std::sync::atomic::AtomicBool::new(false),
+            remote_done: CancellationToken::new(),
             owner: owner.clone(),
             cancel: CancellationToken::new(),
             tasks: Arc::default(),

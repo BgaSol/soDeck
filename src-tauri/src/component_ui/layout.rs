@@ -106,11 +106,20 @@ impl Runtime {
         self.retain_request_contexts(std::slice::from_ref(context), Some(&context.workspace_id));
         if let Some(w) = self.workspaces.get_mut(&context.workspace_id) {
             let ids: HashSet<_> = w.views.iter().map(|v| v.id.clone()).collect();
-            for view in &mut w.views {
+            for view in w
+                .views
+                .iter_mut()
+                .filter(|view| view.ended_target.is_none())
+            {
                 view.context = context.clone();
                 view.creation = Default::default();
             }
-            self.surfaces.retain(|_, s| !ids.contains(&s.view));
+            self.surfaces.retain(|_, s| {
+                !ids.contains(&s.view)
+                    || w.views
+                        .iter()
+                        .any(|v| v.id == s.view && v.ended_target.is_some())
+            });
         }
     }
     pub fn open(root: &Path) -> Result<Self, String> {
@@ -370,6 +379,8 @@ impl Runtime {
             .iter_mut()
             .filter(|v| {
                 v.definition_key == key
+                    && v.ended_target.is_none()
+                    && v.context == *context
                     && (locate
                         || d.definition.instance_policy == "perWorkspace"
                         || (d.definition.instance_policy == "perResource"
@@ -400,6 +411,7 @@ impl Runtime {
                 busy: false,
                 error: None,
                 last_used: self.clock,
+                ended_target: None,
                 ui_requested: true,
             });
             id
@@ -773,6 +785,7 @@ impl AppCore {
                         busy: false,
                         error: None,
                         last_used: 0,
+                        ended_target: None,
                         ui_requested: false,
                     });
                 }
@@ -1279,7 +1292,7 @@ impl AppCore {
                         "requestId 过长",
                     ));
                 }
-                let request_key = format!("{}:{request}", context.workspace_id);
+                let request_key = json!([context, request]).to_string();
                 if let Some(id) = ui.requests.get(&request_key) {
                     return Ok(
                         json!({"viewId":id,"windowId":ui.workspaces[&context.workspace_id].view_window(id)}),
@@ -1582,6 +1595,7 @@ mod localization_metadata_tests {
                 busy: false,
                 error: None,
                 last_used: 0,
+                ended_target: None,
                 ui_requested: true,
             });
         assert!(runtime

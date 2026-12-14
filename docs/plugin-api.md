@@ -1,10 +1,12 @@
-# 外置插件 API 2.3
+# 外置插件 API 2.4
+
+当前分支的 2.4 扩展尚未发行；验收范围见[连接配置整改计划](plans/connection-config-apply.md)。
 
 本文定义当前核心与插件的唯一 SDK 基线。功能操作见[功能索引](README.md)，工程与打包见[开发指南](development.md)。插件是可信扩展，分进程用于生命周期与故障恢复；不声明权限列表，不引入授权或沙箱流程。
 
 ## 版本与 SDK 边界
 
-清单必须声明 version、apiVersion:"2.3"、target 和包内入口。API 使用规范 major.minor：主版本相同且核心 minor 不低于插件要求才可加载。API 1 插件停止执行，但已安装登记、启用意图、数据和更新来源保留，可在管理页升级；不加载历史 UI、能力或 RPC 适配。当前 SDK 基线为 2.3，增加统一显示语言；六插件使用同一份协议与客户端。核心仍可加载 API 2.2 及更早兼容的 2.x 插件；这些插件保留原初始化信封，不接收新语言回调，继续显示自己的原文。采用 2.3 SDK 的新插件须声明 2.3，旧核心按原版本检查拒绝，不伪装成旧 API。
+清单必须声明 version、apiVersion:"2.4"、target 和包内入口。API 使用规范 major.minor：主版本相同且核心 minor 不低于插件要求才可加载。API 1 插件停止执行，但已安装登记、启用意图、数据和更新来源保留，可在管理页升级；不加载历史 UI、能力或 RPC 适配。当前 SDK 基线为 2.4，增加连接结束与页面保留；2.3 引入统一显示语言；六插件使用同一份协议与客户端。核心仍可加载兼容的旧 2.x 插件；2.2 及更早版本保留原初始化信封，不接收新语言回调，继续显示自己的原文。采用当前 SDK 的新插件须声明 2.4，旧核心按原版本检查拒绝，不伪装成旧 API。
 
 - [plugin-protocol](../crates/plugin-protocol/src/lib.rs) 是核心与 Rust 客户端共同使用的数据契约；[Request](../crates/plugin-protocol/src/requests.rs) 定义当前控制方法、参数、Context 和错误。业务 payload、共享状态值及插件 UI data 仍由插件定义。
 - [plugin-client](../crates/plugin-client/src/lib.rs) 统一初始化、有界并发收发、命令票据和文件编辑生命周期。插件通过 `client.request(api::call::Target(api::ViewContext { ... }))` 等封闭请求入口调用服务；稳定的会话、程序、exec/process 和资源回执由关联类型解码，领域快照及插件自定内容保留 JSON。底层原始方法名发送为私有实现。初始化前或重复初始化失败，不执行业务回调。反向调用先按共享 `Callback` 校验方法、Context 与核心字段，插件业务状态机可以投影已校验的回调内容。
@@ -14,7 +16,7 @@
 ## 清单与初始化
 
 ```json
-{"id":"example.plugin","name":"示例","version":"1.0.0","apiVersion":"2.3","target":"x86_64-pc-windows-msvc","entry":"bin/example.exe","updateSource":{"repository":"BgaSol/soDeck","tagPrefix":"plugin-example-v"}}
+{"id":"example.plugin","name":"示例","version":"1.0.0","apiVersion":"2.4","target":"x86_64-pc-windows-msvc","entry":"bin/example.exe","updateSource":{"repository":"BgaSol/soDeck","tagPrefix":"plugin-example-v"}}
 ```
 
 version 按 SemVer 校验；API 与组件版本独立。每包对应一个正式支持的平台架构，Unix 入口保留执行位。ui、commands、settings 可按实际使用声明，但它们不再分别声明 apiVersion。
@@ -49,6 +51,19 @@ RPC 参数错误 -32602、未知方法 -32601、领域执行失败 -32000、未�
 设置快照的 `sourceDeclaration` 是原始声明，`declaration` 是译后显示，`localizations` 提供再次投影所需字典。definitionToken、修订、校验、冲突和保存仍基于原始声明；切换语言不能成为结构升级、修改设置值或清空草稿的理由。
 
 正常业务失败的应用说明在产生时按当前语言生成，返回码和恢复字段不随语言变化。系统及服务器原始诊断、无效 RPC 参数的开发诊断保留原文；调用方按错误码处理状态，不能匹配译文决定重试或提交结果。
+
+## 连接结束与页面保留
+
+API 2.4 的 UI View 定义可声明 `connectionChange: "retain" | "refresh"`，缺省不支持。它是生命周期行为，不是权限列表。旧插件正常加载，但其受影响 View 须先关闭，再修改活跃连接参数。
+
+- `retain` 保留原 Context、正文／输出与本地显示，不能创建或修改远端资源；核心保留有界阅读数据到页面关闭。
+- `refresh` 结束旧目标业务，保留适用配置；新连接成功后以新 Context 初始化同一逻辑 View。旧对象、维护意图、传输和监听不能自动恢复。
+
+新增 `ui.endConnection` 使用既有 View 回调信封，`data={operationId}`，Context 固定为要结束的原连接。配置保存后才调用；成功只代表插件逻辑已处理，核心继续核对原生执行、SFTP、监听等真实结束。响应未知时保留原调用回执，不再次派发；明确失败可继续原清理步骤。
+
+`ui.beforeClose`、`ui.save` 继续检查输入与执行用户明确选择的草稿保存；`ui.disposeView` 仍表示最终释放。retain 页的 create/getView 不得将原 Owner 或 Context 换成当前连接。挂载和 connectionChanged 可携带 `connectionEnded:true`；`workspaceConnected` 仅表示工作区有有效连接，不授予历史页操作资格。历史页的 session.target.describe 返回原目标、disconnected、lastConnected 和空 capabilities。
+
+终端及文件编辑器使用 retain；文件目录、网络管理、系统状态、Docker 与 MCP 工具使用 refresh。新组件要求 API 2.4，旧核心按次版本检查拒绝；各组件独立构建和发行，核心包不依赖业务插件。
 
 ## 插件图标
 

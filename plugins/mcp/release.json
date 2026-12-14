@@ -7,7 +7,7 @@
     "bot": "assets/icons/robot.svg"
   },
   "order": 60,
-  "apiVersion": "2.3",
+  "apiVersion": "2.4",
   "binary": "sodeck-mcp",
   "tagPrefix": "plugin-mcp-v",
   "ui": {
@@ -23,7 +23,8 @@
         "defaultPinned": true,
         "openOnWorkspace": "none",
         "backgroundOnWorkspace": true,
-        "startupOrder": 60
+        "startupOrder": 60,
+        "connectionChange": "refresh"
       }
     ]
   },
