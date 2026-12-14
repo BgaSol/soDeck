@@ -26,8 +26,8 @@ try{
  const fileFrame=await main.locator('iframe[title^="文件 ·"]').elementHandle();
  for(const side of ['right','left']){
   await main.evaluate(()=>manager.refresh());
-  const button=await main.locator('[data-tool-key="sodeck.files:files"]').boundingBox(),rail=await main.locator(`.server-workbench:visible .${side}-rail`).boundingBox();
-  await main.mouse.move(button.x+button.width/2,button.y+button.height/2);await main.mouse.down();await main.mouse.move(rail.x+rail.width/2,rail.y+160,{steps:12});await main.mouse.up();
+  const button=await main.locator('[data-tool-key="sodeck.files:files"]').boundingBox(),rail=await main.locator(`.server-workbench:visible .${side}-rail [data-tool-zone="top"]`).boundingBox();
+  await main.mouse.move(button.x+button.width/2,button.y+button.height/2);await main.mouse.down();await main.mouse.move(rail.x+rail.width/2,rail.y+rail.height/2,{steps:12});await main.mouse.up();
   await wait(()=>main.locator(`.${side}-rail [data-tool-key="sodeck.files:files"]`).getAttribute('aria-expanded').then(value=>value==='true'),'file button follows its panel');
   assert(await fileFrame.evaluate(el=>el.isConnected),'File docking retains the original iframe');await expectPath('cwd-a');
  }

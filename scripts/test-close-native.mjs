@@ -315,9 +315,9 @@ try {
     await display.send('Emulation.setDeviceMetricsOverride',{width:Math.floor(geometry.width/geometry.scale),height:Math.floor(geometry.height/geometry.scale),deviceScaleFactor:geometry.scale,mobile:false});
     await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
     for(const side of trayOnly?[]:['left','right']){
-      const button=await board.locator(`[data-tool-key="${networkTool.key}"]`).boundingBox(),rail=await board.locator(`.${side}-rail`).boundingBox();
+      const button=await board.locator(`[data-tool-key="${networkTool.key}"]`).boundingBox(),rail=await board.locator(`.${side}-rail [data-tool-zone="top"]`).boundingBox();
       const point=(x,y)=>({x:Math.round(geometry.x+x*geometry.scale),y:Math.round(geometry.y+y*geometry.scale)});
-      await nativePointer('drag',{from:point(button.x+button.width/2,button.y+button.height/2),to:point(rail.x+rail.width/2,rail.y+140)});
+      await nativePointer('drag',{from:point(button.x+button.width/2,button.y+button.height/2),to:point(rail.x+rail.width/2,rail.y+rail.height/2)});
       await until(()=>board.locator(`.${side}-rail [data-tool-key="${networkTool.key}"]`).getAttribute('aria-expanded').then(value=>value==='true'),'Native tool button did not follow its panel');
       assert(await networkFrame.evaluate(el=>el.isConnected));assert(await fileFrame.evaluate(el=>el.isConnected));
       assert.equal(await editor.inputValue(),draft);assert.equal(await sidebar.locator('.entry code').textContent(),address);await echo();

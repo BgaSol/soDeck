@@ -53,8 +53,8 @@ try{
  const networkFrame=await page.locator('iframe[title^="网络隧道 ·"]').elementHandle();
  for(const side of ['left','right']){
   await page.evaluate(()=>manager.refresh());
-  const button=await page.getByRole('button',{name:'网络隧道',exact:true}).boundingBox(),rail=await page.locator(`.server-workbench:visible .${side}-rail`).boundingBox();
-  await page.mouse.move(button.x+button.width/2,button.y+button.height/2);await page.mouse.down();await page.mouse.move(rail.x+rail.width/2,rail.y+140,{steps:12});await page.mouse.up();
+  const button=await page.getByRole('button',{name:'网络隧道',exact:true}).boundingBox(),rail=await page.locator(`.server-workbench:visible .${side}-rail [data-tool-zone="top"]`).boundingBox();
+  await page.mouse.move(button.x+button.width/2,button.y+button.height/2);await page.mouse.down();await page.mouse.move(rail.x+rail.width/2,rail.y+rail.height/2,{steps:12});await page.mouse.up();
   await wait(()=>page.locator(`.${side}-rail [data-tool-key]`).getAttribute('aria-expanded').then(value=>value==='true'));
   assert(await networkFrame.evaluate(el=>el.isConnected),'Network docking retains the iframe');assert.equal(await getEntry(),entry);await echo();
  }
