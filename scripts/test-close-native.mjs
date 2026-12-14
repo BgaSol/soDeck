@@ -135,8 +135,10 @@ async function verifyPanelResize(workspace, terminalFrame, entry) {
   assert.equal(await page.evaluate(()=>document.body.classList.contains('panel-resizing')),false);
   assert.equal(await page.evaluate(()=>window.resizeFrames.every(frame=>frame.isConnected)),true);
   await until(async()=>terminalFrame.locator('.xterm-screen').evaluate(el=>{const host=document.querySelector('#terminal'),style=getComputedStyle(host),screen=el.getBoundingClientRect();return screen.width<=host.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight)+1&&screen.height<=host.clientHeight-parseFloat(style.paddingTop)-parseFloat(style.paddingBottom)+1;}), 'Native xterm did not fit the resized iframe');
-  const saved=JSON.parse(fs.readFileSync(path.join(directory,'ui-layout.json'),'utf8'));
-  assert.equal(saved.leftWidth,target);assert.equal(saved.rightWidth,260);
+  const saved=JSON.parse(fs.readFileSync(path.join(directory,'workbench-layout.json'),'utf8')).servers[workspace.context.serverId];
+  assert.equal(saved.hosts[saved.primary].layout.leftWidth,target);assert.equal(saved.hosts[saved.primary].layout.rightWidth,260);
+  const defaults=JSON.parse(fs.readFileSync(path.join(directory,'ui-layout.json'),'utf8'));
+  assert.equal(defaults.leftWidth,280);assert.equal(defaults.rightWidth,280,'Resizing this host must not change defaults for other servers');
   const resizeOutput=path.resolve('artifacts/panel-resize');fs.mkdirSync(resizeOutput,{recursive:true});
   const geometry=await terminalFrame.locator('body').evaluate(()=>{
     const describe=el=>{const rect=el.getBoundingClientRect(),css=getComputedStyle(el);return{tag:el.tagName,id:el.id,className:el.className,x:rect.x,y:rect.y,width:rect.width,height:rect.height,display:css.display,background:css.backgroundColor,overflow:css.overflow,clientWidth:el.clientWidth,clientHeight:el.clientHeight,scrollWidth:el.scrollWidth,scrollHeight:el.scrollHeight};};
@@ -165,7 +167,8 @@ async function verifyWorkbench(workspace, terminal, marker, entry) {
   const splitState=await invoke('component_ui',{operation:'snapshot',args:{}});
   const emptyGroup=Object.keys(splitState.workspaces[id].host.groups).find(g=>g!==originalGroup);
   if (entry === 'titlebar') {
-    const geometry = await nativePointer('arrange', { width: 1100, height: 720 });
+    // Keep the background tab visible while testing native close and tear-out.
+    const geometry = await nativePointer('arrange', { width: 1600, height: 720 });
     const display=await page.context().newCDPSession(page);
     await display.send('Emulation.setDeviceMetricsOverride',{width:Math.floor(geometry.width/geometry.scale),height:Math.floor(geometry.height/geometry.scale),deviceScaleFactor:geometry.scale,mobile:false});
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
@@ -178,6 +181,7 @@ async function verifyWorkbench(workspace, terminal, marker, entry) {
     await invoke('component_ui',{operation:'action',args:{context:workspace.context,action:{op:'select',viewId:terminal.viewId}}});
     await page.locator(`.component-tab[data-view="${terminal.viewId}"] [role="tab"][aria-selected="true"]`).waitFor();
     await page.evaluate(async()=>{await Promise.all(document.getAnimations().filter(a=>a.effect?.getComputedTiming().endTime!==Infinity).map(a=>a.finished.catch(()=>{})));window.middleEvents=[];for(const type of ['pointerdown','pointerup','pointermove','pointercancel','lostpointercapture','auxclick'])document.addEventListener(type,event=>{if(event.button===1||event.buttons===4||type==='lostpointercapture')middleEvents.push({type,button:event.button,buttons:event.buttons,x:event.clientX,y:event.clientY,primary:event.isPrimary,pointerType:event.pointerType,tab:event.target.closest?.('[data-tab-id]')?.dataset.tabId,target:event.target.tagName});},{capture:true});});
+    await page.waitForFunction(view=>{const tab=document.querySelector('.component-tab[data-view="'+view+'"]');if(!tab)return false;const r=tab.getBoundingClientRect();return document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)?.closest('.component-tab')===tab;},extra.viewId);
     const extraRect=await extraTab.boundingBox();
     await nativePointer('middle-click',{x:Math.round(geometry.x+(extraRect.x+extraRect.width/2)*geometry.scale),y:Math.round(geometry.y+(extraRect.y+extraRect.height/2)*geometry.scale)});
     try {await extraTab.waitFor({state:'detached'});}
@@ -211,11 +215,13 @@ async function verifyWorkbench(workspace, terminal, marker, entry) {
     checks.push('native drag: iframe-boundary release/hover stays idle, final local point survives a different system cursor, repeated cleanup is harmless');
     await page.evaluate(()=>Promise.all(document.getAnimations().filter(animation=>animation.effect?.getComputedTiming().endTime!==Infinity).map(animation=>animation.finished.catch(()=>{}))));
     await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    const tearGeometry = await nativePointer('arrange', { width: 1600, height: 720 });
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
     const rect = await visibleTabRect();assert(rect.width>4,'Tear-out tab must remain visible');
     // Real system pointers require the native viewport and monitor DPI.
-    const from = { x: Math.round(geometry.x + (rect.x + rect.width / 2) * geometry.scale), y: Math.round(geometry.y + (rect.y + rect.height / 2) * geometry.scale) };
-    const to = { x: geometry.right + 50, y: from.y + 70 };
-    assert(to.x < geometry.workRight, 'Native tear-out needs desktop space beside the test window');
+    const from = { x: Math.round(tearGeometry.x + (rect.x + rect.width / 2) * tearGeometry.scale), y: Math.round(tearGeometry.y + (rect.y + rect.height / 2) * tearGeometry.scale) };
+    const to = { x: tearGeometry.right + 50, y: from.y + 70 };
+    assert(to.x < tearGeometry.workRight, 'Native tear-out needs desktop space beside the test window');
     await page.evaluate(() => document.addEventListener('pointerdown', event => { window.nativeDragStart = { target:event.target.outerHTML,view: event.target.closest('.component-tab')?.dataset.view, x: event.clientX, y: event.clientY }; }, { once: true, capture: true }));
     await nativePointer('drag', { from, to });
     const nativeStart=await page.evaluate(()=>window.nativeDragStart);assert.equal(nativeStart?.view,terminal.viewId,'Native pointer must start on the requested page tab');
@@ -315,11 +321,12 @@ try {
     await display.send('Emulation.setDeviceMetricsOverride',{width:Math.floor(geometry.width/geometry.scale),height:Math.floor(geometry.height/geometry.scale),deviceScaleFactor:geometry.scale,mobile:false});
     await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
     for(const side of trayOnly?[]:['left','right']){
-      const button=await board.locator(`[data-tool-key="${networkTool.key}"]`).boundingBox(),rail=await board.locator(`.${side}-rail [data-tool-zone="top"]`).boundingBox();
+      const button=await board.locator(`[data-tool-key="${networkTool.key}"]`).boundingBox(),rail=await board.locator(`.${side}-rail [data-tool-zone="bottom"]`).boundingBox();
       const point=(x,y)=>({x:Math.round(geometry.x+x*geometry.scale),y:Math.round(geometry.y+y*geometry.scale)});
       await nativePointer('drag',{from:point(button.x+button.width/2,button.y+button.height/2),to:point(rail.x+rail.width/2,rail.y+rail.height/2)});
-      await until(()=>board.locator(`.${side}-rail [data-tool-key="${networkTool.key}"]`).getAttribute('aria-expanded').then(value=>value==='true'),'Native tool button did not follow its panel');
+      await until(()=>board.locator(`.${side}-rail [data-tool-zone="bottom"] [data-tool-key="${networkTool.key}"]`).getAttribute('aria-expanded').then(value=>value==='true'),'Native tool button did not follow its lower region');
       assert(await networkFrame.evaluate(el=>el.isConnected));assert(await fileFrame.evaluate(el=>el.isConnected));
+      if(side==='left')assert.equal(await board.locator('[data-panel-zone="top"][data-side="left"]').isVisible(),true,'Moving into the lower region keeps the upper file panel visible');
       assert.equal(await editor.inputValue(),draft);assert.equal(await sidebar.locator('.entry code').textContent(),address);await echo();
     }
     await display.detach();
@@ -329,7 +336,7 @@ try {
     const afterDock=await invoke('component_ui',{operation:'snapshot',args:{}});
     assert.deepEqual(afterDock.workspaces[workspace.context.workspaceId].views.map(v=>v.id).sort(),beforeDock.workspaces[workspace.context.workspaceId].views.map(v=>v.id).sort());
     fs.mkdirSync('artifacts/workbench-layout',{recursive:true});await page.screenshot({path:`artifacts/workbench-layout/native-tools-${entry}.png`});
-    if(!trayOnly)checks.push(`${entry}: native system-pointer tool docking kept button/panel side, original file/network iframes, draft and live forwarding`);
+    if(!trayOnly)checks.push(`${entry}: native system-pointer lower-region tool docking retained the upper file panel, original file/network iframes, draft and live forwarding`);
     const networkButton=board.locator('[data-tool-key="sodeck.network-proxy:manager"]');
     if(await networkButton.getAttribute('aria-expanded')!=='true')await networkButton.click();
     await ruleActions.getByRole('button',{name:'编辑',exact:true}).click();
