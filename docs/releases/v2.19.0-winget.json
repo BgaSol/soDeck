@@ -1,0 +1,207 @@
+{
+  "component": "core",
+  "version": "2.19.0",
+  "source": "4ed37023b66f0b218fd5738ed042b7233a0c51f2",
+  "run": {
+    "id": 49727556983,
+    "url": "https://github.com/BgaSol/soDeck/actions/runs/49727556983",
+    "attempt": 1,
+    "conclusion": "success"
+  },
+  "selection": {
+    "packageId": "BgaSol.SoDeck",
+    "tag": "v2.19.0",
+    "version": "2.19.0",
+    "source": "4ed37023b66f0b218fd5738ed042b7233a0c51f2",
+    "releaseId": 484306264,
+    "releaseUrl": "https://github.com/BgaSol/soDeck/releases/tag/v2.19.0",
+    "packageRun": {
+      "id": 49723784763,
+      "url": "https://github.com/BgaSol/soDeck/actions/runs/49723784763"
+    },
+    "manifestVersion": "1.28.0",
+    "installers": [
+      {
+        "architecture": "x64",
+        "target": "x86_64-pc-windows-msvc",
+        "id": 888826341,
+        "name": "SoDeck_2.19.0_x64-setup.exe",
+        "size": 8807572,
+        "sha256": "df6ebfe5758c28c3b42fdff89fbdee67c050952321e11759ebef625ce469d04b",
+        "url": "https://github.com/BgaSol/soDeck/releases/download/v2.19.0/SoDeck_2.19.0_x64-setup.exe"
+      },
+      {
+        "architecture": "arm64",
+        "target": "aarch64-pc-windows-msvc",
+        "id": 888825638,
+        "name": "SoDeck_2.19.0_arm64-setup.exe",
+        "size": 7711526,
+        "sha256": "5f2455d3acae0e32c93f2bda2f67cac74a10841fe63e6bceae23a2006763fd86",
+        "url": "https://github.com/BgaSol/soDeck/releases/download/v2.19.0/SoDeck_2.19.0_arm64-setup.exe"
+      }
+    ]
+  },
+  "selectionSha256": "d6cd838a1b4682db8a5b6f322076e735e6bcace4aef32ccb055bd6812d968088",
+  "baseline": {
+    "packageId": "BgaSol.SoDeck",
+    "tag": "v2.18.0",
+    "version": "2.18.0",
+    "source": "dbacdd364dfc1ffc4228fb92f3d8f5cd82ca52a2",
+    "releaseId": 481242437,
+    "releaseUrl": "https://github.com/BgaSol/soDeck/releases/tag/v2.18.0",
+    "packageRun": {
+      "id": 49232214938,
+      "url": "https://github.com/BgaSol/soDeck/actions/runs/49232214938"
+    },
+    "manifestVersion": "1.28.0",
+    "installers": [
+      {
+        "architecture": "x64",
+        "target": "x86_64-pc-windows-msvc",
+        "id": 878383350,
+        "name": "SoDeck_2.18.0_x64-setup.exe",
+        "size": 8805325,
+        "sha256": "e0c2cd539c5f09abebe9f341ecec7041a5bb0fb8d307f676b4b6f1b074fe5bc6",
+        "url": "https://github.com/BgaSol/soDeck/releases/download/v2.18.0/SoDeck_2.18.0_x64-setup.exe"
+      },
+      {
+        "architecture": "arm64",
+        "target": "aarch64-pc-windows-msvc",
+        "id": 878382696,
+        "name": "SoDeck_2.18.0_arm64-setup.exe",
+        "size": 7654883,
+        "sha256": "71efe26c177d61753b7e51b3ae7fdc18c80f2e1f307558ec94557ab6f9aa9931",
+        "url": "https://github.com/BgaSol/soDeck/releases/download/v2.18.0/SoDeck_2.18.0_arm64-setup.exe"
+      }
+    ]
+  },
+  "baselineSelectionSha256": "c09bde172da2e10922572a13796dcfe5337571d7af42522af7511077e68615b1",
+  "tools": {
+    "winget": "1.29.380",
+    "manifestSchema": "1.28.0",
+    "submissionTool": "not run"
+  },
+  "reports": [
+    {
+      "architecture": "x64",
+      "target": "x86_64-pc-windows-msvc",
+      "version": "2.19.0",
+      "source": "4ed37023b66f0b218fd5738ed042b7233a0c51f2",
+      "baselineTag": "v2.18.0",
+      "baselineSelectionSha256": "c09bde172da2e10922572a13796dcfe5337571d7af42522af7511077e68615b1",
+      "selectionSha256": "d6cd838a1b4682db8a5b6f322076e735e6bcace4aef32ccb055bd6812d968088",
+      "toolCommit": "4ed37023b66f0b218fd5738ed042b7233a0c51f2",
+      "passed": true,
+      "scopes": [
+        {
+          "scope": "user",
+          "freshInstall": true,
+          "smoke": true,
+          "manualInstallUpgrade": true,
+          "wingetInstallUpgrade": true,
+          "reinstall": true,
+          "uninstall": true,
+          "dataPreserved": true,
+          "autostartPreserved": true
+        },
+        {
+          "scope": "machine",
+          "freshInstall": true,
+          "smoke": true,
+          "manualInstallUpgrade": true,
+          "wingetInstallUpgrade": true,
+          "reinstall": true,
+          "uninstall": true,
+          "dataPreserved": true,
+          "autostartPreserved": true
+        }
+      ],
+      "defaultInstall": true,
+      "defaultScope": "user",
+      "localManifestSystemConfirmation": "The isolated local-manifest harness unblocks only the exact Release SHA-256 cache EXE; this does not verify source-install reputation or absence of OS prompts."
+    },
+    {
+      "architecture": "arm64",
+      "target": "aarch64-pc-windows-msvc",
+      "version": "2.19.0",
+      "source": "4ed37023b66f0b218fd5738ed042b7233a0c51f2",
+      "baselineTag": "v2.18.0",
+      "baselineSelectionSha256": "c09bde172da2e10922572a13796dcfe5337571d7af42522af7511077e68615b1",
+      "selectionSha256": "d6cd838a1b4682db8a5b6f322076e735e6bcace4aef32ccb055bd6812d968088",
+      "toolCommit": "4ed37023b66f0b218fd5738ed042b7233a0c51f2",
+      "passed": true,
+      "scopes": [
+        {
+          "scope": "user",
+          "freshInstall": true,
+          "smoke": true,
+          "manualInstallUpgrade": true,
+          "wingetInstallUpgrade": true,
+          "reinstall": true,
+          "uninstall": true,
+          "dataPreserved": true,
+          "autostartPreserved": true
+        },
+        {
+          "scope": "machine",
+          "freshInstall": true,
+          "smoke": true,
+          "manualInstallUpgrade": true,
+          "wingetInstallUpgrade": true,
+          "reinstall": true,
+          "uninstall": true,
+          "dataPreserved": true,
+          "autostartPreserved": true
+        }
+      ],
+      "defaultInstall": true,
+      "defaultScope": "user",
+      "localManifestSystemConfirmation": "The isolated local-manifest harness unblocks only the exact Release SHA-256 cache EXE; this does not verify source-install reputation or absence of OS prompts."
+    }
+  ],
+  "manifests": [
+    {
+      "name": "BgaSol.SoDeck.installer.yaml",
+      "sha256": "3a45e81adb2213d1d4c8d445ecbb42a6c0aba4d4cddd7fb3ca4d4d5190e8d743"
+    },
+    {
+      "name": "BgaSol.SoDeck.locale.en-US.yaml",
+      "sha256": "216c4306c8996dccdfa7ad6385dc6bb8577a42ac10bd25afe38d5a3ea4af6a07"
+    },
+    {
+      "name": "BgaSol.SoDeck.locale.zh-CN.yaml",
+      "sha256": "e5120612b9a58a9bf0e05ab13d790d486be0054bf9e7d6d15e792c6633db6e27"
+    },
+    {
+      "name": "BgaSol.SoDeck.yaml",
+      "sha256": "684b1fefce812502800b8416a99a071d564fea40adf755a08c51930002fe4666"
+    }
+  ],
+  "jobs": [
+    {
+      "name": "prepare",
+      "conclusion": "success",
+      "url": "https://github.com/BgaSol/soDeck/actions/runs/49727556983/job/153185625796"
+    },
+    {
+      "name": "verify (arm64, windows-11-arm)",
+      "conclusion": "success",
+      "url": "https://github.com/BgaSol/soDeck/actions/runs/49727556983/job/153185839173"
+    },
+    {
+      "name": "verify (x64, windows-2025)",
+      "conclusion": "success",
+      "url": "https://github.com/BgaSol/soDeck/actions/runs/49727556983/job/153185839350"
+    },
+    {
+      "name": "submit",
+      "conclusion": "skipped",
+      "url": "https://github.com/BgaSol/soDeck/actions/runs/49727556983/job/153187573925"
+    }
+  ],
+  "limitations": [
+    "Local manifest install/upgrade tests do not prove discovery or installation from the community default source",
+    "No upstream submission; the submit job was skipped",
+    "Scoped helper unblocks only exact-SHA WinGet installer cache files on isolated hosted runners; it does not disable SmartScreen or establish community source reputation"
+  ]
+}
