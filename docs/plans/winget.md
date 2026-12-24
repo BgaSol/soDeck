@@ -1,6 +1,6 @@
 # SoDeck 接入 WinGet 社区源
 
-状态：待上游收录及持续维护验收。2026-12-03 核心 2.15.1 已完成五平台原生构建、签名、实际包验收并正式发行；WinGet 两个 Windows 架构的本地清单安装/升级/卸载均通过，升级基线为 2.15.0，首次上游 PR 为 [#496036](https://github.com/microsoft/winget-pkgs/pull/496036)。个人 CLA 检查已通过，自动投稿 Secret 已配置；当前等待上游安装验证与收录，不宣称默认源已可用。
+状态：待上游收录及持续维护验收。2026-12-24 已将现有首次投稿 [#496036](https://github.com/microsoft/winget-pkgs/pull/496036)从 2.15.1 更新为最新正式核心 2.19.0，PR 创建时间与讨论保留，仅包含 2.19.0 一个版本。复用固定 2.18.0 → 2.19.0 的两个 Windows 原生架构验证，重新核对公开 EXE 大小/摘要并通过官方清单校验；上游对新提交重新验证。个人 CLA 已通过，自动投稿 Secret 已配置；尚未收录，不宣称默认源已可用。
 
 ## 目标与完成条件
 
@@ -24,7 +24,7 @@
 - 原生包、源码、公开附件和 WinGet 的实际结果与限制已迁入[2.15.1 版本记录](../releases/v2.15.1.md)和[永久证据](../releases/v2.15.1-assets.json)，包括旧版静默卸载缺陷、SmartScreen 本地清单限制、测试脚本修正及首次源码失败后的原提交重跑。历史通过不替代后续版本验收。
 - [实现 PR #35](https://github.com/BgaSol/soDeck/pull/35)已合入 main，提交为 [f23eaa1](https://github.com/BgaSol/soDeck/commit/f23eaa1d0778631bffdf354d868c7e73fa9e76cf)；最终提交的源码检查与两个 Windows 架构的 WinGet 专项均通过。Release 自动入口已在默认分支，待首次收录后开启投稿变量。
 
-当前候选来源为 `110de115ef96a990a4b3e9021fd7bb157a0ad32c`，原始打包为 [47085502387](https://github.com/BgaSol/soDeck/actions/runs/47085502387)，Release 为 [2.15.1](https://github.com/BgaSol/soDeck/releases/tag/v2.15.1)。升级基线为公开 2.15.0，来源和原包摘要见永久证据，不以文档或清单工具的当前提交代替原始程序包提交。
+当前投稿来源为 `4ed37023b66f0b218fd5738ed042b7233a0c51f2`，原始打包为 [49723784763](https://github.com/BgaSol/soDeck/actions/runs/49723784763)，Release 为 [2.19.0](https://github.com/BgaSol/soDeck/releases/tag/v2.19.0)。两个 Windows 原生架构的 [49727556983](https://github.com/BgaSol/soDeck/actions/runs/49727556983)专项固定公开 2.18.0 为升级基线。来源、摘要和报告见[2.19.0 版本记录](../releases/v2.19.0.md)及[永久 WinGet 证据](../releases/v2.19.0-winget.json)；首次 2.15.1 验收继续保留在其历史版本记录，不以旧版上游通过结果代替新版验证。
 
 首次上游投稿通过现有本地 GitHub 身份完成，凭据只在进程环境中使用，未复制成持久 Secret。维护者另行授权生成仅含 `public_repo` 的 PAT classic，已保存为 `WINGET_CREATE_GITHUB_TOKEN`，到期日为 2027-03-03；未保存令牌明文到仓库或聊天。`WINGET_SUBMIT` 仍未开启。本机真实安装和资料未用于安装/卸载测试；后续也只能使用隔离环境。
 
@@ -47,7 +47,7 @@
 
 ### 2. 首次上游收录
 
-首次投稿和上游 fork 已完成。维护者确认个人项目及协议后，已按其授权提交[个人 CLA 确认](https://github.com/microsoft/winget-pkgs/pull/496036#issuecomment-7376396904)，微软 `license/cla` 检查通过。清单、URL、政策、目录及安装器扫描均通过；安装验证及后续元数据检查仍待上游完成。
+首次投稿和上游 fork 已完成。维护者确认个人项目及协议后，已按其授权提交[个人 CLA 确认](https://github.com/microsoft/winget-pkgs/pull/496036#issuecomment-7376396904)，微软 `license/cla` 检查通过。原 2.15.1 的全部上游验证已通过；2026-12-24 更新为 2.19.0 后需等待新提交的上游检查与人工审核。版本刷新规则见[分发文档](../distribution.md#winget-社区源接入)。
 
 - 跟进既有 [#496036](https://github.com/microsoft/winget-pkgs/pull/496036) 的 schema、安装、安全扫描和维护者审核；不重复投稿。
 - 有开放 PR 或投稿响应丢失时先查上游，不重复投稿。安全扫描误报按上游样本复核流程处理，不绕过扫描；投稿不承诺消除 SmartScreen 提示。
