@@ -201,7 +201,126 @@
   ],
   "limitations": [
     "Local manifest install/upgrade tests do not prove discovery or installation from the community default source",
-    "No upstream submission; the submit job was skipped",
+    "The original release-event submit job was skipped; the existing initial PR was subsequently updated manually to 2.19.0. Upstream validation and community-source acceptance remain pending.",
     "Scoped helper unblocks only exact-SHA WinGet installer cache files on isolated hosted runners; it does not disable SmartScreen or establish community source reputation"
-  ]
+  ],
+  "upstream": {
+    "updatedAt": "2026-12-24T07:09:13.022Z",
+    "pullRequest": "https://github.com/microsoft/winget-pkgs/pull/496036",
+    "number": 496036,
+    "originalCreatedAt": "2026-12-03T10:49:45Z",
+    "previousVersion": "2.15.1",
+    "version": "2.19.0",
+    "previousHead": "c6c99b2264876824a66d5f3b41aec95597f4b2c7",
+    "head": "0a4340b5801c38d2a3c92704ae85a7668696a46e",
+    "branch": "BgaSol.SoDeck-2.15.1-331544a7-1513-4fc6-84e7-cf06b70cfb01",
+    "verificationRun": 49727556983,
+    "packageRun": {
+      "id": 49723784763,
+      "url": "https://github.com/BgaSol/soDeck/actions/runs/49723784763"
+    },
+    "release": "https://github.com/BgaSol/soDeck/releases/tag/v2.19.0",
+    "mode": "Updated the existing fork branch with a fast-forward commit; no new upstream PR and no force push",
+    "checkedAt": "2026-12-24T07:12:43.691Z",
+    "state": "open",
+    "merged": false,
+    "manifestFilesVerified": true,
+    "files": [
+      {
+        "filename": "manifests/b/BgaSol/SoDeck/2.19.0/BgaSol.SoDeck.installer.yaml",
+        "sha": "c50907fea8128cc5ee4da336a38ffde94cc9744d",
+        "status": "added"
+      },
+      {
+        "filename": "manifests/b/BgaSol/SoDeck/2.19.0/BgaSol.SoDeck.locale.en-US.yaml",
+        "sha": "9e25abe5bf8ce1d2a7a0fcbc3fd7427bb1b1ff45",
+        "status": "added"
+      },
+      {
+        "filename": "manifests/b/BgaSol/SoDeck/2.19.0/BgaSol.SoDeck.locale.zh-CN.yaml",
+        "sha": "197e8f2a0e0be84940f3c1be2d4b4ad354bdd3da",
+        "status": "added"
+      },
+      {
+        "filename": "manifests/b/BgaSol/SoDeck/2.19.0/BgaSol.SoDeck.yaml",
+        "sha": "5e2d8cb66f45d4dd0bf3727b2f7f865e67560d4b",
+        "status": "added"
+      }
+    ],
+    "checks": [
+      {
+        "name": "license/cla",
+        "status": "completed",
+        "conclusion": "success"
+      },
+      {
+        "name": "10. Validation Completed",
+        "status": "queued",
+        "conclusion": null
+      },
+      {
+        "name": "09. Installer Metadata Validation",
+        "status": "queued",
+        "conclusion": null
+      },
+      {
+        "name": "08. Installation Validation",
+        "status": "queued",
+        "conclusion": null
+      },
+      {
+        "name": "07. Installers Scan",
+        "status": "queued",
+        "conclusion": null
+      },
+      {
+        "name": "06. Catalog Content Verification",
+        "status": "completed",
+        "conclusion": "success"
+      },
+      {
+        "name": "05. Manifest Policy Validation",
+        "status": "completed",
+        "conclusion": "success"
+      },
+      {
+        "name": "04. URL Domain Validation",
+        "status": "completed",
+        "conclusion": "success"
+      },
+      {
+        "name": "03. URLs Validation",
+        "status": "completed",
+        "conclusion": "success"
+      },
+      {
+        "name": "02. Manifest Validation",
+        "status": "completed",
+        "conclusion": "success"
+      },
+      {
+        "name": "01. Pull Request Validation",
+        "status": "completed",
+        "conclusion": "success"
+      }
+    ]
+  },
+  "refreshVerification": {
+    "checkedAt": "2026-12-24T07:08:05.656Z",
+    "passed": true,
+    "run": 49727556983,
+    "localManifestValidation": true,
+    "anonymousDownloadsMatched": true,
+    "nativeReportsBound": true,
+    "manifestFiles": [
+      "BgaSol.SoDeck.yaml",
+      "BgaSol.SoDeck.installer.yaml",
+      "BgaSol.SoDeck.locale.en-US.yaml",
+      "BgaSol.SoDeck.locale.zh-CN.yaml"
+    ],
+    "wingetVersion": "1.30.320",
+    "nativeTestsRerun": false,
+    "nativeEvidence": "Reused the exact 2.18.0 to 2.19.0 reports from run 49727556983, verified against the unchanged published candidate and baseline bytes",
+    "automaticSubmissionEnabled": false
+  }
 }
