@@ -124,6 +124,10 @@ try {
   const split=(await ui()).workspaces[wid].host,second=split.focusedGroupId;
   await main.locator(`[data-group="${second}"] [data-component-action="create"]`).click();
   await wait(async()=>await main.locator('.component-surface iframe').count()===3);
+  // Creation focuses the new terminal after mount. Let that finish before
+  // sending the keyboard shortcut to the tab strip.
+  const secondTerminal=(await ui()).workspaces[wid].host.groups[second].activeViewId;
+  await main.frameLocator(`.component-surface[data-view-id="${secondTerminal}"] iframe`).locator('textarea:focus').waitFor();
   await main.locator(`[data-group="${second}"] .component-tabs`).focus();await main.keyboard.press("Shift+F10");await main.getByRole('menuitem',{name:'上下分屏',exact:true}).click();
   await wait(async()=>await main.locator('.view-group').count()===3);
   assert(await before.evaluate(el=>el.isConnected),'Same-window layout keeps the original iframe');

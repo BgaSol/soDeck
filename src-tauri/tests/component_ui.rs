@@ -569,15 +569,26 @@ fn component_settings_bind_reports_to_current_window_surface_and_revision() {
             .len(),
         1
     );
+    // A backend acknowledgement can arrive before the first read after saving.
+    // Observe it explicitly so the check is independent of process scheduling.
+    let (send, events) = std::sync::mpsc::channel();
+    f.core.set_listener(Arc::new(move |name, event| {
+        if name == "core-settings-application" {
+            let _ = send.send(event);
+        }
+    }));
     let saved=f.core.save_settings("test.ui","browser",json!({"definitionToken":snapshot["definitionToken"],"baseRevision":snapshot["revision"],"requestId":"settings-report","values":{"hidden":false}})).unwrap();
     assert_eq!(saved["snapshot"]["values"]["hidden"], false);
     assert!(f.core.settings_applied("main", &token, report).is_err());
+    let applied = events
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .unwrap();
+    assert_eq!(applied["target"], "backend");
+    assert_eq!(applied["revision"], saved["snapshot"]["revision"]);
+    assert!(applied["error"].is_null());
     assert_eq!(
-        f.core.settings_page("test.ui", "browser").unwrap()["applications"]
-            .as_array()
-            .unwrap()
-            .len(),
-        0
+        f.core.settings_page("test.ui", "browser").unwrap()["applications"],
+        json!([applied])
     );
 }
 #[test]
