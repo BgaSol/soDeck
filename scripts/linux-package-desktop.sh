@@ -1,7 +1,10 @@
 #!/bin/sh
 # Xvfb supplies pixels; a window manager must acknowledge minimize/unminimize.
 set -eu
-dbus-update-activation-environment DISPLAY
+# D-Bus activation also needs the Xauthority cookie from xvfb-run. Without it
+# portal-gtk is started on the display but cannot connect, and Tauri aborts
+# before the package smoke protocol begins.
+dbus-update-activation-environment DISPLAY XAUTHORITY
 openbox --sm-disable >/dev/null 2>&1 &
 desktop_pid=$!
 trap 'kill "$desktop_pid" 2>/dev/null || true' EXIT INT TERM
