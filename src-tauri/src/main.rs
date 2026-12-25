@@ -1124,15 +1124,9 @@ fn run() -> Result<(), String> {
         .manage(sodeck::desktop_startup::Launch::restart_environment(&args))
         .plugin(sodeck::desktop_behavior::plugin())
         .register_uri_scheme_protocol("sodeck-plugin", |context, request| {
-            let path = request.uri().path().trim_start_matches('/');
-            let Some(application) = context.app_handle().try_state::<Application>() else {
-                return tauri::http::Response::builder()
-                    .status(404)
-                    .header("Content-Type", "text/plain; charset=utf-8")
-                    .body(b"application is not ready".to_vec())
-                    .unwrap();
-            };
+            let application = context.app_handle().state::<Application>();
             let core = &application.core;
+            let path = request.uri().path().trim_start_matches('/');
             let result = path.split_once('/').ok_or_else(||core.text("desktop.resource.missingPath", &serde_json::json!({}), "缺少插件资源路径")).and_then(|(plugin, relative)| {
                 if let Some(path) = relative.strip_prefix("icons/") {
                     let (version, name) = path.split_once('/').ok_or_else(||core.text("desktop.resource.missingIconVersion", &serde_json::json!({}), "缺少图标资源版本"))?;
@@ -1366,9 +1360,8 @@ fn run() -> Result<(), String> {
     // Defer activation until setup resolves the native login event and presents a window.
     app.set_activation_policy(tauri::ActivationPolicy::Accessory);
     app.run(|handle, event| {
-        if matches!(event, tauri::RunEvent::Resumed) {
-            handle.state::<Application>().core.resume_services();
-        }
+        // Desktop Wry maps StartCause::Poll to Resumed, even before setup on
+        // Linux. Services use their deadlines and the focus hook above.
         if matches!(event, tauri::RunEvent::Exit) {
             handle.state::<Application>().core.detach_host();
         }
