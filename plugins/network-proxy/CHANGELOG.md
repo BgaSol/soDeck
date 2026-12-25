@@ -3,6 +3,8 @@
 - 管理页在隧道启停和检查结果变化后更新，合并连续流量变化。隐藏时暂停页面查询，运行中的隧道继续接收连接。
 - 使用核心 API 2.5，要求核心 2.20.0 或更高版本。请先更新核心，再更新插件并重启 SoDeck 生效。
 
+2026-12-25 正式发布 [network-proxy 0.12.0](https://github.com/BgaSol/soDeck/releases/tag/plugin-network-proxy-v0.12.0)。包来源为 [a771f06](https://github.com/BgaSol/soDeck/commit/a771f068a9aa7887701300faf4c46c46cfb445a4)。[独立打包运行](https://github.com/BgaSol/soDeck/actions/runs/51754840272)通过 Windows x86_64 / ARM64、Linux x86_64 / ARM64、macOS ARM64 的原生构建和包内程序启动、资源、生命周期与退出验证。macOS 验证曾因托管机器不足重试。已核对五份归档和更新清单，发布时关闭 Latest。未执行五平台已安装核心与插件的联合升级测试。
+
 # 0.11.0
 
 - 连接配置切换时停止旧运行、临时检查和监听；规则保留，新连接后手动启动。

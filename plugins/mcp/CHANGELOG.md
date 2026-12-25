@@ -3,6 +3,8 @@
 - 侧栏按目标、任务和服务变化更新，合并连续进度。切走时暂停页面查询和计时，返回后同步最新状态。
 - 使用核心 API 2.5，要求核心 2.20.0 或更高版本。请先更新核心，再更新插件并重启 SoDeck 生效。
 
+2026-12-25 正式发布 [mcp 0.17.0](https://github.com/BgaSol/soDeck/releases/tag/plugin-mcp-v0.17.0)。包来源为 [a771f06](https://github.com/BgaSol/soDeck/commit/a771f068a9aa7887701300faf4c46c46cfb445a4)。[独立打包运行](https://github.com/BgaSol/soDeck/actions/runs/51754840461)通过 Windows x86_64 / ARM64、Linux x86_64 / ARM64、macOS ARM64 的原生构建和包内程序启动、资源、生命周期与退出验证。macOS 打包和验证曾因托管机器不足重试。已核对五份归档和更新清单，发布时关闭 Latest。未执行五平台已安装核心与插件的联合升级测试。
+
 # 0.16.0
 
 - 接入连接配置切换，保留原请求与任务归属；活跃连接参数修改须到桌面处理，不将任务转投新会话。

@@ -3,6 +3,8 @@
 - 面板在采样结果变化后更新，隐藏时暂停页面查询和读数计时。后台采集仍按原设置进行，返回后显示最新读数。
 - 使用核心 API 2.5，要求核心 2.20.0 或更高版本。请先更新核心，再更新插件并重启 SoDeck 生效。
 
+2026-12-25 正式发布 [system-status 0.10.0](https://github.com/BgaSol/soDeck/releases/tag/plugin-system-status-v0.10.0)。包来源为 [a771f06](https://github.com/BgaSol/soDeck/commit/a771f068a9aa7887701300faf4c46c46cfb445a4)。[独立打包运行](https://github.com/BgaSol/soDeck/actions/runs/51754841477)通过 Windows x86_64 / ARM64、Linux x86_64 / ARM64、macOS ARM64 的原生构建和包内程序启动、资源、生命周期与退出验证。已核对五份归档和更新清单，发布时关闭 Latest。未执行五平台已安装核心与插件的联合升级测试。
+
 # 0.9.0
 
 - 连接配置切换时结束旧采集，清除平台、设备和计数基线，新目标重新采样。

@@ -3,6 +3,8 @@
 - 资源树和日志页按数据变化更新，隐藏期间暂停页面查询，返回后同步最新状态。资源树仍按设置刷新远端数据。
 - 使用核心 API 2.5，要求核心 2.20.0 或更高版本。请先更新核心，再更新插件并重启 SoDeck 生效。
 
+2026-12-25 正式发布 [docker 0.17.0](https://github.com/BgaSol/soDeck/releases/tag/plugin-docker-v0.17.0)。包来源为 [a771f06](https://github.com/BgaSol/soDeck/commit/a771f068a9aa7887701300faf4c46c46cfb445a4)。[独立打包运行](https://github.com/BgaSol/soDeck/actions/runs/51754842555)通过 Windows x86_64 / ARM64、Linux x86_64 / ARM64、macOS ARM64 的原生构建和包内程序启动、资源、生命周期与退出验证。macOS 打包曾因托管机器不足重试。已核对五份归档和更新清单，发布时关闭 Latest。未执行五平台已安装核心与插件的联合升级测试。
+
 # 0.16.0
 
 - 连接配置切换时结束旧日志、拉取与维护意图，清除 Engine／对象身份；原变更不重放。

@@ -3,6 +3,8 @@
 - 搜索高亮和历史预览按需更新，静止时停止重复查询。取消移窗后继续保存最新输出和阅读位置。
 - 使用核心 API 2.5，要求核心 2.20.0 或更高版本。请先更新核心，再更新插件并重启 SoDeck 生效。
 
+2026-12-25 正式发布 [terminal 0.15.0](https://github.com/BgaSol/soDeck/releases/tag/plugin-terminal-v0.15.0)。包来源为 [a771f06](https://github.com/BgaSol/soDeck/commit/a771f068a9aa7887701300faf4c46c46cfb445a4)。[独立打包运行](https://github.com/BgaSol/soDeck/actions/runs/51754842788)通过 Windows x86_64 / ARM64、Linux x86_64 / ARM64、macOS ARM64 的原生构建和包内程序启动、资源、生命周期与退出验证。macOS 打包曾因托管机器不足重试。已核对五份归档和更新清单，发布时关闭 Latest。未执行五平台已安装核心与插件的联合升级测试。
+
 # 0.14.0
 
 - 连接配置切换后保留原连接只读输出；新建终端由用户明确发起，原命令不重放。
