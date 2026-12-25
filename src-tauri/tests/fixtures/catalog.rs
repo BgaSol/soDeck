@@ -388,7 +388,7 @@ fn main() {
             "fixture_weather" => {
                 let kind = serde_json::from_value(args["kind"].clone());
                 kind.map(|kind| {
-                    core.weather.fixture(
+                    core.fixture_weather(
                         kind,
                         args["intensity"].as_u64().unwrap_or(2) as u8,
                         args["isDay"].as_bool().unwrap_or(false),

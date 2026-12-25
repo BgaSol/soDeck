@@ -443,8 +443,12 @@ impl Weather {
     pub(crate) fn has_visible_window(&self) -> bool {
         self.state.lock().unwrap().visible
     }
-    #[cfg(feature = "test-fixtures")]
-    pub fn fixture(&self, kind: Kind, intensity: u8, is_day: bool) {
-        self.verification_sample(kind, intensity, is_day);
+}
+
+#[cfg(feature = "test-fixtures")]
+impl AppCore {
+    pub fn fixture_weather(&self, kind: Kind, intensity: u8, is_day: bool) {
+        self.weather.verification_sample(kind, intensity, is_day);
+        self.application_changed();
     }
 }
