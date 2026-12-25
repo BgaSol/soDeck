@@ -113,7 +113,10 @@ impl Task {
             ex.cancel.cancel();
         }
     }
-    fn facts(&self) -> Value {
+    fn facts(&self) -> (Value, bool) {
+        // The worker can still switch probes or replace the final output until
+        // it publishes finished. Use one observation for state and pagination.
+        let done = self.finished.load(Ordering::Acquire);
         let mut value = self
             .current
             .lock()
@@ -124,21 +127,21 @@ impl Task {
                 || json!({"execSent":false,"launchQueued":false,"remoteExitConfirmed":false}),
             );
         value["execSent"] = value["launchQueued"].clone();
-        if !self.finished.load(Ordering::Acquire) {
+        if !done {
             value["state"] = json!("running");
-        }
-        let domain = self.domain_error.lock().unwrap().clone();
-        if !domain.is_null() {
-            value["state"] = json!(match domain["code"].as_str() {
-                Some("cancelled") => "cancelled",
-                Some("timedOut" | "deadlineExceeded") => "timedOut",
-                _ => "failed",
-            });
-            value["error"] = domain;
-        }
-        if value["error"]["code"] == "deadlineExceeded" {
-            value["error"]["code"] = json!("timedOut");
-            if self.finished.load(Ordering::Acquire) {
+            value["error"] = Value::Null;
+        } else {
+            let domain = self.domain_error.lock().unwrap().clone();
+            if !domain.is_null() {
+                value["state"] = json!(match domain["code"].as_str() {
+                    Some("cancelled") => "cancelled",
+                    Some("timedOut" | "deadlineExceeded") => "timedOut",
+                    _ => "failed",
+                });
+                value["error"] = domain;
+            }
+            if value["error"]["code"] == "deadlineExceeded" {
+                value["error"]["code"] = json!("timedOut");
                 value["state"] = json!("timedOut");
             }
         }
@@ -149,7 +152,7 @@ impl Task {
             value["exitSignal"] = Value::Null;
             value["remoteExitConfirmed"] = json!(false);
         }
-        value
+        (value, done)
     }
 }
 impl Executions {
@@ -281,7 +284,7 @@ impl AppCore {
                             ),
                         ));
                     }
-                    return Ok(json!({"taskId":id,"state":task.facts()["state"]}));
+                    return Ok(json!({"taskId":id,"state":task.facts().0["state"]}));
                 }
             }
             if registry
@@ -426,7 +429,7 @@ impl AppCore {
         match method {
             "session.exec.cancel" => {
                 task.stop();
-                Ok(json!({"state":task.facts()["state"]}))
+                Ok(json!({"state":task.facts().0["state"]}))
             }
             "session.exec.release" => {
                 task.stop();
@@ -437,7 +440,7 @@ impl AppCore {
             "session.exec.poll" => {
                 let a = decimal(text("stdoutOffset")?)? as usize;
                 let b = decimal(text("stderrOffset")?)? as usize;
-                let native = task.facts();
+                let (native, done) = task.facts();
                 let output = task.output.lock().unwrap().clone();
                 let output = output.lock().unwrap();
                 let visible = task.request.environment_keys.is_none()
@@ -457,7 +460,6 @@ impl AppCore {
                 }
                 let ae = (a + 8192).min(stdout.len());
                 let be = (b + 8192).min(stderr.len());
-                let done = task.finished.load(Ordering::Acquire);
                 let mut value = json!({"state":native["state"],"stdout":{"dataBase64":STANDARD.encode(&stdout[a..ae]),"nextOffset":ae.to_string()},"stderr":{"dataBase64":STANDARD.encode(&stderr[b..be]),"nextOffset":be.to_string()},"outputComplete":done&&ae==stdout.len()&&be==stderr.len(),"exitCode":native["exitCode"],"exitSignal":native["exitSignal"],"error":native["error"],"remoteExitConfirmed":native["remoteExitConfirmed"],"execSent":native["execSent"],"elapsedMs":task.ended.lock().unwrap().unwrap_or_else(Instant::now).duration_since(task.started).as_millis() as u64,"outputLimitExceeded":native["error"]["code"]=="outputLimit"});
                 value
                     .as_object_mut()
@@ -621,6 +623,22 @@ mod tests {
         }))
         .unwrap();
         Arc::new(Task::new(owner, request))
+    }
+
+    #[test]
+    fn probe_failure_and_output_completion_are_published_together() {
+        let task = task();
+        *task.domain_error.lock().unwrap() = json!({"code":"outputLimit"});
+        let (pending, done) = task.facts();
+        assert!(!done);
+        assert_eq!(pending["state"], "running");
+        assert!(pending["error"].is_null());
+
+        task.finished.store(true, Ordering::Release);
+        let (result, done) = task.facts();
+        assert!(done);
+        assert_eq!(result["state"], "failed");
+        assert_eq!(result["error"]["code"], "outputLimit");
     }
 
     #[test]
