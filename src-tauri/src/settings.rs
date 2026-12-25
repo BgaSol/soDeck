@@ -36,39 +36,13 @@ fn runtime_snapshot(
 }
 
 impl AppCore {
-    fn settings_plugins(&self) -> Vec<PluginView> {
-        // A stopped instance may still project an older package in the global snapshot.
-        // Static settings use the installed record unless a live process owns that version.
-        let records = self.store.lock().unwrap().plugins.clone();
-        let projected = self.snapshot().plugins;
-        records
-            .into_iter()
-            .filter_map(|record| {
-                let mut p = projected
-                    .iter()
-                    .find(|p| p.manifest.id == record.manifest.id)?
-                    .clone();
-                if ![
-                    PluginStatus::Running,
-                    PluginStatus::Starting,
-                    PluginStatus::Stopping,
-                ]
-                .contains(&p.status)
-                {
-                    p.manifest = record.manifest;
-                    p.directory = record.directory;
-                }
-                Some(p)
-            })
-            .collect()
-    }
     fn settings_definition(
         &self,
         plugin: &str,
         page_id: &str,
     ) -> Result<(PluginView, Page, String), String> {
         let p = self
-            .settings_plugins()
+            .plugin_views()
             .into_iter()
             .find(|p| p.manifest.id == plugin)
             .ok_or_else(|| {
@@ -78,6 +52,14 @@ impl AppCore {
                     "插件未安装",
                 )
             })?;
+        let (page, token) = self.settings_declaration(&p, page_id)?;
+        Ok((p, page, token))
+    }
+    fn settings_declaration(
+        &self,
+        p: &PluginView,
+        page_id: &str,
+    ) -> Result<(Page, String), String> {
         let raw = p.manifest.settings.as_ref().ok_or_else(|| {
             self.text(
                 "backend.settings.this.version.does.not.provide.component.settings.update",
@@ -167,12 +149,12 @@ impl AppCore {
                     .into());
             }
         }
-        let token = page.token(plugin, &p.manifest.version, schema);
-        Ok((p, page, token))
+        let token = page.token(&p.manifest.id, &p.manifest.version, schema);
+        Ok((page, token))
     }
     pub fn settings_catalog(&self) -> Value {
         let mut entries = Vec::new();
-        for p in self.settings_plugins() {
+        for p in self.plugin_views() {
             let pages = p
                 .manifest
                 .settings
@@ -181,7 +163,7 @@ impl AppCore {
             if let Some(pages) = pages.filter(|a| !a.is_empty() && a.len() <= 8) {
                 for raw in pages {
                     let id = raw["id"].as_str().unwrap_or("");
-                    let error = self.settings_definition(&p.manifest.id, id).err();
+                    let error = self.settings_declaration(&p, id).err();
                     entries.push(json!({"pluginId":p.manifest.id,"pluginName":sodeck_plugin_protocol::localization::translate(&p.manifest.localizations,self.locale().language,"plugin.name",&json!({}),&p.manifest.name),"version":p.manifest.version,"pageId":id,"title":sodeck_plugin_protocol::localization::translate(&p.manifest.localizations,self.locale().language,&format!("settings.{id}.title"),&json!({}),raw["title"].as_str().unwrap_or("组件设置")),"localizations":p.manifest.localizations,"icon":raw["icon"],"iconUrl":crate::plugin_icons::url(&p.manifest,raw["icon"].as_str().unwrap_or("")),"order":raw["order"].as_u64().unwrap_or(1000),"enabled":p.enabled,"available":error.is_none(),"error":error}));
                 }
             } else {
@@ -244,10 +226,21 @@ impl AppCore {
             json!({"pluginId":plugin,"pageId":page_id,"version":p.manifest.version,"definitionToken":token,"revision":saved.revision.to_string(),"declaration":crate::localization::project_settings(&json!(page),&p.manifest.localizations,self.locale().language,page_id),"sourceDeclaration":page,"localizations":p.manifest.localizations,"values":values,"savedValues":saved.values,"warnings":warnings,"applications":applications,"application":if page.fields().all(|f| f.apply == "newInstance") { "newInstance" } else if p.status != PluginStatus::Running { "nextInstance" } else { "pending" }}),
         )
     }
+    // A read can also persist a migrated declaration. Observe the whole
+    // operation so failure and recovery are delivered outside the save lock.
+    fn observe_settings_storage<T>(&self, action: impl FnOnce() -> T) -> T {
+        let before = self.settings.lock().unwrap().error.clone();
+        let result = action();
+        let changed = self.settings.lock().unwrap().error != before;
+        if changed {
+            self.application_changed();
+        }
+        result
+    }
     pub fn settings_page(&self, plugin: &str, page_id: &str) -> Result<Value, String> {
         // Startup holds mutations while awaiting initialize. A plugin may read settings
         // from initialize, so reads must never wait for that lifecycle lock.
-        self.settings_snapshot(plugin, page_id)
+        self.observe_settings_storage(|| self.settings_snapshot(plugin, page_id))
     }
     pub fn save_settings(
         self: &Arc<Self>,
@@ -267,6 +260,17 @@ impl AppCore {
         self.save_settings_impl(Some(window), plugin, page_id, input)
     }
     fn save_settings_impl(
+        self: &Arc<Self>,
+        window: Option<&str>,
+        plugin: &str,
+        page_id: &str,
+        input: Value,
+    ) -> Result<Value, String> {
+        self.observe_settings_storage(|| {
+            self.save_settings_transaction(window, plugin, page_id, input)
+        })
+    }
+    fn save_settings_transaction(
         self: &Arc<Self>,
         window: Option<&str>,
         plugin: &str,
@@ -525,7 +529,7 @@ impl AppCore {
         }
         let kind = view.definition_key.split(':').nth(1).unwrap_or("");
         let p = self
-            .settings_plugins()
+            .plugin_views()
             .into_iter()
             .find(|p| p.manifest.id == view.plugin_id)
             .ok_or_else(|| {
@@ -626,7 +630,7 @@ impl AppCore {
         relative: &str,
     ) -> Result<(Vec<u8>, &'static str), String> {
         let p = self
-            .settings_plugins()
+            .plugin_views()
             .into_iter()
             .find(|p| p.manifest.id == plugin)
             .ok_or_else(|| {
@@ -649,8 +653,8 @@ impl AppCore {
                 )
             })?;
         for raw in pages {
-            if let Ok((_, page, actual)) =
-                self.settings_definition(plugin, raw["id"].as_str().unwrap_or(""))
+            if let Ok((page, actual)) =
+                self.settings_declaration(&p, raw["id"].as_str().unwrap_or(""))
             {
                 if actual == token
                     && page

@@ -1,3 +1,4 @@
+mod exit;
 use super::{
     dispatch::Dispatcher,
     rpc::{self, queue_frame, spawn_reader, RpcError},
@@ -8,15 +9,31 @@ use crate::{
     model::PluginStatus,
     platform, API_VERSION,
 };
-use serde_json::{json, Value};
+use serde_json::json;
 use std::{
     sync::{
         mpsc::{self, Sender},
         Arc,
     },
-    thread,
     time::{Duration, Instant},
 };
+
+type Outbound = (
+    Instant,
+    Option<super::Reply>,
+    Option<crate::resource_tasks::Task>,
+    super::Observation,
+    bool,
+);
+
+fn outbound_deadline<'a>(requests: impl Iterator<Item = &'a Outbound>) -> Option<Instant> {
+    requests
+        .filter_map(|(deadline, reply, _, _, expire)| {
+            // A timed-out user call retains its task and receipt, not its timer.
+            (reply.is_some() || *expire).then_some(*deadline)
+        })
+        .min()
+}
 
 pub(crate) fn supervise(
     core: Arc<AppCore>,
@@ -62,7 +79,7 @@ pub(crate) fn supervise(
         v.pid = Some(child.id());
         v.started_at = Some(now());
     });
-    let (output_tx, output_rx) = mpsc::sync_channel(256);
+    let output_tx = &instance.output;
     spawn_reader(
         child.stdout.take().unwrap(),
         output_tx.clone(),
@@ -75,17 +92,23 @@ pub(crate) fn supervise(
         true,
         localizer.clone(),
     );
-    let writer = rpc::spawn_writer(child.stdin.take().unwrap(), localizer.clone());
+    let writer = rpc::spawn_writer(
+        child.stdin.take().unwrap(),
+        localizer.clone(),
+        output_tx.clone(),
+    );
+    let mut child = exit::Watch::start(child, output_tx.clone());
     let mut dispatcher = Dispatcher::new(
         Arc::downgrade(&core),
         id.into(),
         instance_id.into(),
-        output_tx,
+        output_tx.clone(),
     );
     let supports_locale = sodeck_plugin_protocol::compatible(&initial.manifest.api_version, "2.3");
+    let initial_locale = core.locale();
     let mut failure = core.plugin_data(id).and_then(|path| {
         let mut params = json!({"coreApiVersion":API_VERSION,"coreVersion":core.version(),"dataDirectory":path,"settings":core.settings_index(id)});
-        if supports_locale { params["locale"] = json!(core.locale()); }
+        if supports_locale { params["locale"] = json!(initial_locale); }
         queue_frame(&writer, json!({
         "jsonrpc":"2.0", "id":"initialize", "method":"initialize", "params":params
     }))}).err();
@@ -94,35 +117,35 @@ pub(crate) fn supervise(
     let mut stop_deadline = None;
     let mut stop_waiters = Vec::new();
     let mut forced = false;
-    let mut exited_at: Option<Instant> = None;
+    let mut drain_started: Option<Instant> = None;
     let mut sequence = 0_u64;
-    let mut locale_applied = String::new();
+    let mut locale_applied = initial_locale.revision;
     let mut locale_pending: Option<(String, String, Instant)> = None;
-    let mut requests: std::collections::HashMap<
-        String,
-        (
-            Instant,
-            Option<Sender<Result<Value, sodeck_plugin_protocol::ApiError>>>,
-            Option<crate::resource_tasks::Task>,
-            super::Observation,
-            bool,
-        ),
-    > = std::collections::HashMap::new();
+    let mut requests = std::collections::HashMap::<String, Outbound>::new();
     loop {
-        if initialized && supports_locale && stop_deadline.is_none() {
+        if initialized && supports_locale && stop_deadline.is_none() && drain_started.is_none() {
             let current = core.locale();
             if locale_pending
                 .as_ref()
-                .is_some_and(|(_, _, deadline)| Instant::now() >= *deadline)
+                .is_some_and(|(_, revision, deadline)| {
+                    *revision != current.revision || Instant::now() >= *deadline
+                })
             {
                 locale_pending = None;
             }
             if locale_pending.is_none() && locale_applied != current.revision {
                 sequence += 1;
                 let request_id = format!("locale-{sequence}");
-                if queue_frame(&writer,json!({"jsonrpc":"2.0","id":request_id,"method":"locale.changed","params":current})).is_ok() {
-                    locale_pending = Some((request_id,current.revision,Instant::now()+Duration::from_secs(2)));
-                }
+                // A full normal writer queue retries on the same deadline as a missing ACK.
+                let _ = queue_frame(
+                    &writer,
+                    json!({"jsonrpc":"2.0","id":request_id,"method":"locale.changed","params":current}),
+                );
+                locale_pending = Some((
+                    request_id,
+                    current.revision,
+                    Instant::now() + Duration::from_secs(2),
+                ));
             }
         }
         while let Ok(waiter) = control.stops.try_recv() {
@@ -137,7 +160,7 @@ pub(crate) fn supervise(
                     .stop_instance(id, instance_id, now(), Instant::now());
                 for (_, reply, _, _, _) in requests.values_mut() {
                     if let Some(reply) = reply.take() {
-                        let _ = reply.send(Err(sodeck_plugin_protocol::ApiError::local(
+                        reply.send(Err(sodeck_plugin_protocol::ApiError::local(
                             localizer.text(
                                 "request.stopping",
                                 &json!({}),
@@ -174,10 +197,11 @@ pub(crate) fn supervise(
                 expire_at_deadline,
             } = call;
             if Instant::now() >= deadline {
-                let _ = reply.send(Err(sodeck_plugin_protocol::ApiError::not_sent(
+                reply.send(Err(sodeck_plugin_protocol::ApiError::not_sent(
                     localizer.text("request.notSentTimeout", &json!({}), "插件请求已超时"),
                 )));
             } else if stop_deadline.is_some()
+                || drain_started.is_some()
                 || !initialized
                 || requests.len() >= 64
                 || observation
@@ -185,7 +209,7 @@ pub(crate) fn supervise(
                     .as_ref()
                     .is_some_and(|command| !command.allowed(&core))
             {
-                let _ = reply.send(Err(sodeck_plugin_protocol::ApiError::not_sent(
+                reply.send(Err(sodeck_plugin_protocol::ApiError::not_sent(
                     localizer.text("request.busyOrStopping", &json!({}), "插件忙碌或正在停止"),
                 )));
             } else {
@@ -203,7 +227,7 @@ pub(crate) fn supervise(
                         );
                     }
                     Err(e) => {
-                        let _ = reply.send(Err(sodeck_plugin_protocol::ApiError::not_sent(e)));
+                        reply.send(Err(sodeck_plugin_protocol::ApiError::not_sent(e)));
                     }
                 }
             }
@@ -216,7 +240,7 @@ pub(crate) fn supervise(
         for (deadline, reply, _, _, _) in requests.values_mut() {
             if Instant::now() >= *deadline {
                 if let Some(reply) = reply.take() {
-                    let _ = reply.send(Err(localizer.timeout()));
+                    reply.send(Err(localizer.timeout()));
                 }
             }
         }
@@ -232,31 +256,32 @@ pub(crate) fn supervise(
                     .into(),
             );
         }
-        let exited = match child.try_wait() {
-            Ok(status) => status,
-            Err(error) => {
-                failure = Some(localizer.text(
-                    "process.exitStatus",
-                    &json!({"error":error.to_string()}),
-                    "Unable to read the plugin exit status",
-                ));
-                None
-            }
-        };
-        if let Some(status) = &exited {
-            exited_at.get_or_insert_with(Instant::now);
-            if stop_deadline.is_none() && failure.is_none() {
-                failure = Some(localizer.text(
-                    "process.unexpectedExit",
-                    &json!({"status":status.to_string()}),
-                    "The plugin exited unexpectedly",
-                ));
+        if let Some(result) = child.poll() {
+            match result {
+                Ok(status) => {
+                    drain_started.get_or_insert_with(Instant::now);
+                    if stop_deadline.is_none() && failure.is_none() {
+                        failure = Some(localizer.text(
+                            "process.unexpectedExit",
+                            &json!({"status":status}),
+                            "The plugin exited unexpectedly",
+                        ));
+                    }
+                }
+                Err(error) => {
+                    failure = Some(localizer.text(
+                        "process.exitStatus",
+                        &json!({"error":error.to_string()}),
+                        "Unable to read the plugin exit status",
+                    ))
+                }
             }
         }
         let expired = stop_deadline.is_some_and(|deadline| Instant::now() >= deadline);
         // Allow the pipe readers to deliver final diagnostics after process exit.
-        let drain_complete = exited_at.is_none_or(|at| at.elapsed() >= Duration::from_millis(150));
-        if (failure.is_some() || exited.is_some() || expired) && drain_complete {
+        let drain_complete =
+            drain_started.is_none_or(|at| at.elapsed() >= Duration::from_millis(150));
+        if (failure.is_some() || drain_started.is_some() || expired) && drain_complete {
             instance.update(&core, |v| v.status = PluginStatus::Stopping);
             core.stop_connection_requests(id, instance_id);
             core.workbench_state()
@@ -278,7 +303,7 @@ pub(crate) fn supervise(
                 .stop_instance(id, instance_id, now(), Instant::now());
             for (_, reply, _, _, _) in requests.values_mut() {
                 if let Some(reply) = reply.take() {
-                    let _ = reply.send(Err(sodeck_plugin_protocol::ApiError::local(
+                    reply.send(Err(sodeck_plugin_protocol::ApiError::local(
                         localizer.text(
                             "request.stoppedUnconfirmed",
                             &json!({}),
@@ -287,19 +312,12 @@ pub(crate) fn supervise(
                     )));
                 }
             }
-            if expired && exited.is_none() {
+            if expired && drain_started.is_none() {
                 forced = true;
             }
             let cleanup = group.terminate();
-            let deadline = Instant::now() + Duration::from_secs(2);
-            let mut ended = exited.is_some();
-            while !ended && Instant::now() < deadline {
-                ended = child.try_wait().is_ok_and(|status| status.is_some());
-                if !ended {
-                    thread::sleep(Duration::from_millis(10));
-                }
-            }
-            if ended && cleanup.is_ok() {
+            // Group termination must precede reaping on Unix to prevent PID reuse.
+            if cleanup.is_ok() && child.reap(Duration::from_secs(2)) {
                 requests.clear();
                 let outcome = if let Some(reason) = &failure {
                     instance.update(&core, |v| {
@@ -380,11 +398,39 @@ pub(crate) fn supervise(
             // Retain ownership until a subsequent stop or OS exit makes cleanup possible.
             failure = None;
             stop_deadline = Some(Instant::now() + Duration::from_secs(3));
-            thread::sleep(Duration::from_millis(50));
+            drain_started = None;
             continue;
         }
-        match output_rx.recv_timeout(Duration::from_millis(20)) {
-            Ok(Output::Wake) => {}
+        // During the final drain, the exit deadline supersedes initialization,
+        // locale, and shutdown. Retain deadlines for both directions of live RPC.
+        let lifecycle = drain_started
+            .map(|at| at + Duration::from_millis(150))
+            .or(stop_deadline)
+            .or((!initialized).then_some(init_deadline));
+        let locale = locale_pending
+            .as_ref()
+            .filter(|_| stop_deadline.is_none() && drain_started.is_none())
+            .map(|(_, _, at)| *at);
+        let outbound = outbound_deadline(requests.values());
+        let deadline = [lifecycle, locale, outbound, dispatcher.deadline()]
+            .into_iter()
+            .flatten()
+            .min();
+        let output = match deadline {
+            Some(at) => control
+                .output
+                .recv_timeout(at.saturating_duration_since(Instant::now())),
+            None => control.output.recv().map_err(Into::into),
+        };
+        match output {
+            Err(mpsc::RecvTimeoutError::Timeout) | Ok(Output::Wake) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                failure = Some(localizer.text(
+                    "rpc.outputDisconnected",
+                    &json!({}),
+                    "插件输出管道已断开",
+                ));
+            }
             Ok(Output::Diagnostic(text)) => {
                 let _ = core.plugin_log(
                     id,
@@ -396,6 +442,9 @@ pub(crate) fn supervise(
             }
             Ok(Output::Broken(reason)) => {
                 if stop_deadline.is_none() && failure.is_none() {
+                    // The stdout reader may report EOF before the exit waiter.
+                    // Give stderr the same bounded opportunity to flush in either order.
+                    drain_started.get_or_insert_with(Instant::now);
                     failure = Some(reason);
                 }
             }
@@ -458,7 +507,7 @@ pub(crate) fn supervise(
                     };
                     observation.complete(&result);
                     if let Some(reply) = reply {
-                        let _ = reply.send(result);
+                        reply.send(result);
                     }
                 } else if locale_pending
                     .as_ref()
@@ -516,16 +565,72 @@ pub(crate) fn supervise(
                     }
                 }
             }
-            Err(mpsc::RecvTimeoutError::Timeout) => (),
-            Err(mpsc::RecvTimeoutError::Disconnected) => {
-                if stop_deadline.is_none() {
-                    failure = Some(
-                        localizer
-                            .text("rpc.outputDisconnected", &json!({}), "插件输出管道已断开")
-                            .into(),
-                    );
-                }
-            }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::plugins::{localization::Localizer, Observation, Reply};
+
+    #[test]
+    fn late_receipt_has_no_deadline_after_the_caller_is_released() {
+        let now = Instant::now();
+        let call = |at, expire| {
+            (
+                at,
+                Some(Reply::default()),
+                None,
+                Observation {
+                    localizer: Localizer(std::sync::Weak::new()),
+                    completion: None,
+                    command: None,
+                },
+                expire,
+            )
+        };
+        let mut requests = vec![call(now, false)];
+        assert_eq!(outbound_deadline(requests.iter()), Some(now));
+        requests[0].1.take();
+        assert_eq!(outbound_deadline(requests.iter()), None);
+        let next = now + Duration::from_secs(1);
+        requests.push(call(next, true));
+        requests[1].1.take();
+        assert_eq!(outbound_deadline(requests.iter()), Some(next));
+    }
+
+    #[test]
+    fn calls_locale_and_stop_wake_the_same_idle_supervisor() {
+        let root = tempfile::tempdir().unwrap();
+        let core = AppCore::open(root.path().to_owned(), "test".into()).unwrap();
+        let record=serde_json::from_value(json!({"directory":root.path(),"manifest":{
+            "id":"test.wake","name":"wake","version":"1.0.0","apiVersion":API_VERSION,"entry":"test","target":"test"}})).unwrap();
+        let (instance, control, _, _) =
+            Instance::new(record, "first".into(), Arc::downgrade(&core));
+        instance.view.lock().unwrap().status = PluginStatus::Running;
+        core.instances
+            .lock()
+            .unwrap()
+            .insert("test.wake".into(), instance.clone());
+        let wake = || {
+            assert!(matches!(
+                control.output.recv_timeout(Duration::from_secs(1)),
+                Ok(Output::Wake)
+            ))
+        };
+        instance.enqueue_connection_change(json!({})).unwrap();
+        wake();
+        assert_eq!(
+            control.calls.try_recv().unwrap().method,
+            "connections.changed"
+        );
+        core.set_language("zh-CN").unwrap();
+        wake();
+        let _receiver = instance.stop().unwrap();
+        wake();
+        assert!(control.stops.try_recv().is_ok());
+        assert!(control.output.try_recv().is_err());
+        core.instances.lock().unwrap().clear();
     }
 }

@@ -262,7 +262,7 @@ pub async fn serve(app: Arc<App>) -> Result<(), String> {
                 }
             },
         ));
-    *app.http_state.lock().unwrap() = "ready".into();
+    app.service_changed("ready".into());
     axum::serve(listener, router)
         .with_graceful_shutdown(app.shutdown.clone().cancelled_owned())
         .await

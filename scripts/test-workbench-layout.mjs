@@ -1,4 +1,5 @@
 import {fixtureBinary} from './cargo-fixture.mjs';
+import {forwardCloseEvent} from './fixtures/events.js';
 import {completedAction} from './component-command-fixture.mjs';
 // Browser input and iframes use the real core and a real UI v2 plugin process.
 // Separate browser pages stand in for native windows; this is not an OS drag test.
@@ -24,8 +25,13 @@ const manifest=JSON.parse(fs.readFileSync('scripts/fixtures/workspace-ui/manifes
 for(const id of ['spare-one','spare-two'])manifest.ui.views.push({id,title:id,icon:'folder',container:'sidebar',instancePolicy:'perWorkspace',defaultPinned:true});
 const target=spawnSync('rustc',['-vV'],{encoding:'utf8'}).stdout.match(/^host: (.+)$/m)[1];
 fs.writeFileSync(path.join(plugin,'plugin.json'),JSON.stringify({...manifest,target,entry:`fixture${suffix}`}));
-const child=spawn(fixtureBinary('catalog-fixture'),[root],{windowsHide:true,stdio:['pipe','pipe','inherit']});
-const queue=[];readline.createInterface({input:child.stdout}).on('line',line=>{const r=JSON.parse(line),p=queue.shift();r.error?p.reject(new Error(r.error)):p.resolve(r.value);});
+const child=spawn(fixtureBinary('catalog-fixture'),[root],{windowsHide:true,stdio:['pipe','pipe','inherit'],env:{...process.env,SODECK_TEST_CLOSE_EVENTS:'1'}});
+const queue=[];readline.createInterface({input:child.stdout}).on('line',line=>{
+  const r=JSON.parse(line);
+  if(forwardCloseEvent(r,pages.values()))return;
+  const p=queue.shift();
+  r.error?p.reject(new Error(r.error)):p.resolve(r.value);
+});
 child.on('exit',()=>{for(const p of queue.splice(0))p.reject(new Error('Core fixture exited'));});
 const call=(command,args={})=>new Promise((resolve,reject)=>{queue.push({resolve,reject});child.stdin.write(JSON.stringify({command,args})+'\n');});
 const server=await createServer({server:{host:'127.0.0.1',port:0}});await server.listen();const url=server.resolvedUrls.local[0];
@@ -55,11 +61,14 @@ async function makePage(window) {
       while(true){try{await call('workbench_fixture_commit',{movement});break;}catch(error){if(Date.now()>end)throw error;await refresh();await new Promise(r=>setTimeout(r,30));}}
       await refresh();return null;
     }
-    if(['clipboard_text','close_register_host'].includes(command))return null;
+    if(command==='clipboard_text')return null;
     return call(command,{...args,window});
   });
   await page.route(url+'__plugin__/**',route=>{const p=path.join(plugin,decodeURIComponent(new URL(route.request().url()).pathname).split('/').slice(3).join('/'));let body=fs.readFileSync(p);if((delayMount||holdMount)&&path.basename(p)==='view.js'){assert(body.toString().includes('sodeck.prepared(true);'));body=Buffer.from(body.toString().replace('sodeck.prepared(true);',holdMount?'window.finishMount=()=>sodeck.prepared(true);':'setTimeout(()=>sodeck.prepared(true),800);'));}return route.fulfill({contentType:({'.html':'text/html','.js':'text/javascript','.css':'text/css'})[path.extname(p)],body});});
-  await page.route(url,route=>route.fulfill({contentType:'text/html',body:`<html lang="zh-CN"><head><meta charset="utf-8"></head><body><header class="topbar"><button id="catalog-tab" role="tab">服务器管理</button><div class="tab-navigation"><div id="server-tabs" class="server-tabs" role="tablist"></div><div class="tab-controls"><span class="tab-arrows" hidden></span><button data-tab-action="pick" aria-haspopup="dialog" aria-expanded="false" hidden><span class="tab-count"></span></button></div></div><button id="new-workspace" class="sd-icon" aria-label="选择服务器"></button><div id="drag-region" class="drag-region"></div></header><main class="workspace"><div id="server-catalog"></div><div id="workspace-content"></div></main><div id="notice"></div><script type="module">import {acceptLocale as fixtureLocale} from '/localization.ts';fixtureLocale({preference:'zh-CN',language:'zh-CN',revision:'1'});import '/style.css';import {Workspaces} from '/workspaces.ts';import {tabControls} from '/tab-strip.ts';import {icon} from '/ui.ts';document.querySelector('.topbar .tab-controls').outerHTML=tabControls('服务器标签');document.querySelector('#new-workspace').innerHTML=icon('plus');window.__TAURI_INTERNALS__={convertFileSrc:p=>new URL('/__plugin__/'+p,location.href).href,transformCallback:()=>1,invoke:async(command,args)=>{if(command==='plugin:event|listen')return 1;if(command==='plugin:event|unlisten')return;return bridge(command,args);}};window.__TAURI_EVENT_PLUGIN_INTERNALS__={unregisterListener:()=>{}};window.manager=new Workspaces(document.querySelector('#server-tabs'),document.querySelector('#workspace-content'),text=>document.querySelector('#notice').textContent=text,bridge);await manager.start();window.ready=true;</script></body></html>`}));
+  await page.route(url+'__fixture_events.js',route=>route.fulfill({contentType:'text/javascript',body:fs.readFileSync('scripts/fixtures/events.js')}));
+  await page.route(url,route=>route.fulfill({contentType:'text/html',body:`<html lang="zh-CN"><head><meta charset="utf-8"></head><body><header class="topbar"><button id="catalog-tab" role="tab">服务器管理</button><div class="tab-navigation"><div id="server-tabs" class="server-tabs" role="tablist"></div><div class="tab-controls"><span class="tab-arrows" hidden></span><button data-tab-action="pick" aria-haspopup="dialog" aria-expanded="false" hidden><span class="tab-count"></span></button></div></div><button id="new-workspace" class="sd-icon" aria-label="选择服务器"></button><div id="drag-region" class="drag-region"></div></header><main class="workspace"><div id="server-catalog"></div><div id="workspace-content"></div></main><div id="notice"></div><script type="module">import {acceptLocale as fixtureLocale} from '/localization.ts';fixtureLocale({preference:'zh-CN',language:'zh-CN',revision:'1'});import '/style.css';import {Workspaces} from '/workspaces.ts';import {tabControls} from '/tab-strip.ts';import {icon} from '/ui.ts';document.querySelector('.topbar .tab-controls').outerHTML=tabControls('服务器标签');document.querySelector('#new-workspace').innerHTML=icon('plus');window.__TAURI_INTERNALS__={convertFileSrc:p=>new URL('/__plugin__/'+p,location.href).href};
+import {installFixtureEvents} from '/__fixture_events.js';window.adapter=window.bridge;installFixtureEvents();
+window.manager=new Workspaces(document.querySelector('#server-tabs'),document.querySelector('#workspace-content'),text=>document.querySelector('#notice').textContent=text,bridge);await manager.start();window.ready=true;</script></body></html>`}));
   await page.goto(url);await page.waitForFunction(()=>window.ready);return page;
 }
 const ui=()=>call('component_ui',{window:'main',operation:'snapshot',args:{}});

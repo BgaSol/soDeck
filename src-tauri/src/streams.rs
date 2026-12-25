@@ -204,10 +204,21 @@ struct Checkpoint {
 }
 #[derive(Default)]
 struct Reader {
+    lifetime: Arc<CancellationToken>,
     cursor: u64,
     packet: u64,
     acknowledged: u64,
     delivered: u64,
+}
+struct Subscription<'a> {
+    replay: &'a Replay,
+    token: &'a str,
+    lifetime: Arc<CancellationToken>,
+}
+impl Drop for Subscription<'_> {
+    fn drop(&mut self) {
+        self.replay.remove_reader(self.token, Some(&self.lifetime));
+    }
 }
 #[derive(Default)]
 struct State {
@@ -398,11 +409,24 @@ impl Replay {
         self.changed.notify_waiters();
     }
     pub fn detach(&self, token: &str) {
+        self.remove_reader(token, None);
+    }
+    fn remove_reader(&self, token: &str, owner: Option<&Arc<CancellationToken>>) {
         let mut s = self.state.lock().unwrap();
-        s.readers.remove(token);
+        if owner.is_some_and(|id| {
+            !s.readers
+                .get(token)
+                .is_some_and(|r| Arc::ptr_eq(id, &r.lifetime))
+        }) {
+            return;
+        }
+        let reader = s.readers.remove(token);
         s.upload.remove(token);
         Self::prune(&mut s);
         drop(s);
+        if let Some(r) = reader {
+            r.lifetime.cancel();
+        }
         self.changed.notify_waiters();
     }
     pub fn ack(&self, token: &str, packet: u64) -> Result<(), String> {
@@ -544,6 +568,7 @@ impl Replay {
         mut frame: Frame,
         cursor: u64,
         alive: &(dyn Fn() -> bool + Sync),
+        lifetime: &Arc<CancellationToken>,
     ) -> Result<(), String> {
         if !alive() {
             return Err(self
@@ -553,11 +578,14 @@ impl Replay {
         }
         let packet = {
             let mut s = self.state.lock().unwrap();
-            let r = s.readers.get_mut(token).ok_or(self.localizer.text(
-                "readerEnded",
-                &serde_json::json!({}),
-                "订阅已失效",
-            ))?;
+            let r = s
+                .readers
+                .get_mut(token)
+                .filter(|r| Arc::ptr_eq(lifetime, &r.lifetime))
+                .ok_or(
+                    self.localizer
+                        .text("readerEnded", &serde_json::json!({}), "订阅已失效"),
+                )?;
             r.packet += 1;
             r.delivered = cursor;
             r.packet
@@ -568,17 +596,20 @@ impl Replay {
             let changed = self.changed.notified();
             {
                 let s = self.state.lock().unwrap();
-                let r = s.readers.get(token).ok_or(self.localizer.text(
-                    "readerEnded",
-                    &serde_json::json!({}),
-                    "订阅已失效",
-                ))?;
+                let r = s
+                    .readers
+                    .get(token)
+                    .filter(|r| Arc::ptr_eq(lifetime, &r.lifetime))
+                    .ok_or(self.localizer.text(
+                        "readerEnded",
+                        &serde_json::json!({}),
+                        "订阅已失效",
+                    ))?;
                 if r.acknowledged == packet {
                     return Ok(());
                 }
             }
-            // Check abandoned surfaces even when no output arrives; no payload polling.
-            tokio::select! {_=changed=>{},_=tokio::time::sleep(std::time::Duration::from_secs(2))=>if !alive(){return Err(self.localizer.text("pageClosed", &serde_json::json!({}), "界面已关闭").into());}}
+            changed.await;
         }
     }
     pub async fn subscribe(
@@ -587,6 +618,7 @@ impl Replay {
         sink: Sink,
         alive: impl Fn() -> bool + Send + Sync + 'static,
     ) {
+        let lifetime = Arc::new(CancellationToken::new());
         let (checkpoint, initial) = {
             let mut s = self.state.lock().unwrap();
             let mut checkpoint = s.checkpoint.clone();
@@ -598,11 +630,17 @@ impl Replay {
             s.readers.insert(
                 token.clone(),
                 Reader {
+                    lifetime: lifetime.clone(),
                     cursor: checkpoint.offset,
                     ..Default::default()
                 },
             );
             (checkpoint, initial)
+        };
+        let _guard = Subscription {
+            replay: &self,
+            token: &token,
+            lifetime: lifetime.clone(),
         };
         let work = async {
             let frame = |kind, offset, data, metadata| Frame {
@@ -623,6 +661,7 @@ impl Replay {
                 ),
                 checkpoint.offset,
                 &alive,
+                &lifetime,
             )
             .await?;
             for chunk in checkpoint.bytes.data.chunks(BLOCK) {
@@ -632,6 +671,7 @@ impl Replay {
                     frame("snapshot", checkpoint.offset, chunk.to_vec(), Value::Null),
                     checkpoint.offset,
                     &alive,
+                    &lifetime,
                 )
                 .await?;
             }
@@ -641,6 +681,7 @@ impl Replay {
                 frame("restore", checkpoint.offset, vec![], Value::Null),
                 checkpoint.offset,
                 &alive,
+                &lifetime,
             )
             .await?;
             let mut cursor = checkpoint.offset;
@@ -668,6 +709,7 @@ impl Replay {
                         ),
                         cursor,
                         &alive,
+                        &lifetime,
                     )
                     .await?;
                     recovery_error = error;
@@ -679,6 +721,7 @@ impl Replay {
                         frame("caughtUp", cursor, vec![], Value::Null),
                         cursor,
                         &alive,
+                        &lifetime,
                     )
                     .await?;
                     caught_up = true;
@@ -735,6 +778,7 @@ impl Replay {
                         frame("data", cursor, data, Value::Null),
                         cursor,
                         &alive,
+                        &lifetime,
                     )
                     .await?;
                 } else if let Some(ended) = ended {
@@ -744,15 +788,23 @@ impl Replay {
                         frame("end", cursor, vec![], ended),
                         cursor,
                         &alive,
+                        &lifetime,
                     )
                     .await?;
                     return Ok::<(), String>(());
                 } else {
-                    tokio::select! {_=changed=>{},_=tokio::time::sleep(std::time::Duration::from_secs(2))=>{}}
+                    changed.await;
                 }
             }
         };
-        if let Err(error) = work.await {
+        let result = tokio::select! {biased;
+            _=lifetime.cancelled()=>return,
+            result=work=>result,
+        };
+        if lifetime.is_cancelled() {
+            return;
+        }
+        if let Err(error) = result {
             let _ = sink(Frame {
                 kind: "error",
                 packet: 0,
@@ -760,7 +812,9 @@ impl Replay {
                 data: vec![],
                 metadata: Value::String(error),
             });
-            self.detach(&token);
+        } else {
+            // End-of-stream still permits reading metadata and a final checkpoint.
+            lifetime.cancelled().await;
         }
     }
 }

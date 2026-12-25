@@ -470,11 +470,16 @@ impl AppCore {
                 }
             };
             tauri::async_runtime::block_on(async {
-                while attempt.view().state == "connecting" {
+                loop {
+                    let changed = self.connections.configuration_changed.notified();
+                    let progress = attempt.progress.notified();
+                    if attempt.view().state != "connecting" || attempt.done.is_cancelled() {
+                        break;
+                    }
                     if self.operation(id).cancel || self.is_closing() {
                         attempt.request_stop(StopIntent::Attempt);
                     }
-                    tokio::time::sleep(Duration::from_millis(25)).await;
+                    tokio::select! {_=attempt.done.cancelled()=>break, _=progress=>{}, _=changed=>{} }
                 }
             });
             let result = attempt.view();

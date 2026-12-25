@@ -196,7 +196,7 @@ fn network_save(f: &Fixture, _context: &sodeck::workspaces::Context, token: &str
 }
 fn network_row(f: &Fixture, window: &str, token: &str, id: &str) -> Value {
     f.core
-        .ui_event(window, token, json!({"action":"snapshot"}))
+        .ui_read(window, token, json!({"action":"snapshot"}))
         .unwrap()["catalog"]["rules"]
         .as_array()
         .unwrap()
@@ -449,7 +449,7 @@ async fn network_business(
     until(|| {
         let s = f
             .core
-            .ui_event("main", &token, json!({"action":"snapshot"}))
+            .ui_read("main", &token, json!({"action":"snapshot"}))
             .unwrap();
         ["forward", "socks"]
             .iter()
@@ -574,7 +574,7 @@ async fn network_business(
         .unwrap();
     until(|| {
         f.core
-            .ui_event("main", token, json!({"action":"snapshot"}))
+            .ui_read("main", token, json!({"action":"snapshot"}))
             .unwrap()["catalog"]["rules"]
             .as_array()
             .unwrap()
@@ -952,7 +952,7 @@ async fn network_denied_forwarding(f: &Fixture, context: &sodeck::workspaces::Co
     let mut check = Value::Null;
     tokio::time::timeout(Duration::from_secs(15), async {
         loop {
-            check = f.core.ui_event("main", &token, json!({"action":"snapshot"})).unwrap()["catalog"]["checks"]["denied"].clone();
+            check = f.core.ui_read("main", &token, json!({"action":"snapshot"})).unwrap()["catalog"]["checks"]["denied"].clone();
             if check["checking"] == false { break; }
             tokio::time::sleep(Duration::from_millis(30)).await;
         }
@@ -977,7 +977,7 @@ async fn network_denied_forwarding(f: &Fixture, context: &sodeck::workspaces::Co
     let restarted = network_address(f, "main", &token, "denied").await;
     let row = network_row(f, "main", &token, "denied");
     assert!(row["run"]["lastError"].is_null());
-    assert!(f.core.ui_event("main", &token, json!({"action":"snapshot"})).unwrap()["catalog"]["checks"]["denied"].is_null());
+    assert!(f.core.ui_read("main", &token, json!({"action":"snapshot"})).unwrap()["catalog"]["checks"]["denied"].is_null());
     f.core.ui_event("main", &token, json!({"action":"stop","id":"denied"})).unwrap();
     until(||network_row(f,"main",&token,"denied")["run"]["canStart"]==true).await;
     TcpListener::bind(restarted).await.expect("restarted listener retained port");

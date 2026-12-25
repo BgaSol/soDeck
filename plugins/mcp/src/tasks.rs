@@ -644,6 +644,7 @@ impl App {
         drop(admission);
         drop(views);
         drop(registry);
+        target.sidebar.lock().unwrap().changed(true);
         let result = StartedTask {
             task: task.clone(),
             wait_ms,

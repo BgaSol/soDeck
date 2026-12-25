@@ -29,13 +29,19 @@ pub(super) async fn run(a: Arc<Attempt>, profile: Profile, keys: Arc<host_keys::
                 let Some(core) = a.core.upgrade() else {
                     break Err(Error::cancelled());
                 };
+                let changes = core.connections.configuration_changed.clone();
+                let changed = changes.notified();
+                if session.is_closed() || a.cancel.is_cancelled() || core.is_closing() {
+                    break Err(Error::cancelled());
+                }
                 let blocked = core.ui_state().lifecycle.connection_reserved(
                     &profile.server_id,
                     &a.record_ids,
                     a.apply_operation.as_deref(),
                 );
-                if blocked && !a.cancel.is_cancelled() && !session.is_closed() {
-                    tokio::select! { _=a.cancel.cancelled()=>{}, _=tokio::time::sleep(Duration::from_millis(25))=>{} }
+                if blocked {
+                    drop(core);
+                    tokio::select! { _=a.cancel.cancelled()=>{}, _=a.end.wait_end()=>{}, _=changed=>{} }
                     continue;
                 }
                 let result = core.adopt_connection(&a, &profile, &authenticated, session.clone());
@@ -53,23 +59,19 @@ pub(super) async fn run(a: Arc<Attempt>, profile: Profile, keys: Arc<host_keys::
                 Ok(_) => {
                     connected = true;
                     a.changed();
-                    loop {
-                        if session.is_closed() {
-                            a.end.closed();
-                            break;
-                        }
-                        tokio::select! {
-                            _=a.cancel.cancelled()=>break,
-                            _=a.end.changed.notified()=>{},
-                            _=tokio::time::sleep(Duration::from_millis(200))=>{},
-                        }
+                    tokio::select! {
+                        _=a.cancel.cancelled()=>{},
+                        _=a.end.wait_end()=>a.end.closed(),
                     }
                     // The original error callback may follow is_closed(). Collect its actual completion
                     // within the existing close budget before freezing the record.
                     session.close().await;
                     Ok(())
                 }
-                Err(error) => Err(error),
+                Err(error) => {
+                    session.close().await;
+                    Err(error)
+                }
             }
         }
         Err(error) => Err(error),

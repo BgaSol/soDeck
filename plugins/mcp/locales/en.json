@@ -39,6 +39,8 @@
   "ui.time.not.provided": "Time not provided",
   "ui.standard.error": "Standard error:\n",
   "ui.unknown.state": "Unknown state",
+  "ui.updateCore": "Update SoDeck and reopen the sidebar.",
+  "mcp.sidebar.pageExpired": "Sidebar page expired. Refresh to try again.",
   "ui.download.finished": "Download finished",
   "ui.finalizing": "Finalizing",
   "ui.cancellation.requested": "Cancellation requested",

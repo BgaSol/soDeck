@@ -24,6 +24,25 @@ const browser=await chromium.launch({headless:true}),themes=await readTestThemeT
 let longOutput=false,bodyFail=false,holdConfig,holdClipboard,clipboardFail=false,clipboardWrites=0;
 const longLines=Array.from({length:24000},(_,i)=>'log-'+i+' nginx request status=200').join('\n').split('\n');
 let snapshots=0,configs=0,clipboard='',actions=[],fail=false,targetFail=false,invalidIdentity=false,detailFail=false,hold,holdDetail,holdSettings,taskReads=[];
+let revision=9007199254740993n;
+const context={workspaceId:'ops',serverId:'server',connectionId:'ssh',generation:1};
+const methods=[];
+const pages=new Map();
+let pageId=0;
+function part(id,offset){
+  const text=pages.get(id),chunk=text.slice(0,6000),rest=text.slice(chunk.length);
+  if(rest)pages.set(id,rest);else pages.delete(id);
+  const page={id,offset,part:chunk,next:rest?offset+Buffer.byteLength(chunk):null};
+  assert(Buffer.byteLength(JSON.stringify(page))<=24*1024);
+  return page;
+}
+function encode(value){
+  const text=JSON.stringify(value);
+  if(Buffer.byteLength(text)<=24*1024)return value;
+  const id=String(++pageId);
+  pages.set(id,text);
+  return part(id,0);
+}
 let settingsSnapshot={pageId:'connection',definitionToken:'test-settings',revision:'1',values:{port:19846}},settingsSaves=[],conflict=false;
 const data={runId:'run-a',targetId:'target-a',service:'ready',endpoint:'http://127.0.0.1:19846/mcp',target:{availability:'ready',targetSource:'current',capabilities:['exec','files'],error:null,descriptor:{name:'prod-consul-01',protocol:'ssh',host:'192.0.2.11',port:22,endpoint:'192.0.2.11:22',username:'ops'}},evidenceDirectory:'/home/ops/.local/share/sodeck/plugin-data/sodeck.mcp/evidence',tasks:[{taskId:'t1',kind:'exec',requestId:'collect-consul-logs',native:{state:'running'},done:false,evidence:{complete:false}},{taskId:'t2',kind:'download',requestId:'consul-evidence',native:{state:'completed'},done:true,evidence:{complete:true}},{taskId:'t3',kind:'exec',requestId:'inspect-network',native:{state:'failed',exitCode:7},done:true,evidence:{complete:false,error:{message:'输出超出额度，请导出文件后下载。'}}}]};
 const errors=[];page.on('pageerror',e=>errors.push(e.message));
@@ -34,6 +53,8 @@ for(const task of data.tasks){task.phase=task.done?'done':'collecting';task.evid
 function summary(task){const {input,directory,...row}=structuredClone(task);const value=input?.command??input?.remotePath??task.requestId;row.inputPreview=value.slice(0,256);row.inputTruncated=value.length>256;if(row.evidence)delete row.evidence.path;return row;}
 const records=new Map(data.tasks.map(task=>[task.taskId,task]));
 await page.exposeFunction('mcpRequest',async(method,p)=>{
+  methods.push([method,p.action]);
+  if(p.action==='part')return part(p.id,p.offset);
   if(method==='openView'){actions.push(p);throw new Error('MCP must not open a central page');}
   if(method==='settings'){
     if(p.op==='get')return structuredClone(settingsSnapshot);
@@ -43,6 +64,7 @@ await page.exposeFunction('mcpRequest',async(method,p)=>{
   if(method==='clipboard'){if(p.op==='beginWrite'){clipboardWrites++;if(clipboardFail)throw new Error('clipboard unavailable');if(holdClipboard)await new Promise(r=>{holdClipboard=r;});clipboard='';return {id:'clip'};}if(p.op==='writeChunk'){clipboard+=p.text;return {};}return {};}
   if(method==='data'){actions.push(p);return {};}
   actions.push(p.action);
+  if(p.action==='refreshTarget')return null;
   if(p.action==='config'){configs++;if(holdConfig)await new Promise(r=>{holdConfig=r;});return {token:'illustrative-secret',config:'[mcp_servers.sodeck]\nurl = "http://127.0.0.1:19846/mcp"\nhttp_headers = { Authorization = "Bearer illustrative-secret" }'};}
   if(p.action==='cancel')return {cancelRequested:true};
   if(p.action==='task'){
@@ -51,20 +73,31 @@ await page.exposeFunction('mcpRequest',async(method,p)=>{
     if(holdDetail&&p.taskId==='t3'&&p.outputMode!=='none'){const resolve=holdDetail;holdDetail=null;await new Promise(r=>resolve(r));}
     if(task.kind==='download')task.file={remotePath:task.input.remotePath,localPath:task.done&&task.evidence.complete?task.evidence.path:null};
     if(task.kind==='exec'&&p.outputMode!=='none')task.output={savedBytes:task.outputInfo.savedBytes,stdout:p.tail?(longOutput?longLines.slice(-120).join('\n'):'latest output'):p.cursor==='100'?'second page':'first page <img src=x onerror=alert(1)>',stderr:p.tail?'':'stderr evidence',nextCursor:p.cursor==='100'?'200':'100',hasMore:!p.tail&&p.cursor!=='100'};
-    return task;
+    return encode(task.output ? {runId:task.runId,targetId:task.targetId,taskId:task.taskId,output:task.output} : task);
   }
+  const changeRevision=String(revision);
   if(p.action==='snapshot'){snapshots++;if(hold)await new Promise(r=>{hold=r;});if(fail)throw new Error('核心暂不可用，请稍后刷新。');}
   const projected={...structuredClone(data),target:targetFail?{descriptor:null,targetSource:'unknown',availability:'unavailable',capabilities:null,error:{code:-32000,message:'目标摘要暂时读取失败'}}:structuredClone(data.target),tasks:data.tasks.map(summary)};
   if(invalidIdentity)delete projected.targetId;
-  return projected;
+  projected.changeRevision=changeRevision;
+  return encode(projected);
 });
-await page.addInitScript(()=>{
+await page.addInitScript(context=>{
   if(window!==top)return;
+  window.peak=window.active=0;
   addEventListener('message',async e=>{const m=e.data;if(m?.channel!=='sodeck-ui-v2')return;
-    if(m.type==='ready')e.source.postMessage({channel:m.channel,type:'mount',locale:{preference:'zh-CN',language:'zh-CN',revision:'1'},surfaceId:'test',viewType:'status',visible:true,capabilities:{clipboard:1,settings:1},tokens:{}},'*');
-    if(m.type==='request')try{const data=await window.mcpRequest(m.method,m.params);e.source.postMessage({channel:m.channel,type:'response',surfaceId:'test',id:m.id,data},'*');}catch(error){e.source.postMessage({channel:m.channel,type:'response',surfaceId:'test',id:m.id,error:{code:-32000,message:error.message,data:error.data}},'*');}
+    if(m.type==='ready')e.source.postMessage({channel:m.channel,type:'mount',locale:{preference:'zh-CN',language:'zh-CN',revision:'1'},surfaceId:'test',viewId:'view',viewType:'status',context,readOnly:true,visible:true,capabilities:{clipboard:1,settings:1,viewRead:true,viewChanged:true},tokens:{}},'*');
+    if(m.type==='prepared')window.prepared=m.flush;
+    if(m.type==='viewChangedAck')window.acknowledged=m.revision;
+    if(m.type==='request'){
+      const read=m.method==='read';
+      if(read)window.peak=Math.max(window.peak,++window.active);
+      try{const data=await window.mcpRequest(m.method,m.params);e.source.postMessage({channel:m.channel,type:'response',surfaceId:'test',id:m.id,data},'*');}
+      catch(error){e.source.postMessage({channel:m.channel,type:'response',surfaceId:'test',id:m.id,error:{code:-32000,message:error.message,data:error.data}},'*');}
+      finally{if(read)window.active--;}
+    }
   });
-});
+},context);
 const frame=page.frameLocator('iframe');
 async function setSize(width,height){await page.setViewportSize({width:width+720,height});await page.locator('aside').evaluate((el,w)=>el.style.width=w+'px',width);}
 async function overview(){if(await frame.locator('#detail').isVisible())await frame.locator('#detail-close').click();}
@@ -75,9 +108,30 @@ async function capture(options){await frame.locator('main').evaluate(async el=>{
 fs.mkdirSync('artifacts/mcp-ui',{recursive:true});
 try {
   await page.goto('http://127.0.0.1:'+server.address().port);
+  await page.waitForFunction(()=>window.prepared);
+  assert.equal(methods.length,0,'the read-only candidate waits for activation');
+  await message('surfaceReady');
   await frame.locator('#server').filter({hasText:'prod-consul-01'}).waitFor();
   await message('themeChanged',{tokens:themes.light});
-  assert.equal(configs,0,'ordinary polling never reads secrets');
+  const idle=snapshots;
+  await page.waitForTimeout(1700);
+  assert.equal(snapshots,idle,'a stable sidebar needs no further snapshots');
+  assert.equal(configs,0,'ordinary reads never fetch secrets');
+  assert.equal(methods.filter(([m])=>m==='event').length,0);
+  hold=true;
+  const changed=()=>message('viewChanged',{viewId:'view',context,revision:String(++revision)});
+  await changed();
+  while(typeof hold!=='function')await page.waitForTimeout(10);
+  for(let i=0;i<20;i++)await changed();
+  await page.waitForFunction(rev=>window.acknowledged===rev,String(revision));
+  const staleRead=hold;hold=null;staleRead();
+  await page.waitForTimeout(120);
+  assert.equal(snapshots,idle+2,'twenty changes during one snapshot trigger one follow-up');
+  await message('flush',{id:'mcp',freeze:true});await changed();
+  await page.waitForFunction(rev=>window.acknowledged===rev,String(revision));
+  assert.equal(snapshots,idle+2,'freeze suppresses reads');
+  await message('transferCancelled');await message('transferCancelled');await page.waitForTimeout(120);
+  assert.equal(snapshots,idle+3,'rollback resumes once');
   assert.equal(await frame.locator('#tasks>.record').count(),3);
   assert.equal(await frame.locator('#tasks .outgoing').count(),3);
   assert.equal(await frame.locator('#tasks .incoming').count(),3);
@@ -233,6 +287,10 @@ try {
   const originalTasks=data.tasks;
   data.recordCount=80;data.tasks=Array.from({length:50},(_,i)=>({...structuredClone(originalTasks[0]),taskId:'many-'+i,requestId:'many-'+i,createdAt:Date.now()-i*1000,revision:'1'}));
   await overview();await frame.locator('#refresh').click();await frame.locator('#task-count').filter({hasText:'50 / 80'}).waitFor();
+  assert(methods.some(([,action])=>action==='part'),'the large list reassembles complete pages');
+  await setSize(320,2300);
+  await frame.locator('#tasks .preview').filter({hasText:'latest output'}).nth(5).waitFor();
+  await setSize(320,850);
   await frame.locator('#content').evaluate(el=>el.scrollTop=300);await frame.locator('#tasks>.record').nth(4).scrollIntoViewIfNeeded();
   const beforeNew=await frame.locator('#content').evaluate(el=>el.scrollTop);
   data.tasks.push({...structuredClone(originalTasks[0]),taskId:'new-row',requestId:'new-row',createdAt:Date.now()+1000});
@@ -277,9 +335,15 @@ try {
   const uploadReads=taskReads.length;await page.waitForTimeout(1700);assert(taskReads.slice(uploadReads).every(p=>p.outputMode==='none'),'uploads never read command output');
   upload.done=true;upload.native.state='completed';upload.native.transfer.commitState='committed';upload.file.commitState='committed';upload.evidence={state:'failed',complete:false,error:{message:'record disk failed'}};upload.revision='2';await frame.locator('#refresh').click();await frame.locator('#file-summary').filter({hasText:'已上传'}).waitFor();assert((await frame.locator('#file-summary').textContent()).includes('证据保存失败'));await capture({path:'artifacts/mcp-ui/upload-committed-record-failed.png',fullPage:true});
   upload.native.state='unknown';upload.native.transfer.commitState='unknown';upload.file.commitState='unknown';upload.revision='3';await frame.locator('#refresh').click();await frame.locator('#file-summary').filter({hasText:'结果待核对'}).waitFor();
+  await page.clock.install();
+  const quiet=methods.length;
+  await page.clock.runFor(300000);
+  assert.equal(methods.length,quiet,'five idle minutes have no host requests');
+  assert.equal(await page.evaluate(()=>window.peak),2,'display requests share two physical slots');
   await message('unmount');const unmounted=snapshots;await page.waitForTimeout(1700);assert.equal(snapshots,unmounted);
   assert.equal(await page.locator('#terminal').inputValue(),'primary workspace draft');
   assert(!actions.some(p=>p?.viewType));assert.deepEqual(errors,[]);
+  assert(methods.every(([m,a])=>!['snapshot','task','part'].includes(a)||m==='read'),'display reads never use the input chain');
   console.log('MCP task conversation: identity, bounded previews, frozen pages, retry, late replies, configuration, port conflicts, three themes, narrow layouts and lifecycle passed');
 } finally {
   await browser.close();await new Promise(r=>server.close(r));assert.equal(path.dirname(assets),os.tmpdir());fs.rmSync(assets,{recursive:true,force:true});

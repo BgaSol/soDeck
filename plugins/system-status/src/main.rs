@@ -12,8 +12,13 @@ use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 mod localization;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let app = Arc::new(Mutex::new(None::<Arc<Mutex<scheduler::App>>>));
-    sodeck_plugin_client::run(move |client, callback| {
+    struct Running {
+        state: Arc<Mutex<scheduler::App>>,
+        scheduler: std::thread::JoinHandle<()>,
+    }
+    let owner = Arc::new(Mutex::new(None::<Running>));
+    let app = owner.clone();
+    let result = sodeck_plugin_client::run(move |client, callback| {
         let (method, p) = callback.into_parts();
         if method == "initialize" {
             let settings = client.request(api::call::Settings(api::Page {
@@ -24,18 +29,37 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 &settings["values"]["dynamicIntervalSeconds"],
             )?;
             let state = Arc::new(Mutex::new(scheduler::App::new(interval)));
-            scheduler::start(state.clone(), client.clone());
-            *app.lock().unwrap() = Some(state);
+            let mut running = app.lock().unwrap();
+            if !client.is_closed() {
+                let scheduler = scheduler::start(state.clone(), client.clone());
+                *running = Some(Running { state, scheduler });
+            }
             return Ok(json!({}));
         }
-        let state = app.lock().unwrap().clone().ok_or(localization::t(
-            client,
-            "backend.plugin.is.not.initialized",
-            json!({}),
-            "插件未初始化",
-        ))?;
+        let state = app
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|r| r.state.clone())
+            .ok_or(localization::t(
+                client,
+                "backend.plugin.is.not.initialized",
+                json!({}),
+                "插件未初始化",
+            ))?;
         let mut a = state.lock().unwrap();
-        a.language = client.locale().language;
+        // Hold the state lock through the mutation. A coalesced wakeup cannot
+        // observe the old state, and ordinary projection reads stay passive.
+        if matches!(
+            method,
+            "settings.changed"
+                | "ui.createView"
+                | "ui.disposeView"
+                | "ui.endConnection"
+                | "ui.event"
+        ) {
+            a.wake();
+        }
         if method == "settings.changed" {
             if p["pageId"] != "sampling" {
                 return Err(localization::t(
@@ -60,10 +84,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 &p["values"]["dynamicIntervalSeconds"],
             )?;
             if revision > a.settings_revision {
-                a.interval = n;
                 a.settings_revision = revision;
-                for v in a.views.values_mut() {
-                    v.revision += 1;
+                if a.interval != n {
+                    a.interval = n;
+                    for v in a.views.values_mut() {
+                        v.changed();
+                    }
                 }
             }
             return Ok(json!({"accepted":true,"revision":revision.to_string()}));
@@ -74,7 +100,31 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             json!({}),
             "缺少视图",
         ))?;
-        match method {
+        if method == "ui.getView" && !p["data"].is_null() {
+            let query = &p["data"]["read"];
+            let data = a.read(id, &p["context"], query)?;
+            if p["data"]["observe"] == true && query["action"] == "snapshot" {
+                // Still holding the scheduler lock for this validated snapshot.
+                let view = a.views.get_mut(id).unwrap();
+                view.observer
+                    .observe(client, id, &view.context, view.revision)?;
+            }
+            return Ok(json!({"data": data}));
+        }
+        if matches!(method, "ui.disposeView" | "ui.endConnection") {
+            if a.current_view(id, &p["context"]).is_ok() {
+                a.views.remove(id);
+            }
+            return Ok(json!({}));
+        }
+        if matches!(
+            method,
+            "ui.getView" | "ui.event" | "ui.beforeClose" | "ui.save"
+        ) {
+            a.current_view(id, &p["context"])?;
+        }
+        a.language = client.locale().language;
+        let data = match method {
             "ui.createView" => {
                 if p["viewType"] != "overview" {
                     return Err(localization::t(
@@ -86,48 +136,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .into());
                 }
                 a.mount(id, &p["context"])?;
+                a.snapshot(id, None)?
             }
-            "ui.disposeView" | "ui.endConnection" => {
-                a.views.remove(id);
-                return Ok(json!({}));
-            }
-            "ui.getView" | "ui.beforeClose" | "ui.save" => {}
+            "ui.getView" | "ui.beforeClose" | "ui.save" => a.snapshot(id, None)?,
             "ui.event" => {
                 let d = &p["data"];
-                let data = match d["action"].as_str().unwrap_or("") {
-                    "snapshot" => a.snapshot(id, d["knownRevision"].as_u64())?,
-                    "list" => a.list(id, d)?,
-                    "history" => {
-                        let v = a.views.get(id).ok_or(localization::t(
-                            client,
-                            "backend.view.is.closed",
-                            json!({}),
-                            "视图已关闭",
-                        ))?;
-                        let key = d["seriesKey"].as_str().filter(|s| s.len() <= 320).ok_or(
-                            localization::t(
-                                client,
-                                "backend.invalid.series.identifier",
-                                json!({}),
-                                "曲线标识无效",
-                            ),
-                        )?;
-                        json!({"revision":v.revision,"points":v.history.get(key).cloned().unwrap_or_default()})
-                    }
-                    action => a.control(id, action, d)?,
-                };
-                if serde_json::to_vec(&data).map_err(|e| e.to_string())?.len() > 24 * 1024 {
-                    return Err(localization::t(
-                        client,
-                        "backend.data.exceeds.the.display.limit",
-                        json!({}),
-                        "数据超出单次展示范围",
-                    )
-                    .into());
-                }
-                return Ok(
-                    json!({"metadata":{"title":localization::t(client,"titles.overview",json!({}),"系统状态"),"titleMessage":{"key":"titles.overview","args":{}},"dirty":false,"busy":false},"data":data}),
-                );
+                a.control(id, d["action"].as_str().unwrap_or(""), d)?
             }
             _ => {
                 return Err(localization::t(
@@ -138,11 +152,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 )
                 .into())
             }
-        }
+        };
         Ok(
-            json!({"metadata":{"title":localization::t(client,"titles.overview",json!({}),"系统状态"),"titleMessage":{"key":"titles.overview","args":{}},"dirty":false,"busy":false},"data":a.snapshot(id,None)?}),
+            json!({"metadata":{"title":localization::t(client,"titles.overview",json!({}),"系统状态"),"titleMessage":{"key":"titles.overview","args":{}},"dirty":false,"busy":false},"data":data}),
         )
-    })
+    });
+    // The client has closed its pending RPCs. Neither the reader nor the
+    // registration callback can block while the scheduler reaps the workers.
+    let running = owner.lock().unwrap().take();
+    if let Some(running) = running {
+        let _ = running.scheduler.join();
+    }
+    result
 }
 fn interval(
     language: sodeck_plugin_client::protocol::localization::Language,

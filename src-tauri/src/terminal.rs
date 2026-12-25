@@ -28,12 +28,51 @@ pub(crate) struct Terminal {
     owner: Owner,
     pub output: Arc<Replay>,
     execution: Arc<Execution>,
-    cancel: CancellationToken,
+    released: CancellationToken,
+    readers: Arc<crate::resource_tasks::Tasks>,
     tasks: Arc<crate::resource_tasks::Tasks>,
     next_input: Mutex<HashMap<String, u64>>,
-    retired: std::sync::atomic::AtomicBool,
 }
 impl Terminal {
+    // A retained history surface still owns its reader after the PTY stops.
+    fn end_execution(&self) {
+        self.tasks.close();
+        self.execution.cancel.cancel();
+    }
+    fn release(&self) {
+        self.end_execution();
+        self.readers.close();
+        self.released.cancel();
+    }
+    fn drained(&self) -> bool {
+        self.tasks.finished() && (!self.released.is_cancelled() || self.readers.finished())
+    }
+    fn keep(&self) -> bool {
+        !self.released.is_cancelled() || !self.drained()
+    }
+    fn attach(
+        &self,
+        token: String,
+        sink: Sink,
+        unmounted: CancellationToken,
+        language: crate::localization::Language,
+        alive: impl Fn() -> bool + Send + Sync + 'static,
+    ) -> Result<(), String> {
+        let output = self.output.clone();
+        let task = self.readers.enter_localized(language)?;
+        let cancel = self.released.clone();
+        tauri::async_runtime::spawn(async move {
+            let _task = task;
+            tokio::select! {
+                biased;
+                _ = cancel.cancelled() => {},
+                _ = unmounted.cancelled() => {},
+                _ = output.subscribe(token, sink, alive) => {},
+            }
+        });
+        Ok(())
+    }
+
     fn enqueue_write(&self, data: Vec<u8>) -> Result<oneshot::Receiver<InputOutcome>, String> {
         self.execution.submit(InputOperation::Write(data.into()))
     }
@@ -112,19 +151,15 @@ impl Terminals {
             .values()
             .filter(|t| matches(&t.owner))
         {
-            t.retired.store(true, std::sync::atomic::Ordering::Release);
-            t.tasks.close();
-            t.cancel.cancel();
+            t.end_execution();
         }
     }
     pub(crate) fn cancel(&self, matches: impl Fn(&Owner) -> bool) {
         let mut entries = self.entries.lock().unwrap();
         entries.retain(|_, t| {
             if matches(&t.owner) {
-                t.retired.store(false, std::sync::atomic::Ordering::Release);
-                t.tasks.close();
-                t.cancel.cancel();
-                !t.tasks.finished()
+                t.release();
+                t.keep()
             } else {
                 true
             }
@@ -132,14 +167,10 @@ impl Terminals {
     }
     pub(crate) fn pending(&self, matches: impl Fn(&Owner) -> bool) -> usize {
         let mut entries = self.entries.lock().unwrap();
-        entries.retain(|_, t| {
-            t.retired.load(std::sync::atomic::Ordering::Acquire)
-                || !t.cancel.is_cancelled()
-                || !t.tasks.finished()
-        });
+        entries.retain(|_, t| t.keep());
         entries
             .values()
-            .filter(|t| matches(&t.owner) && !t.tasks.finished())
+            .filter(|t| matches(&t.owner) && !t.drained())
             .count()
     }
 }
@@ -287,11 +318,7 @@ impl AppCore {
         let output = Arc::new(Replay::journaled_localized(recovery, Arc::downgrade(self))?);
         let admission = self.resource_admission(&owner)?;
         let mut entries = self.terminals.entries.lock().unwrap();
-        entries.retain(|_, terminal| {
-            terminal.retired.load(std::sync::atomic::Ordering::Acquire)
-                || !terminal.cancel.is_cancelled()
-                || !terminal.tasks.finished()
-        });
+        entries.retain(|_, t| t.keep());
         if let Some((id, _)) = entries
             .iter()
             .find(|(_, t)| t.owner.view == view && t.owner.instance == instance)
@@ -312,17 +339,17 @@ impl AppCore {
             owner,
             output,
             execution: execution.clone(),
-            cancel: execution.cancel.clone(),
+            released: CancellationToken::new(),
+            readers: Arc::default(),
             tasks: Arc::new(crate::resource_tasks::Tasks::default()),
             next_input: Mutex::new(HashMap::new()),
-            retired: std::sync::atomic::AtomicBool::new(false),
         });
         let task = terminal.tasks.enter_localized(self.locale().language)?;
         entries.insert(id.clone(), terminal.clone());
         drop(entries);
         drop(admission);
         if let Err(error) = self.resource_owner(plugin, instance, view) {
-            terminal.cancel.cancel();
+            terminal.release();
             self.terminals.entries.lock().unwrap().remove(&id);
             return Err(error);
         }
@@ -362,8 +389,7 @@ impl AppCore {
                 )
                 .into());
             }
-            t.cancel.cancel();
-            t.tasks.close();
+            t.release();
         }
         Ok(json!({}))
     }
@@ -411,29 +437,22 @@ impl AppCore {
                     .unwrap()
                     .retain(|key, _| live.contains(key));
                 let sink = sink.ok_or("缺少数据通道")?;
-                let output = terminal.output.clone();
+                let unmounted = self.surface_end(window, token)?;
                 let core = Arc::downgrade(self);
                 let window = window.to_string();
-                let token = token.to_string();
-                let check = token.clone();
-                let retired = terminal.retired.load(std::sync::atomic::Ordering::Acquire);
-                let task = if retired {
-                    None
-                } else {
-                    Some(terminal.tasks.enter_localized(self.locale().language)?)
-                };
-                let cancel = if retired {
-                    CancellationToken::new()
-                } else {
-                    terminal.cancel.clone()
-                };
-                tauri::async_runtime::spawn(async move {
-                    let _task = task;
-                    tokio::select! {biased; _=cancel.cancelled()=>{}, _=output.subscribe(token, sink, move || {
-                        core.upgrade().is_some_and(|c| c.ui_data_view(&window, &check).is_ok())
-                    })=>{}}
-                });
-                Ok(())
+                let check = token.to_string();
+                terminal
+                    .attach(
+                        token.into(),
+                        sink,
+                        unmounted,
+                        self.locale().language,
+                        move || {
+                            core.upgrade()
+                                .is_some_and(|c| c.ui_data_view(&window, &check).is_ok())
+                        },
+                    )
+                    .map_err(Into::into)
             }
             DataRequest::Ack { packet, .. } => {
                 terminal.output.ack(token, packet).map_err(Into::into)
@@ -559,13 +578,66 @@ mod tests {
                 owner,
                 output: Arc::new(Replay::default()),
                 execution: execution.clone(),
-                cancel: execution.cancel.clone(),
+                released: CancellationToken::new(),
+                readers: Arc::default(),
                 tasks: Arc::new(crate::resource_tasks::Tasks::default()),
                 next_input: Mutex::new(HashMap::new()),
-                retired: std::sync::atomic::AtomicBool::new(false),
             },
             rx,
         )
+    }
+    #[tokio::test]
+    async fn retained_reader_outlives_the_old_connection_but_not_the_surface() {
+        let (terminal, _input) = terminal();
+        let terminal = Arc::new(terminal);
+        let entries = Terminals::default();
+        entries
+            .entries
+            .lock()
+            .unwrap()
+            .insert("terminal".into(), terminal.clone());
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let surface = CancellationToken::new();
+        terminal
+            .attach(
+                "old".into(),
+                Arc::new(move |frame| tx.send(frame).map_err(|_| "gone".to_owned())),
+                surface.clone(),
+                crate::localization::Language::En,
+                || true,
+            )
+            .unwrap();
+        loop {
+            let frame = rx.recv().await.unwrap();
+            terminal.output.ack("old", frame.packet).unwrap();
+            if frame.kind == "caughtUp" {
+                break;
+            }
+        }
+        entries.retire(|_| true);
+        terminal.output.finish(json!({}));
+        tokio::time::timeout(std::time::Duration::from_secs(2), terminal.tasks.idle())
+            .await
+            .unwrap();
+        assert_eq!(entries.pending(|_| true), 0);
+        terminal
+            .output
+            .metadata("old", json!({"query":"remember"}))
+            .unwrap();
+        terminal
+            .output
+            .checkpoint("old", 0, b"reading".to_vec(), json!({}), true, true)
+            .unwrap();
+        surface.cancel();
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            while rx.recv().await.is_some() {}
+        })
+        .await
+        .unwrap();
+        assert!(terminal.output.metadata("old", json!({})).is_err());
+        terminal.readers.idle().await;
+        entries.cancel(|_| true);
+        assert!(entries.entries.lock().unwrap().is_empty());
     }
     fn receive(rx: &mut mpsc::Receiver<QueuedInput>) -> Vec<u8> {
         match rx.try_recv().unwrap().operation {

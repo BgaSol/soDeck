@@ -53,8 +53,7 @@ impl AppCore {
         name: &str,
     ) -> Result<(Vec<u8>, &'static str), String> {
         let p = self
-            .snapshot()
-            .plugins
+            .plugin_views()
             .into_iter()
             .find(|p| p.manifest.id == plugin)
             .ok_or_else(|| {

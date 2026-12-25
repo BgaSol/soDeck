@@ -15,26 +15,53 @@ import {createReading} from './reading/view.js';
   let id,offset=0,inputSequence=0,chain=Promise.resolve(),inputChain=Promise.resolve(),disposed=false,caughtUp=false,restoring=false,visible=false,enabled=false;
   let savedOffset=0,lastSave=0,escape='normal',utf8=0,inputPending=0,mountKey='';
   let transferFrozen=false,readOnly=false,inputError,restoredDisplay;
-  let workspaceConnected=false,ended=false,disconnected=false,opening=false,surfaceReady=false,createParams={};
+  let workspaceConnected=false,ended=false,disconnected=false,surfaceReady=false,createParams={};
   let snapshotJob,commandTimer,commandPending=false;
-  const targetUnavailable=()=>disconnected&&!(contextInvalid&&workspaceConnected);
+  const targetUnavailable=()=>contextInvalid?!workspaceConnected:disconnected;
   let mounted,initialSize,startup,startedHere=false,prepared=false,startJob,startTimer,startDelay=250,contextInvalid=false;
-  async function commandStatus(result) {
-    if(disposed)return;
+  let commandJob;
+  function updateCreateButton(){
+    newTerminal.hidden=!ended||targetUnavailable();
+    newTerminal.disabled=!!commandJob||commandPending;
+  }
+  function scheduleCommand(){
     clearTimeout(commandTimer);
-    commandPending=result?.status==='pending';
-    newTerminal.disabled=targetUnavailable()||commandPending;
-    if(commandPending){status.hidden=false;status.textContent=t("startup.pending", {}, "终端请求待确认");clearTimeout(commandTimer);commandTimer=setTimeout(()=>{if(!disposed&&surfaceReady&&!readOnly&&!transferFrozen)void sodeck.request('event',{action:'terminalCommandStatus'}).then(commandStatus).catch(error=>{fail(error);commandTimer=setTimeout(()=>commandStatus({status:'pending'}),1000);});else commandStatus({status:'pending'});},1000);}
+    if(!commandPending||commandJob||!canStart())return;
+    commandTimer=setTimeout(()=>sendCommand({action:'terminalCommandStatus'}),1000);
+  }
+  async function sendCommand(params){
+    const job=commandJob=sodeck.request('event',params);
+    updateCreateButton();
+    try{
+      const result=await job;
+      if(!disposed&&commandJob===job)commandStatus(result);
+    }catch(error){
+      if(disposed||commandJob!==job)return;
+      // The host handles creation from a history page in the new workspace.
+      // There is no matching ticket in the old terminal plugin session.
+      commandPending=!contextInvalid;
+      if(!targetUnavailable())fail(error);
+    }finally{
+      if(!disposed&&commandJob===job){
+        commandJob=undefined;
+        updateCreateButton();
+        scheduleCommand();
+      }
+    }
+  }
+  function commandStatus(result) {
+    if(disposed)return;
+    commandPending=!contextInvalid&&result?.status==='pending';
+    if(targetUnavailable())return;
+    if(commandPending){status.hidden=false;status.textContent=t("startup.pending", {}, "终端请求待确认");}
     else if(result?.error)fail(result.error.message||result.error);
     else if(result?.status==='completed'){status.hidden=false;status.textContent=t("startup.created", {}, "终端页面已创建");}
   }
   let recoveryUnavailable=false;const recoveryNotice=()=>t("history.recoveryUnavailable", {}, "当前终端可继续使用，历史恢复暂不可用；请保留此页面");
   const newTerminal=document.createElement('button');newTerminal.textContent=t("action.newTerminal", {}, "新建终端");newTerminal.hidden=true;newTerminal.className='sd-control';status.after(newTerminal);
   newTerminal.onclick=()=>{
-    if(opening||commandPending||readOnly||transferFrozen||disposed||(!workspaceConnected&&disconnected)||!ended)return;
-    opening=true;newTerminal.disabled=true;
-    const requestId=crypto.randomUUID();
-    void sodeck.request('event',{action:'createTerminal',requestId,params:createParams}).then(commandStatus).catch(error=>{fail(error);void commandStatus({status:'pending'});}).finally(()=>{opening=false;newTerminal.disabled=targetUnavailable()||commandPending;});
+    if(commandJob||commandPending||!surfaceReady||!visible||readOnly||transferFrozen||disposed||targetUnavailable()||!ended)return;
+    void sendCommand({action:'createTerminal',requestId:crypto.randomUUID(),params:createParams});
   };
   SoDeckMotion.observeMotion(document);
   const encoder=new TextEncoder();
@@ -63,7 +90,7 @@ import {createReading} from './reading/view.js';
   const canStart=()=>surfaceReady&&visible&&!readOnly&&!transferFrozen&&!disposed&&!disconnected&&!contextInvalid;
   function pollStart(){
     clearTimeout(startTimer);
-    if(disposed||id||transferFrozen||(!visible&&!readOnly)||contextInvalid||disconnected)return;
+    if(id||!canStart()||startup?.state!=='opening')return;
     startTimer=setTimeout(()=>{startTimer=undefined;void advanceStart(true);},startDelay);
     startDelay=Math.min(2000,startDelay*2);
   }
@@ -76,16 +103,16 @@ import {createReading} from './reading/view.js';
     void request({op:'attach'}).catch(fail);
   }
   function observeStartup(data){
-    if(disposed||contextInvalid)return;
+    if(disposed||contextInvalid||disconnected)return;
     startup=data.startup;initialSize=data.initialSize||initialSize;
     if(data.streamId){bind(data);return;}
     if(startup?.state==='failed'){
-      ended=true;status.classList.remove('starting');fail(startup.error?.message||t("startup.failed", {}, "终端启动失败"));newTerminal.hidden=targetUnavailable();return;
+      ended=true;status.classList.remove('starting');fail(startup.error?.message||t("startup.failed", {}, "终端启动失败"));updateCreateButton();return;
     }
     status.textContent=startup?.state==='opening'?t("startup.confirming", {}, "正在确认终端启动…"):t("startup.waiting", {}, "等待终端显示…");
   }
   async function advanceStart(read=false){
-    if(disposed||id||startJob||transferFrozen||contextInvalid||disconnected)return;
+    if(id||startJob||!canStart()||startup?.state==='failed')return;
     startJob=(async()=>{
       if(read){observeStartup(await sodeck.request('read',{action:'terminalStartup'}));if(id||startup?.state==='failed')return;}
       if(!canStart())return;
@@ -98,12 +125,13 @@ import {createReading} from './reading/view.js';
       if(!size)return;
       startup={state:'opening'};
       observeStartup(await sodeck.request('event',{action:'startTerminal',...size}));
-    })().catch(error=>{if(!disposed&&!id&&!contextInvalid)status.textContent=t("startup.unconfirmed", {}, "终端启动结果待确认：")+String(error);}).finally(()=>{startJob=undefined;if(!id&&startup?.state!=='failed')pollStart();});
+    })().catch(error=>{if(canStart()&&!id)status.textContent=t("startup.unconfirmed", {}, "终端启动结果待确认：")+String(error);}).finally(()=>{startJob=undefined;pollStart();});
     await startJob;
   }
   async function resumeDisplay(){
-    if(!id){void advanceStart();return;}
-    await appearance.apply();await enqueueSize(true);if(!disposed){search.resume();reading.resume();}
+    if(disposed||transferFrozen||!visible||!surfaceReady||readOnly)return;
+    if(!id){void advanceStart(startup?.state==='opening');return;}
+    await appearance.apply();await enqueueSize(true);if(!disposed&&!transferFrozen&&visible){search.resume();reading.resume();}
   }
   function scan(bytes){for(const b of bytes){
     if(utf8){if((b&0xc0)===0x80){utf8--;continue;}utf8=0;}
@@ -114,28 +142,76 @@ import {createReading} from './reading/view.js';
     else if(escape==='escape'){if(b===91)escape='csi';else if([93,80,94,95,88].includes(b))escape='string';else if(b>=0x30&&b<=0x7e)escape='normal';}
     else if(escape==='csi'&&b>=0x40&&b<=0x7e)escape='normal';
   }}
-  let savedReading='';
-  async function checkpoint(force=false){
-    if(!id)return;
-    if(snapshotJob){if(!force)return;await snapshotJob;}
-    if(force)await search.flush();
-    if(disposed||!surfaceReady||restoring||!caughtUp||(offset===savedOffset&&reading.revision()===savedReading)||escape!=='normal'||utf8)return;
-    if(!force&&performance.now()-lastSave<10000)return;
+  let savedReading='',saveTimer,saveQueued=false,failures=0,retryAt=0,flushing,generation=0;
+  const writable=()=>id&&surfaceReady&&!readOnly&&!disposed;
+  const dirty=()=>offset!==savedOffset||savedReading!==reading.revision();
+  const safe=()=>writable()&&!restoring&&caughtUp&&escape==='normal'&&!utf8;
+  function stopSave(){clearTimeout(saveTimer);saveTimer=undefined;}
+  function scheduleSave(){
+    if(saveTimer!==undefined||saveQueued||snapshotJob||transferFrozen||flushing||failures>3||!safe()||!dirty())return;
+    const due=Math.max(lastSave+10000,retryAt);
+    saveTimer=setTimeout(()=>{
+      saveTimer=undefined;
+      saveQueued=true;
+      // Capture after the ACK of the last queued frame. Upload runs outside
+      // the output chain, so subsequent frames can continue to be consumed.
+      chain=chain.then(()=>{
+        saveQueued=false;
+        if(transferFrozen||flushing||!safe()||!dirty()||snapshotJob)return;
+        void checkpoint().catch(()=>{}); // The same failure policy also covers forced saves.
+      });
+    },Math.max(0,Math.ceil(due-performance.now())));
+  }
+  reading.onChanged(scheduleSave);
+  async function checkpoint(){
+    if(!safe()||!dirty())return;
+    const original=generation,stream=id;
+    const current=()=>writable()&&original===generation&&stream===id;
     const watermark=offset;
-    const readingRevision=reading.revision(),readingFrames=reading.checkpoint();
-    const metadata={cols:terminal.cols,rows:terminal.rows,viewportY:terminal.buffer.active.viewportY,selection:terminal.getSelectionPosition()};
+    const readingRevision=reading.revision();
     snapshotJob=(async()=>{
+      const metadata={cols:terminal.cols,rows:terminal.rows,viewportY:terminal.buffer.active.viewportY,selection:terminal.getSelectionPosition()};
+      let readingFrames;
+      try{readingFrames=reading.checkpoint();}catch(error){throw Object.assign(error,{permanent:true});}
       let began=false,size=0,used=0;const pending=new Uint8Array(16384);
-      const upload=async(done=false)=>{if(disposed||!surfaceReady||readOnly)throw new Error(t("window.replaced", {}, "终端窗口已更换"));await request({op:'checkpoint',offset:watermark,data:Array.from(pending.subarray(0,used)),metadata,begin:!began,done});began=true;used=0;};
-      for await(const text of snapshotChunks(terminal,serialize)){
-        const bytes=encoder.encode(text);size+=bytes.length;if(size>128*1024*1024)throw new Error(t("history.capacity", {}, "终端历史超过恢复容量，当前页面仍可使用"));
-        for(let pos=0;pos<bytes.length;){const amount=Math.min(16384-used,bytes.length-pos);pending.set(bytes.subarray(pos,pos+amount),used);used+=amount;pos+=amount;if(used===16384)await upload();}
+      const upload=async(done=false)=>{if(!current())throw new Error(t("window.replaced", {}, "终端窗口已更换"));await request({op:'checkpoint',offset:watermark,data:Array.from(pending.subarray(0,used)),metadata,begin:!began,done});began=true;used=0;};
+      async function append(text){
+        const bytes=encoder.encode(text);
+        size+=bytes.length;
+        if(size>128*1024*1024)throw Object.assign(new Error(t("history.capacity", {}, "终端历史超过恢复容量，当前页面仍可使用")),{permanent:true});
+        for(let pos=0;pos<bytes.length;){
+          const amount=Math.min(16384-used,bytes.length-pos);
+          pending.set(bytes.subarray(pos,pos+amount),used);
+          used+=amount;pos+=amount;
+          if(used===16384)await upload();
+        }
       }
-      for(const text of readingFrames){const bytes=encoder.encode(text);size+=bytes.length;if(size>128*1024*1024)throw new Error(t("history.capacity", {}, "终端历史超过恢复容量，当前页面仍可使用"));for(let pos=0;pos<bytes.length;){const amount=Math.min(16384-used,bytes.length-pos);pending.set(bytes.subarray(pos,pos+amount),used);used+=amount;pos+=amount;if(used===16384)await upload();}}
+      for await(const text of snapshotChunks(terminal,serialize)){
+        if(!current())return;
+        await append(text);
+      }
+      for(const text of readingFrames)await append(text);
       await upload(true);
+      if(!current())return;
+      failures=retryAt=0;
       savedOffset=watermark;savedReading=readingRevision;lastSave=performance.now();reading.storageError();
     })();
-    try{await snapshotJob;}finally{snapshotJob=undefined;if(!disposed)void enqueueSize().catch(()=>{});}
+    try{
+      await snapshotJob;
+    }catch(error){
+      if(current()){
+        reading.storageError(String(error));
+        if(error.permanent||['surfaceClosed','invalidParams','resourceLimit'].includes(error.data?.code??error.code))failures=4;
+        else retryAt=performance.now()+1000*2**failures++;
+      }
+      throw error;
+    }finally{
+      snapshotJob=undefined;
+      // A transfer can be cancelled while its forced checkpoint is uploading.
+      // Retry eligibility must already be settled when ownership resumes.
+      scheduleSave();
+      if(!disposed)void enqueueSize().catch(()=>{});
+    }
   }
   const observer=new ResizeObserver(()=>{if(id){if(caughtUp)void enqueueSize().catch(fail);}else void advanceStart();});observer.observe(host);
   function theme(tokens){
@@ -152,14 +228,15 @@ import {createReading} from './reading/view.js';
   addEventListener('sodeck:mount',event=>{
     const mount=event.detail;mounted=mount;readOnly=mount.readOnly===true;surfaceReady=false;mountKey=mount.surfaceId+':'+JSON.stringify(mount.context);disconnected=mount.connected===false;contextInvalid=mount.connectionEnded===true;workspaceConnected=mount.workspaceConnected===true;visible=mount.visible;theme(mount.tokens);
     Terminal.strings.promptLabel=t('a11y.input',{},'终端输入');Terminal.strings.tooMuchOutput=t('a11y.tooMuchOutput',{},'输出过多，导航到行末以继续阅读。');terminal.open(host);document.title=t('plugin.name', {}, "终端");terminal.element.querySelector('textarea')?.setAttribute('aria-label',t('a11y.input', {}, "终端输入"));
-    createParams=contextInvalid?{}:mount.data.createParams||{};newTerminal.textContent=createParams.launch?.kind==='command'?t("action.reopenTerminal", {}, "重新打开终端"):t("action.newTerminal", {}, "新建终端");if(!contextInvalid&&mount.data.commandPending)void commandStatus({status:'pending'});
+    createParams=contextInvalid?{}:mount.data.createParams||{};newTerminal.textContent=createParams.launch?.kind==='command'?t("action.reopenTerminal", {}, "重新打开终端"):t("action.newTerminal", {}, "新建终端");ended=contextInvalid;commandPending=!contextInvalid&&mount.data.commandPending===true;updateCreateButton();
     startup=mount.data.startup;initialSize=mount.data.initialSize;
     reading.mount(mount);appearance.receive(mount.settings);
     status.classList.add('starting');status.textContent=t("startup.preparing", {}, "正在准备终端…");
     if(mount.data.streamId)bind(mount.data);
-    else{observeStartup(mount.data);markPrepared();pollStart();}
+    else{observeStartup(mount.data);markPrepared();}
+    if(disconnected)showDisconnected();
   });
-  addEventListener('sodeck:surfaceReady',()=>{readOnly=false;transferFrozen=false;surfaceReady=true;enabled=caughtUp&&!disconnected&&!ended;void resumeDisplay().catch(fail);if(enabled)void publication?.ready().then(()=>location.ready());});
+  addEventListener('sodeck:surfaceReady',()=>{readOnly=false;surfaceReady=true;scheduleSave();scheduleCommand();enabled=caughtUp&&!disconnected&&!ended;void resumeDisplay().catch(fail);if(enabled)void publication?.ready().then(()=>location.ready());});
   addEventListener('sodeck:data',event=>{
     chain=chain.then(async()=>{
       if(disposed)return;
@@ -168,9 +245,9 @@ import {createReading} from './reading/view.js';
       reading.frame(frame.kind);
       if(frame.kind==='error'){location.unknown(offset,t("output.unavailable", {}, "终端输出不可用"));fail(frame.metadata);return;}
       if(frame.kind==='recovery'){recoveryUnavailable=frame.metadata?.available===false;if(recoveryUnavailable)fail(recoveryNotice());else if(status.textContent===recoveryNotice()){status.hidden=true;status.classList.remove('error');}}
-      if(frame.kind==='reset'){location.reset();controls.invalidate();stopSize();restoring=true;enabled=false;terminal.reset();offset=frame.offset;savedOffset=offset;const d=frame.metadata;restoredDisplay=d;const size=d?.cols&&d?.rows?d:initialSize;if(size?.cols&&size?.rows)terminal.resize(size.cols,size.rows);if(startedHere)geometry.accepted(initialSize);}
+      if(frame.kind==='reset'){generation++;stopSave();failures=retryAt=utf8=0;escape='normal';caughtUp=false;location.reset();controls.invalidate();stopSize();restoring=true;enabled=false;terminal.reset();offset=frame.offset;savedOffset=offset;const d=frame.metadata;restoredDisplay=d;const size=d?.cols&&d?.rows?d:initialSize;if(size?.cols&&size?.rows)terminal.resize(size.cols,size.rows);if(startedHere)geometry.accepted(initialSize);}
       if(frame.kind==='snapshot')await write(Uint8Array.from(frame.data));
-      if(frame.kind==='restore')restoring=false;
+      if(frame.kind==='restore'){restoring=false;savedReading=reading.revision();}
       if(frame.kind==='data'){const bytes=Uint8Array.from(frame.data);await write(bytes);scan(bytes);offset=frame.offset;location.completed();}
       await request({op:'ack',packet:frame.packet});
       if(frame.kind==='caughtUp'){
@@ -179,33 +256,106 @@ import {createReading} from './reading/view.js';
         search.update(true);markPrepared();if(restoredDisplay?.ui?.atBottom)terminal.scrollToBottom();else if(restoredDisplay?.ui?.viewportY!=null)terminal.scrollToLine(restoredDisplay.ui.viewportY);else if(restoredDisplay?.viewportY!=null)terminal.scrollToLine(restoredDisplay.viewportY);const selection=restoredDisplay?.ui?.selection!==undefined?restoredDisplay.ui.selection:restoredDisplay?.selection;if(selection){const p=selection;terminal.select(p.start.x,p.start.y,(p.end.y-p.start.y)*terminal.cols+p.end.x-p.start.x);}search.restore(restoredDisplay?.ui);restoredDisplay=undefined;if(surfaceReady)void resumeDisplay().catch(fail);
         if(surfaceReady&&!disconnected&&!ended)void publication?.ready().then(()=>location.ready());
       }
-      if(frame.kind==='end'){reading.interrupt();location.unknown(offset,t("state.exited", {}, "终端已退出"));controls.invalidate();enabled=false;ended=true;stopSize();void enqueueSize().catch(()=>{});status.hidden=false;status.textContent=disconnected?t("connection.reopen", {}, "连接已断开，请在工作台重新连接后新建终端。"):frame.metadata?.error||`${t("state.exited", {}, "终端已退出")}${frame.metadata?.exitCode==null?'':` · ${frame.metadata.exitCode}`}`;newTerminal.hidden=targetUnavailable();}
+      if(frame.kind==='end'){reading.interrupt();location.unknown(offset,t("state.exited", {}, "终端已退出"));controls.invalidate();enabled=false;ended=true;stopSize();void enqueueSize().catch(()=>{});status.hidden=false;status.textContent=disconnected?t("connection.reopen", {}, "连接已断开，请在工作台重新连接后新建终端。"):frame.metadata?.error||`${t("state.exited", {}, "终端已退出")}${frame.metadata?.exitCode==null?'':` · ${frame.metadata.exitCode}`}`;updateCreateButton();}
+      scheduleSave();
     }).catch(fail);
   });
   function input(text){const marker=submitMarker;submitMarker=undefined;if(transferFrozen||readOnly||!enabled||restoring||disposed){marker?.dispose();return;}const key=mountKey,bytes=encoder.encode(text);if(inputPending+bytes.length>256*1024){marker?.dispose();fail(t("input.capacity", {}, "输入待发送内容超过 256 KiB，请稍后分段粘贴；本次输入未发送"));return;}inputPending+=bytes.length;location.input(text);let sent=false;inputChain=inputChain.then(async()=>{for(let i=0;i<bytes.length;i+=16384){if(disposed||!enabled||restoring||mountKey!==key)return;await request({op:'write',sequence:inputSequence,data:Array.from(bytes.subarray(i,i+16384))});inputSequence++;}sent=true;}).catch(error=>{if(!disposed&&mountKey===key){enabled=false;inputError=error;fail(error);}}).finally(()=>{reading.submitted(marker,sent&&mountKey===key&&!disposed);inputPending-=bytes.length;});}
   terminal.onData(input);
-  addEventListener('sodeck:flush',async event=>{
+  function pauseDisplay(){
+    clearTimeout(startTimer);
+    clearTimeout(commandTimer);
+    controls.invalidate();stopSize();search.pause();reading.pause();
+  }
+  function resumeOwner(){
+    if(disposed)return;
+    transferFrozen=false;
+    void publication?.freeze(false);
+    scheduleCommand();scheduleSave();
+    void resumeDisplay().catch(fail);
+  }
+  addEventListener('sodeck:flush',async ({detail})=>{
+    if(disposed)return;
+    flushing=detail;
+    const current=()=>!disposed&&flushing===detail;
     try {
       if(controls.composing()||search.composing())throw new Error(t("input.composing", {}, "中文输入仍在组合，请完成输入后再移动"));
-      transferFrozen=event.detail.freeze===true;await publication?.freeze(transferFrozen);if(transferFrozen){stopSize();search.pause();reading.pause();}await inputChain;await chain;
+      stopSave();
+      if(detail.freeze){
+        transferFrozen=true;
+        pauseDisplay();
+        await publication?.freeze(true);
+      }
+      if(!current())return;
+      await inputChain;
       if(inputError)throw inputError;
-      await checkpoint(true);
-      sodeck.flushed(event.detail.id);
-    }catch(error){if(transferFrozen){transferFrozen=false;void publication?.freeze(false);void resumeDisplay().catch(fail);}sodeck.flushed(event.detail.id,String(error));}
+      if(snapshotJob)await snapshotJob;
+      if(!current())return;
+      if(writable())await search.flush();
+      // Queue only the capture. Late frames remain in the stream's journal.
+      let save;
+      chain=chain.then(()=>{if(current())save=checkpoint();});
+      await chain;
+      await save;
+      if(!current())return;
+      flushing=undefined;
+      sodeck.flushed(detail.id);
+      if(!detail.freeze)scheduleSave();
+    }catch(error){
+      if(!current())return;
+      flushing=undefined;
+      if(transferFrozen)resumeOwner();else scheduleSave();
+      sodeck.flushed(detail.id,String(error));
+    }
   });
-  addEventListener('sodeck:transferCancelled',()=>{transferFrozen=false;void resumeDisplay().catch(fail);});
-  addEventListener('sodeck:visibilityChanged',event=>{visible=event.detail.visible;if(!visible){clearTimeout(startTimer);controls.invalidate();stopSize();search.pause();reading.pause();}if(visible)void resumeDisplay().catch(fail);});
+  addEventListener('sodeck:transferCancelled',()=>{
+    if(!transferFrozen||disposed)return;
+    if(flushing?.freeze){
+      sodeck.flushed(flushing.id,t("window.replaced", {}, "终端窗口已更换"));
+      flushing=undefined;
+    }
+    resumeOwner();
+  });
+  addEventListener('sodeck:visibilityChanged',event=>{
+    visible=event.detail.visible;
+    if(!visible)pauseDisplay();
+    else{scheduleCommand();void resumeDisplay().catch(fail);}
+  });
   addEventListener('sodeck:settingsChanged',event=>{mounted.settings=event.detail.settings;appearance.receive({...event.detail.settings,retry:true});location.settings(event.detail.settings);reading.settings(event.detail.settings);if(!id)void advanceStart();});
-  addEventListener('sodeck:contextChanged',()=>{contextInvalid=true;clearTimeout(startTimer);location.invalidate();publication?.invalidate();});
-  addEventListener('sodeck:connectionChanged',event=>{if(!event.detail.connected){location.invalidate();publication?.invalidate();reading.interrupt();}});
-  addEventListener('sodeck:contextChanged',()=>{controls.invalidate();enabled=false;stopSize();newTerminal.hidden=targetUnavailable()||!ended;status.hidden=false;status.textContent=t("connection.replaced", {}, "连接已更换，请在工作台新建终端；此页保留原输出。");});
-  addEventListener('sodeck:connectionChanged',event=>{if(event.detail.connectionEnded){contextInvalid=true;createParams={};newTerminal.textContent=t("action.newTerminal", {}, "新建终端");}workspaceConnected=event.detail.workspaceConnected===true;disconnected=!event.detail.connected;if(disconnected){clearTimeout(startTimer);controls.invalidate();enabled=false;stopSize();newTerminal.hidden=!(contextInvalid&&workspaceConnected);newTerminal.disabled=opening||commandPending;status.hidden=false;status.textContent=contextInvalid?t("connection.replaced", {}, "连接已更换，请在工作台新建终端；此页保留原输出。"):t("connection.disconnected", {}, "连接已断开，请在工作台重新连接；此页保留原输出。");}else if(ended){newTerminal.hidden=false;newTerminal.disabled=opening||commandPending;}});
+  function showDisconnected(){
+    status.hidden=false;
+    status.textContent=contextInvalid?t("connection.replaced", {}, "连接已更换，请在工作台新建终端；此页保留原输出。"):t("connection.disconnected", {}, "连接已断开，请在工作台重新连接；此页保留原输出。");
+  }
+  function connectionChanged({connected,workspaceConnected:workspace,connectionEnded}){
+    if(disposed)return;
+    if(connectionEnded&&!contextInvalid){
+      contextInvalid=true;
+      commandPending=false;
+      commandJob=undefined;
+      createParams={};
+      ended=true;
+      newTerminal.textContent=t("action.newTerminal", {}, "新建终端");
+    }
+    workspaceConnected=workspace===true;
+    disconnected=contextInvalid||!connected;
+    updateCreateButton();
+    if(disconnected){
+      clearTimeout(startTimer);
+      clearTimeout(commandTimer);
+      location.invalidate();publication?.invalidate();reading.interrupt();
+      controls.invalidate();enabled=false;stopSize();
+      showDisconnected();
+      return;
+    }
+    scheduleCommand();
+    if(!id&&!ended)void advanceStart(startup?.state==='opening');
+  }
+  addEventListener('sodeck:contextChanged',()=>connectionChanged({connectionEnded:true}));
+  addEventListener('sodeck:connectionChanged',event=>connectionChanged(event.detail));
   function localize(){Terminal.strings.promptLabel=t('a11y.input',{},'终端输入');Terminal.strings.tooMuchOutput=t('a11y.tooMuchOutput',{},'输出过多，导航到行末以继续阅读。');document.title=t('plugin.name', {}, "终端");newTerminal.textContent=createParams.launch?.kind==='command'?t('action.reopenTerminal', {}, "重新打开终端"):t('action.newTerminal', {}, "新建终端");if(terminal.element){terminal.element.querySelector('textarea')?.setAttribute('aria-label',t('a11y.input', {}, "终端输入"));}if(recoveryUnavailable)fail(recoveryNotice());else if(!id&&!ended&&!contextInvalid&&!disconnected)status.textContent=startup?.state==='opening'?t('startup.confirming', {}, "正在确认终端启动…"):t('startup.waiting', {}, "等待终端显示…");search.theme();reading.update();controls.languageChanged();}
   addEventListener('sodeck:localeChanged',localize);
   addEventListener('sodeck:themeChanged',event=>theme(event.detail.tokens));
   addEventListener('sodeck:focus',()=>{if(!search.focus())terminal.focus();void enqueueSize(true).catch(()=>{});});
   addEventListener('sodeck:activated',()=>publication?.activate());
-  addEventListener('sodeck:unmount',()=>{disposed=true;clearTimeout(startTimer);submitMarker?.dispose();clearTimeout(commandTimer);stopSize();search.dispose();reading.dispose();buffers.dispose();location.dispose();publication?.dispose();appearance.dispose();controls.dispose();observer.disconnect();terminal.dispose();});
-  // The final output chunk may arrive without another chunk to trigger a checkpoint.
-  const timer=setInterval(()=>{if(disposed){clearInterval(timer);return;}chain=chain.then(()=>{void checkpoint().catch(error=>reading.storageError(String(error)));}).catch(()=>{});},1000);
+  addEventListener('sodeck:unmount',()=>{disposed=true;generation++;flushing=undefined;stopSave();clearTimeout(startTimer);submitMarker?.dispose();clearTimeout(commandTimer);stopSize();search.dispose();reading.dispose();buffers.dispose();location.dispose();publication?.dispose();appearance.dispose();controls.dispose();observer.disconnect();terminal.dispose();});
 })();

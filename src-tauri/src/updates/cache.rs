@@ -56,7 +56,9 @@ impl AppCore {
         );
         if let Err(error) = &result {
             self.updates.inner.lock().unwrap().cache_error = Some(error.clone());
+            drop(_io);
             self.log(None, "warn", error, None);
+            self.updates_changed();
         }
         result
     }
@@ -66,8 +68,7 @@ impl AppCore {
     }
 
     pub(crate) fn restore_update_cache(&self) {
-        let snapshot = self.snapshot();
-        let path = snapshot.data_directory.join("updates-cache.json");
+        let path = self.store.lock().unwrap().root.join("updates-cache.json");
         let result = (|| -> Result<Option<UpdateCache>, String> {
             let bytes = match fs::read(&path) {
                 Ok(bytes) => bytes,
@@ -99,13 +100,14 @@ impl AppCore {
                 return;
             }
         };
+        let plugins = self.plugin_views();
         let valid = |id: &str, manifest: &UpdateManifest| {
             manifest.id == id
                 && manifest.platforms.contains_key(TARGET)
                 && if id == CORE_ID {
-                    stable_version(&manifest.version).ok() > stable_version(&snapshot.version).ok()
+                    stable_version(&manifest.version).ok() > stable_version(self.version()).ok()
                 } else {
-                    snapshot.plugins.iter().any(|plugin| {
+                    plugins.iter().any(|plugin| {
                         plugin.manifest.id == id
                             && plugin.manifest.update_source == manifest.source
                             && stable_version(&plugin.manifest.version).ok()
@@ -136,8 +138,7 @@ impl AppCore {
         }
         cache.control.checks.retain(|id, _| {
             id == CORE_ID
-                || snapshot
-                    .plugins
+                || plugins
                     .iter()
                     .any(|p| p.manifest.id == *id && p.manifest.update_source.is_some())
         });
@@ -146,8 +147,7 @@ impl AppCore {
             if id == CORE_ID {
                 return cache.candidates.contains_key(id);
             }
-            snapshot
-                .plugins
+            plugins
                 .iter()
                 .any(|p| p.manifest.id == *id && p.manifest.update_source.is_some())
                 && (["current", "error", "incompatible"].contains(&view.phase.as_str())

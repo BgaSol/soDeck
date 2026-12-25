@@ -103,7 +103,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             *app_state.lock().unwrap() = Some(app.clone());
             handle.spawn(async move {
                 if let Err(e) = mcp::serve(app.clone()).await {
-                    *app.http_state.lock().unwrap() = e.clone();
+                    app.service_changed(e.clone());
                     let _ = tokio::task::spawn_blocking(move || {
                         serde_json::from_value::<api::Log>(json!({"level":"error","message":e}))
                             .map_err(|_| {
@@ -134,6 +134,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         if method == "connections.changed" {
             app.core_changes.send_modify(|n| *n += 1);
+            app.invalidate_targets();
             return Ok(json!({}));
         }
         let view = p["viewId"].as_str().ok_or(localization::t(
@@ -163,13 +164,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 app.mount(view, &p["context"])?;
                 return Ok(json!({"metadata":{"title":"Agent MCP","dirty":false,"busy":false}}));
             }
-            "ui.getView" => {}
+            "ui.getView" if p["data"].is_null() => {}
+            "ui.getView" => {
+                let target = ui::target(&app, view, &p["context"]).map_err(ui::rpc_error)?;
+                let data = ui::read(&app, &target, &p["data"]).map_err(ui::rpc_error)?;
+                return Ok(json!({"data":data}));
+            }
             "ui.event" => match p["data"]["action"].as_str().unwrap_or("") {
-                "snapshot" => {}
-                "task" => {
-                    return Ok(
-                        json!({"data":ui::task(&app,view, &p["data"]).map_err(|e| e.to_string())?}),
-                    );
+                "refreshTarget" => {
+                    let target = ui::target(&app, view, &p["context"]).map_err(ui::rpc_error)?;
+                    if p["data"]["force"] == true
+                        || target.sidebar.lock().unwrap().needs_observation()
+                    {
+                        let _ = app.observe_target(&target);
+                    }
+                    return Ok(json!({}));
                 }
                 "config" => return Ok(json!({"data":{"config":app.config(),"token":app.token}})),
                 "cancel" => {
@@ -200,7 +209,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         Ok(
-            json!({"metadata":{"title":"Agent MCP","dirty":false,"busy":false},"data":ui::snapshot(&app,view).map_err(|e|e.to_string())?}),
+            json!({"metadata":{"title":"Agent MCP","dirty":false,"busy":false},"data":ui::mount(&app,view).map_err(|e|e.to_string())?}),
         )
     });
     if let Some(app) = state.lock().unwrap().as_ref() {

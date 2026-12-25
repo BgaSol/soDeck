@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {createServer} from 'vite';
 import {chromium} from 'playwright';
+import {testConsoleSync} from './fixtures/console-sync.js';
 
 const server=await createServer({server:{host:'127.0.0.1',port:0}});await server.listen();
 const browser=await chromium.launch({headless:true}),page=await browser.newPage();
@@ -34,11 +35,12 @@ try {
    return new Promise((resolve,reject)=>gates.push({resolve,reject}));
   };
   const settle=()=>new Promise(resolve=>setTimeout(resolve,0));
-  subject.read();await settle();subject.read();await settle();
+  const domains=['application','updates','network'];
+  subject.read(domains);await settle();subject.read(domains);await settle();
   assertRead(counts.snapshot===2&&counts.network_snapshot===2&&counts.update_snapshot===1,'independent reads progress while updates is pending');
   gates[0].reject('held update failed');await settle();
   assertRead(counts.update_snapshot===2&&subject.error.includes('held update failed'),'one merged follow-up observes failure');
-  subject.read();subject.dispose();gates[1].resolve({items:{},overview:{}});const before=delivered;await settle();
+  subject.read(domains);subject.dispose();gates[1].resolve({items:{},overview:{}});const before=delivered;await settle();
   assertRead(delivered===before&&counts.update_snapshot===2,'disposed hosts neither deliver late updates nor launch queued reads');
   window.__TAURI_INTERNALS__.invoke=original;
   return counts;
@@ -119,5 +121,6 @@ try {
  await page.evaluate(()=>connection.connect('s'));await page.waitForFunction(()=>shell.route.kind==='workbench');
  assert.equal(await page.evaluate(()=>focuses.length),1,'Explicit selection reuses an existing online session');
  assert.deepEqual(errors,[]);
+ await testConsoleSync(browser,url);
  console.log('Shell navigation: seven pages without a heading, remembered management page, keyboard return at three widths, immediate/late success and online reuse passed');
 } finally {await browser.close();await server.close();}

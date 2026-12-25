@@ -25,11 +25,13 @@ impl AppCore {
             .filter(|view| ["checking", "downloading", "preparing"].contains(&view.phase.as_str()))
         {
             view.network = Some(attempt);
+            drop(state);
+            self.updates_changed();
         }
     }
     pub(crate) fn update_run_failed(&self, error: String) {
         self.updates.inner.lock().unwrap().error = Some(error);
-        self.changed();
+        self.updates_changed();
     }
     pub(crate) fn start_update_checks(&self, ids: &[String]) -> Result<(), String> {
         {
@@ -41,7 +43,7 @@ impl AppCore {
             }
         }
         self.save_update_cache()?;
-        self.changed();
+        self.updates_changed();
         Ok(())
     }
     pub(crate) fn fail_update_initialization(&self, ids: &[String], retry: bool, error: String) {
@@ -59,7 +61,7 @@ impl AppCore {
         }
     }
     pub(crate) fn initialize_update_checks(&self) {
-        let plugins = self.snapshot().plugins;
+        let plugins = self.plugin_views();
         let mut state = self.updates.inner.lock().unwrap();
         let api_changed = !state.control.api_version.is_empty()
             && state.control.api_version != crate::API_VERSION;
@@ -84,6 +86,11 @@ impl AppCore {
         self.persist_update_cache();
     }
     pub(crate) fn publish_core_check(&self, result: CoreCheck) -> Result<(), String> {
+        self.store_core_check(result)?;
+        self.updates_changed();
+        Ok(())
+    }
+    fn store_core_check(&self, result: CoreCheck) -> Result<(), String> {
         if let Some(candidate) = &result.candidate {
             self.validate_update_candidate(candidate)?;
         }
@@ -132,8 +139,6 @@ impl AppCore {
             state.candidates.remove(CORE_ID);
             state.control.downloads.remove(CORE_ID);
         }
-        drop(state);
-        self.changed();
         Ok(())
     }
     pub(crate) fn restore_core_check(&self, mut result: CoreCheck) -> Result<(), String> {
@@ -159,7 +164,7 @@ impl AppCore {
                 result.candidate = Some(candidate);
             }
         }
-        self.publish_core_check(result)?;
+        self.store_core_check(result)?;
         if let Some(mut previous) = previous {
             let mut state = self.updates.inner.lock().unwrap();
             if let Some(ready) = state
@@ -191,6 +196,7 @@ impl AppCore {
                 });
         }
         self.persist_update_cache();
+        self.updates_changed();
         Ok(())
     }
     pub(crate) fn core_prepared(&self, info: Option<PreparedInfo>) {

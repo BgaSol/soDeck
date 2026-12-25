@@ -231,33 +231,35 @@ pub fn mcp_cancel(c: &CapturedTask) -> Value {
     json!({"taskId":c.task.id,"cancelRequested":c.record.cancel_requested,"result":mcp_facts(c,false,false)})
 }
 pub fn ui_task(read: &TaskRead) -> Value {
+    if let Some(page) = &read.page {
+        let task = &read.captured.task;
+        return json!({"taskId":task.id,"runId":task.run,"targetId":task.target.id,"output":output(page)});
+    }
     let mut value = diagnostic(&read.captured.task, &read.captured.record);
     if read.captured.task.kind() != Kind::Exec {
         value["file"] = file(&read.captured.task, &read.captured.record);
     }
     value["outputInfo"] = json!({"savedBytes":if read.captured.task.kind()==Kind::Exec {json!(read.captured.record.committed.to_string())} else {Value::Null}});
-    if let Some(page) = &read.page {
-        value["output"] = output(page);
-    }
     value
 }
 pub fn ui_row(c: &CapturedTask) -> Value {
     let mut value = identity(&c.task, &c.record);
     let mut native = meaningful_native(&c.record.native);
     copy_summary(&mut native);
+    native.as_object_mut().unwrap().remove("input");
     if native.get("error").is_some() {
         native["error"] = brief_error(&native["error"]);
     }
     value["native"] = native;
     if c.task.kind() != Kind::Exec {
-        value["file"] = file(&c.task, &c.record);
+        // Keep potentially long local and remote paths in the selected detail.
+        value["file"] = json!({"commitState":file(&c.task,&c.record)["commitState"]});
     }
     let mut saved = evidence(&c.record, false);
     saved["error"] = brief_error(&c.record.error);
     value["evidence"] = saved;
     value["cleanupError"] = brief_error(&c.record.cleanup_error);
     value["observedAt"] = json!(c.record.observed);
-    value["context"] = json!(c.task.target.context);
     value["outputInfo"] = json!({"savedBytes":if c.task.kind()==Kind::Exec {json!(c.record.committed.to_string())} else {Value::Null}});
     row_fields(&mut value, c);
     value
@@ -273,11 +275,7 @@ pub fn mcp_task_error(failure: &TaskFailure, detail: bool) -> Value {
     value
 }
 pub fn ui_read_error(failure: TaskFailure) -> Value {
-    let mut error = failure.error;
-    if let Some(c) = failure.captured {
-        error["task"] = diagnostic(&c.task, &c.record);
-    }
-    error
+    brief_error(&failure.error)
 }
 pub fn mcp_file_start(task: &Task) -> Value {
     json!({"runId":task.run,"taskId":task.id,"kind":task.kind().name()})

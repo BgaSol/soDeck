@@ -508,6 +508,13 @@ impl Task {
             }),
         }
     }
+    fn changed(&self, record: &Record, urgent: bool) {
+        self.changes.send_replace(record.revision);
+        self.target.sidebar.lock().unwrap().changed(urgent);
+    }
+    pub fn done(&self) -> bool {
+        self.state.lock().unwrap().phase == Phase::Done
+    }
     fn update(&self, change: impl FnOnce(&mut Record) -> bool) {
         let mut record = self.state.lock().unwrap();
         if record.phase == Phase::Done {
@@ -515,7 +522,7 @@ impl Task {
         }
         if change(&mut record) {
             record.revision += 1;
-            self.changes.send_replace(record.revision);
+            self.changed(&record, false);
         }
     }
     pub fn subscribe(&self) -> watch::Receiver<u64> {
@@ -824,7 +831,7 @@ impl Task {
             error: Value::Null,
         });
         r.revision += 1;
-        self.changes.send_replace(r.revision);
+        self.changed(&r, false);
         Ok(Dispatch::Send {
             process,
             guard: InputCallGuard {
@@ -917,7 +924,7 @@ impl Task {
             }
             self.cancel.cancel();
             r.revision += 1;
-            self.changes.send_replace(r.revision);
+            self.changed(&r, true);
         }
         r.clone()
     }
@@ -979,7 +986,7 @@ impl Task {
         let mut r = self.state.lock().unwrap();
         assert!(r.phase == Phase::Finalizing);
         *r = candidate;
-        self.changes.send_replace(r.revision);
+        self.changed(&r, true);
     }
     pub fn snapshot(&self) -> Record {
         self.state.lock().unwrap().clone()

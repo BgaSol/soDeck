@@ -2,7 +2,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-pub const API_VERSION: &str = "2.4";
+pub const API_VERSION: &str = "2.5";
 pub const FRAME_LIMIT: usize = 64 * 1024;
 pub const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
@@ -146,12 +146,37 @@ pub struct Initialize {
 mod tests {
     use super::*;
     #[test]
+    fn private_change_requires_view_complete_context_and_string_revision() {
+        let mut value = serde_json::json!({"viewId":"v","expectedContext":{
+            "workspaceId":"w","serverId":"s","connectionId":"c","generation":1
+        },"revision":"18446744073709551615"});
+        let decode = |v| requests::Request::decode("ui.changed", v);
+        assert!(matches!(
+            decode(value.clone()),
+            Ok(requests::Request::ViewChanged(_))
+        ));
+        value["surfaceId"] = "forged".into();
+        assert!(decode(value.clone()).is_err());
+        value.as_object_mut().unwrap().remove("surfaceId");
+        value["revision"] = 1.into();
+        assert!(decode(value.clone()).is_err());
+        value["revision"] = "1".into();
+        value["expectedContext"]
+            .as_object_mut()
+            .unwrap()
+            .remove("generation");
+        assert!(decode(value).is_err());
+    }
+
+    #[test]
     fn rejects_other_protocols_and_malformed_versions() {
         assert!(supports("2.0"));
         assert!(supports("2.1"));
         assert!(supports("2.3"));
         assert!(supports("2.4"));
-        for v in ["1", "1.0", "2", "2.00", "2.5", "2.0.0", "3.0", "2.-1", ""] {
+        assert!(supports("2.5"));
+        assert!(!compatible("2.4", "2.5"));
+        for v in ["1", "1.0", "2", "2.00", "2.6", "2.0.0", "3.0", "2.-1", ""] {
             assert!(!supports(v), "{v}");
         }
         assert!(compatible("2.1", "2.0"));

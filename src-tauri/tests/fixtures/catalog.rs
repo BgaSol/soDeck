@@ -49,13 +49,21 @@ fn main() {
             });
         }
     }
-    if std::env::var_os("SODECK_TEST_SHARED_EVENTS").is_some() {
-        core.set_listener(std::sync::Arc::new(|name, payload| {
-            if name == "component-state-changed" {
-                let mut stdout = io::stdout().lock();
-                writeln!(stdout, "{}", json!({"event":"state","payload":payload})).unwrap();
-                stdout.flush().unwrap();
-            }
+    let shared_events = std::env::var_os("SODECK_TEST_SHARED_EVENTS").is_some();
+    let close_events = std::env::var_os("SODECK_TEST_CLOSE_EVENTS").is_some();
+    let view_events = std::env::var_os("SODECK_TEST_VIEW_EVENTS").is_some();
+    if shared_events || close_events || view_events {
+        core.set_listener(std::sync::Arc::new(move |name, payload| {
+            let event = match name {
+                "component-state-changed" if shared_events => "state",
+                "component-view-changed" if view_events => name,
+                "core-close-changed" | "core-close-redelivery" if close_events => name,
+                "console-changed" => name,
+                _ => return,
+            };
+            let mut stdout = io::stdout().lock();
+            writeln!(stdout, "{}", json!({"event":event,"payload":payload})).unwrap();
+            stdout.flush().unwrap();
         }));
     }
     for line in io::stdin().lock().lines() {
@@ -99,6 +107,14 @@ fn main() {
             "close_operations" => Ok(json!(
                 core.close_operations(args["window"].as_str().unwrap_or("main"))
             )),
+            "close_ack" => {
+                core.close_ack(
+                    args["window"].as_str().unwrap_or("main"),
+                    args["operationId"].as_str().unwrap(),
+                    args["revision"].as_u64().unwrap(),
+                );
+                Ok(Value::Null)
+            }
             "close_report_inputs" => core
                 .close_report_inputs(
                     args["window"].as_str().unwrap_or("main"),
@@ -144,6 +160,31 @@ fn main() {
                 tauri::async_runtime::block_on(updates.retry_official_preparation())
                     .map(|_| Value::Null)
             }
+            "register_console" => {
+                core.register_console(
+                    args["window"].as_str().unwrap(),
+                    args["registration"].as_str().unwrap().to_owned(),
+                );
+                Ok(Value::Null)
+            }
+            "console_ack" => {
+                core.console_ack(
+                    args["window"].as_str().unwrap(),
+                    args["registration"].as_str().unwrap(),
+                    args["sequence"].as_u64().unwrap(),
+                );
+                Ok(Value::Null)
+            }
+            "console_logs" => {
+                core.console_logs(
+                    args["window"].as_str().unwrap(),
+                    args["registration"].as_str().unwrap(),
+                    args["active"].as_bool().unwrap(),
+                );
+                Ok(Value::Null)
+            }
+            "unread_count" => Ok(json!(core.unread_count())),
+            "network_sample" => Ok(core.network_sample()),
             "snapshot" => Ok(json!(core.snapshot())),
             "read_logs" => Ok(json!(
                 core.logs(&serde_json::from_value(args["filter"].clone()).unwrap())
@@ -429,13 +470,20 @@ fn main() {
                 )
                 .map_err(|e| e.message),
             "server_catalog" => Ok(core.server_catalog()),
-            "component_ui" => sodeck::component_ui::dispatch(
+            "component_ui" => match sodeck::component_ui::dispatch(
                 &core,
                 args["window"].as_str().unwrap(),
                 args["operation"].as_str().unwrap(),
                 args["args"].clone(),
-            )
-            .map_err(|error| error.to_string()),
+            ) {
+                // Mirror the host's structured read errors, including revision expiry.
+                Err(error) if args["operation"] == "read" => {
+                    println!("{}", json!({"error":error}));
+                    io::stdout().flush().unwrap();
+                    continue;
+                }
+                result => result.map_err(|error| error.to_string()),
+            },
             "fixture_load_plugin" => core
                 .load(std::path::Path::new(args["directory"].as_str().unwrap()))
                 .map(|p| json!(p)),
@@ -587,6 +635,7 @@ fn main() {
         println!("{response}");
         io::stdout().flush().unwrap();
     }
+    core.detach_host();
     updates.stop();
     // UI integration tests may stop early; explicitly release process groups.
     let preparation = core.close_fixture_prepare(

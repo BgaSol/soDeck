@@ -3,7 +3,11 @@
 use crate::{component_ui::View, AppCore};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 mod close;
 mod host;
@@ -75,6 +79,56 @@ impl ExpectedTab {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn close_retries_only_missing_hosts_and_only_the_latest_revision() {
+        let root = std::env::temp_dir().join(format!("sodeck-close-ack-{}", std::process::id()));
+        let core = AppCore::open(root.clone(), "test".into()).unwrap();
+        core.workspace_state().register("secondary").unwrap();
+        for host in ["main", "secondary"] {
+            core.register_close_host(host).unwrap();
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        core.set_listener(Arc::new(move |name, payload| {
+            if name == "core-close-redelivery" {
+                tx.send(payload).unwrap();
+            }
+        }));
+        let op = core
+            .close_prepare(
+                "main",
+                "lost",
+                Target::Application {
+                    action: Action::Exit,
+                },
+            )
+            .unwrap();
+        core.close_ack("main", &op.id, op.revision);
+        let now = Instant::now() + Duration::from_secs(1);
+        core.redeliver_close_changes(now);
+        let retry = rx.try_recv().unwrap();
+        assert_eq!(retry["windows"], json!(["secondary"]));
+        assert_eq!(retry["operation"]["revision"], op.revision);
+        core.close_abort(&op.id);
+        let receipt = core.close_status("main", &op.id).unwrap();
+        assert_eq!(receipt.phase, Phase::Aborted);
+        core.close_ack("main", &op.id, op.revision);
+        core.close_ack("secondary", &op.id, receipt.revision);
+        for attempt in 1..=3 {
+            core.redeliver_close_changes(now + Duration::from_secs(attempt * 4));
+            let retry = rx.try_recv().unwrap();
+            assert_eq!(retry["windows"], json!(["main"]));
+            assert_eq!(retry["operation"]["phase"], "aborted");
+            assert_eq!(retry["operation"]["revision"], receipt.revision);
+        }
+        core.redeliver_close_changes(now + Duration::from_secs(20));
+        assert!(rx.try_recv().is_err());
+        assert!(core.ui_state().lifecycle.operations[&op.id]
+            .delivery
+            .deadline
+            .is_none());
+        drop(core);
+        let _ = std::fs::remove_dir_all(root);
+    }
     #[test]
     fn global_input_deadline_reports_unknown_and_keeps_resources_reserved_until_a_decision() {
         let root =
@@ -215,6 +269,33 @@ pub struct Operation {
     pub(crate) ended_at: Option<u64>,
     #[serde(skip)]
     pub(crate) input_deadline: Option<std::time::Instant>,
+    #[serde(skip)]
+    delivery: Delivery,
+}
+
+/// One snapshot per operation. Lost notifications or confirmations must
+/// never repeat the native close action or any of the input collection.
+#[derive(Clone, Default)]
+struct Delivery {
+    revision: u64,
+    waiting: HashSet<String>,
+    deadline: Option<Instant>,
+    retries: usize,
+}
+impl Delivery {
+    const DELAYS_MS: [u64; 3] = [250, 1_000, 3_000];
+    fn schedule(&mut self, now: Instant) {
+        self.deadline = Self::DELAYS_MS
+            .get(self.retries)
+            .filter(|_| !self.waiting.is_empty())
+            .map(|ms| now + Duration::from_millis(*ms));
+    }
+    fn received(&mut self, window: &str) {
+        self.waiting.remove(window);
+        if self.waiting.is_empty() {
+            self.deadline = None;
+        }
+    }
 }
 #[derive(Default)]
 pub(crate) struct Lifecycle {
@@ -223,6 +304,63 @@ pub(crate) struct Lifecycle {
     pub(crate) operations: HashMap<String, Operation>,
 }
 impl Lifecycle {
+    /// A cancelled application close must restore the failed operations it
+    /// took over, even if its decision window has disappeared.
+    fn release_adopted(&mut self, id: &str) -> Vec<String> {
+        let adopted = std::mem::take(&mut self.operations.get_mut(id).unwrap().adopted);
+        for child in &adopted {
+            if let Some(op) = self.operations.get_mut(child) {
+                op.adopted_by = None;
+                op.revision += 1;
+            }
+        }
+        adopted
+    }
+
+    /// Returns the next point at which the background lifecycle monitor has
+    /// real work to do. This keeps input deadlines and terminal receipt
+    /// retention driven by their own deadlines instead of a fixed heartbeat.
+    pub(crate) fn next_deadline(
+        &self,
+        now_wall: u64,
+        now_mono: std::time::Instant,
+    ) -> Option<std::time::Instant> {
+        let mut next = self
+            .operations
+            .values()
+            .filter_map(|op| op.delivery.deadline)
+            .min();
+        for operation in self.operations.values() {
+            if operation.adopted_by.is_none()
+                && matches!(operation.phase, Phase::Preparing | Phase::Deciding)
+                && operation.inputs.values().any(Option::is_none)
+            {
+                if let Some(deadline) = operation.input_deadline {
+                    next = Some(next.map_or(deadline, |current: std::time::Instant| {
+                        current.min(deadline)
+                    }));
+                }
+            }
+            if let Some(ended_at) = operation.ended_at {
+                let due = ended_at.saturating_add(60_000);
+                // `ended_at` is persisted as a wall-clock millisecond value
+                // for compatibility. Clamp conversion to one retention
+                // window so a clock moving backwards cannot park cleanup for
+                // an unbounded duration.
+                let remaining = due.saturating_sub(now_wall).min(60_000);
+                let deadline = if remaining == 0 {
+                    now_mono
+                } else {
+                    now_mono + std::time::Duration::from_millis(remaining)
+                };
+                next = Some(next.map_or(deadline, |current: std::time::Instant| {
+                    current.min(deadline)
+                }));
+            }
+        }
+        next
+    }
+
     pub(crate) fn catalog_reserved(&self, records: &[String]) -> bool {
         self.operations.values().any(|op| {
             !op.phase.terminal()
@@ -933,7 +1071,11 @@ impl AppCore {
             inputs.insert(id.clone(), None);
         }
         for old in &adopted {
-            ui.lifecycle.operations.get_mut(old).unwrap().adopted_by = Some(id.clone());
+            let operation = ui.lifecycle.operations.get_mut(old).unwrap();
+            operation.adopted_by = Some(id.clone());
+            // Adoption changes what the old operation's owner may do. Keep
+            // that state observable to a window that is still waiting on it.
+            operation.revision += 1;
         }
         let disposed = adopted
             .iter()
@@ -1018,6 +1160,7 @@ impl AppCore {
             adopted,
             ended_at: None,
             input_deadline: None,
+            delivery: Delivery::default(),
         };
         op.command_tasks.extend(commands.reserve_close(&op, ui));
         ui.lifecycle.operations.insert(id.clone(), op.clone());
@@ -1031,7 +1174,9 @@ impl AppCore {
         drop(mutation);
         self.log(None,"info",&self.text("close.targetsReserved", &json!({}), "关闭操作已保留目标"),Some(json!({"operationId":id,"target":target,"workspaces":op.workspaces,"views":op.views})));
         self.close_changed(&id);
-        self.event("core-close-inputs", json!(op));
+        for old in &op.adopted {
+            self.close_changed(old);
+        }
         self.close_input_timeout(&id, 1);
         Ok(op)
     }
@@ -1137,6 +1282,7 @@ impl AppCore {
                 op.revision += 1;
             }
             if op.inputs.values().all(Option::is_some) && !op.working {
+                op.input_deadline = None;
                 op.working = true;
                 true
             } else {
@@ -1201,6 +1347,7 @@ impl AppCore {
             } else if decision == "cancel" && matches!(op.phase, Phase::Preparing | Phase::Deciding)
             {
                 op.cancel = true;
+                op.revision += 1;
                 let start = !op.working
                     && !(op.decision.is_some() && op.inputs.values().any(Option::is_none));
                 if start {
@@ -1261,13 +1408,13 @@ impl AppCore {
                 start
             }
         };
+        self.close_changed(id);
         if start {
             let core = self.clone();
             let id = id.to_owned();
             let decision = decision.to_owned();
             std::thread::spawn(move || core.close_execute(&id, &decision));
         } else if decision != "cancel" {
-            self.event("core-close-inputs", json!(self.close_status(window, id)?));
             let round = self.close_status(window, id)?.input_round;
             self.close_input_timeout(id, round);
         }
@@ -1308,21 +1455,79 @@ impl AppCore {
             op.error = None;
             op.revision += 1;
         }
+        self.close_changed(id);
         let core = self.clone();
         let key = id.to_owned();
         std::thread::spawn(move || core.close_execute(&key, "discard"));
         self.close_status(window, id)
     }
     pub(crate) fn close_changed(&self, id: &str) {
-        let op = self.ui_state().lifecycle.operations.get(id).cloned();
-        if let Some(op) = op {
-            self.event("core-close-changed", json!(op));
+        self.connections.configuration_changed.notify_waiters();
+        let op = {
+            let mut ui = self.ui_state();
+            let Lifecycle {
+                hosts, operations, ..
+            } = &mut ui.lifecycle;
+            let Some(op) = operations.get_mut(id) else {
+                return;
+            };
+            if op.delivery.revision == op.revision {
+                return;
+            }
+            op.delivery = Delivery {
+                revision: op.revision,
+                waiting: hosts
+                    .iter()
+                    .filter(|w| **w == op.window || op.inputs.contains_key(*w))
+                    .cloned()
+                    .collect(),
+                ..Delivery::default()
+            };
+            op.delivery.schedule(Instant::now());
+            op.clone()
+        };
+        self.event("core-close-changed", json!(op));
+        if op.delivery.deadline.is_some() || op.ended_at.is_some() {
+            self.wake_background();
+        }
+    }
+    pub fn close_ack(&self, window: &str, id: &str, revision: u64) {
+        if let Some(op) = self.ui_state().lifecycle.operations.get_mut(id) {
+            if op.delivery.revision == revision {
+                op.delivery.received(window);
+            }
+        }
+    }
+    fn redeliver_close_changes(&self, now: Instant) {
+        let due = {
+            let mut ui = self.ui_state();
+            ui.lifecycle
+                .operations
+                .values_mut()
+                .filter_map(|op| {
+                    if !op.delivery.deadline.is_some_and(|due| due <= now) {
+                        return None;
+                    }
+                    op.delivery.retries += 1;
+                    op.delivery.schedule(now);
+                    Some(op.clone())
+                })
+                .collect::<Vec<_>>()
+        };
+        for op in due {
+            self.event(
+                "core-close-redelivery",
+                json!({"windows":op.delivery.waiting, "operation":op}),
+            );
         }
     }
     fn close_input_timeout(self: &Arc<Self>, id: &str, round: u64) {
         let mut ui = self.ui_state();
         if let Some(op) = ui.lifecycle.operations.get_mut(id) {
-            if op.input_round == round && matches!(op.phase, Phase::Preparing | Phase::Deciding) {
+            if op.input_round == round
+                && matches!(op.phase, Phase::Preparing | Phase::Deciding)
+                && op.inputs.values().any(Option::is_none)
+            {
                 op.input_deadline =
                     Some(std::time::Instant::now() + std::time::Duration::from_secs(45));
             }
@@ -1331,6 +1536,7 @@ impl AppCore {
         self.wake_background();
     }
     pub(crate) fn expire_close_inputs(self: &Arc<Self>, now: std::time::Instant) {
+        self.redeliver_close_changes(now);
         let expired = {
             let mut ui = self.ui_state();
             ui.lifecycle.reap();

@@ -32,7 +32,8 @@ impl Drop for UpdateRun {
         state.running = false;
         state.checking_all = false;
         drop(state);
-        self.core.changed();
+        self.core.update_wake().notify_one();
+        self.core.updates_changed();
     }
 }
 
@@ -92,6 +93,27 @@ impl AppCore {
         }))
     }
 
+    pub(crate) fn update_delay(&self, now: u64) -> Option<std::time::Duration> {
+        let automatic = self.store.lock().unwrap().preferences.automatic_updates;
+        let state = self.updates.inner.lock().unwrap();
+        if state.is_busy() || self.is_closing() || state.cache_error.is_some() {
+            return None;
+        }
+        let retries = state
+            .control
+            .checks
+            .values()
+            .copied()
+            .chain(state.control.downloads.values().map(|job| job.retry_at))
+            .filter(|at| *at != u64::MAX && !state.control.paused);
+        automatic
+            .then_some(state.next_check_at)
+            .into_iter()
+            .chain(retries)
+            .min()
+            .map(|due| std::time::Duration::from_millis(due.saturating_sub(now).min(RETRY_DELAY)))
+    }
+
     pub(crate) fn update_wake(&self) -> Arc<Notify> {
         self.update_wake.clone()
     }
@@ -114,7 +136,7 @@ impl AppCore {
         state.running = true;
         drop(state);
         drop(mutation);
-        self.changed();
+        self.updates_changed();
         Ok(UpdateRun { core: self.clone() })
     }
 
@@ -166,13 +188,15 @@ impl AppCore {
         let result = self.save_update_cache();
         drop(mutation);
         self.update_wake().notify_one();
-        self.changed();
+        self.updates_changed();
         result
     }
 
     pub fn acknowledge_update_explanation(&self) -> Result<(), String> {
         self.updates.inner.lock().unwrap().control.explanation_seen = true;
-        self.save_update_cache()
+        let result = self.save_update_cache();
+        self.updates_changed();
+        result
     }
 
     pub(crate) fn finish_update_checks(&self, full: bool, successes: usize, failures: usize) {
@@ -187,7 +211,7 @@ impl AppCore {
         }
         drop(state);
         self.persist_update_cache();
-        self.changed();
+        self.updates_changed();
     }
 
     pub(crate) fn queue_update(
@@ -222,7 +246,7 @@ impl AppCore {
         }
         drop(state);
         self.save_update_cache()?;
-        self.changed();
+        self.updates_changed();
         Ok(())
     }
 
@@ -278,7 +302,7 @@ impl AppCore {
         }
         drop(state);
         self.persist_update_cache();
-        self.changed();
+        self.updates_changed();
     }
 
     pub(crate) fn record_check_retry(&self, id: &str, retry: bool) {
@@ -424,6 +448,31 @@ impl AppCore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn automatic_deadline_uses_retries_and_sleeps_when_disabled_or_busy() {
+        let directory = tempfile::tempdir().unwrap();
+        let core = AppCore::open(directory.path().to_owned(), "1.0.0".into()).unwrap();
+        core.set_automatic_updates(false).unwrap();
+        let now = crate::core::now();
+        assert_eq!(core.update_delay(now), None);
+        core.updates
+            .inner
+            .lock()
+            .unwrap()
+            .control
+            .checks
+            .insert(CORE_ID.into(), now + 71);
+        assert_eq!(
+            core.update_delay(now),
+            Some(std::time::Duration::from_millis(71))
+        );
+        let run = core.begin_update_run().unwrap();
+        assert_eq!(core.update_delay(now), None);
+        drop(run);
+        assert_eq!(core.update_delay(now + 71), Some(std::time::Duration::ZERO));
+        core.pause_update_downloads(true).unwrap();
+        assert_eq!(core.update_delay(now), None);
+    }
     #[test]
     fn localized_summary_keeps_actions_deduplication_and_historical_text() {
         let directory = tempfile::tempdir().unwrap();

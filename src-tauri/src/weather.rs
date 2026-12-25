@@ -245,6 +245,35 @@ impl Weather {
         self.stop.cancel();
         self.closing_changed(true);
     }
+    pub(crate) fn resume(&self) {
+        self.wake.notify_one();
+    }
+    fn next_wait(&self, now: u64, mono: Instant) -> Option<Duration> {
+        let s = self.state.lock().unwrap();
+        if !s.enabled || !s.visible || s.closing || s.fetching {
+            return None;
+        }
+        let wall = s
+            .cache
+            .last_attempt_at
+            .saturating_add(HOUR)
+            .saturating_sub(now);
+        let until = s.last_mono.map_or(wall, |last| {
+            wall.min(HOUR.saturating_sub(mono.saturating_duration_since(last).as_millis() as u64))
+        });
+        let due = if now.saturating_add(300_000) < s.last_clock {
+            0
+        } else {
+            let wait = if s.cache.last_attempt_at == 0 {
+                0
+            } else {
+                until
+            };
+            wait.max(s.cache.not_before.saturating_sub(now))
+        };
+        // Some desktop backends do not report a wall clock adjustment or wake.
+        Some(Duration::from_millis(due.min(15 * 60 * 1000)))
+    }
     fn begin(&self, now: u64, mono: Instant) -> Option<(u64, CancellationToken)> {
         let _commit = self.commit.lock().unwrap();
         let mut s = self.state.lock().unwrap();
@@ -382,9 +411,10 @@ impl Weather {
                         }
                     }
                 }
+                let wait = core.weather.next_wait(crate::core::now(), Instant::now());
                 drop(core);
-                if eligible {
-                    tokio::select! {_=stop.cancelled()=>break,_=wake.notified()=>{},_=tokio::time::sleep(Duration::from_secs(30))=>{}}
+                if let Some(wait) = wait {
+                    tokio::select! {_=stop.cancelled()=>break,_=wake.notified()=>{},_=tokio::time::sleep(wait)=>{}}
                 } else {
                     tokio::select! {_=stop.cancelled()=>break,_=wake.notified()=>{}}
                 }

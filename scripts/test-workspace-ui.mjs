@@ -1,4 +1,5 @@
 import {fixtureBinary} from './cargo-fixture.mjs';
+import {forwardCloseEvent} from './fixtures/events.js';
 // Real workspace DOM -> test bridge -> actual Rust ownership. Browser windows stand in for native surfaces.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
@@ -33,10 +34,12 @@ const target = spawnSync("rustc",["-vV"],{encoding:"utf8"}).stdout.match(/^host:
 fs.writeFileSync(path.join(pluginRoot,"plugin.json"),JSON.stringify({...metadata,target,entry:`workspace-ui-fixture${suffix}`}));
 const executable = fixtureBinary('catalog-fixture');
 function startBridge() {
-  const child = spawn(executable, [directory], { stdio: ["pipe", "pipe", "inherit"], windowsHide: true });
+  const child = spawn(executable, [directory], { stdio: ["pipe", "pipe", "inherit"], windowsHide: true, env:{...process.env,SODECK_TEST_CLOSE_EVENTS:'1'} });
   const queue = [];
   readline.createInterface({ input: child.stdout }).on("line", line => {
-    const response = JSON.parse(line); const request = queue.shift();
+    const response = JSON.parse(line);
+    if (forwardCloseEvent(response, pages)) return;
+    const request = queue.shift();
     if (response.error) request.reject(new Error(response.error)); else request.resolve(response.value);
   });
   child.on("exit", () => { for (const request of queue) request.reject(new Error("Test bridge exited")); });
@@ -98,7 +101,8 @@ import {acceptLocale as fixtureLocale} from '/localization.ts';window.applyLangu
 const callbacks=new Map(),listeners=new Map(),events=new Map();let nativeId=0;
 window.__TAURI_EVENT_PLUGIN_INTERNALS__={unregisterListener:(_event,id)=>{callbacks.delete(listeners.get(id));listeners.delete(id);}};
 window.__TAURI_INTERNALS__={convertFileSrc:p=>new URL('/__plugin__/'+p,location.href).href,transformCallback:callback=>{const id=++nativeId;callbacks.set(id,callback);return id;},invoke:async(command,args)=>{if(command==='plugin:event|listen'){const id=++nativeId;listeners.set(id,args.handler);events.set(id,args.event);return id;}if(command==='plugin:event|unlisten')return;return window.workspaceInvoke(command,args);}};
-window.emitTouchBar=payload=>{for(const [id,handler]of listeners)if(events.get(id)==='touchbar-action')callbacks.get(handler)?.({payload});};
+window.emitTestEvent=(event,payload)=>{for(const [id,handler]of listeners)if(events.get(id)===event)callbacks.get(handler)?.({event,id,payload});};
+window.emitTouchBar=payload=>emitTestEvent('touchbar-action',payload);
 document.body.classList.toggle('secondary-window','${window}'!=='main');
 window.shell=new Shell(document.querySelector('#app'),'${window}'==='main');
 shell.catalog.innerHTML='<input id="catalog-draft" value="draft retained">';

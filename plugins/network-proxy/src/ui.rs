@@ -7,7 +7,7 @@ pub fn handle(
     client: &Client,
     method: &str,
     p: &Value,
-) -> Result<Value, String> {
+) -> Result<Value, sodeck_plugin_client::RpcError> {
     let id = p["viewId"].as_str().ok_or(crate::localization::text(
         client.locale().language,
         "params.view",
@@ -37,6 +37,7 @@ pub fn handle(
                 ))?;
         let mut a = service.state.lock().unwrap();
         a.views.entry(id.into()).or_insert(View {
+            page: Default::default(),
             server,
             kind: kind.into(),
             context: context.clone(),
@@ -49,24 +50,28 @@ pub fn handle(
         });
         drop(a);
         service.context(id, context);
-        return service.response(id);
+        service.publish();
+        return service.response(id).map_err(Into::into);
     }
     if method == "ui.disposeView" || method == "ui.endConnection" {
         service.dispose(id);
         return Ok(json!({}));
     }
     if method == "ui.getView" {
+        if !p["data"].is_null() {
+            return service.read(client, id, p);
+        }
         service.context(id, &p["context"]);
-        return service.response(id);
+        return service.response(id).map_err(Into::into);
     }
     if method == "ui.beforeClose" {
         // The core owns close reservations, including cancellation for a view
         // that has never had a Surface. Do not keep a second frozen flag here.
-        return service.response(id);
+        return service.response(id).map_err(Into::into);
     }
     if method == "ui.save" {
         service.save(id)?;
-        return service.response(id);
+        return service.response(id).map_err(Into::into);
     }
     if method != "ui.event" {
         return Err(crate::localization::text(
@@ -80,7 +85,7 @@ pub fn handle(
     let d = &p["data"];
     if d["action"] == "cancelSelection" {
         crate::target_selection::cancel(service, id);
-        return service.response(id);
+        return service.response(id).map_err(Into::into);
     }
     let action = d["action"].as_str().ok_or(crate::localization::text(
         client.locale().language,
@@ -88,8 +93,8 @@ pub fn handle(
         &json!({}),
         "缺少操作",
     ))?;
-    if matches!(action, "resumeInput" | "snapshot") {
-        return service.response(id);
+    if action == "resumeInput" {
+        return service.response(id).map_err(Into::into);
     }
     if !service.state.lock().unwrap().views.contains_key(id) {
         return Err(crate::localization::text(
@@ -143,7 +148,7 @@ pub fn handle(
             }
         }
         "save" => {
-            service.save(id)?;
+            service.save_as(id, d)?;
         }
         "start" | "stop" | "delete" | "check" => {
             let rule_id = d["id"].as_str().ok_or(crate::localization::text(
@@ -189,6 +194,5 @@ pub fn handle(
             .into())
         }
     }
-    service.changed();
-    service.response(id)
+    service.response(id).map_err(Into::into)
 }

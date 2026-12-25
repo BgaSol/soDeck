@@ -1,8 +1,8 @@
 import {t,htmlT} from './localization.js';
-export function createLogClient(valid) {
+export function createLogClient(valid,showing=valid) {
   let next=1,reading=Promise.resolve(),disposed=false;
-  const read=query=>{const result=reading.then(()=>{if(disposed)throw Error(t("ui.log.page.has.been.unmounted",{},"日志页面已卸载"));return sodeck.request('read',query);});reading=result.catch(()=>{});return result;};
-  const command=async(action,params={})=>{if(!valid())throw Error(t("ui.log.page.cannot.be.operated.now",{},"日志页面当前不可操作"));return sodeck.request('event',{action,...params});};
+  const read=query=>{const result=reading.then(()=>{if(disposed||query.op!=='export'&&!showing())throw Error(t("ui.log.page.has.been.unmounted",{},"日志页面已卸载"));return sodeck.request('read',query);});reading=result.catch(()=>{});return result;};
+  const command=async(action,params={})=>{if(disposed||(!valid()&&action!=='logs.navigation'))throw Error(t("ui.log.page.cannot.be.operated.now",{},"日志页面当前不可操作"));return sodeck.request('event',{action,...params});};
   return {
     read,command,dispose(){disposed=true;},
     update(state){next=Math.max(next,Number(state.nextIntent)||1);},

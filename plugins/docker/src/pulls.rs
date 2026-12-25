@@ -4,7 +4,7 @@ use sodeck_plugin_client::protocol::requests as api;
 use sodeck_plugin_client::Client;
 use std::{
     collections::BTreeMap,
-    sync::{Arc, Mutex},
+    sync::{mpsc, Arc, Mutex},
     time::{Duration, Instant},
 };
 #[derive(Clone)]
@@ -24,25 +24,42 @@ pub struct Pulls {
     client: Client,
     items: Mutex<BTreeMap<String, Pull>>,
     admission: Mutex<()>,
+    wake: mpsc::SyncSender<()>,
 }
 impl Pulls {
-    pub fn new(app: runtime::Shared, client: Client) -> Arc<Self> {
+    pub fn new(app: runtime::Shared, client: Client, workers: &crate::Workers) -> Arc<Self> {
+        let (wake, rx) = mpsc::sync_channel(1);
         let service = Arc::new(Self {
             app,
             client,
             items: Mutex::new(BTreeMap::new()),
             admission: Mutex::new(()),
+            wake: wake.clone(),
         });
         let weak = Arc::downgrade(&service);
-        std::thread::spawn(move || loop {
-            let Some(service) = weak.upgrade() else { break };
-            if service.client.is_closed() {
-                break;
-            }
-            service.poll();
+        workers.lock().unwrap().push(std::thread::spawn(move || {
+            let Some(service) = weak.upgrade() else {
+                return;
+            };
+            let _stop = service.client.on_close(move || {
+                let _ = wake.try_send(());
+            });
             drop(service);
-            std::thread::sleep(Duration::from_millis(500));
-        });
+            loop {
+                let Some(service) = weak.upgrade() else { break };
+                if service.client.is_closed() {
+                    break;
+                }
+                service.poll();
+                let active = service.items.lock().unwrap().values().any(|p| !p.finished);
+                drop(service);
+                if active {
+                    let _ = rx.recv_timeout(Duration::from_millis(500));
+                } else if rx.recv().is_err() {
+                    break;
+                }
+            }
+        }));
         service
     }
     pub fn event(&self, view: &str, input: &Value) -> Result<Value, String> {
@@ -56,6 +73,7 @@ impl Pulls {
                 "没有拉取任务",
             ))?;
             p.cancelled = true;
+            let _ = self.wake.try_send(());
             return Ok(json!({"accepted":true}));
         }
         if input["action"] != "pull.start" {
@@ -141,7 +159,7 @@ impl Pulls {
             ))?
             .clone();
         v.pull = json!({"state":"opening","reference":reference,"context":v.context,"endpoint":v.endpoint,"engineId":v.expected_engine,"scopeEpoch":v.epoch.to_string(),"message":crate::localization::in_language(language, "pulls.starting", serde_json::json!({}), "正在启动公开镜像拉取"),"requestId":input["requestId"]});
-        v.revision += 1;
+        v.changed();
         let epoch = v.epoch;
         drop(a);
         let mut items = self.items.lock().unwrap();
@@ -162,6 +180,7 @@ impl Pulls {
         );
         drop(items);
         drop(admission);
+        let _ = self.wake.try_send(());
         if let Some(id) = old_id {
             let _ = self
                 .client
@@ -175,6 +194,7 @@ impl Pulls {
     pub fn dispose(&self, view: &str) {
         let removed = self.items.lock().unwrap().remove(view);
         if let Some(p) = removed {
+            let _ = self.wake.try_send(());
             if let Some(id) = p.id {
                 let _ = self
                     .client
@@ -338,7 +358,7 @@ impl Pulls {
                 .map_err(|e| e.message)
             {
                 Ok(status) => {
-                    {
+                    if status.finished || expired {
                         let mut a = self.app.lock().unwrap();
                         if let Some(v) = a.views.get_mut(view).filter(|v| {
                             v.epoch == p.epoch
@@ -390,6 +410,7 @@ impl Pulls {
                                 && v.pull["requestId"] == p.request
                                 && v.target.as_ref().is_some_and(|t| t.same(&p.target))
                         }) {
+                            let previous = v.pull.clone();
                             v.pull["state"] = json!("running");
                             v.pull["processId"] = json!(id);
                             v.pull["producedBytes"] = json!(status.produced_bytes);
@@ -399,7 +420,9 @@ impl Pulls {
                                 serde_json::json!({}),
                                 "正在拉取 · Docker 尚未确认退出"
                             ));
-                            v.revision += 1;
+                            if previous != v.pull {
+                                v.progress(Duration::from_millis(500));
+                            }
                         }
                     }
                 }
@@ -410,8 +433,11 @@ impl Pulls {
                             && v.pull["requestId"] == p.request
                             && v.target.as_ref().is_some_and(|t| t.same(&p.target))
                     }) {
-                        v.pull["message"] = json!(commands::text(&error, 1024));
-                        v.revision += 1;
+                        let message = json!(commands::text(&error, 1024));
+                        if v.pull["message"] != message {
+                            v.pull["message"] = message;
+                            v.changed();
+                        }
                     }
                 }
             }
@@ -486,9 +512,10 @@ impl Pulls {
             if v.tasks.len() > 64 {
                 v.tasks.pop_back();
             }
-            v.revision += 1;
+            v.changed();
             if v.epoch == p.epoch && v.pull["requestId"] == p.request && state == "succeeded" {
                 a.refresh_loaded(view);
+                a.wake();
             }
         }
         drop(a);

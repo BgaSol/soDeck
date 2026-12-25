@@ -135,7 +135,7 @@
   "ui.export.incomplete": "导出未完成",
   "ui.logs.exported": "日志已导出",
   "ui.display.and.enter.time.in": "时间按 ",
-  "ui.these.logs.need.a.core.with.read.only.page": "此日志版本需要支持只读页面查询的核心，请升级 SoDeck 后重启",
+  "ui.requiresViewChanges": "此 Docker 版本需要支持只读页面查询和变化通知的核心，请升级 SoDeck 后重启",
   "ui.connection.changed.old.logs.are.retained.the.original.engine": "连接已变化，保留旧日志；恢复前将核对原 Engine 和容器",
   "ui.logs.are.being.exported.finish.or.cancel.before.moving": "日志正在导出，请完成或取消后移动",
   "ui.log.range.request.is.being.submitted.move.the.page": "日志范围请求正在提交，请稍后再移动",

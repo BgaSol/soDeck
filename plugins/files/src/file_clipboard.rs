@@ -1,7 +1,51 @@
 use serde_json::{json, Value};
+use sodeck_plugin_client::{protocol::localization::Language, RpcError};
 
-pub fn status_localized(
-    language: sodeck_plugin_client::protocol::localization::Language,
+pub fn read_status(
+    language: Language,
+    data: &Value,
+    copied: &Value,
+    context: &Value,
+    consumed: bool,
+) -> Result<Value, RpcError> {
+    let query = &data["read"];
+    if !data.as_object().is_some_and(|fields| {
+        fields
+            .keys()
+            .all(|key| matches!(key.as_str(), "read" | "observe"))
+    }) || data.get("observe").is_some_and(|flag| !flag.is_boolean())
+        || query["action"] != "clipboardStatus"
+        || !query["revision"].is_string()
+        || !query.as_object().is_some_and(|fields| fields.len() == 3)
+        || query.to_string().len() > 24 * 1024
+    {
+        return Err(RpcError::invalid(crate::localization::text(
+            language,
+            "params.core",
+            &json!({}),
+            "核心请求参数无效",
+        )));
+    }
+    let target = query["targetPath"].as_str().ok_or_else(|| {
+        RpcError::invalid(crate::localization::text(
+            language,
+            "params.pasteTarget",
+            &json!({}),
+            "缺少粘贴目标",
+        ))
+    })?;
+    Ok(status_localized(
+        language,
+        copied,
+        context,
+        &query["revision"],
+        target,
+        consumed,
+    ))
+}
+
+fn status_localized(
+    language: Language,
     copied: &Value,
     context: &Value,
     revision: &Value,
@@ -35,6 +79,25 @@ pub fn status_localized(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn menu_read_accepts_only_the_clipboard_query_and_an_optional_observation_flag() {
+        let query = json!({"action":"clipboardStatus","revision":"gtk:0","targetPath":"/dest"});
+        let read =
+            |data: Value| read_status(Language::En, &data, &Value::Null, &Value::Null, false);
+        let empty = read(json!({"read":query})).unwrap();
+        assert_eq!(empty["remote"], false);
+        assert_eq!(read(json!({"read":query,"observe":true})).unwrap(), empty);
+        for data in [
+            json!({"read":query,"observe":"true"}),
+            json!({"read":query,"action":"pasteEntries"}),
+            json!({"read":{"action":"clipboardStatus","targetPath":"/dest"}}),
+            json!({"read":{"action":"clipboardStatus","revision":"7"}}),
+            json!({"read":{"action":"clipboardStatus","revision":"7","targetPath":"x".repeat(24*1024)}}),
+        ] {
+            assert_eq!(read(data).unwrap_err().data["code"], "invalidParams");
+        }
+    }
+
     #[test]
     fn remote_clipboard_requires_current_source_and_valid_destination() {
         let context = json!({"connectionId":"one","generation":1});

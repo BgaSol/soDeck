@@ -1,24 +1,37 @@
 import assert from 'node:assert/strict';import fs from 'node:fs';import path from 'node:path';import {createServer} from 'node:http';import {chromium} from 'playwright';
-import {verifyDockerPortsUI} from './test-docker-ports-ui.mjs';import {verifyDockerTreeUI} from './test-docker-tree-ui.mjs';import {createDockerLogFixture} from './docker-logs-fixture.mjs';import {readTestThemeTokens} from './test-theme-tokens.mjs';
+import {until} from './docker-process.mjs';import {verifyDockerPortsUI} from './test-docker-ports-ui.mjs';import {verifyDockerTreeUI} from './test-docker-tree-ui.mjs';import {createDockerLogFixture} from './docker-logs-fixture.mjs';import {readTestThemeTokens} from './test-theme-tokens.mjs';
 await verifyDockerPortsUI();await verifyDockerTreeUI();
-const fixture=await createDockerLogFixture(Date.parse('2024-11-06T08:00:00Z')),root=fixture.root,errors=[],exports=new Map();let tokens,exportSerial=0,page,delayRange=false,releaseRange;const events=[];
+const fixture=await createDockerLogFixture(Date.parse('2024-11-06T08:00:00Z')),root=fixture.root,errors=[],exports=new Map();let tokens,exportSerial=0,page,delayRange=false,releaseRange;const events=[],reads=[];
 const server=createServer((req,res)=>{if(req.url==='/'){res.setHeader('Content-Type','text/html');res.end('<!doctype html><html><body style="margin:0"><iframe title="Docker 日志" style="border:0;width:100vw;height:100vh" src="/ui/logs.html"></iframe></body></html>');return;}const file=path.resolve(root,'.'+decodeURIComponent(req.url.split('?')[0]));if(!file.startsWith(root+path.sep)||!fs.existsSync(file)){res.statusCode=404;res.end();return;}res.setHeader('Content-Type',{'.html':'text/html','.js':'text/javascript','.css':'text/css'}[path.extname(file)]||'application/octet-stream');res.end(fs.readFileSync(file));});
 await new Promise(r=>server.listen(0,'127.0.0.1',r));const browser=await chromium.launch({headless:true});
 try{
   const themes=await readTestThemeTokens(browser);page=await browser.newPage({viewport:{width:1100,height:780},reducedMotion:'reduce',timezoneId:'America/New_York'});page.on('pageerror',e=>errors.push(e.message));
-  await page.exposeFunction('request',async(method,p)=>{if(method==='read')return fixture.read(p);if(method==='event'){events.push(p);const answer=await fixture.event(p);if(delayRange&&p.action==='logs.open')await new Promise(resolve=>releaseRange=resolve);return answer;}if(method==='clipboard')return{ok:true};if(method==='data'){
+  fixture.notify=({viewId,expectedContext:context,revision})=>page.evaluate(data=>window.post('viewChanged',data),{viewId,context,revision});
+  await page.exposeFunction('request',async(method,p)=>{if(method==='read'){reads.push(p.op);return fixture.read(p,p.op==='status');}if(method==='event'){events.push(p);const answer=await fixture.event(p);if(delayRange&&p.action==='logs.open')await new Promise(resolve=>releaseRange=resolve);return answer;}if(method==='clipboard')return{ok:true};if(method==='data'){
       if(p.action==='begin'){const id='export-'+(++exportSerial);exports.set(id,{length:Number(p.byteLength),chunks:[],bytes:0,state:'receiving'});return{id};}const e=exports.get(p.id);if(p.action==='status')return{state:e.state};if(p.action==='append'){assert.equal(Number(p.offset),e.bytes);e.chunks.push(Buffer.from(p.data));e.bytes+=p.data.length;return{state:e.state};}if(p.action==='finish'){assert.equal(e.bytes,e.length);e.state='completed';return{state:e.state};}if(p.action==='cancel'){e.state='cancelled';return{state:e.state};}
     }throw Error('Unexpected page request '+method+' '+JSON.stringify(p));});
-  await page.exposeFunction('mountData',async()=>({type:'mount',locale:{preference:'zh-CN',language:'zh-CN',revision:'1'},surfaceId:'logs-surface',viewId:'logs',viewType:'logs',readOnly:false,visible:true,connected:true,capabilities:{viewRead:true},context:fixture.snapshot.context,data:{...fixture.snapshot,logCapture:await fixture.read({op:'status'})},tokens}));
-  await page.addInitScript(()=>{if(window!==window.top)return;window.post=(type,rest={})=>document.querySelector('iframe').contentWindow.postMessage({channel:'sodeck-ui-v2',surfaceId:'logs-surface',type,...rest},location.origin);addEventListener('message',async e=>{const message=e.data;if(message.channel!=='sodeck-ui-v2')return;if(message.type==='ready'){const data=await window.mountData();window.post('mount',data);}if(message.type==='prepared')window.post('surfaceReady');if(message.type==='request'){try{const data=await window.request(message.method,message.params);window.post('response',{id:message.id,data});}catch(error){window.post('response',{id:message.id,error:{code:-32000,message:error.message}});}}});});
-  tokens=themes.light;await page.goto('http://127.0.0.1:'+server.address().port);const frame=page.frames().find(f=>f.url().endsWith('/ui/logs.html'));assert(frame);await frame.locator('#log-scope').filter({hasText:'1000 条'}).waitFor();
+  await page.exposeFunction('mountData',async()=>({type:'mount',locale:{preference:'zh-CN',language:'zh-CN',revision:'1'},surfaceId:'logs-surface',viewId:'logs',viewType:'logs',readOnly:false,visible:true,connected:true,capabilities:{viewRead:true,viewChanged:true},context:fixture.snapshot.context,data:{...fixture.snapshot,logCapture:await fixture.read({op:'status'})},tokens}));
+  await page.addInitScript(()=>{if(window!==window.top)return;window.post=(type,rest={})=>document.querySelector('iframe').contentWindow.postMessage({channel:'sodeck-ui-v2',surfaceId:'logs-surface',type,...rest},location.origin);addEventListener('message',async e=>{const message=e.data;if(message.channel!=='sodeck-ui-v2')return;if(message.type==='ready'){const data=await window.mountData();window.post('mount',data);}if(message.type==='prepared'){if(window.prepared)window.post('surfaceReady');window.prepared=true;}if(message.type==='request'){try{const data=await window.request(message.method,message.params);window.post('response',{id:message.id,data});}catch(error){window.post('response',{id:message.id,error:{code:-32000,message:error.message}});}}});});
+  tokens=themes.light;await page.goto('http://127.0.0.1:'+server.address().port);const frame=page.frames().find(f=>f.url().endsWith('/ui/logs.html'));assert(frame);
+  await page.waitForFunction(()=>window.prepared);
+  assert.deepEqual([events,reads],[[],[]],'a surface without input ownership starts no work');
+  await page.evaluate(()=>window.post('surfaceReady'));
+  await frame.locator('#log-scope').filter({hasText:'1000 条'}).waitFor();
+  await frame.locator('.log-line').first().waitFor();
+  assert.equal(events.filter(e=>e.action==='logs.open').length,1);
+  await page.waitForTimeout(300);
+  const initialReads=reads.length;
+  await page.waitForTimeout(950);
+  assert.equal(reads.length,initialReads,'an idle log view with an active stream sends no new reads');
   await frame.locator('#log-range').selectOption('custom');
   const invalidStart=events.length;
   await frame.locator('#log-read-custom').click();
   await frame.locator('#log-notice').filter({hasText:'请选择有效'}).waitFor();
   assert.equal(events.slice(invalidStart).filter(e=>['logs.hold','logs.open','logs.search'].includes(e.action)).length,0);
   assert.equal((await fixture.read({op:'status'})).following,true,'Invalid range must not pause following');
+  // Seed the draft without triggering a local query, which intentionally holds following.
   await frame.locator('#log-query').evaluate(el=>el.value='invalid-search');
+  await page.evaluate(()=>window.post('resumed'));
   await frame.locator('#log-search-history').waitFor({state:'visible'});
   const invalidSearch=events.length;await frame.locator('#log-search-history').click();
   assert.equal(events.slice(invalidSearch).filter(e=>['logs.hold','logs.search'].includes(e.action)).length,0);
@@ -41,7 +54,14 @@ try{
   await frame.locator('#log-query').fill('');await frame.locator('#log-latest').click();await frame.locator('#log-status').filter({hasText:'正在跟随'}).waitFor();fixture.append('INFO new last');await frame.locator('#log-lines').getByText('INFO new last',{exact:true}).waitFor();
   await frame.locator('#log-viewport').evaluate(v=>{v.dispatchEvent(new WheelEvent('wheel',{deltaY:-100}));v.scrollTop=100;});await frame.locator('#log-status').filter({hasText:'阅读位置已固定'}).waitFor();await frame.waitForFunction(()=>{const viewport=document.getElementById('log-viewport'),bounds=viewport.getBoundingClientRect();return viewport.scrollTop<500&&[...viewport.querySelectorAll('.log-line')].some(n=>{const row=n.getBoundingClientRect();return row.bottom>bounds.top&&row.top<bounds.bottom;});});const before=await frame.locator('#log-viewport').evaluate(v=>{const node=[...v.querySelectorAll('.log-line')].find(n=>n.getBoundingClientRect().bottom>v.getBoundingClientRect().top);return{id:node.dataset.id,pixel:v.getBoundingClientRect().top-node.getBoundingClientRect().top};});fixture.append('INFO while holding',50);await frame.locator('#log-latest').filter({hasText:'50 条新日志'}).waitFor();const after=await frame.locator('#log-viewport').evaluate(v=>{const node=[...v.querySelectorAll('.log-line')].find(n=>n.getBoundingClientRect().bottom>v.getBoundingClientRect().top);return{id:node.dataset.id,pixel:v.getBoundingClientRect().top-node.getBoundingClientRect().top};});assert.equal(after.id,before.id);assert(Math.abs(after.pixel-before.pixel)<2);
   fs.mkdirSync('artifacts/docker-ui',{recursive:true});for(const [name,theme]of Object.entries(themes)){await page.evaluate(theme=>window.post('themeChanged',{tokens:theme}),theme);for(const width of [320,700,1100]){await page.setViewportSize({width,height:780});await page.waitForTimeout(180);await page.screenshot({path:`artifacts/docker-ui/logs-${name}-${width}.png`});assert(await frame.locator('body').evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),name+' '+width+' horizontal overflow');}}
-  await page.evaluate(()=>window.post('visibilityChanged',{visible:false}));fixture.append('INFO background');await page.evaluate(()=>window.post('visibilityChanged',{visible:true}));await frame.locator('#log-latest').filter({hasText:'51 条新日志'}).waitFor();assert.deepEqual(errors,[]);
+  await page.evaluate(()=>window.post('visibilityChanged',{visible:false}));
+  await page.waitForTimeout(100);
+  const hiddenReads=reads.length,notifications=()=>fixture.calls.filter(c=>c.method==='ui.changed').length,previous=notifications();
+  fixture.append('INFO background');
+  await until(async()=>notifications(),n=>n>previous);
+  await page.waitForTimeout(250);
+  assert.equal(reads.length,hiddenReads,'capture continues while hidden without display reads');
+  await page.evaluate(()=>window.post('visibilityChanged',{visible:true}));await frame.locator('#log-latest').filter({hasText:'51 条新日志'}).waitFor();assert.deepEqual(errors,[]);
   await page.setViewportSize({width:1100,height:780});
   const repeated={kind:'custom',from:1730615415,to:1730615445};
   await fixture.event({action:'logs.navigation',state:{version:2,range:repeated,query:{query:'',levels:[],sources:[],only:false}}});
@@ -55,7 +75,7 @@ try{
   await frame.locator('#log-read-custom').evaluate(el=>el.click());
   await page.waitForTimeout(250);
   assert.equal(events.filter(e=>e.action==='logs.open').length,beforeDelayed+1,'Submitting range rejects a second submit');
-  assert(await frame.locator('#log-to').isDisabled(),'Polling must not reenable a pending range submission');
+  assert(await frame.locator('#log-to').isDisabled(),'A notification must not reenable a pending range submission');
   assert.deepEqual(events.filter(e=>e.action==='logs.open').at(-1).range,{kind:'custom',from:1730611800,to:1730615445},'Only the edited boundary is parsed');
   await frame.evaluate(()=>{window.flushReplies=[];sodeck.flushed=(...args)=>flushReplies.push(args);dispatchEvent(new CustomEvent('sodeck:flush',{detail:{id:'pending-range',freeze:true}}));});
   await frame.waitForFunction(()=>flushReplies.length===1);

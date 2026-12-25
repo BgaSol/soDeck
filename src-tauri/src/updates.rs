@@ -1242,7 +1242,7 @@ impl AppCore {
                                 repository: REPOSITORY.into(),
                                 tag_prefix: "v".into(),
                             },
-                            self.snapshot().version,
+                            self.version().to_owned(),
                         )
                     } else {
                         let store = self.store.lock().unwrap();
@@ -1321,7 +1321,7 @@ impl AppCore {
                     updates.candidates.insert(id.into(), candidate.clone());
                 }
                 drop(updates);
-                self.changed();
+                self.updates_changed();
             }
             Err(error) => self.update_phase(
                 id,
@@ -1482,8 +1482,10 @@ impl AppCore {
                 }
                 package.manifest.update_source = candidate.source.clone();
                 package.enabled = true;
-                store.register(package)?;
+                let saved = store.register(package);
                 drop(store);
+                drop(_mutation);
+                saved.inspect_err(|_| self.application_changed())?;
                 self.log(
                     None,
                     "info",
@@ -1554,8 +1556,10 @@ impl AppCore {
                 record.directory = package.directory;
                 record.manifest = package.manifest;
             }
-            store.register(record)?;
+            let saved = store.register(record);
             drop(store);
+            drop(_mutation);
+            saved.inspect_err(|_| self.application_changed())?;
             self.log(
                 None,
                 "info",
@@ -1576,6 +1580,9 @@ impl AppCore {
         let _ = fs::remove_file(&archive);
         if result.is_err() && output.starts_with(root.join("plugins")) {
             let _ = fs::remove_dir_all(&output);
+        }
+        if result.is_ok() {
+            self.plugins_changed();
         }
         result
     }
@@ -1623,7 +1630,7 @@ impl AppCore {
                     ..Default::default()
                 },
             );
-            self.changed();
+            self.updates_changed();
             self.prepare_plugin(id, &candidate, &client, true)?;
             Ok(id.to_string())
         })();

@@ -78,6 +78,7 @@ try {
     for (const file of ["view.js", "render.js", "interface-picker.js", "charts.js", "style.css"]) assert(fs.statSync(path.join(checked.root, "ui", file)).size > 0);
   }
   const unexpected = [], calls = [], resources = new Set(), context = { workspaceId: "package", serverId: "server", connectionId: "connection", generation: 1 };
+  const viewChanges = compatiblePluginApi(manifest.apiVersion, '2.5');
   peer = pluginPeer(path.join(checked.root, manifest.entry), async (method, params) => {
     calls.push(method);
     if (method === "settings.get") return { values: { dynamicIntervalSeconds: "5", refreshSeconds: "30", logTail: "200", directoryMode: "off", readingMode: "off", port:String(mcpPort) } };
@@ -112,6 +113,20 @@ try {
     for(const language of ['en','zh-CN'])assert.equal(typeof manifest.localizations?.[language]?.[message.key],'string',`The package owns ${language} generated title resources`);
   };
   verifyTitle(mounted);
+  if (plugin === 'files' && Object.hasOwn(mounted.data,'directoryRevision')) {
+    const count = calls.length;
+    const read = (query, contextOverride=context) => peer.request('ui.getView',{...view,context:contextOverride,data:{read:query}});
+    const snapshot = await read({action:'readTasks'});
+    assert.deepEqual(Object.keys(snapshot),['data']);
+    assert.deepEqual(snapshot.data.tasks,[]);
+    assert.equal(snapshot.data.directoryRevision,mounted.data.directoryRevision);
+    if (viewChanges) assert.equal(snapshot.data.changeRevision,snapshot.data.revision);
+    assert.equal((await read({action:'readTasks',knownRevision:snapshot.data.revision})).data.unchanged,true);
+    await assert.rejects(read({action:'cancelBatch'}));
+    await assert.rejects(read({action:'readTasks'},{...context,generation:2}),{data:{code:'staleContext'}});
+    assert.equal(calls.length,count);
+    assert.deepEqual(await peer.request('ui.getView', view),mounted);
+  }
   if(localized){
     const opens=calls.filter(method=>['terminal.open','files.open','session.process.start','net.listen'].includes(method)).length;
     for(const [language,revision]of [['en','2'],['zh-CN','3']]){
@@ -142,8 +157,48 @@ try {
     const listed=await fetch(mcpUrl,{method:'POST',headers:{Authorization:'Bearer '+token,Accept:'application/json, text/event-stream','Content-Type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:2,method:'tools/list',params:{}})});assert.equal(listed.status,200);assert.equal((await listed.json()).result.tools.length,15);
     report.mcpHttp=true;
   }
-  if (plugin === "system-status") { await peer.request("ui.event", { ...view, data: { action: "pause" } }); assert.equal((await peer.request("ui.event", { ...view, data: { action: "snapshot" } })).data.paused, true); }
+  if (plugin === "system-status" && !Object.hasOwn(mounted.data, "dataRevision")) {
+    // Legacy packages ship their own event-based UI. Do not accept a mixed pair.
+    assert(!fs.existsSync(path.join(checked.root, "ui/projection.js")));
+    await peer.request("ui.event", { ...view, data: { action: "pause" } });
+    assert.equal((await peer.request("ui.event", { ...view, data: { action: "snapshot" } })).data.paused, true);
+  } else if (plugin === "system-status") {
+    assert(fs.statSync(path.join(checked.root, "ui/projection.js")).size > 0);
+    const read = async (query, owner = view) => {
+      const response = await peer.request("ui.getView", { ...owner, data: { read: query } });
+      assert(!Object.hasOwn(response, "metadata"), "A read cannot update host metadata");
+      assert(Buffer.byteLength(JSON.stringify(response.data)) <= 24 * 1024);
+      return response.data;
+    };
+    await peer.request("ui.event", { ...view, data: { action: "pause" } });
+    const paused = await read({ action: "snapshot" });
+    assert.equal(paused.paused, true);
+    if (viewChanges) {
+      assert.match(paused.dataRevision,/^(0|[1-9][0-9]*)$/);
+      assert.equal(paused.changeRevision,paused.revision);
+    } else assert(Number.isSafeInteger(paused.dataRevision));
+    const expectedRevision = paused.revision;
+    for (const query of [{action:"list",kind:"interfaces"}, {action:"history",seriesKey:"cpu"}]) {
+      const page = await read({...query, expectedRevision});
+      assert.equal(page.revision, expectedRevision);
+      assert.deepEqual(page.items ?? page.points, []);
+      await assert.rejects(read({...query, expectedRevision:viewChanges?"0":0}), {data:{code:"revisionExpired"}});
+    }
+    await assert.rejects(read({action:"resume"}), {data:{code:"invalidParams"}});
+    const stale = {...view, context:{...context, connectionId:"expired"}};
+    await assert.rejects(read({action:"snapshot"}, stale), {data:{code:"staleContext"}});
+    await assert.rejects(peer.request("ui.event", {...stale, data:{action:"resume"}}), {data:{code:"staleContext"}});
+    await assert.rejects(peer.request("ui.getView", stale), {data:{code:"staleContext"}});
+    await assert.rejects(peer.request("ui.createView", stale), {data:{code:"staleContext"}});
+    await peer.request("ui.disposeView", stale);
+    await peer.request("ui.endConnection", stale);
+    await assert.rejects(peer.request("ui.event", { ...view, data: { action: "snapshot" } }));
+    assert.equal((await read({ action:"snapshot", knownRevision:expectedRevision })).unchanged, true);
+  }
   await peer.request("ui.disposeView", view);
+  if (plugin === "system-status" && Object.hasOwn(mounted.data, "dataRevision")) {
+    await assert.rejects(peer.request("ui.getView", {...view, data:{read:{action:"snapshot"}}}), {data:{code:"staleContext"}});
+  }
   assert.deepEqual(unexpected, []);
   assert.equal(resources.size, 0, "View resources must be released");
   await peer.close(); peer = null;
@@ -159,6 +214,10 @@ try {
     }
   }
   if(plugin==='network-proxy'&&manifest.commands?.handlers.includes('network.tcpForward.ensure.v1')){const {verifyNetworkCommands}=await import('./test-network-commands.mjs');await verifyNetworkCommands(path.join(checked.root,manifest.entry),{requireGrouped:manifest.commands.handlers.includes('network.tcpForward.ensure.v2')});report.tunnelCommands=true;report.groupedTunnelCommands=manifest.commands.handlers.includes('network.tcpForward.ensure.v2');}
+  if (plugin === 'system-status' && viewChanges) {
+    const {verifyViewChanges}=await import('./view-changes-process.mjs');
+    await verifyViewChanges(path.join(checked.root,manifest.entry));
+  }
   assert.equal(sha256(path.join(input, metadata.file)), metadata.sha256);
   Object.assign(report, { passed: true, calls });
   console.log(`${plugin}: actual ${target} archive initialized, mounted, disposed and exited`);

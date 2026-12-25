@@ -802,8 +802,6 @@ impl AppCore {
                 .is_ok_and(|v| v.context.workspace_id == m.workspace_id)
                 && surface.window == m.source
             {
-                self.shared_state
-                    .remove_surface(&surface.window, token, std::time::Instant::now());
                 retired.push(token.clone());
             }
         }
@@ -813,6 +811,7 @@ impl AppCore {
         for surface in ui.surfaces.values_mut().filter(|s| s.window == m.target) {
             surface.phase = crate::component_ui::SurfacePhase::Active;
         }
+        self.sync_shared_ui_locked(ui);
         Ok(())
     }
     pub fn workspace_projection(&self, window: &str) -> Result<Projection, String> {

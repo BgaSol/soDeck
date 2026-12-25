@@ -12,6 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 pub struct View {
+    pub page: crate::projection::Page,
     pub server: String,
     pub kind: String,
     pub context: Value,
@@ -29,6 +30,7 @@ impl View {
             .checked_add(1)
             .ok_or("导航序号已用尽")?;
         self.navigation = state;
+        self.page.changed(Duration::ZERO);
         Ok(())
     }
 }
@@ -92,7 +94,48 @@ fn name_localized(
             }
         })
 }
+impl Run {
+    fn finished(&self) -> bool {
+        self.released && self.snapshot["cleanupComplete"] == true
+    }
+}
 impl App {
+    pub fn changed_server(&mut self, server: &str, delay: Duration) {
+        for v in self.views.values_mut().filter(|v| v.server == server) {
+            v.page.changed(delay);
+        }
+    }
+    pub fn changed_view(&mut self, view: &str) {
+        if let Some(v) = self.views.get_mut(view) {
+            v.page.changed(Duration::ZERO);
+        }
+    }
+    pub fn changed_run(&mut self, id: &str, delay: Duration) {
+        if let Some(run) = self.runs.get(id).filter(|r| !r.probe_only) {
+            let server = run.rule.server.clone();
+            self.changed_server(&server, delay);
+        }
+    }
+    pub fn stop_view(&mut self, view: &str) {
+        let ids = self
+            .runs
+            .iter()
+            .filter(|(_, r)| r.view == view)
+            .map(|(id, _)| id.clone())
+            .collect::<Vec<_>>();
+        for id in ids {
+            let _ = self.stop(&id);
+            if self.runs[&id].finished() {
+                let run = self.runs.remove(&id).unwrap();
+                if !run.probe_only {
+                    self.changed_server(&run.rule.server, Duration::ZERO);
+                }
+            }
+        }
+    }
+    pub fn has_work(&self) -> bool {
+        self.runs.values().any(|r| !r.finished())
+    }
     pub fn snapshot(&self, server: &str, offset: usize) -> Value {
         let total = self
             .rules
@@ -208,24 +251,32 @@ impl App {
             },
         );
         self.checks.remove(&id);
+        self.changed_run(&id, Duration::ZERO);
         Ok(())
     }
     pub fn stop(&mut self, id: &str) -> Result<(), String> {
-        self.checks.remove(id);
+        let mut changed = self.checks.remove(id).is_some();
         if let Some(r) = self.runs.get_mut(id) {
+            changed |= !r.stop_requested;
             r.stop_requested = true;
+            r.auto_check = false;
+        }
+        if changed {
+            self.changed_run(id, Duration::ZERO);
         }
         Ok(())
     }
 }
 
 // Snapshot requests and stream negotiation never hold App while waiting for RPC.
-pub fn tick(shared: &std::sync::Arc<std::sync::Mutex<App>>, c: &Client) {
+pub fn tick(service: &crate::service::Service, c: &Client) {
+    let shared = &service.state;
     let mut ids = {
         let state = shared.lock().unwrap();
         let a = &*state;
         a.runs
             .iter()
+            .filter(|(_, r)| !r.finished())
             .map(|(id, r)| (id.clone(), !r.stop_requested))
             .collect::<Vec<_>>()
     };
@@ -290,21 +341,51 @@ pub fn tick(shared: &std::sync::Arc<std::sync::Mutex<App>>, c: &Client) {
             continue;
         };
         let was_failed = r.snapshot["state"] == "failed";
+        let mut changed = false;
+        let mut progress = false;
+        let old_error = r.query_error.take();
         match result {
-            Ok(value) => {
+            Ok(mut value) => {
                 if method == "net.listener.release" {
                     r.released = true;
-                    r.query_error = None;
+                    r.clients.clear();
+                    if r.probe_only {
+                        service.selection_changed.notify_all();
+                    } else {
+                        state.changed_run(&id, Duration::ZERO);
+                        service.publish();
+                    }
                     continue;
                 }
                 if let Some(listener) = value["listenerId"].as_str() {
+                    changed = r.listener != listener;
                     r.listener = listener.into();
                 }
                 if value["state"] == "retired" && value["cleanupComplete"] == true {
+                    changed = true;
                     r.snapshot["cleanupComplete"] = json!(true);
                     r.snapshot["state"] = json!("closed");
                 } else if value["snapshot"].is_object() {
-                    r.snapshot = value["snapshot"].clone();
+                    let mut next = value["snapshot"].take();
+                    // Negotiating clients have their own lifecycle. They are not
+                    // part of the management page or the shared projection.
+                    next.as_object_mut().unwrap().remove("clients");
+                    if r.snapshot != next {
+                        progress = !changed
+                            && [
+                                "state",
+                                "address",
+                                "cleanupComplete",
+                                "failure",
+                                "listenerId",
+                                "path",
+                                "error",
+                            ]
+                            .iter()
+                            .all(|key| r.snapshot[*key] == next[*key]);
+                        changed = true;
+                        r.snapshot = next;
+                    }
                 } else {
                     r.query_error = Some(
                         crate::localization::text(
@@ -315,19 +396,32 @@ pub fn tick(shared: &std::sync::Arc<std::sync::Mutex<App>>, c: &Client) {
                         )
                         .into(),
                     );
-                    continue;
                 }
-                r.query_error = None;
-                r.observed_at = Some(
-                    std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .unwrap_or_default()
-                        .as_secs(),
-                );
+                if r.query_error.is_none() {
+                    r.observed_at = Some(crate::service::now() / 1000);
+                }
             }
             Err(e) => r.query_error = Some(e.message),
         }
         let notification=(!r.probe_only&&!was_failed&&r.snapshot["state"]=="failed"&&!r.stop_requested).then(||json!({"title":crate::localization::text(c.locale().language,"runtime.interrupted",&json!({}),"网络隧道已中断"),"body":format!("{}：{}",name_localized(&r.rule,c.locale().language),r.snapshot["error"]["message"].as_str().unwrap_or(&crate::localization::text(c.locale().language,"runtime.disconnected",&json!({}),"连接已断开"))),"level":"warning","notify":true,"dedupeKey":format!("tunnel-{}",r.rule.server)}));
+        let error_changed = old_error != r.query_error;
+        if changed || error_changed {
+            if r.probe_only {
+                service.selection_changed.notify_all();
+            } else {
+                let delay = if progress && !error_changed {
+                    Duration::from_millis(800)
+                } else {
+                    Duration::ZERO
+                };
+                state.changed_run(&id, delay);
+                // Byte counters are private to the manager. Public liveness
+                // uses real observations at the publisher's heartbeat.
+                if delay.is_zero() {
+                    service.publish();
+                }
+            }
+        }
         drop(state);
         if let Some(message) = notification {
             let _ = serde_json::from_value::<api::Message>(message)
@@ -350,7 +444,14 @@ pub fn tick(shared: &std::sync::Arc<std::sync::Mutex<App>>, c: &Client) {
             .iter()
             .filter(|(_, v)| v.kind == "manager")
             .filter(|(view, _)| {
-                !a.runs.values().any(|r| {
+                a.runs.values().any(|r| {
+                    r.view == **view
+                        && !r.finished()
+                        && !r.stop_requested
+                        && !r.listener.is_empty()
+                        && r.snapshot["state"] == "running"
+                        && r.query_error.is_none()
+                }) && !a.runs.values().any(|r| {
                     r.view == **view
                         && r.listener.is_empty()
                         && r.snapshot["cleanupComplete"] != true
@@ -377,7 +478,10 @@ pub fn tick(shared: &std::sync::Arc<std::sync::Mutex<App>>, c: &Client) {
                     continue;
                 };
                 if let Some(r) = a.runs.values_mut().find(|r| {
-                    r.listener == item["listenerId"].as_str().unwrap_or("")
+                    r.view == view
+                        && !r.finished()
+                        && !r.listener.is_empty()
+                        && r.listener == item["listenerId"].as_str().unwrap_or("")
                         && !r.stop_requested
                         && r.query_error.is_none()
                 }) {
@@ -407,7 +511,11 @@ pub fn tick(shared: &std::sync::Arc<std::sync::Mutex<App>>, c: &Client) {
     let ids = {
         let state = shared.lock().unwrap();
         let a = &*state;
-        a.runs.keys().cloned().collect::<Vec<_>>()
+        a.runs
+            .iter()
+            .filter(|(_, r)| !r.finished() && !r.clients.is_empty())
+            .map(|(id, _)| id.clone())
+            .collect::<Vec<_>>()
     };
     for id in ids {
         let (request, listener, rule, mut clients) = {
@@ -455,13 +563,27 @@ pub fn tick(shared: &std::sync::Arc<std::sync::Mutex<App>>, c: &Client) {
             r.clients.extend(clients);
             if last_error.is_some() {
                 r.last_error = last_error;
+                state.changed_run(&id, Duration::ZERO);
+                service.publish();
             }
         }
     }
     let mut state = shared.lock().unwrap();
     let a = &mut *state;
-    a.runs
-        .retain(|_, r| a.views.contains_key(&r.view) || !r.released);
+    let mut removed = Vec::new();
+    a.runs.retain(|_, r| {
+        if a.views.contains_key(&r.view) || !r.finished() {
+            return true;
+        }
+        if !r.probe_only {
+            removed.push(r.rule.server.clone());
+        }
+        false
+    });
+    for server in removed {
+        a.changed_server(&server, Duration::ZERO);
+        service.publish();
+    }
 }
 
 fn finish_peer(c: &Client, id: &str, peer: &mut Peer, active: bool, failure: &NetworkFailure) {

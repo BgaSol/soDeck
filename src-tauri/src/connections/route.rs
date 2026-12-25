@@ -98,7 +98,7 @@ impl Session {
         }}
     }
     pub fn is_closed(&self) -> bool {
-        self.cancel.is_cancelled() || self.chain.iter().any(|s| s.is_closed())
+        self.cancel.is_cancelled() || self.end.ended() || self.chain.iter().any(|s| s.is_closed())
     }
     pub async fn close(&self) {
         // Bounded best effort; socket cancellation is the unconditional cleanup path.

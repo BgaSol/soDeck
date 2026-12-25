@@ -3,6 +3,14 @@ export const address = value => value?.host && value.port ? `${value.host.includ
 export const active = run => !!run && (!run.canStart || !!run.queryError);
 const loopback = host => host === '::1' || /^127\./.test(host || '');
 const targetEqual = (a,b) => !!a && !!b && a.host === b.host && a.port === b.port;
+// The publisher uses wall-clock milliseconds. Future observations can become
+// usable later, whereas an expired observation has no remaining deadline.
+export function freshness(observedAt, now) {
+  if (!Number.isSafeInteger(observedAt) || observedAt < 0) return {current:false, next:Infinity};
+  if (observedAt > now) return {current:false, next:observedAt};
+  const end = observedAt + 15000;
+  return now < end ? {current:true, next:end} : {current:false, next:Infinity};
+}
 export function runtimeMatches(row) {
   const a=row.rule,b=row.run?.rule;
   return !b || a.type===b.type && a.bind?.host===b.bind?.host && a.bind?.port===b.bind?.port && targetEqual(a.target,b.target);
@@ -26,7 +34,7 @@ export function present(row,records,selectedId,ready,now=Date.now()) {
   const choices=selected&&!match.rows.includes(selected)?match.all:match.rows;
   const run=selected?.run;
   const running=run?.snapshot?.state==='running'&&!run.queryError&&!run.stopRequested&&!run.ownedElsewhere&&runtimeMatches(selected);
-  const current=running&&Number.isFinite(run.observedAt)&&now-run.observedAt>=0&&now-run.observedAt<15000;
+  const {current,next}=freshness(running ? run.observedAt : null,now);
   const entry=current?address(run.snapshot.address):'';
-  return {match,selected,selectionLost,choices,run,running,current,entry,canCopy:ready&&!!entry};
+  return {match,selected,selectionLost,choices,run,running,current,next,entry,canCopy:ready&&!!entry};
 }

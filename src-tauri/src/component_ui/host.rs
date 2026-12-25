@@ -1,6 +1,56 @@
 //! Native plugin resources, RPC requests and mounted UI surfaces.
 use super::*;
 
+#[derive(PartialEq)]
+enum MountRole {
+    Active,
+    Candidate(String, Option<crate::workbench_move::Phase>),
+}
+
+impl crate::workbench::State {
+    fn mount_role(&self, window: &str, view: &View) -> Option<MountRole> {
+        let ui = &self.ui;
+        let workspace = &view.context.workspace_id;
+        let w = ui.workspaces.get(workspace)?;
+        let definition = ui.definitions.get(&view.definition_key)?;
+        if !definition.available
+            || definition.plugin_instance_id != view.plugin_instance_id
+            || !ui.view(&view.id).is_ok_and(|v| v.same_binding(view))
+            || (view.ended_target.is_none()
+                && self.workspaces.validate_identity(&view.context).is_err())
+        {
+            return None;
+        }
+        if self.workspaces.contains(window, workspace)
+            && w.hosts
+                .get(window)
+                .is_some_and(|host| host.contains(&view.id))
+        {
+            if ui
+                .surfaces
+                .values()
+                .any(|s| s.window == window && s.view == view.id && s.phase == SurfacePhase::Frozen)
+            {
+                return None;
+            }
+            return Some(MountRole::Active);
+        }
+        if let Some(t) = ui
+            .transfers
+            .values()
+            .find(|t| t.movement.target == window && t.views.contains(&view.id))
+        {
+            return Some(MountRole::Candidate(
+                t.movement.token.clone(),
+                Some(t.phase),
+            ));
+        }
+        let m = self.workspaces.pending_for_workspace(window, workspace)?;
+        (!ui.transfers.contains_key(&m.token) && w.host(&m.source).ok()?.contains(&view.id))
+            .then_some(MountRole::Candidate(m.token, None))
+    }
+}
+
 impl AppCore {
     pub(crate) fn surface_write_admission(
         &self,
@@ -71,6 +121,24 @@ impl AppCore {
     pub(crate) fn ui_data_surface_ids(&self) -> HashSet<String> {
         self.ui_state().surfaces.keys().cloned().collect()
     }
+    pub(crate) fn surface_end(
+        &self,
+        window: &str,
+        token: &str,
+    ) -> Result<tokio_util::sync::CancellationToken, String> {
+        self.ui_state()
+            .surfaces
+            .get(token)
+            .filter(|s| s.window == window)
+            .map(|s| s.lifetime.0.clone())
+            .ok_or_else(|| {
+                self.text(
+                    "component.feedback.the.ui.mount.expired",
+                    &json!({}),
+                    "界面挂载已失效",
+                )
+            })
+    }
     pub(crate) fn ui_data_view(&self, window: &str, token: &str) -> Result<View, String> {
         let ui = self.ui_state();
         let s = ui
@@ -117,18 +185,11 @@ impl AppCore {
                 )
                 .into());
         }
-        if ui.lifecycle.view_frozen(&v.id) {
-            return Err(self
-                .text(
-                    "component.feedback.the.workspace.is.confirming.closure",
-                    &json!({}),
-                    "工作区正在确认关闭",
-                )
-                .into());
-        }
-        ui.update_metadata(id, &params["metadata"])?;
+        let changed = ui.apply_metadata(id, &params["metadata"], MetadataSource::Push)?;
         drop(ui);
-        self.workspace_changed();
+        if changed {
+            self.workspace_changed();
+        }
         Ok(json!({"accepted":true}))
     }
     pub(crate) fn ui_plugin_call(
@@ -138,6 +199,27 @@ impl AppCore {
         data: Value,
     ) -> Result<Value, sodeck_plugin_protocol::ApiError> {
         self.ui_plugin_call_observed(view, method, data, None, std::time::Duration::from_secs(5))
+    }
+    /// Each save or close recheck supersedes only pushes received before that call.
+    pub(crate) fn ui_close_call(
+        &self,
+        view: &View,
+        method: &str,
+        data: Value,
+        timeout: std::time::Duration,
+    ) -> Result<Value, sodeck_plugin_protocol::ApiError> {
+        let revision = self
+            .ui_state()
+            .resource_view(&view.id)?
+            .busy_updates
+            .revision;
+        let reply = self.ui_plugin_call_observed(view, method, data, None, timeout)?;
+        self.ui_state().apply_metadata(
+            &view.id,
+            &reply["metadata"],
+            MetadataSource::Close(view, revision),
+        )?;
+        Ok(reply)
     }
     pub(crate) fn ui_create_view(
         &self,
@@ -286,9 +368,7 @@ impl AppCore {
         let task = {
             let ui = self.ui_state();
             let current = ui.resource_view(&view.id)?;
-            if current.context != view.context
-                || current.plugin_instance_id != view.plugin_instance_id
-            {
+            if !current.same_binding(view) {
                 return Err(self
                     .text(
                         "component.feedback.the.component.context.changed",
@@ -336,32 +416,10 @@ impl AppCore {
         window: &str,
         id: &str,
     ) -> Result<Value, sodeck_plugin_protocol::ApiError> {
-        let (view, candidate) = {
+        let (view, role) = {
             let state = self.workbench_state();
-            let ui = &state.ui;
-            let view = ui.view(id)?.clone();
-            let active = ui.workspaces[&view.context.workspace_id]
-                .view_window(id)
-                .as_deref()
-                == Some(window)
-                || ui.definitions[&view.definition_key].definition.container == "dialog"
-                    && state
-                        .workspaces
-                        .contains(window, &view.context.workspace_id);
-            let candidate = ui
-                .transfers
-                .values()
-                .any(|t| t.movement.target == window && t.views.iter().any(|v| v == id))
-                || state
-                    .workspaces
-                    .pending_for_workspace(window, &view.context.workspace_id)
-                    .is_some_and(|m| {
-                        m.workspace_id == view.context.workspace_id
-                            && ui.workspaces[&m.workspace_id]
-                                .host(&m.source)
-                                .is_ok_and(|h| h.contains(id))
-                    });
-            if !active && !candidate {
+            let view = state.ui.view(id)?.clone();
+            let Some(role) = state.mount_role(window, &view) else {
                 return Err(self
                     .text(
                         "component.feedback.the.component.does.not.belong.to.this.window",
@@ -369,25 +427,20 @@ impl AppCore {
                         "组件不属于此窗口",
                     )
                     .into());
-            }
-            (view, !active)
+            };
+            (view, role)
         };
+        // Serialize the default getView + token commit for this binding only.
+        // Never wait for another mount or plugin while holding workbench state.
+        let _mount = view.attaching.lock().unwrap();
+        let candidate = role != MountRole::Active;
         let token = self.next_id();
         if !candidate {
             self.ui_create_view(&view)?;
         }
         let data = self.ui_plugin_call(&view, "ui.getView", Value::Null)?;
-        let mut _workbench = self.workbench_state();
-        let crate::workbench::State { workspaces, ui, .. } = &mut *_workbench;
-        if !workspaces.contains(window, &view.context.workspace_id)
-            && !ui
-                .transfers
-                .values()
-                .any(|t| t.movement.target == window && t.views.contains(&view.id))
-            && workspaces
-                .pending_for_workspace(window, &view.context.workspace_id)
-                .is_none_or(|m| m.workspace_id != view.context.workspace_id)
-        {
+        let mut state = self.workbench_state();
+        if state.mount_role(window, &view).as_ref() != Some(&role) {
             return Err(self
                 .text(
                     "component.feedback.the.workspace.moved.or.closed.while.mounting",
@@ -397,12 +450,10 @@ impl AppCore {
                 .into());
         }
 
+        let ui = &mut state.ui;
         if self.is_closing()
             || ui.lifecycle.window_closing(window)
             || (!candidate && ui.lifecycle.view_frozen(&view.id))
-            || !ui.resource_view(id).is_ok_and(|v| {
-                v.context == view.context && v.plugin_instance_id == view.plugin_instance_id
-            })
         {
             return Err(self
                 .text(
@@ -413,16 +464,25 @@ impl AppCore {
                 .into());
         }
         if !candidate {
-            ui.update_metadata(id, &data["metadata"])?;
+            ui.apply_metadata(id, &data["metadata"], MetadataSource::Reply(&view))?;
         }
-        ui.surfaces
-            .retain(|_, s| s.window != window || s.view != id);
+        ui.surfaces.retain(|previous, surface| {
+            if surface.window != window || surface.view != id {
+                return true;
+            }
+            // A remount replaces the token before the old surface can detach.
+            self.shared_state
+                .remove_surface(window, previous, std::time::Instant::now());
+            false
+        });
         ui.surfaces.insert(
             token.clone(),
             Surface {
+                lifetime: SurfaceLifetime::default(),
                 window: window.into(),
                 view: id.into(),
                 ready: false,
+                changes: changes::Delivery::new(&self.view_deadlines, &token),
                 phase: if candidate {
                     SurfacePhase::Candidate
                 } else {
@@ -430,8 +490,13 @@ impl AppCore {
                 },
             },
         );
+        let view = ui.resource_view(id)?;
+        let mut capabilities = json!({"viewRead":true});
+        if ui.definitions[&view.definition_key].view_changes {
+            capabilities["viewChanged"] = json!(true);
+        }
         Ok(
-            json!({"inputEpoch":token,"surfaceId":token,"view":view,"data":data["data"],"readOnly":candidate,"connectionEnded":view.ended_target.is_some(),"capabilities":{"viewRead":true}}),
+            json!({"inputEpoch":token,"surfaceId":token,"view":view,"data":data["data"],"readOnly":candidate,"connectionEnded":view.ended_target.is_some(),"capabilities":capabilities}),
         )
     }
     pub fn ui_surface_ready(&self, window: &str, token: &str) -> Result<(), String> {
@@ -468,8 +533,9 @@ impl AppCore {
                 )
                 .into());
         }
-        let (view, _call) = {
-            let ui = self.ui_state();
+        let (view, _call, observe) = {
+            let state = self.workbench_state();
+            let ui = &state.ui;
             let surface = ui
                 .surfaces
                 .get(token)
@@ -486,20 +552,21 @@ impl AppCore {
                 return Err(self.text("component.feedback.the.limit.for.concurrent.read.only.page.queries.has.been.reached",&json!({}),"只读页面查询达到在途上限").into());
             }
             let call = view.calls.enter_localized(self.locale().language)?;
-            (view, call)
+            let observe = state.observation_token(&view) == Some(token);
+            (view, call, observe)
         };
-        let response = self.ui_plugin_call(&view, "ui.getView", json!({"read":query}))?;
+        let mut data = json!({"read":query});
+        if observe {
+            data["observe"] = json!(true);
+        }
+        let response = self.ui_plugin_call(&view, "ui.getView", data)?;
         let ui = self.ui_state();
         let current = ui
             .surfaces
             .get(token)
             .filter(|s| s.window == window && s.view == view.id)
             .and_then(|s| ui.resource_view(&s.view).ok())
-            .filter(|v| {
-                v.context == view.context
-                    && v.plugin_instance_id == view.plugin_instance_id
-                    && std::sync::Arc::ptr_eq(&v.creation, &view.creation)
-            });
+            .filter(|v| v.same_binding(&view));
         if current.is_none() {
             return Err(self.text("component.feedback.the.original.ui.or.context.expired.before.the.read.only.query.returned",&json!({}),"只读查询返回时原界面或上下文已失效").into());
         }
@@ -524,9 +591,11 @@ impl AppCore {
         }
         let (view, _call) = self.surface_call_admission(window, token)?;
         let response = self.ui_plugin_call(&view, "ui.event", event)?;
-        let changed = self
-            .ui_state()
-            .update_metadata(&view.id, &response["metadata"])?;
+        let changed = self.ui_state().apply_metadata(
+            &view.id,
+            &response["metadata"],
+            MetadataSource::Reply(&view),
+        )?;
         if changed {
             self.workspace_changed();
         }

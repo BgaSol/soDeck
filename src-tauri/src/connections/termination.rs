@@ -156,7 +156,7 @@ struct State {
 #[derive(Default)]
 pub(super) struct EndTracker {
     state: Mutex<State>,
-    pub changed: Notify,
+    changed: Notify,
 }
 impl EndTracker {
     pub fn request_stop(&self, intent: StopIntent) {
@@ -183,8 +183,6 @@ impl EndTracker {
                 state.omitted_evidence += 1;
             }
         }
-        drop(state);
-        self.changed.notify_one();
     }
     pub fn closed(&self) {
         let mut state = self.state.lock().unwrap();
@@ -195,6 +193,20 @@ impl EndTracker {
     pub fn complete(&self, node: usize) {
         self.state.lock().unwrap().completed.insert(node);
         self.changed.notify_waiters();
+    }
+    // One Client per SSH hop. disconnected and Drop both mark completion.
+    // A diagnostic alone is not proof that a hop has stopped.
+    pub fn ended(&self) -> bool {
+        !self.state.lock().unwrap().completed.is_empty()
+    }
+    pub async fn wait_end(&self) {
+        loop {
+            let wake = self.changed.notified();
+            if self.ended() {
+                return;
+            }
+            wake.await;
+        }
     }
     pub async fn completed(&self, node: usize) {
         loop {
@@ -382,6 +394,20 @@ mod tests {
             nodes: vec![n],
             omitted_nodes: 0,
         }
+    }
+    #[tokio::test]
+    async fn a_completed_jump_wakes_admission_and_survives_early_delivery() {
+        let end = EndTracker::default();
+        end.request_stop(StopIntent::Manual);
+        assert!(!end.ended());
+        let waiting = end.wait_end();
+        tokio::pin!(waiting);
+        tokio::select! {biased; _=&mut waiting=>panic!("intent is not completion"), _=tokio::task::yield_now()=>{}}
+        end.complete(1);
+        tokio::time::timeout(std::time::Duration::from_secs(1), waiting)
+            .await
+            .unwrap();
+        end.wait_end().await;
     }
     #[test]
     fn stop_order_and_cleanup_cannot_rewrite_the_original_end() {

@@ -354,8 +354,21 @@ impl BrowserState {
     pub fn metadata(&self) -> Value {
         json!(self.indexes.iter().map(|(k,i)|(k.name(),json!({"phase":i.phase,"revision":i.revision.to_string(),"count":i.rows.len(),"readCount":i.staged.len(),"complete":i.complete,"observedAt":i.observed_at,"error":i.error}))).collect::<BTreeMap<_,_>>())
     }
+    // Only a committed projection may become the anchor for the next refresh.
     pub fn page(
         &mut self,
+        language: sodeck_plugin_client::protocol::localization::Language,
+        engine: &Value,
+        state: &Value,
+        budget: usize,
+    ) -> Value {
+        let page = self.read_page(language, engine, state, budget);
+        self.last_page = page.clone();
+        page
+    }
+
+    pub fn read_page(
+        &self,
         language: sodeck_plugin_client::protocol::localization::Language,
         engine: &Value,
         state: &Value,
@@ -466,11 +479,9 @@ impl BrowserState {
             let mut state = state.clone();
             state["offset"] = json!(total - 1);
             state["anchor"] = Value::Null;
-            return self.page(language, engine, &state, budget);
+            return self.read_page(language, engine, &state, budget);
         }
-        let page = json!({"nodes":selected,"offset":offset,"total":total,"nextOffset":if offset+selected.len()<total{Some(offset+selected.len())}else{None},"revealed":state["revealTarget"],"signature":signature,"inlineAnchor":inline_anchor});
-        self.last_page = page.clone();
-        page
+        json!({"nodes":selected,"offset":offset,"total":total,"nextOffset":if offset+selected.len()<total{Some(offset+selected.len())}else{None},"revealed":state["revealTarget"],"signature":signature,"inlineAnchor":inline_anchor})
     }
     pub fn locate(
         &self,

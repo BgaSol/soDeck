@@ -20,10 +20,34 @@ const socket=net.createServer();await new Promise(r=>socket.listen(0,'127.0.0.1'
 const contexts=Object.fromEntries(['a','b','c'].map(view=>[view,{workspaceId:view,serverId:'server-'+view,connectionId:'connection-'+view,generation:1}]));
 const descriptions=Object.fromEntries(Object.keys(contexts).map(view=>[view,{name:view,protocol:'ssh',host:view==='a'?'10.0.0.187':view==='b'?'10.0.1.187':'db187.example.com',port:22,username:'ops'}]));
 const targetFaults=new Map(),targetStates=new Map(),targetCalls=[],targetGates=[];let gateTargets=false;
+const viewChanges=[];
+async function sidebarRead(viewId,read={action:'snapshot'},observe=true){
+  const request=async query=>{
+    const {data}=await peer.request('ui.getView',{viewId,context:contexts[viewId],data:{read:query,observe}});
+    assert(Buffer.byteLength(JSON.stringify(data))<=24*1024);
+    return data;
+  };
+  let data=await request(read);
+  const changeRevision=data.changeRevision;
+  if(data.part!==undefined){
+    const id=data.id;let text='';
+    for(;;){
+      assert.equal(data.id,id);assert.equal(data.offset,Buffer.byteLength(text));
+      text+=data.part;
+      if(data.next===null)break;
+      assert.equal(data.next,Buffer.byteLength(text));assert(data.next>data.offset);
+      data=await request({action:'part',id,offset:data.next});
+    }
+    data=JSON.parse(text);
+  }
+  if(read.action==='snapshot')assert.equal(changeRevision,data.revision);
+  return data;
+}
 function targetReply(view){const state=targetStates.get(view)??'connected',target=descriptions[view];return {context:contexts[view],state,closing:false,capabilities:state==='connected'?['exec','files']:[],targetSource:state==='connected'?'current':'lastConnected',target:{...target,endpoint:`${target.host.includes(':')?'['+target.host+']':target.host}:${target.port}`}};}
 const streams=new Map(),requests=[],releases=[],files=new Map(),batches=new Set(),failedBatches=new Set();let number=0,lost=true,peer,confirmUnknown=false,releaseGate;
 const bytes=Buffer.from('Architecture: x86_64\nCPU(s): 56\nThread(s) per core: 2\nCore(s) per socket: 14\nSocket(s): 2\nModel name: Intel(R) Xeon(R) Gold 5117 CPU @ 2.00GHz\nL3 cache: 38.5 MiB\nVirtualization: VT-x\n'),chunk={v:1,sequence:'1',source:'stdout',receivedAt:Date.now(),dataBase64:bytes.toString('base64')};
 peer=pluginPeer(path.join(root,manifest.entry),withProcessFacts((method,p)=>{
+  if(method==='ui.changed'){viewChanges.push(p);return {accepted:true,revision:p.revision};}
   if(method==='settings.get')return {values:{port:String(port)}};
   if(['logging.write','messages.publish'].includes(method))return {};
   if(method==='session.target.describe'){
@@ -160,6 +184,20 @@ try{
   await discoveryChecks();
   const targets=(await tool('sodeck_targets_list')).value.targets;assert.equal(targets.length,3);
   const sidebar={viewId:'a',viewType:'status',context:contexts.a};
+  const baseline=targetCalls.length,firstRead=await sidebarRead('a');
+  await assert.rejects(sidebarRead('a',{action:'config'}),{data:{code:'invalidParams'}});
+  await assert.rejects(peer.request('ui.getView',{viewId:'a',context:contexts.b,data:{read:{action:'snapshot'}}}),{data:{code:'staleContext'}});
+  await peer.request('connections.changed',{serverId:'server-b'});
+  await until(async()=>viewChanges.length,n=>n>0);
+  assert.deepEqual(viewChanges.map(change=>change.viewId),['a']);
+  const invalidated=await sidebarRead('a');
+  assert.equal(invalidated.needsObservation,true);assert.equal(invalidated.targetId,firstRead.targetId);
+  assert(BigInt(invalidated.changeRevision)>BigInt(firstRead.changeRevision));
+  assert.equal(targetCalls.length,baseline,'global invalidation and sidebar reads never describe targets');
+  await peer.request('ui.event',{...sidebar,data:{action:'refreshTarget'}});
+  await peer.request('ui.event',{...sidebar,data:{action:'refreshTarget'}});
+  assert.equal((await sidebarRead('a')).target.availability,'ready');
+  assert.equal(targetCalls.length,baseline+1,'only the visible target was described once');
   await peer.request('ui.createView',sidebar);assert.equal((await tool('sodeck_targets_list')).value.targets.length,3,'the sidebar reuses its background target');
   await assert.rejects(peer.request('ui.createView',{viewId:'old-page',viewType:'operations',context:contexts.a}),/未知视图/);
   let target=targets.find(t=>t.workspaceId==='a').targetId;
@@ -209,15 +247,15 @@ try{
   assert(!('stdout' in original.output)&&!('stderr' in original.output)&&!('previewEncoding' in original.output));assert.deepEqual(Buffer.from(original.output.chunks[0].dataBase64,'base64'),bytes);assert.equal(original.output.nextCursor,done.output.nextCursor);
   const outputPath=path.join(diagnostic.directory,'output.jsonl');fs.renameSync(outputPath,outputPath+'.held');
   const noBody=(await tool('sodeck_task_get',{taskId:start.taskId,detail:true,outputMode:'none'})).value;assert.equal(noBody.done,true);
-  const uiFacts=(await peer.request('ui.event',{viewId:'a',data:{action:'task',taskId:start.taskId,outputMode:'none'}})).data;
+  const uiFacts=await sidebarRead('a',{action:'task',taskId:start.taskId,outputMode:'none'});
   assert.equal(uiFacts.done,true);assert(!('output' in uiFacts));assert.equal(uiFacts.outputInfo.savedBytes,done.output.savedBytes,'sidebar facts do not read the missing evidence file');
   const readFailure=await tool('sodeck_task_get',{taskId:start.taskId});assert.equal(readFailure.error,true);assert.equal(readFailure.value.error.code,'evidenceReadFailed');assert.equal(readFailure.value.task.revision,done.revision);assert(!('task' in readFailure.value.error));assert(!('input' in readFailure.value.task));
   const startReadFailure=await tool('sodeck_exec_start',{...input,waitMs:20000});assert.equal(startReadFailure.error,true);assert.equal(startReadFailure.value.task.taskId,start.taskId);assert.equal(startReadFailure.value.task.revision,done.revision);assert.equal(requests.length,interactionRequests+1);
   const detailFailure=await tool('sodeck_task_get',{taskId:start.taskId,detail:true});assert.equal(detailFailure.value.task.input.command,'collect');fs.renameSync(outputPath+'.held',outputPath);
-  const detail=(await peer.request('ui.event',{viewId:'a',data:{action:'task',taskId:start.taskId,cursor:'0'}})).data;
-  assert.equal(detail.output.stdout,bytes.toString());assert.equal(detail.input.command,'collect');
-  for(const options of [{outputMode:'full'},{outputMode:'none',cursor:'0'},{outputMode:'none',tail:false},{waitMs:0},{sinceRevision:'1'},{detail:true},{tail:true,cursor:'0'}])await assert.rejects(peer.request('ui.event',{viewId:'a',data:{action:'task',taskId:start.taskId,...options}}),/参数无效|不能组合|仅支持/);
-  await assert.rejects(peer.request('ui.event',{viewId:'b',data:{action:'task',taskId:start.taskId}}),/任务不属于当前服务器连接/);
+  const detail=await sidebarRead('a',{action:'task',taskId:start.taskId,cursor:'0'});
+  assert.equal(detail.output.stdout,bytes.toString());assert.equal(uiFacts.input.command,'collect');assert(!('input' in detail));
+  for(const options of [{outputMode:'full'},{outputMode:'none',cursor:'0'},{outputMode:'none',tail:false},{waitMs:0},{sinceRevision:'1'},{detail:true},{tail:true,cursor:'0'}])await assert.rejects(sidebarRead('a',{action:'task',taskId:start.taskId,...options}),/参数无效|不能组合|仅支持/);
+  await assert.rejects(sidebarRead('b',{action:'task',taskId:start.taskId}),/任务不属于当前服务器连接/);
   assert.deepEqual((await tool('sodeck_task_get',{taskId:start.taskId})).value,done,'released task evidence remains queryable');
   assert.equal((await tool('sodeck_task_get',{taskId:start.taskId,cursor:'1'})).error,true);
   const textResult=(await tool('sodeck_task_get',{taskId:start.taskId,outputMode:'text'})).value;
@@ -270,10 +308,13 @@ try{
   await assert.rejects(peer.request('ui.event',{viewId:'a',data:{action:'cancel',taskId:other.taskId}}),/任务不属于当前服务器连接/,'UI cancellation must use the same target scope as reads');
   await tool('sodeck_task_cancel',{taskId:other.taskId});
   await until(async()=>(await tool('sodeck_task_get',{taskId:other.taskId})).value,s=>s.done);
+  const beforeAdmission=await sidebarRead('a');
   const hang=(await tool('sodeck_exec_start',{...input,requestId:'hang',command:'hang'})).value;
+  const changedAfter=async revision=>until(async()=>viewChanges.some(p=>p.viewId==='a'&&BigInt(p.revision)>BigInt(revision)),Boolean);
+  await changedAfter(beforeAdmission.changeRevision);
   await until(async()=>(await tool('sodeck_task_get',{taskId:hang.taskId})).value,s=>s.native.state==='running');
-  const live=(await peer.request('ui.event',{viewId:'a',data:{action:'task',taskId:hang.taskId,tail:true}})).data;
-  assert.equal(live.output.stdout,bytes.toString());assert.equal(live.finishedAt,null);
+  const live=await sidebarRead('a',{action:'task',taskId:hang.taskId,tail:true});
+  assert.equal(live.output.stdout,bytes.toString());assert.equal((await sidebarRead('a',{action:'task',taskId:hang.taskId,outputMode:'none'})).finishedAt,null);
   assert.equal((await tool('sodeck_task_get',{taskId:hang.taskId,outputMode:'text',waitMs:20000})).value.wait.reason,'output');
   await peer.request('ui.createView',sidebar);assert.equal((await tool('sodeck_targets_list')).value.targets.length,3);assert.equal((await tool('sodeck_task_get',{taskId:hang.taskId})).value.done,false,'remounting the existing sidebar keeps background operations');
   assert((await peer.request('ui.getView',sidebar)).data.tasks.some(task=>task.taskId===hang.taskId),'the sidebar sees the same operation');
@@ -281,9 +322,9 @@ try{
     const recent=(await tool('sodeck_exec_start',{...input,requestId:'recent-'+i,command:'collect'})).value;
     await until(async()=>(await tool('sodeck_task_get',{taskId:recent.taskId})).value,s=>s.done);
   }
-  const history=(await peer.request('ui.getView',{viewId:'a'})).data.tasks;
-  assert(history.length>0&&history.length<=50);assert(Buffer.byteLength(JSON.stringify(history))<=40*1024+50);assert.equal(history[0].taskId,hang.taskId,'active operations remain visible beyond the recent record limit');
-  assert(!('input' in history[0])&&!('directory' in history[0]));assert((await peer.request('ui.getView',{viewId:'a'})).data.recordCount>50);
+  const history=(await sidebarRead('a')).tasks;
+  assert.equal(history.length,50);assert(Buffer.byteLength(JSON.stringify(history))>24*1024);assert.equal(history[0].taskId,hang.taskId,'active operations remain visible beyond the recent record limit');
+  assert(!('input' in history[0])&&!('directory' in history[0]));assert((await sidebarRead('a')).recordCount>50);
   const firstPage=(await tool('sodeck_tasks_list',{targetId:target,limit:20})).value;assert.equal(firstPage.tasks.length,20);assert(firstPage.hasMore);assert.equal(firstPage.counts.active,1);for(const row of firstPage.tasks){assert.equal(row.serverId,'server-a');for(const k of ['input','context','directory','output','outputInfo','file'])assert(!(k in row));assert(row.createdAt>0);}
   const inserted=(await tool('sodeck_exec_start',{...input,requestId:'inserted',command:'collect'})).value;await until(async()=>(await tool('sodeck_task_get',{taskId:inserted.taskId})).value,s=>s.done);
   let next=firstPage,all=[...next.tasks];while(next.hasMore){next=(await tool('sodeck_tasks_list',{targetId:target,limit:20,cursor:next.nextCursor})).value;all.push(...next.tasks);}
@@ -326,11 +367,17 @@ try{
   const failing=(await tool('sodeck_exec_start',{...input,requestId:'final-save-fail',command:'final-save-fail',waitMs:0})).value;await until(async()=>typeof releaseGate==='function',Boolean);
   const finalizing=(await tool('sodeck_task_get',{taskId:failing.taskId,detail:true,outputMode:'none'})).value;assert.equal(finalizing.phase,'finalizing');assert.equal(finalizing.done,false);assert.equal(finalizing.evidence.complete,false);
   assert.equal((await tool('sodeck_task_cancel',{taskId:failing.taskId})).value.cancelRequested,false);
+  const beforeFinish=await sidebarRead('a');
   blockMetadata(finalizing.directory);releaseGate({releaseRequested:true,resourceReleased:true,status:processFacts({workerFinished:true,state:'completed'})});const failed=await until(async()=>(await tool('sodeck_task_get',{taskId:failing.taskId,outputMode:'none'})).value,s=>s.done);assert.equal(failed.evidence.state,'failed');assert.equal(failed.evidence.complete,false);assert.equal(failed.resourceReleased,true);
   restoreMetadata(finalizing.directory);assert.deepEqual((await tool('sodeck_task_get',{taskId:failing.taskId,outputMode:'none'})).value,failed);assert.equal(JSON.parse(fs.readFileSync(path.join(finalizing.directory,'metadata.json'))).phase,'finalizing','failed final save leaves last valid disk facts');
+  await changedAfter(beforeFinish.changeRevision);
+  assert.equal((await sidebarRead('a')).tasks.find(item=>item.taskId===failing.taskId).done,true,'final status wakes the sidebar after output has stopped');
   const huge=(await tool('sodeck_exec_start',{...input,requestId:'large-error',command:'large-error '+ '\\'.repeat(16000)})).value;
   const hugeResult=await until(async()=>(await tool('sodeck_task_get',{taskId:huge.taskId})).value,s=>s.done);assert.equal(hugeResult.native.error.detailsAvailable,true);assert.equal(hugeResult.native.error.code,-32000);
   const hugeDetail=await tool('sodeck_task_get',{taskId:huge.taskId,detail:true,outputMode:'none'});assert.equal(hugeDetail.error,true);assert.equal(hugeDetail.value.error.code,'resourceLimit');assert.equal(hugeDetail.value.error.taskId,huge.taskId);
+  const sidebarDetail=await sidebarRead('a',{action:'task',taskId:huge.taskId,outputMode:'none'});
+  assert.equal(sidebarDetail.input.command,'large-error '+'\\'.repeat(16000));
+  assert.equal(sidebarDetail.revision,hugeResult.revision);
   const hugeAgain=(await tool('sodeck_task_get',{taskId:huge.taskId,outputMode:'none'})).value;assert.equal(hugeAgain.revision,hugeResult.revision);assert.equal(hugeAgain.done,true);assert.equal(hugeAgain.native.error.code,-32000);
   const unknown=(await tool('sodeck_exec_start',{...input,requestId:'unknown',command:'unknown'})).value;await until(async()=>(await tool('sodeck_task_get',{taskId:unknown.taskId,outputMode:'none'})).value,s=>s.native.admission==='unknown');
   await tool('sodeck_task_cancel',{taskId:unknown.taskId});assert.equal((await tool('sodeck_exec_start',{...input,requestId:'unknown',command:'unknown'})).value.taskId,unknown.taskId);assert.equal((await tool('sodeck_exec_start',{...input,requestId:'must-not-replay',command:'collect'})).value.error.code,'resourceBusy');assert.equal(requests.filter(p=>p.command==='unknown').length,1);

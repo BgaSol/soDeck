@@ -110,7 +110,7 @@ impl CoreUpdater {
         handle: &tauri::AppHandle<R>,
         core: &Arc<AppCore>,
     ) -> Result<Option<CoreCheck>, String> {
-        let root = core.snapshot().data_directory.join("updates/core");
+        let root = core.store.lock().unwrap().root.join("updates/core");
         let metadata = root.join("metadata.json");
         if !metadata.exists() {
             return Ok(None);
@@ -188,7 +188,7 @@ impl CoreUpdater {
         }))
     }
     fn cleanup_cache(&self, core: &AppCore) {
-        let root = core.snapshot().data_directory.join("updates/core");
+        let root = core.store.lock().unwrap().root.join("updates/core");
         let prepared = self.prepared().map(|p| p.path);
         if let Ok(entries) = fs::read_dir(&root) {
             for entry in entries.flatten() {
@@ -323,7 +323,7 @@ impl CoreUpdater {
         }
         let client = client.for_component(core, CORE_ID);
         core.update_phase(CORE_ID, "downloading", None);
-        let root = core.snapshot().data_directory.join("updates/core");
+        let root = core.store.lock().unwrap().root.join("updates/core");
         let name = format!("prepared-{}", core.next_id());
         let directory = root.join(&name);
         fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
@@ -361,7 +361,7 @@ impl CoreUpdater {
             // State publication is part of the same commit observed by close admission.
             core.core_prepared(Some(info));
             drop(mutation);
-            core.changed();
+            core.updates_changed();
             Ok(())
         })();
         core.network_failure(CORE_ID, client.network.retryable_failure());

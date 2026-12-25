@@ -165,7 +165,12 @@ impl AppCore {
         }
         let state = {
             let _commit = self.locale_commit.lock().unwrap();
-            self.store.lock().unwrap().set_language(language)?;
+            let saved = self.store.lock().unwrap().set_language(language);
+            if let Err(error) = saved {
+                drop(_commit);
+                self.application_changed();
+                return Err(error);
+            }
             let next = detected(language);
             let mut locale = self.locale.lock().unwrap();
             Self::replace_locale(&mut locale, next);
@@ -174,6 +179,9 @@ impl AppCore {
             self.update_language_owners(state.language);
             state
         };
+        for instance in self.instances.lock().unwrap().values() {
+            instance.wake();
+        }
         self.event("core-locale-changed", serde_json::json!(state));
         Ok(state)
     }

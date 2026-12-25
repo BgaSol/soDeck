@@ -50,6 +50,9 @@ impl AppCore {
         } = &mut *state;
         commands.lost_host(window, ui);
         ui.lifecycle.hosts.remove(window);
+        for op in ui.lifecycle.operations.values_mut() {
+            op.delivery.received(window);
+        }
         let surfaces: Vec<_> = ui
             .surfaces
             .iter()
@@ -65,6 +68,7 @@ impl AppCore {
         let Some(lost) = workspaces.windows.get(window).cloned() else {
             return;
         };
+        let mut changed_operations = Vec::new();
         if window == "main"
             && self.is_closing()
             && ui
@@ -85,15 +89,27 @@ impl AppCore {
                 o.error = Some("主窗口已消失，尚未开始释放的退出已取消".into());
                 o.ended_at = Some(crate::core::now());
                 o.revision += 1;
+                changed_operations.push(o.id.clone());
             }
+            let restored: Vec<_> = changed_operations
+                .iter()
+                .flat_map(|id| ui.lifecycle.release_adopted(id))
+                .collect();
+            changed_operations.extend(restored);
+            ui.resume_busy_updates();
             self.set_closing(false);
         }
+        let mut reports = vec![];
         if self.is_closing()
             || ui.lifecycle.operations.values().any(|o| {
                 o.phase == Phase::Finalizing && matches!(&o.target,Target::Window{id} if id==window)
             })
         {
-            let mut reports = vec![];
+            let missing = self.text(
+                "close.windowMissing",
+                &json!({}),
+                "窗口已消失，输入无法确认",
+            );
             for op in ui
                 .lifecycle
                 .operations
@@ -102,25 +118,41 @@ impl AppCore {
             {
                 op.inputs.insert(
                     window.into(),
-                    Some(json!({"unconfirmed":true,"error":"窗口已消失，未同步输入无法确认"})),
+                    Some(json!({"unconfirmed":true,"error":missing})),
                 );
+                if op.phase == Phase::Deciding && op.decision.is_none() {
+                    // A decision displayed before the host was lost no longer
+                    // covers the current input state.
+                    let error = format!("{window}：{missing}");
+                    op.error = Some(match op.error.take() {
+                        Some(previous) => format!("{previous}；{error}"),
+                        None => error,
+                    });
+                    op.decision_revision += 1;
+                }
                 if op.window == window {
                     op.window = "main".into();
                 }
                 op.revision += 1;
                 reports.push((op.id.clone(), op.input_round));
             }
-            drop(state);
-            for (id, round) in reports {
-                let _ = self.close_report_inputs(
-                    window,
-                    &id,
-                    round,
-                    json!({"unconfirmed":true,"error":"窗口已消失，输入无法确认"}),
-                );
+            if !reports.is_empty() {
+                ui.lifecycle.lost_hosts.insert(window.into());
             }
-            self.workspace_changed();
-            return;
+            // Before cleanup, the user may still cancel. Recover the host under
+            // the existing reservation so no later close awaits a dead window.
+            let recover = window != "main"
+                && ui.lifecycle.operations.values().any(|op| {
+                    matches!(op.target, Target::Application { .. })
+                        && op.adopted_by.is_none()
+                        && matches!(op.phase, Phase::Preparing | Phase::Deciding)
+                });
+            if !recover {
+                drop(state);
+                self.report_missing_host(window, reports);
+                self.workspace_changed();
+                return;
+            }
         }
         let moves: Vec<_> = ui
             .transfers
@@ -142,6 +174,7 @@ impl AppCore {
         for o in ui.lifecycle.operations.values_mut().filter(|o| {
             !o.phase.terminal()
                 && o.adopted_by.is_none()
+                && !matches!(o.target, Target::Application { .. })
                 && (o.window == window || o.inputs.contains_key(window))
         }) {
             if matches!(o.phase, Phase::Preparing | Phase::Deciding)
@@ -155,6 +188,8 @@ impl AppCore {
             } else {
                 if o.configuration_apply.is_some() {
                     o.cancel = true;
+                    o.revision += 1;
+                    changed_operations.push(o.id.clone());
                     continue;
                 }
                 continuing.extend(
@@ -168,7 +203,9 @@ impl AppCore {
                 o.window = "main".into();
             }
             o.revision += 1;
+            changed_operations.push(o.id.clone());
         }
+        ui.resume_busy_updates();
         let mut recovered = vec![];
         for workspace in &lost.workspace_ids {
             let target = workspaces
@@ -249,6 +286,10 @@ impl AppCore {
         }
         self.sync_shared_ui_locked(ui);
         drop(state);
+        self.report_missing_host(window, reports);
+        for id in changed_operations {
+            self.close_changed(&id);
+        }
         self.connections.cancel_window(window);
         self.log(
             None,
@@ -269,5 +310,15 @@ impl AppCore {
             },
         );
         self.workspace_changed();
+    }
+
+    fn report_missing_host(self: &Arc<Self>, window: &str, reports: Vec<(String, u64)>) {
+        for (id, round) in reports {
+            // The unconfirmed report is already in the slot. Use the ordinary
+            // completion check to advance only when every host has answered.
+            let _ = self.close_report_inputs(window, &id, round, json!({}));
+            // Outside the input phases close_report_inputs returns early.
+            self.close_changed(&id);
+        }
     }
 }

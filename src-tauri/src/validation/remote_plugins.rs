@@ -288,12 +288,19 @@ pub(super) async fn roundtrip(
     let batch = core.ui_event("main", &token, json!({"action":"startBatch","parameters":{"kind":"download","inputId":input["inputId"],"single":true,"roots":[remote]}}))?;
     wait("原生文件下载", || {
         let page = core
-            .ui_event("main", &token, json!({"action":"readTasks"}))
+            .ui_read("main", &token, json!({"action":"readTasks"}))
             .ok()?;
-        let value = page["tasks"]
+        // Earlier files packages return the mount payload with a nested task page.
+        let tasks = &page["tasks"];
+        let value = tasks
+            .get("tasks")
+            .unwrap_or(tasks)
             .as_array()?
             .iter()
             .find(|v| v["id"] == batch["batchId"])?;
+        if value["awaitingReceipt"] == true {
+            return None;
+        }
         match value["state"].as_str()? {
             "completed" => Some(Ok(())),
             "failed" | "partial" | "needsReview" => Some(Err(format!("下载未完成：{value}"))),

@@ -9,8 +9,101 @@ if(!process.env.SODECK_TEST_SSH_PORT){const run=spawnSync(process.execPath,['scr
 const build=spawnSync('cargo',['build','--manifest-path','src-tauri/Cargo.toml','--features','test-fixtures','--locked','--bin','catalog-fixture'],{stdio:'inherit',windowsHide:true});if(build.status!==0)throw new Error('Core fixture build failed');
 const directory=fs.mkdtempSync(path.join(os.tmpdir(),'sodeck-communication-'));for(const name of ['cwd-a','cwd-b','manual'])fs.mkdirSync(path.join(directory,name));
 const packages=Object.fromEntries(['TERMINAL','FILES','SYSTEM_STATUS'].map(name=>{const directory=process.env['SODECK_TEST_'+name+'_PLUGIN'];assert(directory,'missing '+name+' package');const m=JSON.parse(fs.readFileSync(path.join(directory,'plugin.json'),'utf8'));return [m.id,directory];}));
+// Isolate status from file/terminal activity so every workbench snapshot here
+// is attributable. Only the browser clock advances. The SDK, core and plugin
+// process run their real request/response paths.
+async function verifyStatusReads() {
+  const id = 'sodeck.system-status';
+  const isolated = await createComponentWorkbench(path.join(directory, 'status'), {[id]:packages[id]});
+  const {call, requests, errors} = isolated;
+  try {
+    await call('fixture_load_plugin', {directory:packages[id]});
+    const {revision} = await call('server_catalog');
+    const saved = await call('change_catalog', {revision, change:{op:'saveServer', draft:{
+      name:'Status', host:'fixture.invalid', port:22, username:'ops', route:[],
+      authentication:{type:'password', secret:{action:'clear'}}
+    }}});
+    const page = await isolated.pageFor('main');
+    const now = Date.now();
+    await page.clock.install({time:now});
+    await page.clock.pauseAt(now + 2000);
+    await call('workspace_fixture_open', {serverId:saved.selectedId,connectionId:'status',endpoint:'ops@fixture.invalid:22'});
+    await page.evaluate(() => manager.refresh());
+    const operations = op => requests.filter(r => r.command === 'component_ui' && r.args.operation === op);
+    const idle = () => page.evaluate(() => [...manager.components.shells.values()].every(shell =>
+      [...shell.surfaces.values()].every(s => s.mounted && !s.readPending)));
+    await isolated.wait(async () => {
+      await page.clock.runFor(32);
+      return operations('read').some(r => r.args.args.query.kind === 'filesystems') && await idle();
+    }, 'initial status projection');
+    requests.length = 0;
+    await page.clock.runFor(300000);
+    assert.equal(operations('read').length, 0);
+    assert.equal(operations('event').length, 0);
+    assert.equal(operations('snapshot').length, 0);
+    await page.evaluate(() => manager.setHostVisible(false));
+    await page.clock.runFor(300000);
+    assert.equal(operations('read').length, 0);
+    const roots = () => operations('read').filter(r=>r.args.args.query.action==='snapshot');
+    await page.evaluate(() => manager.setHostVisible(true));
+    await isolated.wait(async () => {
+      await page.clock.runFor(32);
+      return roots().length && await idle();
+    }, 'resume visible status');
+    assert.equal(roots().length,1);
+    await page.evaluate(() => window.emitTestEvent('tauri://focus'));
+    await isolated.wait(async()=>roots().length>=2 && await idle(),'window reactivation');
+    assert.equal(roots().length,2);
+    // Replace a Surface while its host is waiting for each asynchronous mount step.
+    // Hold the real reply, including the token already allocated by the core.
+    for (const step of ['attach','settings_for_surface','ready']) {
+      requests.length=0;
+      await page.evaluate(step=>{
+        const c=manager.components, shell=[...c.shells.values()][0], id=[...shell.surfaces.keys()][0];
+        const replace=()=>{
+          c.removeSurface(shell.surfaces.get(id));
+          shell.surfaces.delete(id);
+          c.paint(shell);
+        };
+        window.race={};
+        const call=c.call;
+        c.call=async(command,args)=>{
+          if ((args?.operation??command)!==step) return call(command,args);
+          c.call=call;
+          const result=await call(command,args);
+          const previous=shell.surfaces.get(id);
+          race.token=step==='attach'?result.surfaceId:previous.token;
+          replace();
+          race.previous=previous;
+          return result;
+        };
+        replace();
+      },step);
+      await isolated.wait(async()=>{
+        await page.clock.runFor(32);
+        return roots().length && await idle();
+      },'replacement during '+step);
+      const old=await page.evaluate(()=>({
+        token:race.token, mounted:!!race.previous.mounted, retained:manager.components.shared.bindings.has(race.token),
+        live:manager.components.shared.bindings.size
+      }));
+      assert.equal(old.mounted,false);
+      assert(old.token,step);
+      assert.equal(old.retained,false);
+      assert.equal(old.live,1);
+      assert.equal(operations('detach').filter(r=>r.args.args.surfaceId===old.token).length,1);
+      assert.equal(roots().length,1);
+      assert.notEqual(roots()[0].args.args.surfaceId,old.token);
+    }
+    assert.deepEqual(errors, []);
+    console.log('Five virtual minutes each visible and hidden with stable status: zero reads, events or workbench refreshes. One root read per recovery.');
+  } finally {
+    await isolated.close();
+  }
+}
 const harness=await createComponentWorkbench(directory,packages);const {call,pageFor,errors,requests,wait}=harness;
 try{
+ await verifyStatusReads();
  for(const directory of Object.values(packages))await call('fixture_load_plugin',{directory});
  if(process.platform==='win32'){const settings=await call('settings_page',{pluginId:'sodeck.terminal',pageId:'appearance'});await call('save_settings',{pluginId:'sodeck.terminal',pageId:'appearance',input:{requestId:'osc-host',definitionToken:settings.definitionToken,baseRevision:settings.revision,values:{...settings.values,directoryMode:'manual',directoryReportHost:os.hostname()}}});}
  const catalog=await call('server_catalog');const saved=await call('change_catalog',{revision:catalog.revision,change:{op:'saveServer',draft:{name:'组件联动验收',host:'127.0.0.1',port:Number(process.env.SODECK_TEST_SSH_PORT),username:process.env.SODECK_TEST_SSH_USER,authentication:{type:'privateKey',privateKeyPath:process.env.SODECK_TEST_SSH_KEY,secret:{action:'clear'}},route:[]}}});await call('connection',{command:{op:'start',serverId:saved.selectedId}});

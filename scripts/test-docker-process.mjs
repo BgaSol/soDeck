@@ -66,7 +66,8 @@ peer=pluginPeer(path.join(root,manifest.entry),withProcessFacts(async(method,p)=
   if(method==='settings.get')return {values:{refreshSeconds:'30',showLogMinimap:true}};
   if(method==='session.target.describe')return {state:'connected',context,targetSource:'current',target:{name:'host',protocol:'ssh',host:'host',port:22,endpoint:'host:22',username:'ops'},closing:false,capabilities:['exec','files']};
   if(method==='logging.write'||method==='messages.publish'){diagnostics.push({method,...p});return {};}
-  if(method==='ui.updateView')return {};
+  if(method==='ui.updateView'){metadata.push(p);return {};}
+  if(method==='ui.changed'){changes.push(p);return {accepted:true,revision:p.revision};}
   if(method==='ui.openView')return {viewId:'opened'};
   if(method==='session.process.start'){
     let old=streamRequests.find(r=>r.operationId===p.operationId);if(old){const {processId,...original}=old;assert.deepEqual(p,original);}else{
@@ -99,6 +100,7 @@ peer=pluginPeer(path.join(root,manifest.entry),withProcessFacts(async(method,p)=
   if(method==='session.exec.release'){tasks.delete(p.taskId);return {};}
   throw new Error('Unexpected core call: '+method);
 }));
+const metadata=[],changes=[];
 const request=async(method,viewId,extra={})=>{
    if(method==='ui.event'&&['openTerminal','operate','tunnel.create','tunnel.reveal','openLogs'].includes(extra.data?.action)){
      const current=(await peer.request('ui.getView',{viewId,context})).data;
@@ -114,11 +116,18 @@ try{
   await request('ui.createView','browser',{viewType:'browser'});let browser=await idle('browser');assert.equal(browser.state,'ready');
   const completed=await until(()=>state('browser'),s=>s.indexes.container.complete&&!s.tree.nodes.find(n=>n.key==='category:container')?.loading);
   assert(completed.tree.nodes.some(n=>n.composeProject==='web'&&n.composeLocation?.path),'completed index updates its cached tree without a navigation event');
-  const initialPage=(await request('ui.event','browser',{data:{action:'browser.page',status:'abnormal',query:'中文'}})).data;
+  const read=(data,viewId='browser')=>request('ui.getView',viewId,{data:{read:data,observe:true}}).then(r=>r.data);
+  const beforeReads=commands.length, start=await read({action:'snapshot'});
+  assert.equal(start.revision,start.changeRevision);
+  const initialPage=await read({action:'browser.page',status:'abnormal',query:'中文'});
+  assert.deepEqual((await read({action:'snapshot'})).tree,start.tree,'read-only tree paging cannot replace navigation anchors');
+  await assert.rejects(read({action:'browser.load',branchKind:'image'}),/未知/);
+  assert.equal(commands.length,beforeReads,'local reading must not issue Docker commands');
   assert(initialPage.nodes.some(n=>n.resource?.id===id));
   const project=initialPage.nodes.find(n=>n.composeProject==='web');assert(project);assert.equal(project.composeLocation.path,windows?'C:\\compose':'/srv/compose');
   const follow={action:'compose.follow',project:'web',observationRevision:project.observationRevision,publicationId:'00000000-0000-4000-8000-000000000001',engineId:browser.engine.id,endpoint:browser.endpoint,expectedContext:context,scopeEpoch:browser.scopeEpoch};
-  await request('ui.event','browser',{data:follow});await until(()=>state('browser'),s=>s.directoryPublication?.state==='succeeded');assert.equal(directoryWrites.length,1,'lost reply queries the original directory publication');assert.equal(directoryWrites[0].value.filesystemView,'session-default');
+  await request('ui.event','browser',{data:follow});await until(()=>state('browser'),s=>s.directoryPublication?.state==='succeeded');await until(async()=>changes,c=>c.some(v=>v.viewId==='browser'&&BigInt(v.revision)>BigInt(start.changeRevision)));
+  assert.equal(directoryWrites.length,1,'lost reply queries the original directory publication');assert.equal(directoryWrites[0].value.filesystemView,'session-default');
   await request('ui.event','browser',{data:follow});assert.equal(directoryWrites.length,1);
   await assert.rejects(request('ui.event','browser',{data:{...follow,engineId:'other'}}),/身份/);
   await request('ui.event','browser',{data:{...follow,publicationId:'00000000-0000-4000-8000-000000000002'}});await until(()=>state('browser'),s=>s.directoryPublication?.state==='succeeded');assert.equal(directoryWrites.length,2,'explicit same directory publishes a fresh ID');
@@ -128,6 +137,8 @@ try{
   const terminal={action:'openTerminal',requestId:'terminal-once',shell};
   await request('ui.event','detail',{data:terminal});await request('ui.event','detail',{data:terminal});
   const terminalResult=await until(async()=>(await request('ui.getView','detail')).data,v=>v.terminal?.status==='completed');
+  await until(async()=>metadata,values=>values.some(p=>p.viewId==='detail'&&p.metadata.busy===false));
+  assert(metadata.every(p=>Object.keys(p.metadata).join(',')==='busy'),'preserve localized titles');
   assert.equal(terminalResult.terminal.viewId,'terminal-terminal-once');assert.equal(submissions.length,1,'lost submit receipt must query the original intent');
   assert.equal(submissions[0].name,'terminal.open.v1');assert.equal(submissions[0].sourceViewId,'detail');
   const launch=submissions[0].payload;assert.equal(launch.directoryIntegration,'off');assert.deepEqual(programs.get(launch.launch.command).removeEnv,['DOCKER_HOST','DOCKER_CONTEXT','DOCKER_TLS_VERIFY','DOCKER_CERT_PATH','DOCKER_API_VERSION']);assert.equal(programs.get(launch.launch.command).checks[0].expectedStdout,'engine');assert(launch.launch.command.includes(id));assert(programs.get(launch.launch.command).argv.includes(shell));
@@ -282,9 +293,15 @@ try{
   await request('ui.createView','browser2',{viewType:'browser'});await idle('browser2');await request('ui.createView','browser3',{viewType:'browser'});await idle('browser3');holdPull=true;streamConfirmed=false;
   await request('ui.event','browser',{data:await pullInput('browser','public/a')});await until(()=>state('browser'),s=>s.pull?.state==='running');await request('ui.event','browser2',{data:await pullInput('browser2','public/b')});await until(()=>state('browser2'),s=>s.pull?.state==='running');await assert.rejects(request('ui.event','browser3',{data:await pullInput('browser3','public/c')}),/两个镜像拉取/);
   await assert.rejects(request('ui.event','browser',{data:{action:'setEndpoint',endpoint:'unix:///run/other.sock'}}),/镜像拉取/);
-  await request('ui.event','browser',{data:{action:'browser.visibility',visible:false}});assert.equal((await state('browser')).pull.state,'running','hiding the sidebar keeps its pull');await request('ui.event','browser',{data:{action:'pull.cancel'}});await until(()=>state('browser'),s=>s.pull?.state==='unknown');
+  await request('ui.event','browser',{data:{action:'browser.visibility',visible:false}});
+  const hiddenPull=await read({action:'snapshot'});
+  assert.equal(hiddenPull.pull.state,'running','hiding the sidebar keeps its pull');
+  await new Promise(resolve=>setTimeout(resolve,650));
+  assert.equal((await read({action:'snapshot'})).changeRevision,hiddenPull.changeRevision,'identical process watermarks cannot advance the view');
+  await request('ui.event','browser',{data:{action:'pull.cancel'}});await until(()=>state('browser'),s=>s.pull?.state==='unknown');
+  await assert.rejects(read({action:'browser.tasks',offset:0,expectedRevision:hiddenPull.changeRevision}),/revisionExpired/);
   await request('ui.disposeView','browser2');await request('ui.disposeView','browser3');
-  const taskPage=(await request('ui.event','browser',{data:{action:'browser.tasks',offset:0}})).data;assert(taskPage.rows.length>0);assert(Buffer.byteLength(JSON.stringify(await state('browser')))<24*1024);
+  const taskPage=await read({action:'browser.tasks',offset:0});assert(taskPage.rows.length>0);assert(Buffer.byteLength(JSON.stringify(await state('browser')))<24*1024);
   await request('ui.disposeView','browser');
   await until(async()=>streams.size,n=>n===0);
   await assert.rejects(state('detail'),/关闭/);

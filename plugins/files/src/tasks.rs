@@ -15,6 +15,8 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+mod read;
+
 pub struct Tasks {
     inner: Arc<Inner>,
 }
@@ -23,13 +25,16 @@ struct Inner {
     directory: PathBuf,
     sequence: AtomicU64,
     queue: Mutex<Queue>,
+    finished: Box<dyn Fn(&str, &Tasks) + Send + Sync>,
     wake: Condvar,
 }
 #[derive(Default)]
 struct Queue {
     batches: HashMap<String, Arc<Batch>>,
-    waiting: VecDeque<String>,
+    // A queued retry holds its input open even if the history row is cleared.
+    waiting: VecDeque<(String, Option<File>)>,
     active: HashSet<String>,
+    projections: read::Projections,
 }
 struct Batch {
     id: String,
@@ -39,12 +44,60 @@ struct Batch {
     parameters: Value,
     cancel: AtomicBool,
     state: Mutex<Value>,
-    decision: Mutex<Option<Value>>,
+    decision: Mutex<Decision>,
     decision_wake: Condvar,
     policy: Mutex<Value>,
     journal: PathBuf,
-    confirm: AtomicBool,
+    committed: AtomicU64,
     receipts: Mutex<Vec<String>>,
+}
+// A decision belongs to exactly one conflict or failed step. The worker
+// never acquires the queue or the projection lock while holding this lock.
+#[derive(Default)]
+struct Decision {
+    waiting: Option<String>,
+    answer: Option<Value>,
+    unbound: bool,
+}
+impl Batch {
+    fn begin_decision(&self, id: &str) {
+        let mut d = self.decision.lock().unwrap();
+        d.waiting = Some(id.to_owned());
+        d.answer = None;
+    }
+    fn answer(&self, id: &Value, answer: Value) -> bool {
+        let mut d = self.decision.lock().unwrap();
+        if d.waiting.is_none()
+            || d.waiting.as_deref() != id.as_str()
+            || d.answer.is_some()
+            || self.cancel.load(Ordering::Acquire)
+        {
+            return false;
+        }
+        d.answer = Some(answer);
+        self.decision_wake.notify_all();
+        true
+    }
+    fn wake(&self, unbound: bool) {
+        let mut d = self.decision.lock().unwrap();
+        d.unbound |= unbound;
+        self.decision_wake.notify_all();
+    }
+    fn wait(&self, client: &Client, conflict: bool) -> Option<Value> {
+        let mut d = self.decision.lock().unwrap();
+        let answer = loop {
+            if self.cancel.load(Ordering::Acquire) || client.is_closed() || (conflict && d.unbound)
+            {
+                break None;
+            }
+            if let Some(value) = d.answer.take() {
+                break Some(value);
+            }
+            d = self.decision_wake.wait(d).unwrap();
+        };
+        d.waiting = None;
+        answer
+    }
 }
 #[derive(Clone)]
 struct Item {
@@ -112,7 +165,12 @@ impl Drop for Scratch {
     }
 }
 impl Tasks {
-    pub fn new(client: Client, directory: PathBuf) -> Result<Self, String> {
+    pub fn new(
+        client: Client,
+        directory: PathBuf,
+        workers: &mut Vec<thread::JoinHandle<()>>,
+        finished: impl Fn(&str, &Tasks) + Send + Sync + 'static,
+    ) -> Result<Self, String> {
         // Only this plugin's flat, generated run folders are eligible for stale journal cleanup.
         if let Ok(entries) = fs::read_dir(&directory) {
             for entry in entries.flatten() {
@@ -156,14 +214,17 @@ impl Tasks {
             directory,
             sequence: AtomicU64::new(nonce),
             queue: Mutex::new(Queue::default()),
+            finished: Box::new(finished),
             wake: Condvar::new(),
         });
         for index in 0..2 {
             let inner = inner.clone();
-            thread::Builder::new()
-                .name(format!("files-worker-{index}"))
-                .spawn(move || inner.worker())
-                .map_err(|e| e.to_string())?;
+            workers.push(
+                thread::Builder::new()
+                    .name(format!("files-worker-{index}"))
+                    .spawn(move || inner.worker())
+                    .map_err(|e| e.to_string())?,
+            );
         }
         Ok(Self { inner })
     }
@@ -173,6 +234,16 @@ impl Tasks {
         file: &str,
         context: Value,
         parameters: Value,
+    ) -> Result<Value, String> {
+        self.enqueue(view, file, context, parameters, None)
+    }
+    fn enqueue(
+        &self,
+        view: &str,
+        file: &str,
+        context: Value,
+        parameters: Value,
+        retry: Option<&Batch>,
     ) -> Result<Value, String> {
         let kind = parameters["kind"]
             .as_str()
@@ -223,10 +294,15 @@ impl Tasks {
                 .into());
             }
         }
-        let mut queue = self.inner.queue.lock().unwrap();
+        let queue = self.inner.queue.lock().unwrap();
+        if self.inner.client.is_closed() || !queue.projections.bound(view, &context) {
+            return Err(self.inner.stale_context().message);
+        }
         if queue.batches.values().any(|b| {
-            b.context["workspaceId"] == context["workspaceId"]
-                && b.state.lock().unwrap()["state"] == "needsReview"
+            same_workspace(&b.context, &context) && {
+                let s = b.state.lock().unwrap();
+                s["state"] == "needsReview" || s["awaitingReceipt"] == true
+            }
         }) {
             return Err(crate::localization::text(
                 self.inner.client.locale().language,
@@ -245,7 +321,7 @@ impl Tasks {
             )
             .into());
         }
-        if queue.batches.len() >= 128 {
+        let evict = if queue.batches.len() >= 128 {
             let old = queue
                 .batches
                 .iter()
@@ -257,11 +333,20 @@ impl Tasks {
                     &json!({}),
                     "文件任务记录已满",
                 ))?;
-            self.inner.remove_batch(&mut queue, &old);
-        }
+            Some(old)
+        } else {
+            None
+        };
+        // View mutations serialize admission and removal. Workers can still
+        // publish progress and sibling views can read during the core RPCs.
+        drop(queue);
+        let journal = retry
+            .map(|b| File::open(&b.journal))
+            .transpose()
+            .map_err(|e| e.to_string())?;
         if let Some(input) = parameters["inputId"].as_str() {
             serde_json::from_value::<api::InputClaim>(
-                json!({"id":file,"inputId":input,"renew":parameters["renewInput"]==true}),
+                json!({"id":file,"inputId":input,"renew":retry.is_some_and(|b| b.context != context)}),
             )
             .map_err(|_| {
                 sodeck_plugin_client::RpcError::invalid(crate::localization::text(
@@ -298,54 +383,27 @@ impl Tasks {
             state: Mutex::new(
                 json!({"id":id,"fileId":file,"inputId":parameters["inputId"],"kind":kind,"state":"queued","completed":"0","failed":"0","skipped":"0","cancelledItems":"0","completedBytes":"0","transferredBytes":"0","currentOperation":null}),
             ),
-            decision: Mutex::new(None),
+            decision: Mutex::default(),
             decision_wake: Condvar::new(),
             policy: Mutex::new(json!({})),
             journal: self.inner.directory.join(format!("{id}.results.jsonl")),
-            confirm: AtomicBool::new(false),
+            committed: AtomicU64::new(0),
             receipts: Mutex::new(Vec::new()),
         });
+        let mut queue = self.inner.queue.lock().unwrap();
+        if self.inner.client.is_closed() {
+            return Err(self.inner.stale_context().message);
+        }
+        queue.projections.changed(&batch.context, None);
         queue.batches.insert(id.clone(), batch);
-        queue.waiting.push_back(id.clone());
+        queue.waiting.push_back((id.clone(), journal));
+        let retired = evict.and_then(|old| queue.remove_batch(&old));
+        drop(queue);
+        if let Some(batch) = retired {
+            self.inner.release_batch(batch);
+        }
         self.inner.wake.notify_all();
         Ok(json!({"batchId":id}))
-    }
-    pub fn snapshot(&self, context: &Value) -> Value {
-        self.snapshot_page(context, 0)
-    }
-    pub fn snapshot_page(&self, context: &Value, offset: usize) -> Value {
-        let queue = self.inner.queue.lock().unwrap();
-        let mut tasks: Vec<Value> = queue
-            .batches
-            .values()
-            .filter(|b| b.context["workspaceId"] == context["workspaceId"])
-            .map(|b| b.state.lock().unwrap().clone())
-            .collect();
-        tasks.sort_by(|a, b| b["id"].as_str().cmp(&a["id"].as_str()));
-        let total = tasks.len();
-        let mut page = Vec::new();
-        let mut bytes = 0;
-        for mut task in tasks.into_iter().skip(offset).take(24) {
-            for key in ["error", "lastError", "warning"] {
-                if let Some(text) = task[key].as_str() {
-                    task[key] = json!(text.chars().take(256).collect::<String>());
-                }
-            }
-            if let Some(name) = task["conflict"]["name"].as_str() {
-                task["conflict"]["name"] = json!(name.chars().take(256).collect::<String>());
-            }
-            if let Some(current) = task["current"].as_str() {
-                task["current"] = json!(current.chars().take(512).collect::<String>());
-            }
-            let size = task.to_string().len();
-            if bytes + size > 14000 {
-                break;
-            }
-            bytes += size;
-            page.push(task);
-        }
-        let next = offset + page.len();
-        json!({"tasks":page,"next":if next<total{Some(next)}else{None}})
     }
     pub fn busy(&self, view: &str) -> bool {
         self.inner
@@ -379,7 +437,7 @@ impl Tasks {
     }
     pub fn blocks(&self, context: &Value, path: &str) -> bool {
         self.inner.queue.lock().unwrap().batches.values().any(|b| {
-            b.context["workspaceId"] == context["workspaceId"]
+            same_workspace(&b.context, context)
                 && !terminal(&b.state.lock().unwrap())
                 && affected_paths(&b.parameters)
                     .iter()
@@ -387,7 +445,7 @@ impl Tasks {
         })
     }
     pub fn cancel_view(&self, view: &str) {
-        for batch in self
+        let batches: Vec<_> = self
             .inner
             .queue
             .lock()
@@ -395,11 +453,11 @@ impl Tasks {
             .batches
             .values()
             .filter(|b| b.view == view)
-        {
-            batch.cancel.store(true, Ordering::Release);
-            batch.decision_wake.notify_all();
+            .cloned()
+            .collect();
+        for batch in batches {
+            self.inner.cancel(&batch);
         }
-        self.inner.wake.notify_all();
     }
     pub fn command(&self, view: &str, parameters: &Value) -> Result<Value, String> {
         let id = parameters["batchId"]
@@ -410,14 +468,15 @@ impl Tasks {
                 &json!({}),
                 "缺少任务 ID",
             ))?;
-        let batch = self
-            .inner
-            .queue
-            .lock()
-            .unwrap()
+        let context = &parameters["context"];
+        let queue = self.inner.queue.lock().unwrap();
+        if !queue.projections.bound(view, context) {
+            return Err(self.inner.stale_context().message);
+        }
+        let batch = queue
             .batches
             .get(id)
-            .filter(|b| b.context["workspaceId"] == parameters["context"]["workspaceId"])
+            .filter(|b| same_workspace(&b.context, context))
             .cloned()
             .ok_or(crate::localization::text(
                 self.inner.client.locale().language,
@@ -425,19 +484,18 @@ impl Tasks {
                 &json!({}),
                 "任务不属于此视图或已清理",
             ))?;
+        drop(queue);
+        // A reconnected panel may settle the original receipt. Only a
+        // decision in the original context may authorize a conflict write.
         match parameters["action"].as_str() {
             Some("cancelBatch") => {
-                if terminal(&batch.state.lock().unwrap()) {
-                    return Ok(json!({}));
-                }
-                batch.state.lock().unwrap()["state"] = json!("cancelling");
-                batch.cancel.store(true, Ordering::Release);
-                batch.decision_wake.notify_all();
-                self.inner.wake.notify_all();
+                self.inner.cancel(&batch);
                 Ok(json!({}))
             }
             Some("confirmBatch") => {
-                if batch.state.lock().unwrap()["awaitingReceipt"] != true {
+                if batch.state.lock().unwrap()["awaitingReceipt"] != true
+                    || !batch.answer(&parameters["receiptId"], Value::Bool(true))
+                {
                     return Err(crate::localization::text(
                         self.inner.client.locale().language,
                         "task.noPending",
@@ -446,15 +504,15 @@ impl Tasks {
                     )
                     .into());
                 }
-                batch.confirm.store(true, Ordering::Release);
-                batch.decision_wake.notify_all();
                 Ok(json!({}))
             }
             Some("resolveConflict") => {
+                if batch.context != *context {
+                    return Err(self.inner.stale_context().message);
+                }
                 let state = batch.state.lock().unwrap();
                 if state["state"] != "awaitingConflict"
-                    || (!parameters["conflictId"].is_null()
-                        && parameters["conflictId"] != state["conflict"]["itemId"])
+                    || parameters["conflictId"] != state["conflict"]["itemId"]
                 {
                     return Err(crate::localization::text(
                         self.inner.client.locale().language,
@@ -476,46 +534,13 @@ impl Tasks {
                     )
                     .into());
                 }
-                drop(state);
-                *batch.decision.lock().unwrap() = Some(parameters.clone());
-                batch.decision_wake.notify_all();
+                if !batch.answer(&parameters["conflictId"], parameters.clone()) {
+                    return Err(self.inner.stale_context().message);
+                }
                 Ok(json!({}))
             }
-            Some("readItems") => {
-                let mut reader =
-                    BufReader::new(File::open(&batch.journal).map_err(|e| e.to_string())?);
-                reader
-                    .seek(SeekFrom::Start(parameters["offset"].as_u64().unwrap_or(0)))
-                    .map_err(|e| e.to_string())?;
-                let mut entries = Vec::new();
-                let mut bytes = 0;
-                loop {
-                    let position = reader.stream_position().map_err(|e| e.to_string())?;
-                    let mut line = String::new();
-                    if reader.read_line(&mut line).map_err(|e| e.to_string())? == 0 {
-                        break;
-                    }
-                    let value: Value = serde_json::from_str(&line).map_err(|e| e.to_string())?;
-                    let value = json!({"failure":value["failure"],"copy":{"transfer":{"commitState":value["copy"]["transfer"]["commitState"],"phase":value["copy"]["transfer"]["phase"]}},"state":value["state"],"error":value["error"].as_str().map(|e|e.chars().take(512).collect::<String>()),"item":{"name":value["item"]["name"].as_str().unwrap_or("").chars().take(256).collect::<String>(),"source":endpoint_label(&value["item"]["source"]),"destination":endpoint_label(&value["item"]["destination"])}});
-                    let size = value.to_string().len();
-                    if bytes + size > 14000 {
-                        reader
-                            .seek(SeekFrom::Start(position))
-                            .map_err(|e| e.to_string())?;
-                        break;
-                    }
-                    bytes += size;
-                    entries.push(value);
-                    if entries.len() >= 100 {
-                        break;
-                    }
-                }
-                Ok(
-                    json!({"entries":entries,"offset":reader.stream_position().map_err(|e|e.to_string())?}),
-                )
-            }
             Some("retryFailed") => {
-                if batch.file != parameters["fileId"].as_str().unwrap_or("") {
+                if batch.view != view || batch.file != parameters["fileId"].as_str().unwrap_or("") {
                     return Err(crate::localization::text(
                         self.inner.client.locale().language,
                         "task.sourceView",
@@ -524,16 +549,11 @@ impl Tasks {
                     )
                     .into());
                 }
-                if batch.state.lock().unwrap()["state"] == "needsReview" {
-                    return Err(crate::localization::text(
-                        self.inner.client.locale().language,
-                        "task.unknownCommit",
-                        &json!({}),
-                        "提交结果未知，请先刷新核对，不能直接重试",
-                    )
-                    .into());
+                let state = batch.state.lock().unwrap();
+                if state["state"] == "needsReview" {
+                    return Err(self.inner.unknown_commit().message);
                 }
-                if !terminal(&batch.state.lock().unwrap()) {
+                if !terminal(&state) {
                     return Err(crate::localization::text(
                         self.inner.client.locale().language,
                         "task.wait",
@@ -542,29 +562,21 @@ impl Tasks {
                     )
                     .into());
                 }
-                let mut p = batch.parameters.clone();
-                p["renewInput"] = json!(batch.context != parameters["context"]);
-                p["retryJournal"] =
-                    json!(batch.journal.to_str().ok_or(crate::localization::text(
+                if count(&state, "retryable") == 0 {
+                    return Err(crate::localization::text(
                         self.inner.client.locale().language,
-                        "task.invalidJournal",
+                        "task.noRetryable",
                         &json!({}),
-                        "任务记录路径无效"
-                    ))?);
-                drop(batch);
-                let context = parameters["context"].clone();
-                self.start(
+                        "没有可重试的失败项",
+                    ));
+                }
+                drop(state);
+                self.enqueue(
                     view,
-                    parameters["fileId"]
-                        .as_str()
-                        .ok_or(crate::localization::text(
-                            self.inner.client.locale().language,
-                            "task.missingResource",
-                            &json!({}),
-                            "缺少文件资源",
-                        ))?,
-                    context,
-                    p,
+                    &batch.file,
+                    context.clone(),
+                    batch.parameters.clone(),
+                    Some(&batch),
                 )
             }
             Some("clearBatch") => {
@@ -577,8 +589,10 @@ impl Tasks {
                     )
                     .into());
                 }
-                self.inner
-                    .remove_batch(&mut self.inner.queue.lock().unwrap(), id);
+                let retired = self.inner.queue.lock().unwrap().remove_batch(id);
+                if let Some(batch) = retired {
+                    self.inner.release_batch(batch);
+                }
                 Ok(json!({}))
             }
             _ => Err(crate::localization::text(
@@ -588,6 +602,18 @@ impl Tasks {
                 "未知文件任务操作",
             )
             .into()),
+        }
+    }
+}
+// Acknowledging a receipt is not completion of the batch. In particular,
+// never expose needsReview without awaitingReceipt until the worker actually exits.
+fn receipt_resolved(state: &mut Value) {
+    if state["awaitingReceipt"] == true {
+        state["receiptId"] = Value::Null;
+        state["awaitingReceipt"] = json!(false);
+        if state["state"] == "needsReview" {
+            state["state"] = json!("running");
+            state["error"] = Value::Null;
         }
     }
 }
@@ -619,33 +645,103 @@ pub fn affected_paths(parameters: &Value) -> Vec<&str> {
     }
     paths
 }
+fn same_workspace(a: &Value, b: &Value) -> bool {
+    a["workspaceId"] == b["workspaceId"] && a["serverId"] == b["serverId"]
+}
 fn workspace(batch: &Batch) -> String {
     batch.context["workspaceId"].as_str().unwrap_or("").into()
 }
+impl Queue {
+    fn remove_batch(&mut self, id: &str) -> Option<(Arc<Batch>, bool)> {
+        let batch = self.batches.remove(id)?;
+        self.projections.changed(&batch.context, None);
+        let shared_input = self.batches.values().any(|b| {
+            b.file == batch.file && b.parameters["inputId"] == batch.parameters["inputId"]
+        });
+        Some((batch, !shared_input))
+    }
+
+    // Keep the lock order queue -> batch. An unchanged transfer sample must
+    // not invalidate every open panel in this workspace.
+    fn update<T>(&mut self, batch: &Batch, edit: impl FnOnce(&mut Value) -> T) -> T {
+        let mut state = batch.state.lock().unwrap();
+        let old = state.clone();
+        let result = edit(&mut state);
+        if old != *state {
+            let transition = old["state"] != state["state"]
+                || old["awaitingReceipt"] != state["awaitingReceipt"];
+            let urgent = terminal(&state)
+                || matches!(
+                    state["state"].as_str(),
+                    Some("awaitingConflict" | "needsReview" | "cancelling")
+                )
+                || old["error"] != state["error"]
+                || old["lastError"] != state["lastError"]
+                || old["awaitingReceipt"] != state["awaitingReceipt"];
+            let delay = if urgent {
+                Duration::ZERO
+            } else {
+                Duration::from_millis(350)
+            };
+            self.projections
+                .publish(&batch.context, transition.then_some(&state), delay);
+        }
+        result
+    }
+}
 impl Inner {
-    fn remove_batch(&self, queue: &mut Queue, id: &str) {
-        if let Some(batch) = queue.batches.remove(id) {
-            let _ = fs::remove_file(&batch.journal);
+    fn bound(&self, batch: &Batch) -> bool {
+        self.queue
+            .lock()
+            .unwrap()
+            .projections
+            .bound(&batch.view, &batch.context)
+    }
+    fn stale_context(&self) -> TaskError {
+        TaskError::new(
+            "contextChanged",
+            crate::localization::text(
+                self.client.locale().language,
+                "tasks.staleContext",
+                &json!({}),
+                "视图或连接已更换",
+            ),
+        )
+    }
+    fn unknown_commit(&self) -> TaskError {
+        TaskError::new(
+            "unknown",
+            crate::localization::text(
+                self.client.locale().language,
+                "task.unknownCommit",
+                &json!({}),
+                "提交结果未知，请先刷新核对，不能直接重试",
+            ),
+        )
+    }
+    fn update<T>(&self, batch: &Batch, edit: impl FnOnce(&mut Value) -> T) -> T {
+        self.queue.lock().unwrap().update(batch, edit)
+    }
+    fn cancel(&self, batch: &Batch) {
+        self.update(batch, |state| {
+            if !terminal(state) {
+                state["state"] = json!("cancelling");
+                batch.cancel.store(true, Ordering::Release);
+            }
+        });
+        batch.wake(false);
+        self.wake.notify_all();
+    }
+    fn release_batch(&self, (batch, release_input): (Arc<Batch>, bool)) {
+        let _ = fs::remove_file(&batch.journal);
+        if release_input {
             if let Some(input) = batch.parameters["inputId"].as_str() {
-                if !queue
-                    .batches
-                    .values()
-                    .any(|b| b.file == batch.file && b.parameters["inputId"] == input)
-                {
-                    let _ = serde_json::from_value::<api::InputRelease>(
-                        json!({"id":batch.file,"inputId":input}),
-                    )
-                    .map_err(|_| {
-                        sodeck_plugin_client::RpcError::invalid(crate::localization::text(
-                            self.client.locale().language,
-                            "params.core",
-                            &json!({}),
-                            "核心请求参数无效",
-                        ))
-                    })
-                    .and_then(|params| self.client.request(api::call::InputRelease(params)))
-                    .map_err(|e| e.message);
-                }
+                let _ = self
+                    .client
+                    .request(api::call::InputRelease(api::InputRelease {
+                        id: batch.file.clone(),
+                        input_id: input.into(),
+                    }));
             }
         }
     }
@@ -665,36 +761,52 @@ impl Inner {
             })
     }
     fn worker(self: Arc<Self>) {
+        let weak = Arc::downgrade(&self);
+        let _close = self.client.on_close(move || {
+            if let Some(inner) = weak.upgrade() {
+                let batches: Vec<_> = inner
+                    .queue
+                    .lock()
+                    .unwrap()
+                    .batches
+                    .values()
+                    .cloned()
+                    .collect();
+                inner.wake.notify_all();
+                for batch in batches {
+                    batch.wake(false);
+                }
+            }
+        });
         loop {
-            let batch = {
+            let (batch, journal) = {
                 let mut queue = self.queue.lock().unwrap();
                 loop {
                     if self.client.is_closed() {
                         return;
                     }
-                    let selected = queue.waiting.iter().position(|id| {
+                    let selected = queue.waiting.iter().position(|(id, _)| {
                         queue
                             .batches
                             .get(id)
                             .is_some_and(|b| !queue.active.contains(&workspace(b)))
                     });
                     if let Some(index) = selected {
-                        let id = queue.waiting.remove(index).unwrap();
+                        let (id, journal) = queue.waiting.remove(index).unwrap();
                         let batch = queue.batches[&id].clone();
                         queue.active.insert(workspace(&batch));
-                        break batch;
+                        break (batch, journal);
                     }
-                    queue = self
-                        .wake
-                        .wait_timeout(queue, Duration::from_millis(300))
-                        .unwrap()
-                        .0;
+                    queue = self.wake.wait(queue).unwrap();
                 }
             };
-            batch.state.lock().unwrap()["state"] = json!("scanning");
-            let result = self.run(&batch);
-            {
-                let mut state = batch.state.lock().unwrap();
+            self.update(&batch, |state| {
+                if !batch.cancel.load(Ordering::Acquire) {
+                    state["state"] = json!("scanning");
+                }
+            });
+            let result = self.run(&batch, journal);
+            let state = self.update(&batch, |state| {
                 if let Err(error) = result {
                     state["error"] = json!(error.message.chars().take(2048).collect::<String>());
                     state["state"] = json!(if error.code == "unknown" {
@@ -705,7 +817,7 @@ impl Inner {
                         "failed"
                     });
                 } else {
-                    let failed = count(&state, "failed");
+                    let failed = count(state, "failed");
                     state["state"] = json!(if batch.cancel.load(Ordering::Acquire) {
                         "cancelled"
                     } else if failed > 0 {
@@ -715,8 +827,10 @@ impl Inner {
                     });
                 }
                 state["conflict"] = Value::Null;
-            }
-            let state = batch.state.lock().unwrap().clone();
+                state["receiptId"] = Value::Null;
+                state["awaitingReceipt"] = json!(false);
+                state.clone()
+            });
             if state["state"] == "completed" && state["kind"] != "download" {
                 if let Some(input) = batch.parameters["inputId"].as_str() {
                     let _ = serde_json::from_value::<api::InputRelease>(
@@ -741,6 +855,12 @@ impl Inner {
                     batch_id: batch.id.to_string(),
                 }))
                 .map_err(|e| e.message);
+            (self.finished)(
+                &batch.view,
+                &Tasks {
+                    inner: self.clone(),
+                },
+            );
             let _=serde_json::from_value::<api::Message>(json!({"title":if state["state"]=="completed"{crate::localization::text(self.client.locale().language, "task.resultCompleted", &json!({}), "文件任务完成")}else{crate::localization::text(self.client.locale().language, "task.resultFinished", &json!({}), "文件任务结束")},"body":crate::localization::text(self.client.locale().language,"task.resultSummary",&json!({"completed":state["completed"],"failed":state["failed"],"skipped":state["skipped"],"error":state["error"].as_str().or_else(||state["lastError"].as_str()).map(|e|format!(" · {e}")).unwrap_or_default()}),"File task finished"),"level":if state["state"]=="completed"{"success"}else{"warning"},"dedupeKey":batch.id})).map_err(|_| sodeck_plugin_client::RpcError::invalid(crate::localization::text(self.client.locale().language, "params.core", &json!({}), "核心请求参数无效"))).and_then(|params| self.client.request(api::call::Message(params))).map_err(|e|e.message);
             let _ = self.client.request(api::call::Log(api::Log {level:if state["state"]=="completed" {"info"} else {"warn"}.into(),message:crate::localization::text(self.client.locale().language, "task.resultFinished", &json!({}), "文件任务结束").into(),fields:Some(json!({"batchId":batch.id,"state":state["state"],"copy":state["currentOperation"],"failure":state["lastFailure"],"error":state["error"],"transferredBytes":state["transferredBytes"],"completedBytes":state["completedBytes"]}))}));
             self.queue.lock().unwrap().active.remove(&workspace(&batch));
@@ -759,6 +879,11 @@ impl Inner {
                 ),
             ));
         }
+        // Polls, cancellation and release of an accepted operation keep its
+        // old ids. Never start another primitive from a superseded batch.
+        if !self.bound(batch) {
+            return Err(self.stale_context());
+        }
         let sequence = self.next()?.to_string();
         let request = json!({"action":"start","id":batch.file,"batchId":batch.id,"requestId":format!("{}/{}",batch.id,sequence),"sequence":sequence,"expectedContext":batch.context,"operation":operation});
         let readonly = ["inspect", "list", "next", "closeCursor"]
@@ -768,6 +893,11 @@ impl Inner {
             let mut f = File::create(&pending_path).map_err(|e| e.to_string())?;
             append(&mut f, &request)?;
             f.sync_all().map_err(|e| e.to_string())?;
+            self.queue
+                .lock()
+                .unwrap()
+                .projections
+                .touch(&batch.context, &operation);
         }
         let mut response = serde_json::from_value::<api::FileRequest>(request.clone())
             .map_err(|_| {
@@ -781,6 +911,7 @@ impl Inner {
             .and_then(|params| self.client.request(api::call::FileOperation(params)));
         let mut id = None::<String>;
         let mut cancelled = false;
+        let mut observing = false;
         loop {
             match response {
                 Ok(status) => {
@@ -789,7 +920,7 @@ impl Inner {
                     }
                     if operation["kind"] == "copyFile" && !status["id"].is_null() {
                         match sodeck_plugin_client::protocol::replies::CopyTransfer::read(&status) {
-                            Ok(_) => observe_copy(&mut batch.state.lock().unwrap(), &status),
+                            Ok(_) => self.update(batch, |state| observe_copy(state, &status)),
                             Err(error) => {
                                 response = Err(error);
                                 continue;
@@ -813,14 +944,16 @@ impl Inner {
                         } else {
                             batch.receipts.lock().unwrap().push(id.clone());
                         }
-                        batch.state.lock().unwrap()["awaitingReceipt"] = json!(false);
-                        batch.state.lock().unwrap()["state"] = json!("running");
+                        self.update(batch, |state| {
+                            receipt_resolved(state);
+                            state["state"] = json!("running");
+                        });
                         return Ok(status["result"].clone());
                     }
                     if ["failed", "cancelled", "unknown"]
                         .contains(&status["state"].as_str().unwrap_or(""))
                     {
-                        batch.state.lock().unwrap()["awaitingReceipt"] = json!(false);
+                        self.update(batch, receipt_resolved);
                         if let Some(id) = &id {
                             batch.receipts.lock().unwrap().push(id.clone());
                         }
@@ -859,7 +992,9 @@ impl Inner {
                     }
                 }
                 Err(error) => {
-                    if id.is_none()
+                    // Only a direct rejection of start can prove no effect.
+                    // A failed lookup says nothing about a lost start reply.
+                    if !observing
                         && error.data["effect"] == "none"
                         && !["expired", "unknown"]
                             .contains(&error.data["code"].as_str().unwrap_or(""))
@@ -869,8 +1004,16 @@ impl Inner {
                             error.message,
                         ));
                     }
+                    if observing
+                        && (!self.bound(batch)
+                            || (error.data["code"] == "expired" && (id.is_some() || cancelled)))
                     {
-                        let mut s = batch.state.lock().unwrap();
+                        return Err(self.unknown_commit());
+                    }
+                    let receipt = self.next()?.to_string();
+                    batch.begin_decision(&receipt);
+                    self.update(batch, |s| {
+                        s["receiptId"] = json!(receipt);
                         s["state"] = json!("needsReview");
                         s["awaitingReceipt"] = json!(true);
                         s["error"] = json!(crate::localization::text(
@@ -879,19 +1022,8 @@ impl Inner {
                             &json!({"error":error.message}),
                             "Operation result is unconfirmed"
                         ));
-                    }
-                    let mut wait = batch.decision.lock().unwrap();
-                    while !batch.confirm.swap(false, Ordering::AcqRel)
-                        && !batch.cancel.load(Ordering::Acquire)
-                        && !self.client.is_closed()
-                    {
-                        wait = batch
-                            .decision_wake
-                            .wait_timeout(wait, Duration::from_millis(300))
-                            .unwrap()
-                            .0;
-                    }
-                    drop(wait);
+                    });
+                    batch.wait(&self.client, false);
                     if self.client.is_closed() {
                         return Err(TaskError::new(
                             "unknown",
@@ -919,6 +1051,10 @@ impl Inner {
                 })
                 .and_then(|params| self.client.request(api::call::BatchCancel(params)))
                 {
+                    if !self.bound(batch) {
+                        return Err(self.unknown_commit());
+                    }
+                    observing = true;
                     response = Err(error);
                     thread::sleep(Duration::from_millis(300));
                     continue;
@@ -941,6 +1077,7 @@ impl Inner {
                 }
             }
             thread::sleep(Duration::from_millis(60));
+            observing = true;
             response = serde_json::from_value::<api::FileRequest>(if let Some(id) = &id {
                     json!({"action":"poll","id":batch.file,"operationId":id})
                 } else {
@@ -957,6 +1094,7 @@ impl Inner {
         })
     }
     fn release_receipt(&self, batch: &Batch, id: &str) -> Result<(), TaskError> {
+        let mut retried = false;
         loop {
             let reply = serde_json::from_value::<api::FileRequest>(
                 json!({"action":"release","id":batch.file,"operationId":id}),
@@ -974,11 +1112,16 @@ impl Inner {
                 .as_ref()
                 .map_or_else(|error| error.data["code"] == "expired", |_| true)
             {
-                batch.state.lock().unwrap()["awaitingReceipt"] = json!(false);
+                self.update(batch, receipt_resolved);
                 return Ok(());
             }
-            {
-                let mut state = batch.state.lock().unwrap();
+            if retried && !self.bound(batch) {
+                break;
+            }
+            let receipt = self.next()?.to_string();
+            batch.begin_decision(&receipt);
+            self.update(batch, |state| {
+                state["receiptId"] = json!(receipt);
                 state["state"] = json!("needsReview");
                 state["awaitingReceipt"] = json!(true);
                 state["error"] = json!(crate::localization::text(
@@ -987,31 +1130,22 @@ impl Inner {
                     &json!({"error":reply.unwrap_err().message}),
                     "Receipt release is unconfirmed"
                 ));
-            }
-            let mut wait = batch.decision.lock().unwrap();
-            while !batch.confirm.swap(false, Ordering::AcqRel)
-                && !batch.cancel.load(Ordering::Acquire)
-                && !self.client.is_closed()
-            {
-                wait = batch
-                    .decision_wake
-                    .wait_timeout(wait, Duration::from_millis(300))
-                    .unwrap()
-                    .0;
-            }
+            });
+            batch.wait(&self.client, false);
             if batch.cancel.load(Ordering::Acquire) || self.client.is_closed() {
-                batch.state.lock().unwrap()["awaitingReceipt"] = json!(false);
-                return Err(TaskError::new(
-                    "unknown",
-                    crate::localization::text(
-                        self.client.locale().language,
-                        "receipt.releaseUnconfirmed",
-                        &json!({}),
-                        "操作已结束，但核心回执释放未确认；请核对后关闭页面清理",
-                    ),
-                ));
+                break;
             }
+            retried = true;
         }
+        Err(TaskError::new(
+            "unknown",
+            crate::localization::text(
+                self.client.locale().language,
+                "receipt.releaseUnconfirmed",
+                &json!({}),
+                "操作已结束，但核心回执释放未确认；请核对后关闭页面清理",
+            ),
+        ))
     }
     fn conflict(
         &self,
@@ -1020,6 +1154,9 @@ impl Inner {
         target: &Value,
         type_conflict: bool,
     ) -> Result<Value, TaskError> {
+        if !self.bound(batch) {
+            return Err(self.stale_context());
+        }
         let group = if type_conflict { "type" } else { "file" };
         let allowed = if type_conflict {
             json!(["keepBoth", "skip", "cancel", "rename"])
@@ -1029,45 +1166,41 @@ impl Inner {
         if let Some(policy) = batch.policy.lock().unwrap().get(group).cloned() {
             return Ok(policy);
         }
-        *batch.decision.lock().unwrap() = None;
-        {
-            let mut state = batch.state.lock().unwrap();
+        let item_id = self.next()?.to_string();
+        batch.begin_decision(&item_id);
+        self.update(batch,|state|{
             state["state"] = json!("awaitingConflict");
-            state["conflict"] = json!({"allowedActions":allowed,"name":item.name,"typeConflict":type_conflict,"invalidName":target["kind"]=="invalidName","target":target,"itemId":self.next()?.to_string()});
-        }
+            state["conflict"] = json!({"allowedActions":allowed,"name":item.name,"typeConflict":type_conflict,"invalidName":target["kind"]=="invalidName","target":target,"itemId":item_id});
+        });
         let _=serde_json::from_value::<api::Message>(json!({"title":crate::localization::text(self.client.locale().language, "task.conflictTitle", &json!({}), "文件任务需要处理同名条目"),"body":item.name.chars().take(256).collect::<String>(),"level":"warning","dedupeKey":format!("{}/conflict",batch.id)})).map_err(|_| sodeck_plugin_client::RpcError::invalid(crate::localization::text(self.client.locale().language, "params.core", &json!({}), "核心请求参数无效"))).and_then(|params| self.client.request(api::call::Message(params))).map_err(|e|e.message);
-        let mut decision = batch.decision.lock().unwrap();
-        while decision.is_none() {
-            if batch.cancel.load(Ordering::Acquire) || self.client.is_closed() {
-                return Err(TaskError::new(
-                    "cancelled",
-                    crate::localization::text(
-                        self.client.locale().language,
-                        "task.resultCancelled",
-                        &json!({}),
-                        "文件任务已取消",
-                    ),
-                ));
-            }
-            decision = batch
-                .decision_wake
-                .wait_timeout(decision, Duration::from_millis(300))
-                .unwrap()
-                .0;
+        let value = batch.wait(&self.client, true);
+        if !self.bound(batch) {
+            return Err(self.stale_context());
         }
-        let value = decision.take().unwrap();
-        drop(decision);
-        {
-            let mut state = batch.state.lock().unwrap();
+        let value = value.ok_or_else(|| {
+            TaskError::new(
+                "cancelled",
+                crate::localization::text(
+                    self.client.locale().language,
+                    "task.resultCancelled",
+                    &json!({}),
+                    "文件任务已取消",
+                ),
+            )
+        })?;
+        self.update(batch, |state| {
             state["state"] = json!("running");
             state["conflict"] = Value::Null;
-        }
+        });
         if value["applyAll"] == true && value["choice"] != "rename" {
             batch.policy.lock().unwrap()[group] = value.clone();
         }
         Ok(value)
     }
-    fn run(&self, batch: &Batch) -> Result<(), TaskError> {
+    fn run(&self, batch: &Batch, retry: Option<File>) -> Result<(), TaskError> {
+        if !self.bound(batch) {
+            return Err(self.stale_context());
+        }
         let mut journal = OpenOptions::new()
             .create(true)
             .truncate(false)
@@ -1113,9 +1246,8 @@ impl Inner {
             )?;
             return Ok(());
         }
-        if let Some(retry) = batch.parameters["retryJournal"].as_str() {
-            // The path comes only from a task owned by this process, never directly from the UI.
-            for line in BufReader::new(File::open(retry).map_err(|e| e.to_string())?).lines() {
+        if let Some(retry) = retry {
+            for line in BufReader::new(retry).lines() {
                 let value: Value = serde_json::from_str(&line.map_err(|e| e.to_string())?)
                     .map_err(|e| e.to_string())?;
                 if value["state"] == "failed" && value["retryable"] == true {
@@ -1287,12 +1419,11 @@ impl Inner {
                 }
                 let value: Value = serde_json::from_str(&line).map_err(|e| e.to_string())?;
                 let mut item = parse_item(&value, self.client.locale().language)?;
-                {
-                    let mut state = batch.state.lock().unwrap();
+                self.update(batch, |state| {
                     state["state"] = json!("running");
                     state["current"] = json!(item.name);
                     state["currentOperation"] = Value::Null;
-                }
+                });
                 let result =
                     self.process(batch, &mut item, &mut work, &mut dirs, &mut offsets, kind);
                 self.record(batch, &mut journal, &item, result)?;
@@ -1637,7 +1768,9 @@ impl Inner {
         }
         let copied=self.op(batch,json!({"kind":"copyFile","source":item.source,"destination":item.destination,"sourceStamp":attrs["stamp"],"destinationGuard":selected_guard}))?;
         if copied["cleanupWarning"].is_string() {
-            batch.state.lock().unwrap()["warning"] = copied["cleanupWarning"].clone();
+            self.update(batch, |state| {
+                state["warning"] = copied["cleanupWarning"].clone()
+            });
         }
         Ok(copied["size"]
             .as_str()
@@ -1673,7 +1806,8 @@ impl Inner {
             .metadata()
             .map_err(|e| TaskError::new("unknown", e))?
             .len();
-        let record = json!({"item":item_value(item),"state":status,"retryable":error.as_ref().is_some_and(TaskError::retryable),"failure":error.as_ref().map(|e|&e.details),"copy":batch.state.lock().unwrap()["currentOperation"],"errorCode":error.as_ref().map(|e|&e.code),"error":error.as_ref().map(|e|e.message.chars().take(2048).collect::<String>())});
+        let retryable = status == "failed" && error.as_ref().is_some_and(TaskError::retryable);
+        let record = json!({"item":item_value(item),"state":status,"retryable":retryable,"failure":error.as_ref().map(|e|&e.details),"copy":batch.state.lock().unwrap()["currentOperation"],"errorCode":error.as_ref().map(|e|&e.code),"error":error.as_ref().map(|e|e.message.chars().take(2048).collect::<String>())});
         loop {
             let persisted = (|| -> Result<(), String> {
                 journal.set_len(offset).map_err(|e| e.to_string())?;
@@ -1681,13 +1815,18 @@ impl Inner {
                     .seek(SeekFrom::Start(offset))
                     .map_err(|e| e.to_string())?;
                 append(journal, &record)?;
-                journal.sync_all().map_err(|e| e.to_string())
+                journal.sync_all().map_err(|e| e.to_string())?;
+                let end = journal.stream_position().map_err(|e| e.to_string())?;
+                batch.committed.store(end, Ordering::Release);
+                Ok(())
             })();
             if persisted.is_ok() {
                 break;
             }
-            {
-                let mut state = batch.state.lock().unwrap();
+            let receipt = self.next()?.to_string();
+            batch.begin_decision(&receipt);
+            self.update(batch, |state| {
+                state["receiptId"] = json!(receipt);
                 state["state"] = json!("needsReview");
                 state["awaitingReceipt"] = json!(true);
                 state["error"] = json!(crate::localization::text(
@@ -1696,20 +1835,9 @@ impl Inner {
                     &json!({"error":persisted.unwrap_err()}),
                     "Result record was not persisted"
                 ));
-            }
-            let mut wait = batch.decision.lock().unwrap();
-            while !batch.confirm.swap(false, Ordering::AcqRel)
-                && !batch.cancel.load(Ordering::Acquire)
-                && !self.client.is_closed()
-            {
-                wait = batch
-                    .decision_wake
-                    .wait_timeout(wait, Duration::from_millis(300))
-                    .unwrap()
-                    .0;
-            }
+            });
+            batch.wait(&self.client, false);
             if batch.cancel.load(Ordering::Acquire) || self.client.is_closed() {
-                batch.state.lock().unwrap()["awaitingReceipt"] = json!(false);
                 return Err(TaskError::new(
                     "unknown",
                     crate::localization::text(
@@ -1721,9 +1849,8 @@ impl Inner {
                 ));
             }
         }
-        batch.state.lock().unwrap()["awaitingReceipt"] = json!(false);
-        {
-            let mut state = batch.state.lock().unwrap();
+        self.update(batch, |state| {
+            receipt_resolved(state);
             let key = if status == "cancelled" {
                 "cancelledItems"
             } else if status == "unknown" {
@@ -1731,18 +1858,18 @@ impl Inner {
             } else {
                 status
             };
-            let n = count(&state, key) + 1;
+            let n = count(state, key) + 1;
             state[key] = json!(n.to_string());
-            if error.as_ref().is_some_and(TaskError::retryable) {
-                state["retryable"] = json!((count(&state, "retryable") + 1).to_string());
+            if retryable {
+                state["retryable"] = json!((count(state, "retryable") + 1).to_string());
             }
-            let n = count(&state, "completedBytes") + bytes;
+            let n = count(state, "completedBytes") + bytes;
             state["completedBytes"] = json!(n.to_string());
             if let Some(error) = &error {
                 state["lastError"] = json!(error.message.chars().take(1024).collect::<String>());
                 state["lastFailure"] = error.details.clone();
             }
-        }
+        });
         loop {
             let id = batch.receipts.lock().unwrap().last().cloned();
             let Some(id) = id else { break };

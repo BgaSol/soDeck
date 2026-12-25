@@ -89,6 +89,24 @@ fn watermark(owner: &Owner) -> String {
     )
 }
 impl Task {
+    fn new(owner: Owner, request: Start) -> Self {
+        let output = MemoryOutput::new(request.max_output_bytes, request.program_output.is_some());
+        Self {
+            owner,
+            request,
+            cancel: CancellationToken::new(),
+            started: Instant::now(),
+            output: Mutex::new(Arc::new(Mutex::new(output))),
+            current: Mutex::new(None),
+            tasks: Arc::new(Tasks::default()),
+            finished: AtomicBool::new(false),
+            released: AtomicBool::new(false),
+            ended: Mutex::new(None),
+            domain_error: Mutex::new(Value::Null),
+            environment_ready: AtomicBool::new(false),
+        }
+    }
+
     fn stop(&self) {
         self.cancel.cancel();
         if let Some(ex) = self.current.lock().unwrap().as_ref() {
@@ -144,8 +162,8 @@ impl Executions {
             .filter(|t| matches(&t.owner) && t.tasks.active() > 0)
             .count()
     }
-    pub(crate) fn reap(&self) {
-        reap(&mut self.0.lock().unwrap());
+    pub(crate) fn reap(&self, now: Instant) -> Option<Instant> {
+        reap(&mut self.0.lock().unwrap(), now)
     }
     pub(crate) fn stop(&self, matches: impl Fn(&Owner) -> bool) {
         for task in self
@@ -246,7 +264,7 @@ impl AppCore {
                 .resource_admission(&owner)
                 .map_err(|e| error("workspaceClosing", e))?;
             let mut registry = self.executions.0.lock().unwrap();
-            reap(&mut registry);
+            reap(&mut registry, Instant::now());
             let key = watermark(&owner);
             for (id, task) in &registry.tasks {
                 if watermark(&task.owner) == key
@@ -333,24 +351,7 @@ impl AppCore {
                     ),
                 ));
             }
-            let output = Arc::new(Mutex::new(MemoryOutput::new(
-                request.max_output_bytes,
-                request.program_output.is_some(),
-            )));
-            let task = Arc::new(Task {
-                owner,
-                request,
-                cancel: CancellationToken::new(),
-                started: Instant::now(),
-                output: Mutex::new(output),
-                current: Mutex::new(None),
-                tasks: Arc::new(Tasks::default()),
-                finished: AtomicBool::new(false),
-                released: AtomicBool::new(false),
-                ended: Mutex::new(None),
-                domain_error: Mutex::new(Value::Null),
-                environment_ready: AtomicBool::new(false),
-            });
+            let task = Arc::new(Task::new(owner, request));
             let guard = task
                 .tasks
                 .enter()
@@ -371,16 +372,19 @@ impl AppCore {
             }
             let core = Arc::downgrade(self);
             tauri::async_runtime::spawn(async move {
-                run_commands(core, &task, session).await;
+                run_commands(core.clone(), &task, session).await;
                 *task.ended.lock().unwrap() = Some(Instant::now());
                 drop(guard);
                 task.finished.store(true, Ordering::Release);
+                if let Some(core) = core.upgrade() {
+                    core.wake_background();
+                }
             });
             return Ok(json!({"taskId":id,"state":"running"}));
         }
         let task = {
             let mut registry = self.executions.0.lock().unwrap();
-            reap(&mut registry);
+            reap(&mut registry, Instant::now());
             registry
                 .tasks
                 .get(text("taskId")?)
@@ -427,6 +431,7 @@ impl AppCore {
             "session.exec.release" => {
                 task.stop();
                 task.released.store(true, Ordering::Release);
+                self.wake_background();
                 Ok(json!({"released":true}))
             }
             "session.exec.poll" => {
@@ -472,16 +477,26 @@ fn decimal(input: &str) -> Result<u64, Error> {
         .parse()
         .map_err(|_| error("invalidParams", "整数超出范围"))
 }
-fn reap(registry: &mut Registry) {
+fn reap(registry: &mut Registry, now: Instant) -> Option<Instant> {
+    let mut next = None;
     registry.tasks.retain(|_, task| {
-        !task.finished.load(Ordering::Acquire)
-            || !task.released.load(Ordering::Acquire)
-                && task
-                    .ended
-                    .lock()
-                    .unwrap()
-                    .is_some_and(|at| at.elapsed() < Duration::from_secs(30))
+        if !task.finished.load(Ordering::Acquire) {
+            return true;
+        }
+        if task.released.load(Ordering::Acquire) {
+            return false;
+        }
+        let Some(ended) = *task.ended.lock().unwrap() else {
+            return false;
+        };
+        let deadline = ended + Duration::from_secs(30);
+        if deadline <= now {
+            return false;
+        }
+        next = Some(next.map_or(deadline, |at: Instant| at.min(deadline)));
+        true
     });
+    next
 }
 async fn run_commands(
     core: std::sync::Weak<AppCore>,
@@ -588,6 +603,58 @@ async fn run_commands(
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn task() -> Arc<Task> {
+        let owner = Owner {
+            plugin: "plugin".into(),
+            instance: "instance".into(),
+            view: "view".into(),
+            context: Context {
+                workspace_id: "workspace".into(),
+                server_id: "server".into(),
+                connection_id: "connection".into(),
+                generation: 1,
+            },
+        };
+        let request = serde_json::from_value(json!({
+            "viewId":owner.view, "expectedContext":owner.context,
+            "operationId":"operation", "sequence":"1", "command":"test", "timeoutMs":100
+        }))
+        .unwrap();
+        Arc::new(Task::new(owner, request))
+    }
+
+    #[test]
+    fn retention_waits_for_completion_and_releases_at_the_first_real_deadline() {
+        let start = Instant::now();
+        let mut registry = Registry::default();
+        let running = task();
+        registry.tasks.insert("running".into(), running.clone());
+        running.released.store(true, Ordering::Release);
+        assert_eq!(reap(&mut registry, start), None);
+        assert!(registry.tasks.contains_key("running"));
+        for (id, end) in [("older", 0), ("newer", 7)] {
+            let finished = task();
+            *finished.ended.lock().unwrap() = Some(start + Duration::from_secs(end));
+            finished.finished.store(true, Ordering::Release);
+            registry.tasks.insert(id.into(), finished);
+        }
+        let first = start + Duration::from_secs(30);
+        let second = start + Duration::from_secs(37);
+        assert_eq!(
+            reap(&mut registry, start + Duration::from_secs(10)),
+            Some(first)
+        );
+        running.finished.store(true, Ordering::Release);
+        assert_eq!(reap(&mut registry, first), Some(second));
+        assert_eq!(registry.tasks.len(), 1);
+        assert!(registry.tasks.contains_key("newer"));
+        registry.tasks["newer"]
+            .released
+            .store(true, Ordering::Release);
+        assert_eq!(reap(&mut registry, first), None);
+        assert!(registry.tasks.is_empty());
+    }
+
     #[test]
     fn decimal_and_binary_output() {
         assert!(decimal("-1").is_err());

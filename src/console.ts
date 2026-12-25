@@ -25,7 +25,9 @@ import { ConnectionsUi } from "./connections";
 import { ServerPicker } from "./server-picker";
 import { ComponentSettings, type SettingsSnapshot } from "./settings";
 
-import { Shell, type ConsolePage } from './shell';
+import { Shell, type ConsolePage, type ReadDomain } from './shell';
+import { ConsoleSync, type Change } from './console-sync';
+import { NetworkSampling } from './network-sampling';
 import {TouchBarUi} from './touchbar';
 export async function startConsole(shell:Shell, workspaces:Workspaces, servers:ServerManager|undefined, connections:ConnectionsUi, picker:ServerPicker|undefined, win:Window) {
 const root=shell.root;
@@ -33,16 +35,22 @@ async function restart(install: boolean) {
   await workspaces.restart(install);
 }
 const pageHost = shell.page;
-const componentSettings = new ComponentSettings(() => { if (["settings","plugins","updates"].includes(currentPage)) renderPage(); });
+const componentSettings = new ComponentSettings(() => { if (shell.visibleConsolePage==='settings') renderPage(); },()=>shell.visibleConsolePage==='settings');
 const generalSettings=new GeneralSettings(()=>{if(shell.visibleConsolePage==='settings'&&settingsSection==='general')renderPage();},refresh);
 workspaces.setCloseParticipants(async (decision,operationId)=>{await hostDrafts.flushInputs();return [...await (servers?.closeInputs(decision)??Promise.resolve([])),...await componentSettings.closeInputs(decision,operationId),...await hostDrafts.closeInputs(decision)];},blocked=>servers?.setCloseBlocked(blocked));
 let snapshot: Snapshot | undefined;
 let currentPage:ConsolePage = 'connections';
+let startupNavigation=false;
 let settingsSection:settingsViews.SettingsSection = 'general';
 let lastError = "";
-let refreshTimer: ReturnType<typeof setTimeout> | undefined;
-let refreshing = false;
-let refreshAgain = false;
+const main=win.label==='main';
+let initialized=false;
+let wasVisible=shell.navigationVisible;
+const pending=new Set<Change>();
+const retries=new Map<ReadDomain,ReturnType<typeof setTimeout>>();
+const failures=new Map<ReadDomain,number>();
+const network=new NetworkSampling(shell,connections);
+let uptimeTimer: ReturnType<typeof setTimeout> | undefined;
 const statusView: StatusViewState = { paused: false, onlyErrors: false, updatedAt: 0, networkStale: false };
 let pausedStatus: Snapshot | undefined;
 const state: views.ViewState = {
@@ -64,7 +72,9 @@ const hostDrafts = new HostDrafts(() => snapshot, state, renderPage);
 const logsPage = new LogsPage();
 const messagesPage = new MessagesPage(id => {
   state.plugin=id;state.pluginTab='installed';shell.navigate('plugins');
-},scheduleRefresh,undefined,()=>shell.navigate("updates"));
+},undefined,undefined,()=>shell.navigate("updates"));
+const sync=new ConsoleSync(win.label,invalidate,active=>logsPage.setActive(active),syncProblem);
+logsPage.onPauseChanged=syncSettingsActivity;
 
 
 function renderTop() {
@@ -93,19 +103,29 @@ function renderTop() {
 function content() {
   if (!snapshot)
     return `<div class="error-box">${ht("console.unable.to.read.application.status",{value0:(e(lastError))},"无法读取应用状态：{value0}")}<br>${b("refresh", t("console.read.again",{},"重新读取"))}</div>`;
-  if (currentPage === "status") return views.status(pausedStatus ?? snapshot, statusView);
+  if (currentPage === "status") return views.status(pausedStatus ?? liveStatus(), statusView);
   if (currentPage === "settings") return settingsViews.settings(snapshot, settingsSection,generalSettings.state);
   if (currentPage === "plugins" || currentPage === "updates") return views.maintenance(snapshot, state, currentPage);
   return '';
 }
 function syncSettingsActivity() {
   generalSettings.mount(shell.visibleConsolePage==='settings'&&settingsSection==='general');
-  logsPage.setActive(shell.visibleConsolePage==='logs');messagesPage.setActive(shell.visibleConsolePage==='messages');
+  sync.watchLogs(shell.visibleConsolePage==='logs'&&!logsPage.state.paused);
+  messagesPage.setActive(shell.visibleConsolePage==='messages');
+}
+function renderReadError() {
+  const error = pageHost.querySelector<HTMLElement>("#layer-error")!;
+  error.hidden = !lastError || !snapshot;
+  updateDOM(error,error.hidden?'':e(t("console.showing.the.previous.result",{value0:lastError},"{value0}；保留上次读取结果。"))+' '+b('retry-reads',t("console.read.again",{},"重新读取")));
+}
+function renderStatusBody() {
+  if(!hostDisposed && shell.visibleConsolePage==='status' && !statusView.paused)
+    updateDOM(pageHost.querySelector<HTMLElement>("#layer-content")!,content(),false);
 }
 function renderPage(navigating = false) {
+  if(hostDisposed)return;
   shell.updateSettingsNavigation(settingsViews.settingsNavigation(currentPage === "settings" ? settingsSection : null,componentSettings.navigation(currentPage === "settings" && settingsSection === "components")));
-  const error = document.querySelector<HTMLElement>("#layer-error");
-  if (error) { error.textContent = lastError ? t("console.showing.the.previous.result",{value0:(lastError)},"{value0}；保留上次读取结果。") : ""; error.hidden = !lastError || !snapshot; }
+  renderReadError();
   const target = document.querySelector<HTMLElement>("#layer-content");
   if (target) {
     const activity=currentPage==='logs'||currentPage==='messages';
@@ -142,12 +162,41 @@ async function enterPage(next: ConsolePage) {
   const target=pageHost.querySelector<HTMLElement>('#layer-content')!;
   target.className='layer-content '+next+'-content';
   renderPage(changed);
-  if(['settings','plugins','updates'].includes(next))void componentSettings.catalog();
-  if(next==='plugins')void loadOfficialPlugins();
-  scheduleRefresh();
+  if(next==='settings'&&shell.navigationVisible)void componentSettings.catalog(false);
+  if(next==='plugins'&&shell.navigationVisible){
+    if(changed && snapshot && !startupNavigation)void refresh();
+    void loadOfficialPlugins();
+  }
 }
 shell.onPage=page=>void action(()=>enterPage(page));
-shell.onConsoleVisibility=syncSettingsActivity;
+shell.onNetworkDemand=changed=>updateNetworkSampling(changed);
+shell.onConsoleVisibility=()=>{
+  const visible=shell.navigationVisible;
+  const restored=visible&&!wasVisible;
+  wasVisible=visible;
+  if(!visible){
+    for(const domain of shell.deferReads()){
+      if(domain==='updates')pending.add('updates');
+      if(domain==='unread')pending.add('messages');
+    }
+    for(const timer of retries.values())clearTimeout(timer);
+    retries.clear();
+  }
+  if(restored&&initialized){
+    void sync.register();
+    pending.add('application');
+    for(const domain of failures.keys()) {
+      if(domain==='updates')pending.add('updates');
+      if(domain==='unread')pending.add('messages');
+    }
+    flushChanges();
+    if(shell.visibleConsolePage==='settings')void componentSettings.catalog(false);
+    if(shell.visibleConsolePage==='plugins')void loadOfficialPlugins();
+  }
+  syncSettingsActivity();
+  updateNetworkSampling();
+  scheduleUptime();
+};
 function openSettings(section:settingsViews.SettingsSection) {
   settingsSection=section;
   shell.navigate('settings');
@@ -171,16 +220,42 @@ function toast(text: string, message?: Message, error = false) {
     });
   const remove=()=>{if(!node.isConnected)return;const before=captureMotion(holder);exitMotion(node);node.remove();settleMotion(holder,before);};
   const before=captureMotion(holder);holder.append(node);
-  while (holder.children.length > 3) {exitMotion(holder.firstElementChild!);holder.firstElementChild?.remove();}
+  const previous=[...holder.querySelectorAll('.toast:not(#sync-error)')];
+  for(const old of previous.slice(0,-3)){exitMotion(old);old.remove();}
   settleMotion(holder,before);
   setTimeout(remove, 5000);
 }
-async function refresh() { await shell.read(); }
-shell.onRead = updates => {
+function refresh() { return shell.read(['application']); }
+function liveStatus(): Snapshot { return {...snapshot!,uptimeMs:shell.uptimeMs}; }
+function scheduleUptime() {
+  clearTimeout(uptimeTimer);
+  if(hostDisposed||!snapshot||statusView.paused||shell.visibleConsolePage!=='status')return;
+  uptimeTimer=setTimeout(()=>{
+    if(hostDisposed||statusView.paused||shell.visibleConsolePage!=='status')return;
+    renderStatusBody();scheduleUptime();
+  },60000-shell.uptimeMs%60000);
+}
+let catalogReady=false;
+let desktopReady=false;
+let ready=false;
+if(servers)servers.onCatalogReady=()=>{catalogReady=true;signalReady();};
+function signalReady() {
+  if(!hostDisposed && !ready && desktopReady && snapshot && catalogReady){
+    ready=true;
+    void core.ready().catch(error=>toast(String(error),undefined,true));
+  }
+}
+shell.onRead = (updates,domain) => {
     if(hostDisposed)return;
     const networkRevision = snapshot?.preferences.updateNetwork?.revision;
     snapshot = shell.snapshot;
-    if (!statusView.paused) { statusView.updatedAt = Date.now(); statusView.networkStale = shell.networkStale; }
+    if(domain)retryRead(domain);
+    if(domain==='network')network.received();
+    const statusChange=domain==='application'||domain==='network';
+    if (!statusView.paused && statusChange && shell.visibleConsolePage==='status') {
+      if(!shell.failed(domain))statusView.updatedAt = Date.now();
+      statusView.networkStale = shell.networkStale;
+    }
     if (updates) {
       state.updates = updates.items; state.updateOverview = updates.overview;
       state.officialPreparation = updates.officialPreparation;
@@ -190,34 +265,90 @@ shell.onRead = updates => {
         state.officialError = catalog.error ?? "";
       }
     }
+    const errorChanged=lastError!==shell.error;
     lastError = shell.error;
-    if (snapshot) {
+    if (snapshot && domain === 'application') {
       const initial = shell.takeStartupPage(snapshot);
-      if (initial) { state.pluginTab = "official"; shell.navigate(initial); }
+      if (initial) {
+        state.pluginTab = "official";
+        startupNavigation=true;
+        try {shell.navigate(initial);} finally {startupNavigation=false;}
+      }
     }
     if (networkRevision !== undefined && networkRevision !== snapshot?.preferences.updateNetwork?.revision) {
       state.networkGeneration = (state.networkGeneration ?? 0) + 1;
       state.networkResults = undefined;
     }
-    renderTop();
-    if (["settings","plugins","updates"].includes(currentPage)) void componentSettings.catalog();
-    if (currentPage !== "connections") renderPage();
+    if(domain==='application'){signalReady();scheduleUptime();}
+    if(!shell.navigationVisible)return;
+    if(domain!=='network')renderTop();
+    const visible=shell.visibleConsolePage;
+    if(!visible||visible==='connections')return;
+    if(errorChanged)renderReadError();
+    if(domain==='network'){renderStatusBody();return;}
+    if(domain==='updates'&&visible!=='updates'&&visible!=='plugins')return;
+    if(domain==='unread')return;
+    if(domain&&visible==='status'&&statusView.paused)return;
+    renderPage();
 };
-function scheduleRefresh() {
-  if (refreshTimer || hostDisposed) return;
-  refreshTimer = setTimeout(() => {
-    refreshTimer = undefined;
-    void logsPage.refresh();void messagesPage.refresh();
-    void refresh();
-  }, 200);
+function retryRead(domain: ReadDomain) {
+  clearTimeout(retries.get(domain));
+  retries.delete(domain);
+  if(!shell.failed(domain)){failures.delete(domain);return;}
+  const attempt=failures.get(domain)??0;
+  failures.set(domain,attempt+1);
+  const delay=[500,2000,5000][attempt];
+  if(!delay||!shell.navigationVisible||(domain==='network'&&!network.needed))return;
+  retries.set(domain,setTimeout(()=>{
+    retries.delete(domain);
+    if(!hostDisposed&&shell.navigationVisible&&(domain!=='network'||network.needed))void shell.read([domain]);
+  },delay));
+}
+function invalidate(domains: Change[]) {
+  for(const domain of domains)pending.add(domain);
+  if(initialized && shell.navigationVisible)flushChanges();
+}
+function flushChanges() {
+  const plugins=pending.has('plugins');
+  const reads: ReadDomain[]=[];
+  if(plugins||pending.has('application'))reads.push('application');
+  if(main&&(plugins||pending.has('updates')))reads.push('updates');
+  if(main&&pending.has('messages'))reads.push('unread');
+  if(plugins){
+    componentSettings.invalidateCatalog();
+    if(shell.visibleConsolePage==='settings')void componentSettings.catalog(false);
+  }
+  if(pending.has('logs'))void logsPage.refresh();
+  if(pending.has('messages'))void messagesPage.refresh();
+  pending.clear();
+  if(reads.length)void shell.read(reads);
+}
+function updateNetworkSampling(changed=false) {
+  if(hostDisposed)return;
+  network.update(statusView.paused,changed);
+  if(!network.needed){
+    clearTimeout(retries.get('network'));
+    retries.delete('network');
+  }
+}
+let syncError='';
+function syncProblem(error='') {
+  const recovering=!!syncError&&!error;
+  syncError=error;
+  root.querySelector('#sync-error')?.remove();
+  if(error){
+    const retry=document.createElement('button');
+    retry.id='sync-error';retry.className='toast toast-error';
+    retry.textContent=t('shell.read.failed',{},'读取失败：')+error+' · '+t('console.read.again',{},'重新读取');
+    retry.onclick=()=>void sync.register();
+    root.querySelector('#toasts')!.append(retry);
+  } else if(recovering)invalidate(main?['plugins','messages','logs']:['application']);
 }
 async function action(run: () => Promise<unknown>) {
   try {
     await run();
   } catch (error) {
     toast(String(error), undefined, true);
-  } finally {
-    scheduleRefresh();
   }
 }
 async function pluginAction(key: string, run: () => Promise<unknown>) {
@@ -232,7 +363,7 @@ async function pluginAction(key: string, run: () => Promise<unknown>) {
     toast(state.error, undefined, true);
   } finally {
     state.busy.delete(key);
-    await refresh();
+    if(!hostDisposed&&(shell.visibleConsolePage==='plugins'||shell.visibleConsolePage==='updates'))renderPage();
   }
 }
 async function loadOfficialPlugins(force = false) {
@@ -272,7 +403,8 @@ root.addEventListener("click", (event) => {
   const id = target.dataset.id ?? "";
   void action(async () => {
     if (snapshot && await networkAction(name, id, snapshot, state, renderPage)) {
-      await refresh();
+      if(name==='network-reload')await refresh();
+      else if(shell.visibleConsolePage==='updates')renderPage();
       if (name === "network-add") document.getElementById(`mirror-name-${(state.networkDraft?.customMirrors.length ?? 1) - 1}`)?.focus();
       if (name === "network-delete") document.getElementById("network-add")?.focus({ preventScroll: true });
       if (name === "network-up" || name === "network-down") document.getElementById(`mirror-name-${Number(id) + (name === "network-up" ? -1 : 1)}`)?.focus({ preventScroll: true });
@@ -292,8 +424,10 @@ root.addEventListener("click", (event) => {
         break;
       case "pause-status":
         statusView.paused = !statusView.paused;
-        pausedStatus = statusView.paused ? structuredClone(snapshot) : undefined;
-        if (!statusView.paused) await refresh();
+        pausedStatus = statusView.paused ? structuredClone(liveStatus()) : undefined;
+        if (!statusView.paused) void refresh();
+        updateNetworkSampling();
+        scheduleUptime();
         renderPage();
         break;
       case "clear-status-filter":
@@ -307,8 +441,15 @@ root.addEventListener("click", (event) => {
       case "connections":
         await showPage("connections");
         break;
+      case "retry-reads":
+        await shell.read([...failures.keys()].filter(key=>key!=='network'||network.needed));
+        break;
       case "refresh":
+        await sync.register();
         await refresh();
+        break;
+      case "retry-catalog":
+        await componentSettings.catalog();
         break;
       case "section":
         if(settingsViews.isBuiltinSettingsSection(id))openSettings(id);
@@ -322,7 +463,7 @@ root.addEventListener("click", (event) => {
         break;
       case "plugin-component-settings": {
         const revision=shell.navigationRevision;
-        await componentSettings.catalog();
+        await componentSettings.catalog(false);
         if(revision!==shell.navigationRevision)break;
         const entry = componentSettings.entries.find(p => p.pluginId === id);
         if (entry) openComponentSettings(`${entry.pluginId}/${entry.pageId}`);
@@ -343,6 +484,7 @@ root.addEventListener("click", (event) => {
         if (state.pluginTab === "official") void loadOfficialPlugins();
         break;
       case "refresh-official-plugins":
+        void refresh();
         await loadOfficialPlugins(true);
         break;
       case "plugin-updates":
@@ -455,7 +597,7 @@ root.addEventListener("click", (event) => {
         if (snapshot) await copy(snapshot.logDirectory);
         break;
       case "copy-status":
-        if (snapshot) await copy(JSON.stringify(currentPage === "status" ? pausedStatus ?? snapshot : snapshot, null, 2));
+        if (snapshot) await copy(JSON.stringify(currentPage === "status" ? pausedStatus ?? liveStatus() : snapshot, null, 2));
         break;
       case "minimize":
         await win.minimize();
@@ -487,7 +629,6 @@ root.addEventListener("change", (event) => {
   if(input.id==='close-behavior'){void action(()=>generalSettings.setCloseBehavior(input.value));return;}
 });
 let hostDisposed=false;
-let statusTimer:ReturnType<typeof setInterval>|undefined;
 const desktop=new DesktopUi(win,shell,target=>{if(target==='settings')openSettings('general');else shell.navigate(target);},async()=>{await hostDrafts.flushInputs();return workspaces.canBackground();},message=>toast(message,undefined,true));
 const touchbar=new TouchBarUi(()=>workspaces.navigation(shell.route.kind==='console',shell.navigationVisible),async action=>{
   if(action.kind==='console')shell.showConsole();
@@ -500,23 +641,31 @@ async function subscribe<T>(name:string,callback:EventCallback<T>) {
   const unlisten=await listen<T>(name,callback);
   if(hostDisposed)unlisten();else hostListeners.push(unlisten);
 }
-window.addEventListener("pagehide",()=>{hostDisposed=true;touchbar.dispose();logsPage.dispose();messagesPage.dispose();generalSettings.dispose();desktop.dispose();clearTimeout(refreshTimer);servers?.dispose();componentSettings.dispose();hostDrafts.dispose();clearInterval(statusTimer);hostListeners.forEach(fn=>fn());picker?.dispose();workspaces.dispose();shell.dispose();},{once:true});
+function resumeSync(){if(initialized&&shell.navigationVisible)void sync.register();}
+window.addEventListener('focus',resumeSync);
+window.addEventListener("pagehide",()=>{
+  hostDisposed=true;
+  window.removeEventListener('focus',resumeSync);
+  network.stop();clearTimeout(uptimeTimer);
+  for(const timer of retries.values())clearTimeout(timer);
+  sync.dispose();touchbar.dispose();logsPage.dispose();messagesPage.dispose();generalSettings.dispose();desktop.dispose();
+  servers?.dispose();componentSettings.dispose();hostDrafts.dispose();hostListeners.forEach(fn=>fn());picker?.dispose();workspaces.dispose();shell.dispose();
+},{once:true});
 async function start() {
   await desktop.listen();
   await desktop.initialize();
-  await subscribe("core-changed", scheduleRefresh);
-  await subscribe("messages-changed", scheduleRefresh);
+  await sync.register();
+  if(hostDisposed)return;
   await subscribe<SettingsSnapshot>("core-settings-changed", event => componentSettings.changed(event.payload));
   await subscribe<Parameters<ComponentSettings["applied"]>[0]>("core-settings-application", event => componentSettings.applied(event.payload));
-  await subscribe("server-catalog-changed", () => { void servers?.start(); void picker?.refresh(); });
-  await subscribe("connections-changed", () => { void connections.refresh().catch(error => toast(String(error), undefined, true)); scheduleRefresh(); });
+  await subscribe("server-catalog-changed", () => { void servers?.start(); void picker?.refresh();updateNetworkSampling(true); });
+  await subscribe("connections-changed", () => { void connections.refresh().catch(error => toast(String(error), undefined, true)); });
   await subscribe("workspaces-changed", () => void workspaces.refresh().catch(error => toast(String(error), undefined, true)));
   await subscribe("workspace-request-close", () => void action(() => workspaces.closeWindow()));
   await subscribe<DragEvent>("workspace-drop-settle", event => { void workspaces.settleDrop(event.payload).catch(error => toast(String(error))); });
   await subscribe<DragEvent>("workspace-drop-preview", event => workspaces.receiveDrag(event.payload));
   await subscribe<Message>("core-message", (event) => {
     toast(event.payload.title, event.payload);
-    scheduleRefresh();
   });
   await subscribe("login-startup-changed",()=>{void generalSettings.refresh();});
   await subscribe<string>("core-exit-error", (event) =>
@@ -528,14 +677,20 @@ async function start() {
     );
   });
   if(hostDisposed)unresize();else hostListeners.push(unresize);
-  const [, catalogReady] = await Promise.all([refresh(), servers?.start() ?? Promise.resolve(true), workspaces.start(), connections.refresh()]);
-  await desktop.ready();
-  if(snapshot?.os==='macos')await touchbar.start().catch(error=>toast(String(error),undefined,true));
-  if (snapshot && catalogReady) await core.ready();
   if(hostDisposed)return;
-  statusTimer=setInterval(() => {
-    scheduleRefresh();
-  }, 1000);
+  // The initial reads cover any invalidations received during registration.
+  pending.clear();
+  initialized=true;
+  if(main)void shell.read(['updates']);
+  const [, started] = await Promise.all([refresh(), servers?.start() ?? Promise.resolve(true), workspaces.start(), connections.refresh()]);
+  if(hostDisposed)return;
+  await desktop.ready();
+  if(hostDisposed)return;
+  if(snapshot?.os==='macos')await touchbar.start().catch(error=>toast(String(error),undefined,true));
+  desktopReady=true;
+  catalogReady ||= started;
+  signalReady();
+  updateNetworkSampling();
 }
 await start();
 }

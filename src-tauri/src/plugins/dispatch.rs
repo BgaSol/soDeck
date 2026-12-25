@@ -180,9 +180,16 @@ pub(super) fn plugin_request(
         frame["method"].as_str().unwrap_or(""),
         frame["params"].clone(),
     )?;
-    let normalized =
-        serde_json::to_value(&request).map_err(|_| RpcError::invalid("核心请求编码失败"))?;
-    let result = plugin_request_validated(core, id, instance, &normalized)?;
+    let result = match &request {
+        sodeck_plugin_protocol::requests::Request::ViewChanged(params) => {
+            core.ui_process_changed(id, instance, params)?
+        }
+        _ => {
+            let normalized = serde_json::to_value(&request)
+                .map_err(|_| RpcError::invalid("核心请求编码失败"))?;
+            plugin_request_validated(core, id, instance, &normalized)?
+        }
+    };
     request.validate_reply(&result)?;
     Ok(result)
 }
@@ -267,7 +274,7 @@ impl Dispatcher {
                     {
                         break;
                     }
-                    // A ready response wakes the supervisor instead of waiting for its idle poll.
+                    // A full channel already guarantees another drain.
                     let _ = wake.try_send(super::Output::Wake);
                 }
             });
@@ -308,6 +315,9 @@ impl Dispatcher {
             },
         );
         Ok(())
+    }
+    pub fn deadline(&self) -> Option<Instant> {
+        self.pending.values().map(|p| p.deadline).min()
     }
     pub fn drain(&mut self) -> Vec<Value> {
         let mut frames = Vec::new();
@@ -374,7 +384,9 @@ mod tests {
         for p in dispatcher.pending.values_mut() {
             p.deadline = Instant::now();
         }
+        assert!(dispatcher.deadline().unwrap() <= Instant::now());
         let replies = dispatcher.drain();
+        assert_eq!(dispatcher.deadline(), None);
         assert_eq!(replies.len(), MAX_PENDING);
         assert!(replies.iter().all(|r| r["error"]["code"] == -32003));
         let stale = work.recv().unwrap();

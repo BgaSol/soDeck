@@ -1,4 +1,5 @@
 import {fixtureBinary} from './cargo-fixture.mjs';
+import {forwardCloseEvent} from './fixtures/events.js';
 // Use the actual bundled HTML/JS/CSS and an isolated catalog core; only native window/event APIs are replaced.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
@@ -110,10 +111,34 @@ const downloads = http.createServer(async (request, response) => {
 });
 await new Promise(resolve => downloads.listen(0, "127.0.0.1", resolve));
 const pending = [];
+let page;
+let deliveryProbe;
+const matchingDelivery = ({ registration, sequence }) =>
+  deliveryProbe?.registration === registration && deliveryProbe?.sequence === sequence;
 function launchCore(dataDirectory, automatic = false) {
-const child = spawn(fixtureBinary('catalog-fixture'), [dataDirectory], { windowsHide: true, stdio: ["pipe", "pipe", "inherit"], env: { ...process.env, SODECK_TEST_PLUGIN_API: `http://127.0.0.1:${downloads.address().port}`, ...(automatic ? {SODECK_TEST_PREPARE_OFFICIAL:'1'} : {}) } });
+const child = spawn(fixtureBinary('catalog-fixture'), [dataDirectory], { windowsHide: true, stdio: ["pipe", "pipe", "inherit"], env: { ...process.env, SODECK_TEST_CLOSE_EVENTS:'1', SODECK_TEST_PLUGIN_API: `http://127.0.0.1:${downloads.address().port}`, ...(automatic ? {SODECK_TEST_PREPARE_OFFICIAL:'1'} : {}) } });
 readline.createInterface({ input: child.stdout }).on("line", line => {
-  const item = JSON.parse(line), request = pending.shift();
+  const item = JSON.parse(line);
+  if (forwardCloseEvent(item, page ? [page] : [])) return;
+  if (item.event === 'console-changed') {
+    if (deliveryProbe && item.payload.domains.includes('application')) {
+      const {registration,sequence} = item.payload;
+      deliveryProbe.sent++;
+      if (deliveryProbe.sent===1) {
+        Object.assign(deliveryProbe,{registration,sequence});
+        return; // Drop the first notification before it reaches the webview.
+      }
+      assert(matchingDelivery(item.payload),'Retries must target the same registration and sequence');
+    }
+    if (page && !page.isClosed()) void page.evaluate(payload => {
+      if (window.__TAURI_INTERNALS__?.metadata.currentWindow.label === payload.windowId)
+        window.emitTestEvent('console-changed', payload);
+    }, item.payload).catch(error => {
+      if (!page.isClosed() && !/Execution context was destroyed/.test(error.message)) throw error;
+    });
+    return;
+  }
+  const request = pending.shift();
   if (item.error) request.reject(new Error(item.error)); else request.resolve(item.value);
 });
 child.on("exit", () => { for (const request of pending.splice(0)) request.reject(new Error("Test core exited")); });
@@ -125,7 +150,7 @@ const call = (command, args = {}) => new Promise((resolve, reject) => {
 });
 const server = await preview({ preview: { host: "127.0.0.1", port: 0 } });
 const browser = await chromium.launch({ headless: true, ...(process.env.SODECK_BROWSER_CHANNEL ? { channel: process.env.SODECK_BROWSER_CHANNEL } : {}) });
-const page = await browser.newPage({ viewport: { width: 1100, height: 720 }, timezoneId: 'Asia/Shanghai' });
+page = await browser.newPage({ viewport: { width: 1100, height: 720 }, timezoneId: 'Asia/Shanghai' });
 const finishTrace = await recordTrace(page.context(), 'production');
 await page.route('**/__plugin__/**',route=>{
   const relative=decodeURIComponent(new URL(route.request().url()).pathname).split('/').slice(3).join('/');
@@ -154,13 +179,20 @@ const logFilters = [];
 let failReadCommand = "";
 let persistReadFailure = false;
 const failedReads = new Map();
+const reads = { snapshot: 0, update_snapshot: 0, unread_count: 0, settings_catalog: 0, read_logs: 0, read_messages: 0, network_snapshot: 0, network_sample: 0, close_operations: 0, close_status: 0 };
+const networkReads = () => reads.network_snapshot + reads.network_sample;
 let failCatalog = false, testWindow = "main", heldLogReply, releaseLogReply, chosenPluginDirectory = null;
-let holdLocalNetwork = false, localNetworkReached, releaseLocalNetwork;
+let holdLocalSnapshot = false, releaseLocalSnapshot;
 let holdPickerCatalog = false, releasePickerCatalog, pickerConnects = 0;
 let statusSnapshot, statusNetwork;
 let desktopState, startupReads=0;
 page.on("pageerror", error => errors.push(String(error)));
 await page.exposeBinding("desktopInvoke", async (_, command, args) => {
+  if (Object.hasOwn(reads, command)) reads[command]++;
+  if (command==='console_ack' && deliveryProbe && matchingDelivery(args)) {
+    deliveryProbe.acked++;
+    if (deliveryProbe.acked===1) return; // The webview replied but the core missed it.
+  }
   if(command==='login_startup_state')startupReads++;
   if(command==='desktop_state'&&desktopState)return structuredClone(desktopState);
   if(command==='desktop_navigation_done'&&desktopState){assert.equal(args.id,desktopState.navigation.id);desktopState.navigation=null;return;}
@@ -173,11 +205,18 @@ await page.exposeBinding("desktopInvoke", async (_, command, args) => {
     throw new Error("受控读取失败：" + command);
   }
   const result=await call(command, { ...args, window: testWindow });
+  if(command==='snapshot' && holdLocalSnapshot) {
+    holdLocalSnapshot=false;
+    await new Promise(resolve=>releaseLocalSnapshot=resolve);
+  }
   if(command==='snapshot' && statusSnapshot) return {...result,...statusSnapshot};
   if(command==='network_snapshot' && statusNetwork) return statusNetwork;
+  if(command==='network_sample' && statusNetwork) return {
+    servers:statusNetwork.servers.map(({name,...total})=>total), plugins:statusNetwork.plugins,
+  };
+  if(command==='connection'&&args.command?.op==='snapshot'&&statusNetwork) return statusNetwork.connections;
   if(command==='connection'&&args.command?.op==='start')pickerConnects++;
   if(command==='server_catalog'&&holdPickerCatalog){holdPickerCatalog=false;await new Promise(resolve=>releasePickerCatalog=resolve);}
-  if(command==='network_snapshot'&&holdLocalNetwork){holdLocalNetwork=false;localNetworkReached();await new Promise(resolve=>releaseLocalNetwork=resolve);}
   if(command==='read_logs'&&args.filter?.query==='held-old-filter'){heldLogReply=true;await new Promise(resolve=>releaseLogReply=resolve);}
   return result;
 });
@@ -216,6 +255,14 @@ await page.addInitScript(() => {
   };
 });
 await page.addInitScript({ content: nativeDragScript });
+// Reapply the current preference to exercise a real application invalidation,
+// including registration, batching, delivery and acknowledgement.
+const invalidateApplication = async () => call('set_theme',{theme:(await call('snapshot')).preferences.theme});
+async function refreshApplication() {
+  const before = await page.evaluate(()=>window.snapshotReplies??0);
+  await invalidateApplication();
+  await page.waitForFunction(n=>window.snapshotReplies>n,before);
+}
 async function checkTitlebar() {
   const result = await page.evaluate(() => {
     // Native dragging can consume click/dblclick. The mouse-down sequence must suffice.
@@ -295,6 +342,21 @@ try {
   await page.goto(server.resolvedUrls.local[0]);
   await page.waitForFunction(() => document.documentElement.dataset.theme === "dopamine");
   await page.getByRole('heading',{name:'插件管理',exact:true}).waitFor();
+  // Let startup event fan-out settle before taking the idle baseline.
+  await page.waitForTimeout(500);
+  const idleReads = {...reads};
+  await page.waitForTimeout(1300);
+  assert.deepEqual(reads, idleReads, 'No console or close polling while the plugin page is idle');
+  deliveryProbe={sent:0,acked:0};
+  await call('set_theme',{theme:'dark'});
+  await page.waitForFunction(()=>document.documentElement.dataset.theme==='dark');
+  for(let i=0;deliveryProbe.acked<2&&i<250;i++)await page.waitForTimeout(20);
+  assert(deliveryProbe.sent>=3&&deliveryProbe.acked>=2,'A lost event and a lost acknowledgement both trigger redelivery');
+  assert.deepEqual(reads,{...idleReads,snapshot:idleReads.snapshot+1},'Repeated application invalidations read exactly once and leave unrelated projections alone');
+  deliveryProbe=undefined;
+  await call('set_theme',{theme:'dopamine'});
+  await page.waitForFunction(()=>document.documentElement.dataset.theme==='dopamine');
+  checks.push('Idle console and close queries stop. Lost notification and acknowledgement recover through the actual core without duplicate reads.');
   assert.equal(await page.locator('#plugins-official').getAttribute('aria-pressed'),'true','An empty startup defaults to official plugins');
   await page.locator('[data-console-page="connections"]').click();
   await checkTitlebarPosition('empty');
@@ -638,15 +700,17 @@ try {
     extraReleases.push({tag_name:`plugin-${name}-v0.1.1`,draft:false,prerelease:false,assets:[{name:'plugin-update.json',browser_download_url:`${base}/${name}.json`}]});
     fs.writeFileSync(path.join(pluginDirectory,'plugin.json'),JSON.stringify({...metadata,version:'0.1.0'}));
     if (name === 'update-one') {
-      // A refresh may still contain the old plugin list when the picker returns.
-      holdLocalNetwork=true;
-      const reached=new Promise(resolve=>localNetworkReached=resolve);
+      // Hold a genuine pre-registration application snapshot across the local
+      // picker result. A superseded response must not hide the new plugin.
       await page.locator('#plugins-official').click();
-      await reached;
+      holdLocalSnapshot=true;
+      await invalidateApplication();
+      for(let i=0;!releaseLocalSnapshot&&i<250;i++)await page.waitForTimeout(20);
+      assert(releaseLocalSnapshot,'Application invalidation reached the real snapshot reader');
       chosenPluginDirectory = pluginDirectory;
       await page.locator('#choose-plugin').click();
       await page.waitForFunction(() => window.localPluginAdded);
-      releaseLocalNetwork();
+      releaseLocalSnapshot();
       await page.locator('#back-plugins').waitFor();
       await page.waitForFunction(() => document.activeElement?.id === 'back-plugins');
       assert.equal(await page.locator('#back-plugins').evaluate(el=>el===document.activeElement),true,'Local registration focuses plugin details');
@@ -690,7 +754,7 @@ async function waitUpdate(id,phase) {
   await page.locator('.update-network [role="alert"]').filter({hasText:'HTTPS'}).waitFor();
   assert.equal(await page.locator('#mirror-name-0').inputValue(),'公司节点');
   await page.locator('#mirror-prefix-0').fill('https://Example.com/proxy');
-  await page.evaluate(()=>window.emitTestEvent('core-changed'));await page.waitForTimeout(300);
+  await refreshApplication();
   assert.equal(await page.locator('#mirror-prefix-0').inputValue(),'https://Example.com/proxy');
   assert.equal(await page.locator('#mirror-prefix-0').evaluate(el=>el===document.activeElement),true);
   await page.locator('#network-save').click();
@@ -700,7 +764,7 @@ async function waitUpdate(id,phase) {
   await mirrorName.focus();await mirrorName.evaluate(input=>{input.select();window.originalMirror=input;window.mirrorDisconnects=0;const ancestors=new Set();for(let n=input;n&&n!==document.querySelector('#layer-content');n=n.parentNode)ancestors.add(n);new MutationObserver(records=>{for(const r of records)for(const n of r.removedNodes)if(ancestors.has(n))mirrorDisconnects++;}).observe(document.body,{subtree:true,childList:true});});
   const networkIme=await page.context().newCDPSession(page);
   await networkIme.send('Input.imeSetComposition',{text:'zhong',selectionStart:5,selectionEnd:5});
-  const networkReplies=await page.evaluate(()=>snapshotReplies);await page.evaluate(()=>emitTestEvent('core-changed'));await page.waitForFunction(n=>snapshotReplies>n,networkReplies);
+  await refreshApplication();
   await networkIme.send('Input.imeSetComposition',{text:'zhongwen',selectionStart:8,selectionEnd:8});
   assert.equal(await mirrorName.inputValue(),'zhongwen');assert.equal(await mirrorName.evaluate(input=>input===originalMirror&&mirrorDisconnects===0),true,'Saved mirror to draft transition retains the active row');
   await networkIme.send('Input.insertText',{text:'中文'});assert.equal(await mirrorName.inputValue(),'中文');await networkIme.detach();await mirrorName.fill(savedMirrorName);
@@ -744,7 +808,7 @@ async function waitUpdate(id,phase) {
   for (const theme of ['light','dark','dopamine']) for (const [width,height] of [[1100,720],[720,480]]) {
     await page.setViewportSize({width,height});
     await call('set_theme',{theme});
-    await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
+    await page.waitForFunction(theme=>document.documentElement.dataset.theme===theme,theme);
     await page.waitForTimeout(160); // Let the existing 100 ms control background transition finish.
     await page.evaluate(()=>document.querySelector('#network-add').scrollIntoView({block:'center'}));
     assert.equal(await page.locator('.maintenance-page').evaluate(el=>el.scrollWidth>el.clientWidth+1),false,`${theme}/${width} network settings fit`);
@@ -771,7 +835,6 @@ async function waitUpdate(id,phase) {
   await page.locator('[data-console-page="settings"]').click();await page.locator('#settings-nav-general').click();
   const requestClose=async()=>{
     const op=await call('close_prepare',{requestId:crypto.randomUUID(),target:{kind:'application',action:'restart'}});
-    await page.evaluate(op=>emitTestEvent('core-close-inputs',op),op);
     await page.locator('.component-close-dialog [data-decision="save"]').waitFor();return op;
   };
   await requestClose();
@@ -832,7 +895,7 @@ async function waitUpdate(id,phase) {
   assert.equal(await firstUpdate.locator('details.update-release-notes').getAttribute('open'),'');
   await page.locator('[data-action="continue-updates"]').click();
   await firstUpdate.locator('.update-state').filter({hasText:'重启后应用'}).waitFor();
-  await secondUpdate.locator('[data-action="retry-update"]').filter({hasText:'重试'}).waitFor();
+  await secondUpdate.locator('[data-action="retry-update"]:enabled').filter({hasText:'重试'}).waitFor();
   await page.screenshot({path:'artifacts/production-ui/updates-partial-failure.png'});
   assert.equal((await call('snapshot')).plugins.find(p=>p.manifest.id==='test.update-one').manifest.version,'0.1.0');
   extraCorrupt=false;
@@ -858,7 +921,7 @@ async function waitUpdate(id,phase) {
   assert.equal(await page.locator('details[data-persist="technical-test.update-one"] summary').evaluate(el=>el===document.activeElement),true,'Closed details skip hidden fields');
   await sourceSummary.click();
   await page.locator('#update-repository').fill('draft/source');
-  await page.evaluate(()=>window.emitTestEvent('core-changed'));await page.waitForTimeout(300);
+  await refreshApplication();
   assert.equal(await page.locator('#update-repository').inputValue(),'draft/source');
   assert.equal(await page.locator('#update-repository').evaluate(el=>el===document.activeElement),true);
   assert.equal(await page.locator('details[data-persist="source-test.update-one"]').getAttribute('open'),'');
@@ -888,7 +951,7 @@ async function waitUpdate(id,phase) {
       await page.screenshot({path:`artifacts/production-ui/updates-${theme}-${width}.png`});
       await page.locator('.maintenance-pending summary').focus();
       await page.keyboard.press('Enter');
-      await page.evaluate(()=>window.emitTestEvent('core-changed'));await page.waitForTimeout(300);
+      await refreshApplication();
       assert.equal(await page.locator('.maintenance-pending summary').evaluate(el=>el===document.activeElement),true);
       assert(await page.locator('[data-action="restart-app"]').isEnabled());
       await page.keyboard.press('Enter');
@@ -935,7 +998,7 @@ async function waitUpdate(id,phase) {
   checks.push('正式构建中键关闭后台页面，保留原页面及正文焦点');
   for(const theme of ['light','dark','dopamine'])for(const [width,height]of [[1100,720],[720,480]]){
     await page.setViewportSize({width,height});
-    await call('set_theme',{theme});await page.evaluate(()=>emitTestEvent('core-changed'));
+    await call('set_theme',{theme});
     await page.waitForFunction(theme=>document.documentElement.dataset.theme===theme,theme);
     await assertWorkbenchSelection(page,board,page.locator('.component-surface:not([hidden]) iframe').first());
     const tabMenu=page.locator(`.server-tab-select[data-id="${workspace.context.workspaceId}"]`);
@@ -971,21 +1034,20 @@ async function waitUpdate(id,phase) {
     for(const name of ['compositionstart','compositionend'])composingInput.addEventListener(name,event=>compositionEvents.push(event.type));
   });
   const ime=await page.context().newCDPSession(page);
+  const settingsNetworkReads=networkReads();
   await ime.send('Input.imeSetComposition',{text:'zhong',selectionStart:5,selectionEnd:5});
-  const replies=await page.evaluate(()=>window.snapshotReplies);
-  await page.evaluate(()=>emitTestEvent('core-changed'));
-  await page.waitForFunction(previous=>snapshotReplies>previous,replies);
+  await refreshApplication();
   await ime.send('Input.imeSetComposition',{text:'zhongwen',selectionStart:8,selectionEnd:8});
   assert.equal(await caption.inputValue(),'zhongwen');
   assert.equal(await page.evaluate(()=>detachedInputs),0,'Active component subtree must never detach');
   await ime.send('Input.insertText',{text:'中文'});
   assert.equal(await caption.inputValue(),'中文');
   assert.deepEqual(await page.evaluate(()=>compositionEvents),['compositionstart','compositionend']);
-  for(const command of ['network_snapshot','snapshot','settings_page']){
+  for(const command of ['snapshot','settings_page']){
     const failures=failedReads.get(command)??0;
     failReadCommand=command;persistReadFailure=true;
     if(command==='settings_page')await page.evaluate(snapshot=>emitTestEvent('core-settings-changed',{...snapshot,revision:'99999'}),await call('settings_page',{pluginId:uiMetadata.id,pageId:'display'}));
-    else await page.evaluate(()=>emitTestEvent('core-changed'));
+    else await invalidateApplication();
     await page.getByText(`受控读取失败：${command}`,{exact:false}).first().waitFor();
     assert((failedReads.get(command)??0)>failures,'The requested read failure must reach the actual page');
     failReadCommand='';persistReadFailure=false;
@@ -993,10 +1055,11 @@ async function waitUpdate(id,phase) {
     assert.equal(await page.evaluate(()=>composingInput===document.querySelector('#setting-caption')&&detachedInputs===0),true);
   }
   await ime.detach();await preference.focus();
-  checks.push('Actual bundled main: continuous CDP composition, zero subtree disconnects, one commit, isolated snapshot/network/settings read failures');
-  await preference.evaluate(el=>window.componentPreferenceInput=el);await page.evaluate(()=>window.emitTestEvent('core-changed'));await page.waitForTimeout(150);
+  checks.push('Actual bundled main: continuous CDP composition, zero subtree disconnects, one commit, isolated snapshot/settings read failures');
+  await preference.evaluate(el=>window.componentPreferenceInput=el);await refreshApplication();
   assert(await preference.evaluate(el=>el===window.componentPreferenceInput));assert.equal(await preference.inputValue(),'17');
   await page.waitForTimeout(200);assert(await preference.evaluate(el=>el===document.activeElement),'Retained form focus survives global refresh');
+  assert.equal(networkReads(),settingsNetworkReads,'Component settings and application retries do not sample network traffic');
   await page.locator('#return-workbench').click();await page.locator('#catalog-tab').click();assert.equal(await preference.inputValue(),'17');
   await page.locator('#component-settings-page').getByRole('button',{name:'保存',exact:true}).click();await page.waitForFunction(()=>document.querySelector('.settings-feedback')?.textContent.includes('设置已保存'));
   const preferenceValue=await call('settings_page',{pluginId:uiMetadata.id,pageId:'display'});assert.equal(preferenceValue.values.fontSize,17);
@@ -1009,37 +1072,49 @@ async function waitUpdate(id,phase) {
     assert.equal(await page.locator('.console-settings-nav [aria-current="page"]').count(),1);
   }
   await page.locator('#return-workbench').click();await page.locator('#catalog-tab').click();checks.push('Bundled component settings: existing navigation, core save, global refresh preserves input DOM, returning from the workbench keeps drafts');
-  await page.locator('#shell-status [data-action="status"]').click();
   const pluginState=(id,name,status='running')=>({directory:'fixture',manifest:{id,name,version:'1.0.0',apiVersion:'2.2',target,entry:'fixture'},status,instanceId:'fixture',pid:1,startedAt:Date.now(),error:status==='failed'?'进程异常退出':null,cleanupComplete:true,enabled:true,pendingRestart:false,pendingVersion:null,updateError:null});
   statusSnapshot={connectedServers:1,connectingServers:0,plugins:[pluginState('test.status','系统状态'),pluginState('test.terminal','终端'),pluginState('test.docker','Docker')],storageErrors:[]};
   statusNetwork={servers:[{serverId:'status-live',name:'生产服务器',received:'10485760',sent:'307200',receivedPerSecond:2048,sentPerSecond:0,quality:'socket'},{serverId:'status-old',name:'历史断线服务器',received:'1024',sent:'2048',receivedPerSecond:0,sentPerSecond:0,quality:'socket'}],plugins:[{serverId:'status-live',pluginId:'test.status',received:'9437184',sent:'204800',receivedPerSecond:1024,sentPerSecond:0,quality:'payload'},{serverId:'status-old',pluginId:'test.docker',received:'100',sent:'100',receivedPerSecond:0,sentPerSecond:0,quality:'payload'}],connections:[{serverId:'status-live',state:'connected',endpoint:'root@192.168.1.186:22',error:null},{serverId:'status-old',state:'disconnected',endpoint:'root@127.0.0.1:22',error:null}],note:'连接传输包含 SSH/SOCKS 封装。'};
-  const refreshStatus=async()=>{const previous=await page.evaluate(()=>snapshotReplies);await page.evaluate(()=>emitTestEvent('core-changed'));await page.waitForFunction(n=>snapshotReplies>n,previous);};
-  await refreshStatus();
+  const notifyConnections=()=>page.evaluate(()=>emitTestEvent('connections-changed'));
+  await notifyConnections();
+  await refreshApplication();
+  await page.locator('#shell-status [data-action="status"]').click();
+  await page.locator('[data-dom-key="status-server:status-live"]').waitFor();
   await page.getByText('一切运行正常',{exact:true}).waitFor();
   assert.equal(await page.locator('.status-server').count(),2);
   assert.match(await page.locator('[data-dom-key="status-server:status-old"] .status-connection').textContent(),/已断开/);
   const detail=page.locator('details[data-network-server="status-live"]');
   await detail.locator('summary').click();await detail.locator('summary').focus();
-  await refreshStatus();
+  await refreshApplication();
+  const beforeSample={...reads};
+  statusNetwork.servers[0].receivedPerSecond=3072;
+  await page.waitForFunction(()=>document.querySelector('.status-transfer strong')?.textContent==='3.0 KiB/s');
+  assert(reads.network_sample>beforeSample.network_sample,'Live status reads the lightweight counter projection');
+  assert.equal(reads.network_snapshot,beforeSample.network_snapshot,'Sampling reuses connection details and names');
+  assert.equal(reads.snapshot,beforeSample.snapshot,'Sampling does not refresh application state');
+  assert.equal(await page.locator('[data-dom-key="status-server:status-live"] h3').textContent(),'生产服务器');
   assert(await detail.evaluate(el=>el.open),'Refresh keeps traffic details expanded');
   assert(await detail.locator('summary').evaluate(el=>el===document.activeElement),'Refresh keeps summary keyboard focus');
   for(const width of [390,1180]){
     statusSnapshot.preferences={...(await call('snapshot')).preferences,theme:'light'};
-    await page.setViewportSize({width,height:800});await refreshStatus();
+    await page.setViewportSize({width,height:800});await refreshApplication();
     await page.waitForFunction(()=>document.documentElement.dataset.theme==='light');
     await page.screenshot({path:`artifacts/production-ui/status-healthy-${width}.png`,fullPage:true});
   }
   await page.locator('#pause-status').click();
+  const pausedNetworkReads=networkReads();
   const frozen=await page.locator('.status-network').textContent();
   statusNetwork.servers[0].receivedPerSecond=4096;
-  await refreshStatus();
+  await refreshApplication();
   assert.equal(await page.locator('.status-network').textContent(),frozen,'Pause freezes the status view while core reads continue');
   persistReadFailure=true;failReadCommand='snapshot';
-  await page.evaluate(()=>emitTestEvent('core-changed'));
+  await invalidateApplication();
   await page.waitForFunction(()=>document.querySelector('#shell-status').textContent.includes('读取需关注'));
-  assert.equal(await page.locator('.status-network').textContent(),frozen,'Pause keeps an independent snapshot when application reads fail but network succeeds');
-  persistReadFailure=false;failReadCommand='';await refreshStatus();
+  assert.equal(await page.locator('.status-network').textContent(),frozen,'Pause keeps an independent snapshot when application reads fail');
+  persistReadFailure=false;failReadCommand='';await refreshApplication();
   await page.locator('[data-console-page="plugins"]').click();await page.locator('[data-console-page="status"]').click();
+  await page.waitForTimeout(1100);
+  assert.equal(networkReads(),pausedNetworkReads,'Pausing stops live network sampling and navigation cannot restart it');
   assert.equal(await page.locator('.status-network').textContent(),frozen,'Status pause survives management page navigation');
   await page.locator('#pause-status').click();
   await page.waitForFunction(()=>document.querySelector('.status-transfer strong').textContent==='4.0 KiB/s');
@@ -1047,13 +1122,13 @@ async function waitUpdate(id,phase) {
   await page.getByRole('button',{name:'查看全部服务器',exact:true}).click();
   assert(await page.locator('#status-errors').evaluate(el=>el===document.activeElement));
   statusSnapshot.plugins[2].status='failed';statusSnapshot.plugins[2].error='进程异常退出';
-  await refreshStatus();await page.getByText('有事项需要关注',{exact:true}).waitFor();
+  await refreshApplication();await page.getByText('有事项需要关注',{exact:true}).waitFor();
   await page.locator('#status-errors').check();assert.equal(await page.locator('.status-server').count(),1);
   assert.match(await page.locator('.status-server h3').textContent(),/历史断线服务器/);
   await page.locator('#status-errors').uncheck();
   for(const theme of ['light','dark','dopamine']) for(const width of [390,736,1180]){
     statusSnapshot.preferences={...(await call('snapshot')).preferences,theme};
-    await page.setViewportSize({width,height:800});await refreshStatus();
+    await page.setViewportSize({width,height:800});await refreshApplication();
     await page.waitForFunction(theme=>document.documentElement.dataset.theme===theme,theme);
     const fit=await page.locator('.status-overview').evaluate(el=>({width:el.clientWidth,scroll:el.scrollWidth}));assert(fit.scroll<=fit.width+1,`Status fits ${theme}/${width}`);
     const warningContrasts=await page.locator('.status-health.has-warning p,.status-issue p').evaluateAll(nodes=>{
@@ -1066,17 +1141,19 @@ async function waitUpdate(id,phase) {
   }
   await page.setViewportSize({width:1180,height:760});
   await page.locator('.status-side [data-action="status-about"]').click();await page.getByText('应用与数据',{exact:true}).first().waitFor();
+  persistReadFailure=true;failReadCommand='network_snapshot';
   await page.locator('[data-console-page="status"]').click();
-  persistReadFailure=true;failReadCommand='network_snapshot';await refreshStatus();
   await page.getByText('网络计量读取失败',{exact:false}).first().waitFor();
-  assert.equal(await page.locator('.status-transfer strong').first().textContent(),'待更新');
+  await page.waitForTimeout(1100);
+  assert.equal(await page.locator('.status-transfer strong').first().textContent(),'待更新','A counter-only reply cannot recover stale connection details');
   persistReadFailure=false;failReadCommand='';
   statusNetwork={servers:[],plugins:[],connections:[],note:''};statusSnapshot={...statusSnapshot,connectedServers:0,plugins:[],storageErrors:[]};
-  await refreshStatus();await page.getByText('尚无服务器传输记录',{exact:true}).waitFor();await page.getByText('尚未安装插件。',{exact:true}).waitFor();
+  await notifyConnections();
+  await refreshApplication();await page.getByText('尚无服务器传输记录',{exact:true}).waitFor();await page.getByText('尚未安装插件。',{exact:true}).waitFor();
   assert.deepEqual(await page.locator('.status-work-grid').evaluate(el=>Array.from(el.children,c=>c.className)),['status-network','status-side'],'Removing issues preserves the overview columns');
   assert.equal(await page.getByRole('button',{name:'查看插件',exact:true}).count(),0,'Recovered plugin failures remove their actions');
   await page.screenshot({path:'artifacts/production-ui/status-empty.png',fullPage:true});
-  statusSnapshot=undefined;statusNetwork=undefined;await refreshStatus();
+  statusSnapshot=undefined;statusNetwork=undefined;await notifyConnections();await refreshApplication();
   await page.locator('#settings-button').click();await page.locator('#settings-nav-general').click();
   await page.locator('#close-behavior').selectOption('exit');
   for(let i=0;(await call('snapshot')).preferences.closeBehavior!=='exit';i++){assert(i<50,'Desktop close preference did not persist');await page.waitForTimeout(50);}
@@ -1112,7 +1189,7 @@ async function waitUpdate(id,phase) {
   await page.locator('#log-until').fill('2024-02-29T12:34');await page.locator('#log-until').blur();
   for(let i=0;!logFilters.some(filter=>filter.since===0&&filter.until===localDates.until)&&i<50;i++)await page.waitForTimeout(20);
   assert(logFilters.some(filter=>filter.since===0&&filter.until===localDates.until),'Both log boundaries use local time');
-  await page.evaluate(()=>window.emitTestEvent('core-changed'));await page.waitForTimeout(150);
+  await refreshApplication();
   assert.equal(await page.locator('#log-since').inputValue(),localDates.zero,'Refreshing preserves the epoch input');
   assert.equal(await page.locator('#log-until').inputValue(),'2024-02-29T12:34');
   const cleared = logFilters.length;await page.getByRole('button',{name:'清除筛选',exact:true}).click();
@@ -1248,7 +1325,7 @@ async function waitUpdate(id,phase) {
   throw error;
 } finally {
   await finishTrace(false);
-  releaseLocalNetwork?.();
+  releaseLocalSnapshot?.();
   holdCatalog = false; releaseCatalog?.();
   holdFiles = false; releaseFiles?.();
   await browser.close(); await new Promise(resolve => server.httpServer.close(resolve));

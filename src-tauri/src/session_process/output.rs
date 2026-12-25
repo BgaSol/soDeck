@@ -5,10 +5,7 @@ use crate::{
     AppCore,
 };
 use serde_json::{json, Value};
-use std::{
-    sync::{atomic::Ordering, Arc, Mutex, Weak},
-    time::Duration,
-};
+use std::sync::{atomic::Ordering, Arc, Mutex, Weak};
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 fn integer(p: &Value, name: &str) -> Result<u64, String> {
@@ -138,6 +135,7 @@ impl AppCore {
                 if !s.output.capture.lock().unwrap().boundary(offset) {
                     return Err("偏移不在完整输出块边界".into());
                 }
+                let unmounted = self.surface_end(window, token)?;
                 let mut readers = s.readers.lock().unwrap();
                 if readers.contains_key(token) {
                     return Ok(json!({}));
@@ -148,9 +146,18 @@ impl AppCore {
                 let core = Arc::downgrade(self);
                 let window = window.to_owned();
                 let token = token.to_owned();
+                let owner = Subscription {
+                    resource: s.clone(),
+                    token: token.clone(),
+                    reader: reader.clone(),
+                };
                 tauri::async_runtime::spawn(async move {
                     let _task = task;
-                    subscribe(core, s, id, window, token, reader, sink, offset).await;
+                    let _owner = owner;
+                    tokio::select! {biased;
+                        _=unmounted.cancelled()=>{},
+                        _=subscribe(core, s, id, window, token, reader, sink, offset)=>{},
+                    }
                 });
                 Ok(json!({}))
             }
@@ -160,6 +167,22 @@ impl AppCore {
 }
 fn status(s: &ProcessResource) -> Value {
     crate::session_process::status(s)
+}
+struct Subscription {
+    resource: Arc<ProcessResource>,
+    token: String,
+    reader: Arc<Reader>,
+}
+impl Drop for Subscription {
+    fn drop(&mut self) {
+        let mut readers = self.resource.readers.lock().unwrap();
+        if readers
+            .get(&self.token)
+            .is_some_and(|r| Arc::ptr_eq(r, &self.reader))
+        {
+            readers.remove(&self.token);
+        }
+    }
 }
 async fn subscribe(
     core: Weak<AppCore>,
@@ -241,7 +264,7 @@ async fn subscribe(
         } else if finished {
             ("end", vec![], json!({"processId":id,"status":status(&s)}))
         } else {
-            tokio::select! {_=changed=>{},_=r.cancel.cancelled()=>break,_=tokio::time::sleep(Duration::from_secs(2))=>{}};
+            tokio::select! {_=changed=>{},_=r.cancel.cancelled()=>break};
             continue;
         };
         let packet = {
@@ -265,17 +288,10 @@ async fn subscribe(
             if r.ack.lock().unwrap().1 == packet {
                 break;
             }
-            tokio::select! {_=wake=>{},_=r.cancel.cancelled()=>break 'subscription,_=tokio::time::sleep(Duration::from_secs(2))=>{if !core.upgrade().is_some_and(|c|c.ui_data_view(&window,&token).is_ok()){r.cancel.cancel();break 'subscription}}}
+            tokio::select! {_=wake=>{},_=r.cancel.cancelled()=>break 'subscription}
         }
         if kind == "end" {
             break;
         }
-    }
-    let mut readers = s.readers.lock().unwrap();
-    if readers
-        .get(&token)
-        .is_some_and(|current| Arc::ptr_eq(current, &r))
-    {
-        readers.remove(&token);
     }
 }

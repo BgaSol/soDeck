@@ -342,8 +342,7 @@ impl DesktopWindows {
         source: &str,
         context: &crate::workspaces::Context,
     ) -> Result<(), String> {
-        let containers =
-            crate::workbench_memory::declared_containers(&self.core.snapshot().plugins);
+        let containers = crate::workbench_memory::declared_containers(&self.core.plugin_views());
         let saved = {
             let mut state = self.core.workbench_state();
             state.workspaces.validate_owned(source, context)?;

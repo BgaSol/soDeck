@@ -1343,12 +1343,6 @@ impl AppCore {
                 w.hosts.remove(&m.source);
             }
             w.hosts.insert(m.target.clone(), target_after);
-            for (token, s) in &ui.surfaces {
-                if s.window == m.source && t.views.contains(&s.view) {
-                    self.shared_state
-                        .remove_surface(&s.window, token, std::time::Instant::now());
-                }
-            }
             ui.surfaces
                 .retain(|_, s| s.window != m.source || !t.views.contains(&s.view));
             for s in ui
@@ -1364,6 +1358,7 @@ impl AppCore {
                 r.ended_at = Some(std::time::Instant::now());
             }
         }
+        self.sync_shared_ui_locked(ui);
         Ok(())
     }
     pub fn cancel_workbench_move(&self, m: &Move) {

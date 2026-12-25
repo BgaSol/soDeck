@@ -24,10 +24,47 @@ use std::{
     time::{Duration, Instant},
 };
 
+type Response = Result<Value, ApiError>;
+
+/// The delivery worker must see a reply or a disconnected sender *before*
+/// the wake, including when a queued call is rejected or the process exits.
+#[derive(Default)]
+pub(crate) struct Reply {
+    tx: Option<Sender<Response>>,
+    wake: Option<std::sync::Weak<crate::shared_state::StateHub>>,
+}
+impl Reply {
+    pub(crate) fn channel(
+        hub: Option<&Arc<crate::shared_state::StateHub>>,
+    ) -> (Self, Receiver<Response>) {
+        let (tx, rx) = mpsc::channel();
+        (
+            Self {
+                tx: Some(tx),
+                wake: hub.map(Arc::downgrade),
+            },
+            rx,
+        )
+    }
+    pub(crate) fn send(mut self, result: Response) {
+        if let Some(tx) = self.tx.take() {
+            let _ = tx.send(result);
+        }
+    }
+}
+impl Drop for Reply {
+    fn drop(&mut self) {
+        drop(self.tx.take());
+        if let Some(hub) = self.wake.as_ref().and_then(std::sync::Weak::upgrade) {
+            hub.wake();
+        }
+    }
+}
+
 pub(crate) struct Call {
     method: String,
     params: Value,
-    reply: Sender<Result<Value, ApiError>>,
+    reply: Reply,
     deadline: Instant,
     task: Option<crate::resource_tasks::Task>,
     observation: Observation,
@@ -74,6 +111,7 @@ impl Drop for Observation {
 pub(crate) struct Control {
     calls: Receiver<Call>,
     stops: Receiver<Sender<Result<(), String>>>,
+    output: Receiver<Output>,
 }
 enum Output {
     Wake,
@@ -87,6 +125,7 @@ pub(crate) struct Instance {
     view: Mutex<PluginView>,
     calls: SyncSender<Call>,
     stops: SyncSender<Sender<Result<(), String>>>,
+    output: SyncSender<Output>,
 }
 
 impl Instance {
@@ -109,7 +148,20 @@ impl Instance {
         receipt: Option<Receipt>,
         timeout: Duration,
     ) -> Result<Value, ApiError> {
-        let rx = self.enqueue_request(method, params, task, receipt, timeout, false)?;
+        let (reply, rx) = Reply::channel(None);
+        self.enqueue(Call {
+            method: method.into(),
+            params,
+            task,
+            reply,
+            observation: Observation {
+                localizer: self.localizer.clone(),
+                completion: receipt,
+                command: None,
+            },
+            deadline: Instant::now() + timeout,
+            expire_at_deadline: false,
+        })?;
         rx.recv_timeout(timeout + Duration::from_millis(100))
             .map_err(|error| match error {
                 mpsc::RecvTimeoutError::Timeout => self.localizer.timeout(),
@@ -120,51 +172,31 @@ impl Instance {
                 )),
             })?
     }
-    pub(crate) fn enqueue_state(
-        &self,
-        params: Value,
-    ) -> Result<Receiver<Result<Value, ApiError>>, ApiError> {
-        self.enqueue_request(
-            "state.changed",
-            params,
-            None,
-            None,
-            rpc::REQUEST_TIMEOUT,
-            true,
-        )
+    pub(crate) fn enqueue_state(&self, params: Value, reply: Reply) -> Result<(), ApiError> {
+        self.enqueue_notification("state.changed", params, reply)
     }
     pub(crate) fn enqueue_connection_change(&self, params: Value) -> Result<(), ApiError> {
-        self.enqueue_request(
-            "connections.changed",
-            params,
-            None,
-            None,
-            rpc::REQUEST_TIMEOUT,
-            true,
-        )
-        .map(|_| ())
+        self.enqueue_notification("connections.changed", params, Reply::default())
     }
-    fn enqueue_request(
+    fn enqueue_notification(
         &self,
         method: &str,
         params: Value,
-        task: Option<crate::resource_tasks::Task>,
-        receipt: Option<Receipt>,
-        timeout: Duration,
-        expire_at_deadline: bool,
-    ) -> Result<Receiver<Result<Value, ApiError>>, ApiError> {
-        self.enqueue_observation(
-            method,
+        reply: Reply,
+    ) -> Result<(), ApiError> {
+        self.enqueue(Call {
+            method: method.into(),
             params,
-            task,
-            Observation {
+            task: None,
+            reply,
+            observation: Observation {
                 localizer: self.localizer.clone(),
-                completion: receipt,
+                completion: None,
                 command: None,
             },
-            timeout,
-            expire_at_deadline,
-        )
+            deadline: Instant::now() + rpc::REQUEST_TIMEOUT,
+            expire_at_deadline: true,
+        })
     }
     pub(crate) fn enqueue_command(
         &self,
@@ -173,29 +205,21 @@ impl Instance {
         task: crate::resource_tasks::Task,
         delivery: crate::commands::Delivery,
     ) -> Result<(), ApiError> {
-        self.enqueue_observation(
-            method,
+        self.enqueue(Call {
+            method: method.into(),
             params,
-            Some(task),
-            Observation {
+            task: Some(task),
+            reply: Reply::default(),
+            observation: Observation {
                 localizer: self.localizer.clone(),
                 completion: None,
                 command: Some(delivery),
             },
-            rpc::REQUEST_TIMEOUT,
-            false,
-        )
-        .map(|_| ())
+            deadline: Instant::now() + rpc::REQUEST_TIMEOUT,
+            expire_at_deadline: false,
+        })
     }
-    fn enqueue_observation(
-        &self,
-        method: &str,
-        params: Value,
-        task: Option<crate::resource_tasks::Task>,
-        observation: Observation,
-        timeout: Duration,
-        expire_at_deadline: bool,
-    ) -> Result<Receiver<Result<Value, ApiError>>, ApiError> {
+    fn enqueue(&self, call: Call) -> Result<(), ApiError> {
         if self.view().status != PluginStatus::Running {
             return Err(ApiError::not_sent(self.localizer.text(
                 "request.unavailable",
@@ -204,29 +228,21 @@ impl Instance {
             )));
         }
         rpc::encode(
-            &json!({"jsonrpc":"2.0","id":"ui-18446744073709551615","method":method,"params":params}),
+            &json!({"jsonrpc":"2.0","id":"ui-18446744073709551615","method":call.method,"params":call.params}),
             &self.localizer,
         ).map_err(ApiError::not_sent)?;
-        let (tx, rx) = mpsc::channel();
-        self.calls
-            .try_send(Call {
-                method: method.into(),
-                params,
-                reply: tx,
-                deadline: Instant::now() + timeout,
-                task,
-                observation,
-                expire_at_deadline,
-            })
-            .map_err(|error| match error {
-                mpsc::TrySendError::Full(_) => self.localizer.busy(),
-                mpsc::TrySendError::Disconnected(_) => ApiError::not_sent(self.localizer.text(
-                    "request.stopped",
-                    &json!({}),
-                    "Plugin communication stopped",
-                )),
-            })?;
-        Ok(rx)
+        let result = self.calls.try_send(call).map_err(|error| match error {
+            mpsc::TrySendError::Full(_) => self.localizer.busy(),
+            mpsc::TrySendError::Disconnected(_) => ApiError::not_sent(self.localizer.text(
+                "request.stopped",
+                &json!({}),
+                "Plugin communication stopped",
+            )),
+        });
+        if result.is_ok() {
+            self.wake();
+        }
+        result
     }
     pub fn new(
         record: PluginRecord,
@@ -240,6 +256,7 @@ impl Instance {
     ) {
         let (calls, call_rx) = mpsc::sync_channel(64);
         let (stops, stop_rx) = mpsc::sync_channel(16);
+        let (output, output_rx) = mpsc::sync_channel(256);
         let (ready, ready_rx) = mpsc::channel();
         (
             Arc::new(Self {
@@ -260,10 +277,12 @@ impl Instance {
                 }),
                 calls,
                 stops,
+                output,
             }),
             Control {
                 calls: call_rx,
                 stops: stop_rx,
+                output: output_rx,
             },
             ready,
             ready_rx,
@@ -286,12 +305,17 @@ impl Instance {
                 "The plugin stop queue is full or its supervisor is unavailable. Check the logs",
             )
         })?;
+        self.wake();
         view.status = PluginStatus::Stopping;
         Ok(receiver)
     }
+    pub(crate) fn wake(&self) {
+        // Always enqueue before waking. A full pipe already guarantees another pass.
+        let _ = self.output.try_send(Output::Wake);
+    }
     fn update(&self, core: &AppCore, action: impl FnOnce(&mut PluginView)) {
         action(&mut self.view.lock().unwrap());
-        core.changed();
+        core.plugins_changed();
     }
 }
 

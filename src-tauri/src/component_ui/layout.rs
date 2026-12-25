@@ -87,7 +87,7 @@ impl Runtime {
                 .filter(|view| view.ended_target.is_none())
             {
                 view.context = context.clone();
-                view.creation = Default::default();
+                view.reset_binding();
             }
             self.surfaces.retain(|_, s| {
                 !ids.contains(&s.view)
@@ -193,7 +193,33 @@ impl Runtime {
         self.view(id)
     }
     pub(crate) fn update_metadata(&mut self, id: &str, metadata: &Value) -> Result<bool, String> {
+        self.apply_metadata(id, metadata, MetadataSource::Direct)
+    }
+    pub(super) fn apply_metadata(
+        &mut self,
+        id: &str,
+        metadata: &Value,
+        source: MetadataSource<'_>,
+    ) -> Result<bool, String> {
         let language = self.language;
+        if matches!(source, MetadataSource::Close(..)) && !self.lifecycle.view_frozen(id) {
+            return Err(self.text(
+                "component.feedback.close.confirmation.expired",
+                &json!({}),
+                "关闭确认已失效",
+            ));
+        }
+        let deferred = matches!(source, MetadataSource::Push) && self.lifecycle.view_frozen(id);
+        if deferred
+            && !(metadata.as_object().is_some_and(|m| m.len() == 1)
+                && metadata["busy"].is_boolean())
+        {
+            return Err(self.text(
+                "component.feedback.the.workspace.is.confirming.closure",
+                &json!({}),
+                "工作区正在确认关闭",
+            ));
+        }
         if let Some(title) = metadata["title"].as_str() {
             if title.is_empty() || title.len() > 512 {
                 return Err(crate::localization::text(
@@ -235,6 +261,16 @@ impl Runtime {
                     "组件页面已关闭",
                 )
             })?;
+        if let MetadataSource::Reply(original) | MetadataSource::Close(original, _) = source {
+            if !v.same_binding(original) {
+                return Err(crate::localization::text(
+                    language,
+                    "component.feedback.the.component.context.changed",
+                    &json!({}),
+                    "组件上下文已改变",
+                ));
+            }
+        }
         let before = (v.title.clone(), v.dirty, v.busy, v.title_message.clone());
         if let Some(title) = metadata["title"].as_str() {
             v.title = title.into();
@@ -247,9 +283,48 @@ impl Runtime {
             v.dirty = dirty;
         }
         if let Some(busy) = metadata["busy"].as_bool() {
-            v.busy = busy;
+            match source {
+                MetadataSource::Push => {
+                    v.busy_updates.revision += 1;
+                    if deferred {
+                        v.busy_updates.deferred = Some(busy);
+                    } else {
+                        v.busy = busy;
+                    }
+                }
+                MetadataSource::Reply(original) => {
+                    if v.busy_updates.revision == original.busy_updates.revision {
+                        v.busy = busy;
+                    }
+                }
+                MetadataSource::Close(_, revision) => {
+                    // A close check owns the decision, but cannot consume a later push.
+                    if v.busy_updates.revision == revision {
+                        v.busy_updates.deferred = None;
+                    }
+                    v.busy = busy;
+                }
+                MetadataSource::Direct => {
+                    v.busy_updates.deferred = None;
+                    v.busy = busy;
+                }
+            }
         }
         Ok(before != (v.title.clone(), v.dirty, v.busy, v.title_message.clone()))
+    }
+    pub(crate) fn resume_busy_updates(&mut self) {
+        for view in self.workspaces.values_mut().flat_map(|w| &mut w.views) {
+            let Some(busy) = view.busy_updates.deferred else {
+                continue;
+            };
+            if self.lifecycle.view_frozen(&view.id) {
+                continue;
+            }
+            view.busy_updates.deferred = None;
+            if view.ended_target.is_none() {
+                view.busy = busy;
+            }
+        }
     }
     pub(crate) fn open_view(
         &mut self,
@@ -373,6 +448,8 @@ impl Runtime {
             w.views.push(View {
                 calls: std::sync::Arc::new(crate::resource_tasks::Tasks::default()),
                 creation: Default::default(),
+                busy_updates: Default::default(),
+                attaching: Default::default(),
                 parent_view_id: None,
                 id: id.clone(),
                 definition_key: key.into(),
@@ -445,14 +522,38 @@ impl Runtime {
 }
 impl AppCore {
     pub(crate) fn reconcile_ui(&self) -> Result<(), String> {
-        let plugins = self.snapshot().plugins;
+        let plugins = self.plugin_views();
         let containers = crate::workbench_memory::declared_containers(&plugins);
-        let mut _workbench = self.workbench_state();
+        let startup_commands = {
+            let mut state = self.workbench_state();
+            let result = self.reconcile_ui_locked(&mut state, &plugins, containers);
+            // Earlier removals are committed even if a later layout restore fails.
+            self.sync_shared_ui_locked(&state.ui);
+            result?
+        };
+        for (window, params) in startup_commands {
+            if let Err(error) = self.command_host_request(&window, &params) {
+                self.log(
+                    None,
+                    "warn",
+                    "默认页面命令未接纳",
+                    Some(json!({"code":error.code,"message":error.message})),
+                );
+            }
+        }
+        Ok(())
+    }
+    fn reconcile_ui_locked(
+        &self,
+        state: &mut crate::workbench::State,
+        plugins: &[crate::model::PluginView],
+        containers: BTreeMap<String, String>,
+    ) -> Result<Vec<(String, Value)>, String> {
         let crate::workbench::State {
             workspaces,
             ui,
             commands,
-        } = &mut *_workbench;
+        } = state;
         let contexts = workspaces.contexts();
         commands.retain_contexts(&contexts);
         for p in plugins.iter().filter(|p| p.status != PluginStatus::Running) {
@@ -566,6 +667,10 @@ impl AppCore {
                             entry,
                             available: true,
                             icon_url: crate::plugin_icons::url(&p.manifest, &d.icon),
+                            view_changes: sodeck_plugin_protocol::compatible(
+                                &p.manifest.api_version,
+                                "2.5",
+                            ),
                         },
                     );
                 }
@@ -788,14 +893,17 @@ impl AppCore {
                 let w = ui.workspaces.get_mut(&context.workspace_id).unwrap();
                 if let Some(v) = w.views.iter_mut().find(|v| v.definition_key == d.key) {
                     if v.plugin_instance_id != d.plugin_instance_id {
+                        ui.surfaces.retain(|_, s| s.view != v.id);
                         v.plugin_instance_id = d.plugin_instance_id.clone();
-                        v.creation = Default::default();
+                        v.reset_binding();
                         v.error = None;
                     }
                 } else {
                     w.views.push(View {
                         calls: std::sync::Arc::new(crate::resource_tasks::Tasks::default()),
                         creation: Default::default(),
+                        busy_updates: Default::default(),
+                        attaching: Default::default(),
                         parent_view_id: None,
                         id: self.next_id(),
                         definition_key: d.key,
@@ -848,19 +956,7 @@ impl AppCore {
                 .collect::<Vec<_>>();
             saved.apply_tools(w.host_mut(&window)?, &tools)?;
         }
-        self.sync_shared_ui_locked(&ui);
-        drop(_workbench);
-        for (window, params) in startup_commands {
-            if let Err(error) = self.command_host_request(&window, &params) {
-                self.log(
-                    None,
-                    "warn",
-                    "默认页面命令未接纳",
-                    Some(json!({"code":error.code,"message":error.message})),
-                );
-            }
-        }
-        Ok(())
+        Ok(startup_commands)
     }
     pub fn ui_snapshot(&self, window: &str) -> Result<Value, String> {
         let locale = self.locale();
@@ -1404,13 +1500,15 @@ impl AppCore {
                             "组件工作区已关闭",
                         )
                     })?;
-                let v = w.views.iter_mut().find(|v| v.id == id).ok_or_else(|| {
+                let index = w.views.iter().position(|v| v.id == id).ok_or_else(|| {
                     self.text(
                         "component.feedback.the.component.page.is.closed",
                         &json!({}),
                         "组件页面已关闭",
                     )
                 })?;
+                w.host_mut(window)?.select(id)?;
+                let v = &mut w.views[index];
                 v.last_used = clock;
                 if ui
                     .definitions
@@ -1419,7 +1517,6 @@ impl AppCore {
                 {
                     w.last_location_view_id = Some(id.into());
                 }
-                w.host_mut(window)?.select(id)?;
                 w.focused_view_id = Some(id.into());
                 w.focused_window_id = Some(window.into());
             }
@@ -1573,11 +1670,10 @@ impl AppCore {
 }
 
 #[cfg(test)]
-mod localization_metadata_tests {
+mod metadata_tests {
     use super::*;
 
-    #[test]
-    fn explicit_custom_titles_clear_generated_messages_and_invalid_metadata_is_atomic() {
+    fn runtime() -> Runtime {
         let directory = tempfile::tempdir().unwrap();
         let mut runtime = Runtime::open(directory.path()).unwrap();
         let context:Context=serde_json::from_value(json!({"serverId":"server","connectionId":"connection","workspaceId":"workspace","generation":1})).unwrap();
@@ -1590,6 +1686,8 @@ mod localization_metadata_tests {
                 id: "view".into(),
                 calls: Default::default(),
                 creation: Default::default(),
+                busy_updates: Default::default(),
+                attaching: Default::default(),
                 definition_key: "plugin:terminal".into(),
                 plugin_id: "plugin".into(),
                 plugin_instance_id: "instance".into(),
@@ -1606,6 +1704,40 @@ mod localization_metadata_tests {
                 ended_target: None,
                 ui_requested: true,
             });
+        runtime
+    }
+
+    #[test]
+    fn stale_metadata_cannot_cross_instance_context_or_logical_view_replacement() {
+        let mut runtime = runtime();
+        let view = runtime.view("view").unwrap().clone();
+        runtime.workspaces.get_mut("workspace").unwrap().views[0]
+            .busy_updates
+            .deferred = Some(true);
+        runtime.rebind_context(&view.context);
+        runtime.resume_busy_updates();
+        assert!(!runtime.view("view").unwrap().busy);
+        let mut old_context = runtime.view("view").unwrap().clone();
+        old_context.context.generation += 1;
+        let mut old_instance = runtime.view("view").unwrap().clone();
+        old_instance.plugin_instance_id = "old".into();
+        for previous in [old_context, old_instance, view] {
+            assert!(runtime
+                .apply_metadata(
+                    "view",
+                    &json!({"busy":true,"dirty":true,"title":"stale"}),
+                    MetadataSource::Reply(&previous)
+                )
+                .is_err());
+            let current = runtime.view("view").unwrap();
+            assert!(!current.busy && !current.dirty);
+            assert_eq!(current.title, "Terminal 1");
+        }
+    }
+
+    #[test]
+    fn explicit_custom_titles_clear_generated_messages_and_invalid_metadata_is_atomic() {
+        let mut runtime = runtime();
         assert!(runtime
             .update_metadata("view", &json!({"title":"指定命令 <>&","titleMessage":null}))
             .unwrap());

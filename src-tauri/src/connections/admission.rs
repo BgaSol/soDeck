@@ -38,7 +38,10 @@ impl AppCore {
             commands,
         } = &mut *_workbench;
 
-        if ui.lifecycle.window_closing(&a.source_window) {
+        if session.is_closed()
+            || a.cancel.is_cancelled()
+            || ui.lifecycle.window_closing(&a.source_window)
+        {
             return Err(Error::cancelled());
         }
         if ui.lifecycle.connection_reserved(
@@ -177,7 +180,6 @@ impl AppCore {
         drop(registry);
         drop(servers);
         if saved {
-            self.changed();
             self.event("server-catalog-changed", serde_json::Value::Null);
         }
         self.workspace_changed();

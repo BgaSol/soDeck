@@ -59,6 +59,8 @@ footer button { font-size: 11px; padding: 1px 4px; }
 .transfer-item { padding: 8px; border-top: 1px solid var(--border, #ddd); overflow-wrap: anywhere; }
 .transfer-detail { color: var(--muted); margin: 4px 0; }
 .transfer-error { color: var(--error, #b32929); }
+.transfer-panel > .transfer-error { padding: 4px 9px; overflow-wrap: anywhere; }
+.transfer-panel > .transfer-error button { margin-inline-start: 6px; }
 .transfer-item button { margin: 3px 4px 0 0; font-size: 11px; }
 .transfer-item label { display: block; }
 .file-dialog { width: min(360px, calc(100vw - 16px)); color: var(--text); background: var(--panel); border: 1px solid var(--border); border-radius: 8px; overflow-wrap: anywhere; }

@@ -497,6 +497,105 @@ fn failed_empty_window_keeps_host_drafts_in_global_adoption_and_cancel_restores_
     let restored = core.close_status("secondary", &child.id).unwrap();
     assert_eq!(restored.phase, Phase::Failed);
     assert!(restored.adopted_by.is_none());
+
+    // Losing the decision owner must release the same adoption as cancelling.
+    let next = core
+        .close_prepare("main", "exit-again", global.target)
+        .unwrap();
+    core.close_host_lost("main");
+    assert_eq!(
+        core.close_status("main", &next.id).unwrap().phase,
+        Phase::Aborted
+    );
+    let restored = core.close_status("secondary", &child.id).unwrap();
+    assert_eq!(restored.phase, Phase::Failed);
+    assert!(restored.adopted_by.is_none());
+}
+
+#[test]
+fn cancelling_exit_recovers_a_lost_secondary_before_the_next_exit() {
+    let core = core();
+    let workspace = workspace(&core, "cancel-after-host-loss");
+    let movement = core
+        .prepare_workspace_move("main", &workspace, "secondary", 0, "move".into(), true)
+        .unwrap();
+    core.workspace_state().ready("secondary").unwrap();
+    core.commit_workspace_move(&movement).unwrap();
+    core.register_close_host("secondary").unwrap();
+    let global = core
+        .close_prepare(
+            "main",
+            "exit",
+            Target::Application {
+                action: Action::Exit,
+            },
+        )
+        .unwrap();
+    core.close_host_lost("secondary");
+    core.close_report_inputs("main", &global.id, global.input_round, json!({}))
+        .unwrap();
+    let review = wait(&core, &global.id, Phase::Deciding);
+    core.close_decide("main", &global.id, review.decision_revision, "cancel")
+        .unwrap();
+    wait(&core, &global.id, Phase::Aborted);
+    assert_eq!(
+        core.workspace_state().owner(&workspace).as_deref(),
+        Some("main")
+    );
+    let next = core
+        .close_prepare("main", "exit-again", global.target)
+        .unwrap();
+    assert!(!next.inputs.contains_key("secondary"));
+    core.close_decide("main", &next.id, next.decision_revision, "cancel")
+        .unwrap();
+    wait(&core, &next.id, Phase::Aborted);
+}
+
+#[test]
+fn lost_secondary_does_not_block_the_next_input_round() {
+    for lose_before_reports in [false, true] {
+        let core = core();
+        core.workspace_state().register("secondary").unwrap();
+        core.register_close_host("main").unwrap();
+        core.register_close_host("secondary").unwrap();
+        let op = core
+            .close_prepare(
+                "main",
+                "exit",
+                Target::Application {
+                    action: Action::Exit,
+                },
+            )
+            .unwrap();
+        if lose_before_reports {
+            core.close_host_lost("secondary");
+            core.close_report_inputs("main", &op.id, op.input_round, json!({}))
+                .unwrap();
+        } else {
+            inputs(&core, &op);
+            let stale = wait(&core, &op.id, Phase::Deciding);
+            core.close_host_lost("secondary");
+            assert!(core
+                .close_decide("main", &op.id, stale.decision_revision, "discard")
+                .is_err());
+        }
+        let review = wait(&core, &op.id, Phase::Deciding);
+        assert!(review.error.is_some());
+        assert_eq!(
+            review.inputs["secondary"].as_ref().unwrap()["unconfirmed"],
+            true
+        );
+        let decision = core
+            .close_decide("main", &op.id, review.decision_revision, "discard")
+            .unwrap();
+        assert!(
+            decision.inputs["secondary"].is_some(),
+            "The lost host cannot report again"
+        );
+        core.close_report_inputs("main", &op.id, decision.input_round, json!({}))
+            .unwrap();
+        wait(&core, &op.id, Phase::Completed);
+    }
 }
 #[test]
 fn window_reports_are_independent_of_progress_revisions_and_cancel_restores_admission() {

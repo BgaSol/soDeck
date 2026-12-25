@@ -452,6 +452,7 @@ mod tests {
         views.insert(
             "manager".into(),
             View {
+                page: Default::default(),
                 server: "s".into(),
                 kind: "manager".into(),
                 context: context.clone(),

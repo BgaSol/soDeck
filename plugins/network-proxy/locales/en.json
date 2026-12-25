@@ -1,4 +1,8 @@
 {
+  "page.cancelled": "The surface transfer was cancelled",
+  "read.invalid": "Invalid tunnel query",
+  "read.stale": "The view or connection has changed",
+  "read.expired": "The rules page has expired. Reload it.",
   "time.none": "None yet",
   "state.unknown": "Status unconfirmed",
   "state.starting": "Starting",

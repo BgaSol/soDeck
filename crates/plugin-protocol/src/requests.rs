@@ -346,6 +346,11 @@ params!(UpdateView {
     view_id: String,
     metadata: ViewMetadata
 });
+params!(ViewChanged {
+    view_id: String,
+    expected_context: Context,
+    revision: String
+});
 #[derive(Clone, Debug, Serialize, Deserialize, Default, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ViewMetadata {
@@ -479,6 +484,7 @@ requests! {
     Settings(crate::requests::Page) => "settings.get", serde_json::Value,
     OpenView(crate::requests::OpenView) => "ui.openView", crate::replies::OpenView,
     UpdateView(crate::requests::UpdateView) => "ui.updateView", serde_json::Value,
+    ViewChanged(crate::requests::ViewChanged) => "ui.changed", serde_json::Value,
     CommandResolve(crate::requests::CommandResolve) => "commands.resolve", serde_json::Value,
     CommandSubmit(crate::requests::Command) => "commands.submit", serde_json::Value,
     CommandGet(crate::requests::CommandQuery) => "commands.get", serde_json::Value,

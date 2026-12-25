@@ -27,6 +27,9 @@ pub struct AppCore {
     pub(crate) command_processes: crate::session_process::Processes,
     pub(crate) content_exports: crate::content_export::Exports,
     pub(crate) background_wake: Mutex<Option<std::sync::mpsc::SyncSender<()>>>,
+    pub(crate) background_dirty: AtomicBool,
+    pub(crate) view_deadlines: crate::component_ui::ViewDeadlines,
+    pub(crate) console_sync: crate::console_sync::ConsoleSync,
     pub desktop_files: crate::desktop_files::DesktopFiles,
     pub(crate) network: crate::network::Network,
     pub(crate) files: crate::remote_files::Files,
@@ -130,6 +133,9 @@ impl AppCore {
             command_processes: crate::session_process::Processes::default(),
             content_exports: crate::content_export::Exports::default(),
             background_wake: Mutex::new(None),
+            background_dirty: AtomicBool::new(true),
+            view_deadlines: Default::default(),
+            console_sync: Default::default(),
             desktop_files: crate::desktop_files::DesktopFiles::default(),
             network: crate::network::Network::default(),
             files: crate::remote_files::Files::default(),
@@ -182,13 +188,24 @@ impl AppCore {
     }
 
     pub(crate) fn event(&self, name: &str, payload: Value) {
+        self.invalidate_console(name);
         let listener = self.listener.lock().unwrap().clone();
         if let Some(listener) = listener {
             listener(name, payload);
         }
     }
 
-    pub(crate) fn changed(&self) {
+    pub(crate) fn application_changed(&self) {
+        self.event("core-changed", Value::Null);
+    }
+
+    pub(crate) fn updates_changed(&self) {
+        self.event("updates-changed", Value::Null);
+    }
+
+    /// Only a plugin definition or instance change requires rebuilding the
+    /// workbench's view definitions outside the workspace lifecycle.
+    pub(crate) fn plugins_changed(&self) {
         if let Err(error) = self.reconcile_ui() {
             self.log(
                 None,
@@ -198,7 +215,10 @@ impl AppCore {
             );
         }
         self.wake_background();
-        self.event("core-changed", json!(null));
+        if !self.ui_state().workspaces.is_empty() {
+            self.event("workspaces-changed", Value::Null);
+        }
+        self.event("plugins-changed", Value::Null);
     }
 
     pub(crate) fn next_id(&self) -> String {
@@ -261,7 +281,25 @@ impl AppCore {
         {
             snapshot.storage_errors.push(error);
         }
-        let instances = self.instances.lock().unwrap();
+        snapshot.plugins = self.project_plugins(records, language);
+        snapshot.restart_required = snapshot.plugins.iter().any(|p| p.pending_restart);
+        snapshot
+    }
+
+    pub(crate) fn plugin_views(&self) -> Vec<PluginView> {
+        let records = self.store.lock().unwrap().plugins.clone();
+        self.project_plugins(records, self.locale().language)
+    }
+
+    fn project_plugins(
+        &self,
+        records: Vec<PluginRecord>,
+        language: crate::localization::Language,
+    ) -> Vec<PluginView> {
+        // Snapshot the instance handles so directory checks and translations
+        // don't hold either registry or nest the registry and storage locks.
+        let instances = self.instances.lock().unwrap().clone();
+        let mut plugins = Vec::with_capacity(records.len());
         for record in records {
             let update_source = record.manifest.update_source.clone();
             let installed = (record.directory.clone(), record.manifest.clone());
@@ -313,7 +351,7 @@ impl AppCore {
             view.manifest.update_source = update_source;
             view.manifest.name = sodeck_plugin_protocol::localization::translate(
                 &view.manifest.localizations,
-                snapshot.locale.language,
+                language,
                 "plugin.name",
                 &json!({}),
                 &view.manifest.name,
@@ -326,13 +364,10 @@ impl AppCore {
                 .as_ref()
                 .map(|p| p.manifest.version.clone());
             view.update_error = record.update_error;
-            snapshot.restart_required |= view.pending_restart;
-            snapshot.plugins.push(view);
+            plugins.push(view);
         }
-        snapshot
-            .plugins
-            .sort_by(|a, b| a.manifest.name.cmp(&b.manifest.name));
-        snapshot
+        plugins.sort_by(|a, b| a.manifest.name.cmp(&b.manifest.name));
+        plugins
     }
 
     pub fn load(self: &Arc<Self>, directory: &Path) -> Result<PluginView, String> {
@@ -384,10 +419,15 @@ impl AppCore {
                     ));
                 }
             }
-            self.store.lock().unwrap().register(record)?;
+            let saved = self.store.lock().unwrap().register(record);
+            if let Err(error) = saved {
+                drop(instances);
+                self.application_changed();
+                return Err(error);
+            }
             instances.insert(id, instance.clone());
         }
-        self.changed();
+        self.plugins_changed();
         let core = self.clone();
         let running = instance.clone();
         std::thread::spawn(move || plugins::supervise(core, running, control, ready));
@@ -427,7 +467,7 @@ impl AppCore {
                 .into());
         }
         let receiver = instance.stop()?;
-        self.changed();
+        self.plugins_changed();
         receiver
             .recv_timeout(Duration::from_millis(6000))
             .map_err(|_| {
@@ -472,11 +512,17 @@ impl AppCore {
                 )
                 .into());
         }
-        self.store.lock().unwrap().forget(id)?;
-        instances.remove(id);
+        let saved = self.store.lock().unwrap().forget(id);
+        if saved.is_ok() {
+            instances.remove(id);
+        }
         drop(instances);
-        self.invalidate_update(id);
-        self.changed();
+        if saved.is_ok() {
+            self.invalidate_update(id);
+        }
+        drop(_operation);
+        saved.inspect_err(|_| self.application_changed())?;
+        self.plugins_changed();
         Ok(())
     }
 
@@ -493,7 +539,7 @@ impl AppCore {
         Ok(())
     }
     pub(crate) fn shutdown_resources(&self) -> Result<(), String> {
-        self.closing.store(true, Ordering::Release);
+        self.set_closing(true);
         drop(self.mutations.lock().unwrap());
         self.terminals.cancel(|_| true);
         self.executions.cancel(|_| true);
@@ -617,9 +663,11 @@ impl AppCore {
                 .into());
         }
         record.enabled = true;
-        store.register(record)?;
+        let saved = store.register(record);
         drop(store);
-        self.changed();
+        drop(_operation);
+        saved.inspect_err(|_| self.application_changed())?;
+        self.plugins_changed();
         Ok(id)
     }
 
@@ -640,9 +688,11 @@ impl AppCore {
                 )
             })?;
         record.enabled = enabled;
-        store.register(record)?;
+        let saved = store.register(record);
         drop(store);
-        self.changed();
+        drop(_operation);
+        saved.inspect_err(|_| self.application_changed())?;
+        self.plugins_changed();
         Ok(())
     }
 
@@ -700,10 +750,14 @@ impl AppCore {
         if let Some(previous) = &mut record.previous {
             previous.manifest.update_source = source;
         }
-        store.register(record)?;
+        let saved = store.register(record);
         drop(store);
-        self.invalidate_update(id);
-        self.changed();
+        if saved.is_ok() {
+            self.invalidate_update(id);
+        }
+        drop(_operation);
+        saved.inspect_err(|_| self.application_changed())?;
+        self.event("plugins-changed", Value::Null);
         Ok(())
     }
 
@@ -813,7 +867,8 @@ impl AppCore {
             }
         }
         self.ui_state().startup_loading = false;
-        self.changed();
+        drop(_operation);
+        self.plugins_changed();
     }
 
     pub(crate) fn plugin_needs_restart(&self, id: &str) -> bool {
@@ -831,6 +886,7 @@ impl AppCore {
     }
     pub(crate) fn set_closing(&self, value: bool) {
         self.closing.store(value, Ordering::Release);
+        self.connections.configuration_changed.notify_waiters();
         self.weather.closing_changed(value);
         self.update_wake().notify_one();
         self.wake_background();
@@ -838,21 +894,28 @@ impl AppCore {
 
     pub fn set_theme(&self, theme: &str) -> Result<(), String> {
         let result = self.store.lock().unwrap().set_theme(theme);
-        self.changed();
+        self.application_changed();
         result
     }
 
     pub fn set_weather_ambience_enabled(&self, enabled: bool) -> Result<(), String> {
         let result = self.weather.set_enabled(self, enabled);
-        self.changed();
+        self.application_changed();
         result
     }
 
-    pub fn set_automatic_updates(&self, enabled: bool) -> Result<(), String> {
-        self.store.lock().unwrap().set_automatic_updates(enabled)?;
+    pub fn resume_services(&self) {
+        self.weather.resume();
         self.update_wake().notify_one();
-        self.changed();
-        Ok(())
+    }
+
+    pub fn set_automatic_updates(&self, enabled: bool) -> Result<(), String> {
+        let result = self.store.lock().unwrap().set_automatic_updates(enabled);
+        if result.is_ok() {
+            self.update_wake().notify_one();
+        }
+        self.application_changed();
+        result
     }
 
     pub fn set_update_network(
@@ -865,10 +928,12 @@ impl AppCore {
             .store
             .lock()
             .unwrap()
-            .set_update_network(expected_revision, input)?;
-        self.update_network.clear();
-        self.changed();
-        Ok(saved)
+            .set_update_network(expected_revision, input);
+        if saved.is_ok() {
+            self.update_network.clear();
+        }
+        self.application_changed();
+        saved
     }
 
     pub fn release_client(self: &Arc<Self>) -> Result<crate::updates::ReleaseClient, String> {
@@ -917,7 +982,6 @@ impl AppCore {
                     Some(json!({"componentId":id,"network":attempt})),
                 );
             }
-            core.changed();
         })
     }
 
@@ -936,8 +1000,7 @@ impl AppCore {
     }
 
     pub fn mark_read(&self, id: Option<&str>) -> Result<(), String> {
-        let result = self.store.lock().unwrap().mark_read(id);
-        self.changed();
+        let result = self.write_observed(|store| store.mark_read(id));
         if result.is_ok() {
             self.event("messages-changed", Value::Null);
         }
@@ -972,7 +1035,7 @@ impl AppCore {
             .lock()
             .unwrap()
             .set_desktop_preferences(behavior, explained);
-        self.changed();
+        self.application_changed();
         result
     }
 
@@ -1069,8 +1132,22 @@ impl AppCore {
             message: message.into(),
             fields,
         };
-        self.store.lock().unwrap().append_log(record);
-        self.changed();
+        self.write_observed(|store| store.append_log(record));
+        self.event("logs-changed", Value::Null);
+    }
+
+    /// Routine log/message writes only affect their own readers. A storage
+    /// error appearing, changing or clearing also affects application health.
+    fn write_observed<T>(&self, write: impl FnOnce(&mut Store) -> T) -> T {
+        let mut store = self.store.lock().unwrap();
+        let before = store.errors.clone();
+        let result = write(&mut store);
+        let changed = before != store.errors;
+        drop(store);
+        if changed {
+            self.application_changed();
+        }
+        result
     }
 
     pub(crate) fn plugin_log(
@@ -1159,9 +1236,7 @@ impl AppCore {
     }
 
     pub(crate) fn commit_message(&self, message: Message, notify: bool) -> Result<Message, String> {
-        let result = self.store.lock().unwrap().publish(message);
-        self.changed();
-        let (saved, fresh) = result?;
+        let (saved, fresh) = self.write_observed(|store| store.publish(message))?;
         self.event("messages-changed", Value::Null);
         if notify && fresh {
             self.event("core-message", serde_json::to_value(&saved).unwrap());
@@ -1204,6 +1279,115 @@ impl AppCore {
 #[cfg(test)]
 mod desktop_message_tests {
     use super::*;
+    #[test]
+    fn plugin_commit_notifies_after_storage_and_registry_locks_are_released() {
+        let root = tempfile::tempdir().unwrap();
+        let plugin = root.path().join("plugin");
+        std::fs::create_dir(&plugin).unwrap();
+        std::fs::write(plugin.join("entry"), b"not executed").unwrap();
+        std::fs::create_dir(plugin.join("ui")).unwrap();
+        std::fs::write(plugin.join("ui/index.html"), b"settings").unwrap();
+        std::fs::write(
+            plugin.join("plugin.json"),
+            json!({
+                "id":"test.commit","name":"Commit","version":"0.1.0",
+                "apiVersion":"2.2","target":TARGET,"entry":"entry",
+                "ui":{"entry":"ui/index.html","views":[{"id":"test","title":"Test",
+                    "icon":"info","container":"editor","instancePolicy":"multiple"}]},
+                "settings":{"schemaVersion":1,"pages":[{"id":"page","title":"Page",
+                    "viewTypes":["test"],"groups":[{"id":"group","title":"Group","fields":[
+                        {"key":"live","title":"Live","type":"boolean","default":true,"apply":"live"}
+                    ]}]}]}
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let core = AppCore::open(root.path().to_owned(), "test".into()).unwrap();
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let received = events.clone();
+        let weak = Arc::downgrade(&core);
+        core.set_listener(Arc::new(move |name, _| {
+            let core = weak.upgrade().unwrap();
+            let snapshot = core.snapshot();
+            let updates = core.update_snapshot();
+            assert_eq!(snapshot.plugins.len(), updates.items.len());
+            received
+                .lock()
+                .unwrap()
+                .push((name.to_owned(), snapshot.storage_errors.len()));
+        }));
+        let take = || std::mem::take(&mut *events.lock().unwrap());
+        let registry = root.path().join("plugins.json");
+        std::fs::create_dir(&registry).unwrap();
+        assert!(core.add_plugin(&plugin).is_err());
+        assert_eq!(take(), [("core-changed".to_owned(), 1)]);
+        std::fs::remove_dir(&registry).unwrap();
+        let id = core.add_plugin(&plugin).unwrap();
+        assert_eq!(take(), [("plugins-changed".to_owned(), 0)]);
+        core.set_enabled(&id, false).unwrap();
+        assert_eq!(take(), [("plugins-changed".to_owned(), 0)]);
+        let settings = root.path().join("component-settings.json");
+        std::fs::create_dir(&settings).unwrap();
+        assert!(core.settings_page(&id, "page").is_err());
+        assert_eq!(take(), [("core-changed".to_owned(), 1)]);
+        std::fs::remove_dir(&settings).unwrap();
+        core.settings_page(&id, "page").unwrap();
+        assert_eq!(take(), [("core-changed".to_owned(), 0)]);
+        core.settings_page(&id, "page").unwrap();
+        assert!(take().is_empty());
+        core.forget(&id).unwrap();
+        assert_eq!(take(), [("plugins-changed".to_owned(), 0)]);
+    }
+
+    #[test]
+    fn display_changes_invalidate_only_their_owners_and_storage_transitions() {
+        let root = tempfile::tempdir().unwrap();
+        let core = AppCore::open(root.path().to_owned(), "test".into()).unwrap();
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let received = events.clone();
+        let weak = Arc::downgrade(&core);
+        core.set_listener(Arc::new(move |name, _| {
+            // Delivery is allowed to read the committed state immediately.
+            let core = weak.upgrade().unwrap();
+            let _ = core.unread_count();
+            let _ = core.update_overview();
+            received.lock().unwrap().push(name.to_owned());
+        }));
+        let take = || std::mem::take(&mut *events.lock().unwrap());
+        core.set_theme("dark").unwrap();
+        assert_eq!(take(), ["core-changed"]);
+        core.plugin_log("plugin", "instance", "info", "example", None)
+            .unwrap();
+        assert_eq!(take(), ["logs-changed"]);
+        core.update_phase("test", "downloading", None);
+        core.update_progress("test", 1, Some(20));
+        assert_eq!(take(), ["updates-changed", "updates-changed"]);
+        core.update_progress("test", 1, Some(20));
+        assert!(take().is_empty());
+        core.acknowledge_update_explanation().unwrap();
+        assert_eq!(take(), ["updates-changed"]);
+
+        let messages = root.path().join("messages.json");
+        std::fs::create_dir(&messages).unwrap();
+        assert!(core.mark_read(None).is_err());
+        assert_eq!(take(), ["core-changed"]);
+        std::fs::remove_dir(&messages).unwrap();
+        core.mark_read(None).unwrap();
+        assert_eq!(take(), ["core-changed", "messages-changed"]);
+        core.mark_read(None).unwrap();
+        assert_eq!(take(), ["messages-changed"]);
+
+        let logs = root.path().join("logs");
+        std::fs::rename(&logs, root.path().join("original-logs")).unwrap();
+        std::fs::write(&logs, b"blocked").unwrap();
+        core.log(None, "info", "first", None);
+        assert_eq!(take(), ["core-changed", "logs-changed"]);
+        core.log(None, "info", "same failure", None);
+        assert_eq!(take(), ["logs-changed"]);
+        std::fs::remove_file(&logs).unwrap();
+        core.log(None, "info", "recovered", None);
+        assert_eq!(take(), ["core-changed", "logs-changed"]);
+    }
     #[test]
     fn unread_events_cover_silent_duplicate_failure_and_read_without_holding_storage_lock() {
         let root = std::env::temp_dir().join(format!(

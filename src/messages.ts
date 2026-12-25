@@ -25,7 +25,7 @@ export class MessagesPage {
   private pane:'list'|'detail'='list';
   private listKey='';
   private scroll={list:0,detail:0};
-  constructor(private locatePlugin:(id:string)=>void, private changed:()=>void, private api={messages:core.messages,markRead:core.markRead}, private openUpdates:()=>void=()=>{}){}
+  constructor(private locatePlugin:(id:string)=>void, private changed?:()=>void, private api={messages:core.messages,markRead:core.markRead}, private openUpdates:()=>void=()=>{}){}
   mount(host:HTMLElement|null){
     if(this.host===(host??undefined))return;
     if(this.host)this.scroll={list:this.host.querySelector('.message-list')!.scrollTop,detail:this.host.querySelector('.message-detail')!.scrollTop};
@@ -65,7 +65,7 @@ export class MessagesPage {
     this.state.writing=true;this.render();
     while(this.writes.length&&!this.disposed){
       const id=this.writes.shift()!;
-      try{await this.api.markRead(id);if(!this.disposed)this.changed();}
+      try{await this.api.markRead(id);if(!this.disposed)this.changed?.();}
       catch(error){if(!this.disposed){this.state.writeError=t("messages.unable.to.save.read.state",{value0:(String(error))},"已读保存失败：{value0}");this.failedWrite=id;}}
       finally{if(id)this.state.pendingIds.delete(id);}
     }

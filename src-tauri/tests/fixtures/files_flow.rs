@@ -43,7 +43,7 @@ async fn wait_file_batch(core: &Arc<AppCore>, token: &str, id: &str) -> Value {
     let result = tokio::time::timeout(Duration::from_secs(120), async {
         loop {
             let snapshot = core
-                .ui_event("main", token, json!({"action":"readTasks"}))
+                .ui_read("main", token, json!({"action":"readTasks"}))
                 .unwrap();
             let batch = snapshot["tasks"]
                 .as_array()
@@ -52,7 +52,7 @@ async fn wait_file_batch(core: &Arc<AppCore>, token: &str, id: &str) -> Value {
                 .find(|v| v["id"] == id)
                 .unwrap()
                 .clone();
-            if ["completed", "partial", "failed", "cancelled", "needsReview"]
+            if batch["awaitingReceipt"] != true && ["completed", "partial", "failed", "cancelled", "needsReview"]
                 .contains(&batch["state"].as_str().unwrap_or(""))
             {
                 return batch;
@@ -64,7 +64,7 @@ async fn wait_file_batch(core: &Arc<AppCore>, token: &str, id: &str) -> Value {
     result.unwrap_or_else(|_| {
         panic!(
             "文件批次超时 {id}: {}",
-            core.ui_event("main", token, json!({"action":"readTasks"}))
+            core.ui_read("main", token, json!({"action":"readTasks"}))
                 .unwrap()
         )
     })
@@ -132,18 +132,18 @@ async fn file_operation(core: &Arc<AppCore>, token: &str, file: &str, operation:
     result
 }
 async fn conflict_choice(core: &Arc<AppCore>, token: &str, id: &str, choice: &str) {
-    tokio::time::timeout(Duration::from_secs(20), async {
+    let item_id = tokio::time::timeout(Duration::from_secs(20), async {
         loop {
             let snapshot = core
-                .ui_event("main", token, json!({"action":"readTasks"}))
+                .ui_read("main", token, json!({"action":"readTasks"}))
                 .unwrap();
-            if snapshot["tasks"]
+            if let Some(task) = snapshot["tasks"]
                 .as_array()
                 .unwrap()
                 .iter()
-                .any(|t| t["id"] == id && t["state"] == "awaitingConflict")
+                .find(|t| t["id"] == id && t["state"] == "awaitingConflict")
             {
-                break;
+                break task["conflict"]["itemId"].clone();
             }
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
@@ -153,7 +153,7 @@ async fn conflict_choice(core: &Arc<AppCore>, token: &str, id: &str, choice: &st
     core.ui_event(
         "main",
         token,
-        json!({"action":"resolveConflict","batchId":id,"choice":choice,"applyAll":true}),
+        json!({"action":"resolveConflict","batchId":id,"conflictId":item_id,"choice":choice,"applyAll":true}),
     )
     .unwrap();
 }
@@ -360,6 +360,19 @@ async fn openssh_files_plugin() {
         std::fs::read(output.join("本地 上传/nested/data.bin")).unwrap(),
         vec![173u8; 2 * 1024 * 1024]
     );
+    let host = &f.core;
+    let workspace = &context.workspace_id;
+    let wait_browser_busy = |expected: bool| async move {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if host.ui_state().workspaces[workspace].views.iter()
+                    .any(|v| v.id == browser && v.busy == expected) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }).await.expect("busy must converge without a task query");
+    };
     // The same destination requires an explicit conflict choice; skip keeps the original.
     std::fs::write(upload.join(".hidden"), b"changed-source").unwrap();
     let input = f
@@ -372,7 +385,7 @@ async fn openssh_files_plugin() {
         loop {
             let snapshot = f
                 .core
-                .ui_event("main", token, json!({"action":"readTasks"}))
+                .ui_read("main", token, json!({"action":"readTasks"}))
                 .unwrap();
             let task = snapshot["tasks"]
                 .as_array()
@@ -388,15 +401,23 @@ async fn openssh_files_plugin() {
     })
     .await
     .unwrap();
+    wait_browser_busy(true).await;
+    let shared = f.core.ui_read("main", &primitive_token, json!({"action":"readTasks"})).unwrap();
+    assert!(shared["tasks"].as_array().unwrap().iter().any(|t| t["id"] == batch_id));
+    assert!(host.ui_state().workspaces[workspace].views.iter().all(|v| v.id == browser || !v.busy));
     f.core
         .ui_event(
             "main",
             token,
-            json!({"action":"resolveConflict","batchId":batch_id,"choice":"skip"}),
+            json!({"action":"resolveConflict","batchId":batch_id,"conflictId":shared["tasks"].as_array().unwrap().iter().find(|t|t["id"]==batch_id).unwrap()["conflict"]["itemId"],"choice":"skip"}),
         )
         .unwrap();
+    wait_browser_busy(false).await;
+    let journal = f.core.ui_read("main", &primitive_token, json!({"action":"readItems","batchId":batch_id,"offset":0})).unwrap();
+    assert_eq!(journal["entries"][0]["state"],"skipped");
     let batch = wait_file_batch(&f.core, token, batch_id).await;
     assert_eq!(batch["skipped"], "1", "{batch}");
+    assert!(f.core.ui_event("main", token, json!({"action":"retryFailed","batchId":batch_id})).is_err());
     assert_eq!(std::fs::read(uploaded.join(".hidden")).unwrap(), b"hidden");
     {
     let token = primitive_token.as_str();
@@ -546,7 +567,7 @@ async fn openssh_files_plugin() {
         loop {
             let state = f
                 .core
-                .ui_event("main", token, json!({"action":"readTasks"}))
+                .ui_read("main", token, json!({"action":"readTasks"}))
                 .unwrap();
             if state["tasks"]
                 .as_array()
@@ -759,7 +780,7 @@ async fn openssh_files_plugin() {
     let batch=download(&cancel_remote.to_str().unwrap().replace('\\',"/"),&cancel_local);
     conflict_choice(&f.core,source_token,&batch,"replace").await;
     tokio::time::timeout(Duration::from_secs(20),async {loop {
-        let page=f.core.ui_event("main",source_token,json!({"action":"readTasks"})).unwrap();
+        let page=f.core.ui_read("main",source_token,json!({"action":"readTasks"})).unwrap();
         let status=page["tasks"].as_array().unwrap().iter().find(|b|b["id"]==batch).unwrap();
         assert!(!["completed","failed"].contains(&status["state"].as_str().unwrap_or("")),"{status}");
         if status["currentOperation"]["received"].as_str().and_then(|n|n.parse::<u64>().ok()).unwrap_or(0)>0 {break;}

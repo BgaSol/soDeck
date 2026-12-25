@@ -5,12 +5,15 @@ use crate::{
 use serde::Serialize;
 use serde_json::{json, Value};
 use sodeck_plugin_client::protocol::requests as api;
-use sodeck_plugin_client::{Client, RpcError};
+use sodeck_plugin_client::{Client, RpcError, ViewObserver};
 use std::{
     collections::{BTreeMap, VecDeque},
     sync::{mpsc, Arc, Mutex},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+
+mod read;
+
 pub const GROUPS: [&str; 5] = ["identity", "dynamic", "topology", "capacity", "uptime"];
 pub struct Group {
     due: Option<Instant>,
@@ -27,6 +30,9 @@ pub struct View {
     pub paused: bool,
     pub connected: bool,
     pub revision: u64,
+    pub observer: ViewObserver,
+    // Last revision that could affect a list or history page.
+    data_revision: u64,
     pub data: crate::model::StatusState,
     pub navigation: Value,
     pub groups: Vec<Group>,
@@ -35,12 +41,84 @@ pub struct View {
     epoch: u64,
     sequence: u64,
     state_due: Instant,
-    pending: bool,
+    pending: Option<u64>,
     ticket: Option<Ticket>,
     probe: u8,
     baseline: Baseline,
     manual: bool,
     capacity_page: usize,
+}
+impl View {
+    fn publish(&mut self, delay: Duration) {
+        self.revision += 1;
+        self.observer.changed(self.revision, delay);
+    }
+
+    pub fn changed(&mut self) {
+        self.publish(Duration::ZERO);
+    }
+
+    fn data_changed(&mut self) {
+        self.changed();
+        self.data_revision = self.revision;
+    }
+
+    fn collection_due(&self, now: Instant) -> Option<Instant> {
+        if !self.connected || (self.paused && !self.manual) {
+            return None;
+        }
+        if self.family.is_none() {
+            return (self.probe < 3).then_some(now);
+        }
+        self.groups
+            .iter()
+            .filter(|g| !g.quarantined)
+            .filter_map(|g| {
+                if g.manual_pending {
+                    Some(now)
+                } else if self.paused {
+                    None
+                } else {
+                    g.due
+                }
+            })
+            .min()
+    }
+
+    fn deadline(&self, now: Instant, slot: bool) -> Option<Instant> {
+        if self.pending.is_some() {
+            return None;
+        }
+        if let Some(t) = &self.ticket {
+            let stale = t.epoch != self.epoch;
+            if t.id.is_some() && (stale || (self.paused && !self.manual)) {
+                return Some(now);
+            }
+            return Some(if stale {
+                t.poll_due
+            } else {
+                t.poll_due.min(self.state_due)
+            });
+        }
+        let mut due = self.state_due;
+        if self.connected {
+            if let Some(at) = self.publisher.deadline(now) {
+                due = due.min(at);
+            }
+            if slot {
+                if let Some(at) = self.collection_due(now) {
+                    due = due.min(at);
+                }
+            }
+        }
+        Some(due)
+    }
+
+    fn cancel_ticket(&mut self) -> Option<Ticket> {
+        let ticket = self.ticket.take()?;
+        self.changed();
+        Some(ticket)
+    }
 }
 #[derive(Clone, Serialize)]
 pub struct Point {
@@ -67,11 +145,16 @@ pub struct App {
     pub interval: u64,
     pub settings_revision: u64,
     round: usize,
+    work_sequence: u64,
     last_tick: Instant,
     last_wall: SystemTime,
+    scheduled: Option<Instant>,
+    wake: Option<mpsc::SyncSender<()>>,
 }
 struct Work {
     view: String,
+    // Cleanup runs independently and never owns a View's pending slot.
+    request: Option<u64>,
     epoch: u64,
     kind: Kind,
     method: &'static str,
@@ -98,6 +181,17 @@ pub fn timestamp() -> u64 {
         .unwrap_or_default()
         .as_millis() as u64
 }
+fn stale_context(language: sodeck_plugin_client::protocol::localization::Language) -> RpcError {
+    RpcError::session(
+        "staleContext",
+        crate::localization::in_language(
+            language,
+            "backend.staleContext",
+            json!({}),
+            "视图或连接已更换",
+        ),
+    )
+}
 impl App {
     pub fn new(interval: u64) -> Self {
         Self {
@@ -106,8 +200,11 @@ impl App {
             language: sodeck_plugin_client::protocol::localization::Language::ZhCn,
             settings_revision: 0,
             round: 0,
+            work_sequence: 0,
             last_tick: Instant::now(),
             last_wall: SystemTime::now(),
+            scheduled: None,
+            wake: None,
         }
     }
     fn enforce_budget(&mut self) {
@@ -132,10 +229,24 @@ impl App {
             }
         }
     }
-    pub fn mount(&mut self, id: &str, context: &Value) -> std::result::Result<(), String> {
+    pub fn current_view(&self, id: &str, context: &Value) -> std::result::Result<&View, RpcError> {
+        self.views
+            .get(id)
+            .filter(|v| context.is_object() && v.context == *context)
+            .ok_or_else(|| stale_context(self.language))
+    }
+    pub fn mount(&mut self, id: &str, context: &Value) -> std::result::Result<(), RpcError> {
         let language = self.language;
         if let Some(v) = self.views.get_mut(id).filter(|v| v.context != *context) {
             // Reconnection reuses the logical view; target.describe requires the new exact Context.
+            if context["workspaceId"] != v.context["workspaceId"]
+                || context["serverId"] != v.context["serverId"]
+                || context["generation"].as_u64().unwrap_or(0)
+                    <= v.context["generation"].as_u64().unwrap_or(0)
+            {
+                return Err(stale_context(language));
+            }
+            v.observer = ViewObserver::default();
             v.context = context.clone();
             v.epoch += 1;
             v.connected = false;
@@ -148,7 +259,7 @@ impl App {
             v.publisher = crate::shared_state::Publisher::default();
             v.state_due = Instant::now();
             v.capacity_page = 0;
-            v.revision += 1;
+            v.data_changed();
         }
         if !self.views.contains_key(id) {
             if self.views.len() >= 128 {
@@ -168,6 +279,8 @@ impl App {
                     paused: false,
                     connected: false,
                     revision: 1,
+                    observer: ViewObserver::default(),
+                    data_revision: 1,
                     data: crate::model::StatusState::default(),
                     navigation: json!({}),
                     groups: groups(),
@@ -176,7 +289,7 @@ impl App {
                     epoch: 1,
                     sequence: 0,
                     state_due: Instant::now(),
-                    pending: false,
+                    pending: None,
                     ticket: None,
                     probe: 0,
                     baseline: Baseline::default(),
@@ -187,47 +300,6 @@ impl App {
         }
         Ok(())
     }
-    pub fn snapshot(&self, id: &str, known: Option<u64>) -> std::result::Result<Value, String> {
-        let language = self.language;
-        let v = self.views.get(id).ok_or(crate::localization::in_language(
-            language,
-            "backend.view.is.closed",
-            json!({}),
-            "视图已关闭",
-        ))?;
-        // Age changes independently of data revision; a visible page derives fresh/stale locally.
-        if known == Some(v.revision) {
-            return Ok(json!({"revision":v.revision,"unchanged":true}));
-        }
-        let group:Vec<_>=v.groups.iter().enumerate().map(|(i,g)|json!({"name":GROUPS[i],"observedAt":g.observed,"error":g.error,"quarantined":g.quarantined,"staleAfterMs":match i {1=>self.interval*2000,2=>60000,_=>120000}})).collect();
-        let mut data = v.data.data();
-        let interfaces = if v.family == Some(Family::Windows) {
-            &v.data.counter_interfaces
-        } else {
-            &v.data.interfaces
-        };
-        data["sources"]["interfaces"] = interfaces.meta();
-        let network = selected_device(
-            self.language,
-            interfaces.value.as_deref().unwrap_or(&[]),
-            v.navigation["interfaceId"].as_str(),
-            true,
-        );
-        let disk = selected_device(
-            self.language,
-            v.data.disks.value.as_deref().unwrap_or(&[]),
-            v.navigation["diskId"].as_str(),
-            false,
-        );
-        let rates = |kind: &str, row: &Value| {
-            let key = format!("{kind}:{}", row["id"].as_str().unwrap_or(""));
-            v.data.rate(&key)
-        };
-        Ok(
-            json!({"revision":v.revision,"context":v.context,"paused":v.paused,"connected":v.connected,"collecting":v.ticket.is_some(),"family":v.family.map(Family::name),"intervalSeconds":self.interval,"data":data,"groups":group,"navigation":v.navigation,"network":{"device":network,"rates":rates("net",&network)},"disk":{"device":disk,"rates":rates("disk",&disk)},"filesystemTotal":v.data.mounts.rows().len(),"filesystemSummary":crate::filesystem::summary(&crate::filesystem::project(&v.data.mounts))}),
-        )
-    }
-
     pub fn control(
         &mut self,
         id: &str,
@@ -244,6 +316,8 @@ impl App {
                 json!({}),
                 "视图已关闭",
             ))?;
+        let was_paused = v.paused;
+        let quarantined = v.groups.iter().any(|g| g.quarantined);
         match action {
             "refresh" => {
                 v.manual = true;
@@ -285,6 +359,8 @@ impl App {
                     )
                     .into());
                 }
+                let mut selection_changed = false;
+                let mut navigation = v.navigation.clone();
                 for key in ["interfaceId", "diskId"] {
                     if let Some(id) = n[key].as_str() {
                         if id.len() > 256 {
@@ -296,17 +372,18 @@ impl App {
                             )
                             .into());
                         }
-                        v.navigation[key] = json!(id);
+                        selection_changed |= navigation[key] != id;
+                        navigation[key] = json!(id);
                     }
                 }
                 if let Some(top) = n["scrollTop"]
                     .as_f64()
                     .filter(|n| n.is_finite() && *n >= 0.0 && *n <= 1000000.0)
                 {
-                    v.navigation["scrollTop"] = json!(top);
+                    navigation["scrollTop"] = json!(top);
                 }
                 if let Some(a) = n["expandedGroups"].as_array().filter(|a| a.len() <= 8) {
-                    v.navigation["expandedGroups"] = json!(a
+                    navigation["expandedGroups"] = json!(a
                         .iter()
                         .filter(|v| v.as_str().is_some_and(|s| [
                             "device",
@@ -317,6 +394,12 @@ impl App {
                         ]
                         .contains(&s)))
                         .collect::<Vec<_>>());
+                }
+                v.navigation = navigation;
+                // Persist scroll and disclosure state for the next mount without
+                // invalidating a reader that is assembling the current pages.
+                if !selection_changed {
+                    return Ok(json!({"accepted":true,"revision":v.revision.to_string()}));
                 }
             }
             _ => {
@@ -329,7 +412,12 @@ impl App {
                 .into())
             }
         }
-        v.revision += 1;
+        if action == "navigation"
+            || was_paused != v.paused
+            || quarantined != v.groups.iter().any(|g| g.quarantined)
+        {
+            v.changed();
+        }
         if ["pause", "resume"].contains(&action) {
             v.publisher.observe(
                 &v.data.mounts,
@@ -338,115 +426,19 @@ impl App {
                 v.paused,
             );
         }
-        Ok(json!({"accepted":true,"revision":v.revision}))
+        Ok(json!({"accepted":true,"revision":v.revision.to_string()}))
     }
-    pub fn list(
-        &self,
-        id: &str,
-        p: &Value,
-    ) -> std::result::Result<Value, sodeck_plugin_client::RpcError> {
-        let language = self.language;
-        let v = self.views.get(id).ok_or(crate::localization::in_language(
-            language,
-            "backend.view.is.closed",
-            json!({}),
-            "视图已关闭",
-        ))?;
-        let kind = p["kind"]
-            .as_str()
-            .filter(|s| ["interfaces", "disks", "filesystems"].contains(s))
-            .ok_or(crate::localization::in_language(
-                language,
-                "backend.unknown.list",
-                json!({}),
-                "未知列表",
-            ))?;
-        if p["expectedRevision"]
-            .as_u64()
-            .is_some_and(|r| r != v.revision)
-        {
-            return Err(sodeck_plugin_client::RpcError::session(
-                "revisionExpired",
-                crate::localization::in_language(
-                    language,
-                    "backend.list.revision.expired",
-                    json!({}),
-                    "列表修订已过期",
-                )
-                .into(),
-            ));
+    pub fn wake(&self) {
+        if let Some(tx) = &self.wake {
+            let _ = tx.try_send(());
         }
-        let rows = if kind == "filesystems" && !p["group"].is_null() {
-            let group = p["group"]
-                .as_str()
-                .filter(|g| ["overview", "primary", "auxiliary", "system"].contains(g))
-                .ok_or(crate::localization::in_language(
-                    language,
-                    "backend.unknown.filesystem.group",
-                    json!({}),
-                    "未知文件系统分组",
-                ))?;
-            crate::filesystem::select(crate::filesystem::project(&v.data.mounts), group)
-        } else {
-            match kind {
-                "interfaces" => serde_json::to_value(if v.family == Some(Family::Windows) {
-                    &v.data.counter_interfaces.value
-                } else {
-                    &v.data.interfaces.value
-                })
-                .unwrap()
-                .as_array()
-                .cloned()
-                .unwrap_or_default(),
-                "disks" => serde_json::to_value(&v.data.disks.value)
-                    .unwrap()
-                    .as_array()
-                    .cloned()
-                    .unwrap_or_default(),
-                _ => {
-                    let mut rows = v.data.mounts.rows();
-                    for row in &mut rows {
-                        row.as_object_mut().unwrap().remove("mountIdentity");
-                    }
-                    rows
-                }
-            }
-        };
-        let start = p["offset"].as_u64().unwrap_or(0) as usize;
-        if start > rows.len() {
-            return Err(sodeck_plugin_client::RpcError::session(
-                "cursorExpired",
-                crate::localization::in_language(
-                    language,
-                    "backend.list.cursor.expired",
-                    json!({}),
-                    "列表游标已过期",
-                )
-                .into(),
-            ));
-        }
-        let mut page = Vec::new();
-        let mut bytes = 0;
-        for row in rows.iter().skip(start).take(32) {
-            let n = serde_json::to_vec(row).unwrap().len();
-            if bytes + n > 20000 {
-                if page.is_empty() {
-                    return Err(crate::localization::in_language(
-                        language,
-                        "backend.list.item.exceeds.the.response.budget",
-                        json!({}),
-                        "单项列表超过响应预算",
-                    )
-                    .into());
-                }
-                break;
-            }
-            bytes += n;
-            page.push(row.clone());
-        }
-        Ok(
-            json!({"revision":v.revision,"listRevision":crate::filesystem::revision(&rows),"items":page,"total":rows.len(),"offset":start,"nextOffset":(start+page.len()<rows.len()).then_some(start+page.len())}),
-        )
+    }
+    fn next_deadline(&self, now: Instant) -> Option<Instant> {
+        let slot = self.views.values().filter(|v| v.ticket.is_some()).count() < 4;
+        self.views
+            .values()
+            .filter_map(|v| v.deadline(now, slot))
+            .min()
     }
     fn take_work(&mut self) -> Option<Work> {
         let language = self.language;
@@ -457,40 +449,44 @@ impl App {
             .duration_since(self.last_wall)
             .map(|d| d.as_secs_f64())
             .unwrap_or(-1.0);
-        if mono > 3.0 || (mono - clock).abs() > 2.0 {
+        let late = self
+            .scheduled
+            .take()
+            .is_some_and(|due| now.saturating_duration_since(due) > Duration::from_secs(3));
+        if late || (mono - clock).abs() > 2.0 {
             for v in self.views.values_mut() {
                 v.baseline.clear();
                 v.groups[4].due = Some(now);
-                v.revision += 1;
+                v.changed();
             }
         }
         self.last_tick = now;
         self.last_wall = wall;
+        let slot = self.views.values().filter(|v| v.ticket.is_some()).count() < 4;
         let ids: Vec<_> = self.views.keys().cloned().collect();
         for _ in 0..ids.len() {
             let id = ids[self.round % ids.len()].clone();
             self.round = self.round.wrapping_add(1);
             let v = self.views.get_mut(&id).unwrap();
-            if v.pending {
+            if v.pending.is_some() {
                 continue;
             }
-            let make = |v: &mut View, kind, method, params| {
-                v.pending = true;
+            let mut make = |v: &mut View, kind, method, params| {
+                self.work_sequence += 1;
+                v.pending = Some(self.work_sequence);
                 Work {
                     view: id.clone(),
+                    request: v.pending,
                     epoch: v.epoch,
                     kind,
                     method,
                     params,
                 }
             };
-            if v.ticket
-                .as_ref()
-                .is_some_and(|t| t.params["expectedContext"] != v.context)
-            {
+            if v.ticket.as_ref().is_some_and(|t| t.epoch != v.epoch) {
                 let t = v.ticket.as_ref().unwrap();
                 if let Some(task) = t.id.clone() {
-                    v.ticket = None;
+                    v.cancel_ticket();
                     return Some(make(
                         v,
                         Kind::Cancel,
@@ -508,7 +504,7 @@ impl App {
                 return Some(work);
             }
             if v.paused && !v.manual && v.ticket.as_ref().is_some_and(|t| t.id.is_some()) {
-                let t = v.ticket.take().unwrap();
+                let t = v.cancel_ticket().unwrap();
                 if let Some(task) = t.id {
                     return Some(make(
                         v,
@@ -542,12 +538,7 @@ impl App {
                     make(v, Kind::Start, "session.exec.start", t.params.clone())
                 });
             }
-            if v.connected
-                && (v.paused
-                    || !v
-                        .groups
-                        .iter()
-                        .any(|g| g.due.is_some_and(|at| at <= now) || g.manual_pending))
+            if v.connected && (!slot || v.paused || v.collection_due(now).is_none_or(|at| at > now))
             {
                 if let Some(job) = v.publisher.next() {
                     let (kind, method) = if job.revision.is_none() {
@@ -564,8 +555,7 @@ impl App {
             if !v.connected || (v.paused && !v.manual) {
                 continue;
             }
-            let active = self.views.values().filter(|v| v.ticket.is_some()).count();
-            if active >= 4 {
+            if !slot {
                 continue;
             }
             let v = self.views.get_mut(&id).unwrap();
@@ -603,7 +593,7 @@ impl App {
                     )
                     .into(),
                 );
-                v.revision += 1;
+                v.changed();
                 continue;
             }
             v.sequence += 1;
@@ -649,27 +639,50 @@ impl App {
                 targets,
                 poll_due: now,
             });
+            // A short collection should publish one result, not two reads
+            // just to flash a busy indicator. Completion expedites the job.
+            v.publish(Duration::from_secs(1));
             return Some(make(v, Kind::Start, "session.exec.start", params));
         }
         None
     }
+    // Recreation can reuse both the View id and the control epoch. Only the
+    // dispatched request can relinquish its slot, including on queue rejection.
+    fn finish_pending(&mut self, work: &Work) -> Option<&mut View> {
+        let request = work.request?;
+        let v = self
+            .views
+            .get_mut(&work.view)
+            .filter(|v| v.pending == Some(request))?;
+        v.pending = None;
+        Some(v)
+    }
+
     fn complete(&mut self, result: Result, cleanup: &mut VecDeque<Work>) {
         let language = self.language;
+        let interval = self.interval;
         let Result { work, result } = result;
         if matches!(work.kind, Kind::Release) {
             return;
         }
-        let Some(v) = self.views.get_mut(&work.view) else {
+        let Some(v) = self.finish_pending(&work) else {
+            let task = match work.kind {
+                Kind::Start => result.as_ref().ok().and_then(|r| r["taskId"].as_str()),
+                Kind::Poll => work.params["taskId"].as_str(),
+                _ => None,
+            };
+            if let Some(task) = task {
+                cleanup.push_back(release(&work.view, work.epoch, task));
+            }
             return;
         };
-        v.pending = false;
         if matches!(work.kind, Kind::Cancel) {
             return;
         }
         if work.epoch != v.epoch {
-            if let Ok(r) = &result {
-                if let Some(id) = r["taskId"].as_str() {
-                    cleanup.push_back(release(&work.view, v.epoch, id));
+            if matches!(work.kind, Kind::Start) {
+                if let Some(id) = result.as_ref().ok().and_then(|r| r["taskId"].as_str()) {
+                    cleanup.push_back(release(&work.view, work.epoch, id));
                 }
             }
             // Resolve an ambiguous start with its original ticket before releasing it.
@@ -687,10 +700,16 @@ impl App {
                     )
                 })
             {
-                if let Some(t) = v.ticket.take() {
+                if let Some(t) = v.cancel_ticket() {
                     if let Some(id) = t.id {
-                        cleanup.push_back(release(&work.view, v.epoch, &id));
+                        cleanup.push_back(release(&work.view, t.epoch, &id));
                     }
+                }
+            } else if matches!(work.kind, Kind::Start) {
+                // A lost reply may represent an accepted task. Leave this
+                // exact operation pending until the next reconciliation.
+                if let Some(t) = &mut v.ticket {
+                    t.poll_due = Instant::now() + Duration::from_secs(1);
                 }
             }
             return;
@@ -718,27 +737,14 @@ impl App {
             Kind::State => {
                 if let Ok(r) = result {
                     let connected = r["state"] == "connected" && r["closing"] != true;
+                    // Only ui.createView may rebind. A target reply describes the requested Context.
                     if r["context"] != v.context {
-                        if let Some(t) = v.ticket.take() {
-                            if let Some(id) = t.id {
-                                cleanup.push_back(release(&work.view, v.epoch, &id));
-                            }
-                        }
-                        v.context = r["context"].clone();
-                        v.publisher = crate::shared_state::Publisher::default();
-                        v.data = crate::model::StatusState::default();
-                        v.epoch += 1;
-                        v.family = None;
-                        v.probe = 0;
-                        v.groups = groups();
-                        v.baseline.clear();
-                        v.history.clear();
-                        v.revision += 1;
+                        return;
                     }
                     if connected != v.connected {
                         v.connected = connected;
                         v.baseline.clear();
-                        v.revision += 1;
+                        v.changed();
                         if !connected {
                             if let Some(t) = v.ticket.take() {
                                 if let Some(id) = t.id {
@@ -761,6 +767,7 @@ impl App {
                     if ["staleContext", "workspaceClosing"].contains(&code) {
                         v.ticket = None;
                         v.connected = false;
+                        v.changed();
                         v.state_due = Instant::now();
                     } else if ["resourceBusy", ""].contains(&code) {
                         if let Some(t) = &mut v.ticket {
@@ -871,7 +878,7 @@ impl App {
                                     g.manual_pending = true;
                                 }
                             }
-                            cleanup.push_back(Work{view:work.view.clone(),epoch:v.epoch,kind:Kind::Release,method:"logging.write",params:json!({"level":"info","message":crate::localization::in_language(language,"backend.collectionFamily",json!({"family":family.name()}),"系统状态采用 {family} 采集路径")})});
+                            cleanup.push_back(Work{view:work.view.clone(),request:None,epoch:v.epoch,kind:Kind::Release,method:"logging.write",params:json!({"level":"info","message":crate::localization::in_language(language,"backend.collectionFamily",json!({"family":family.name()}),"系统状态采用 {family} 采集路径")})});
                         } else {
                             v.probe += 1;
                             if v.probe >= 3 {
@@ -879,7 +886,7 @@ impl App {
                                     Some(crate::localization::in_language(language,"backend.read.only.command.collection.is.unsupported.in.this.login.environment.refresh.to.retry",json!({}),"此登录环境不支持只读命令采集，可刷新重试").into());
                             }
                         }
-                        v.revision += 1;
+                        v.data_changed();
                         return;
                     }
                     let now = Instant::now();
@@ -892,7 +899,7 @@ impl App {
                                 &text,
                                 &t.nonce,
                                 &collectors::DecodeContext {
-                                    language: self.language,
+                                    language,
                                     total: v.data.identity.value.as_ref().and_then(|v| v.total),
                                     interfaces: v.data.interfaces.value.as_deref().unwrap_or(&[]),
                                     paths: &t.paths,
@@ -920,7 +927,7 @@ impl App {
                                 &t.targets,
                                 observed,
                                 now,
-                                self.interval,
+                                interval,
                             );
                             let status = if summary.successes > 0 {
                                 Ok(())
@@ -958,7 +965,7 @@ impl App {
                             g.observed = Some(observed);
                             g.error = None;
                             g.failures = 0;
-                            g.due = next_due(g.due, period(t.group, self.interval), now);
+                            g.due = next_due(g.due, period(t.group, interval), now);
                         }
                         Err(message) => {
                             g.failures = g.failures.saturating_add(1);
@@ -970,7 +977,7 @@ impl App {
                             } else {
                                 Some(
                                     now + Duration::from_secs(
-                                        period(t.group, self.interval)
+                                        period(t.group, interval)
                                             .unwrap_or(5)
                                             .max([5, 10, 30, 60][(g.failures as usize - 1).min(3)]),
                                     ),
@@ -986,69 +993,20 @@ impl App {
                             v.paused,
                         );
                     }
-                    v.revision += 1;
+                    if matches!(t.group, 1..=3) {
+                        v.data_changed();
+                    } else {
+                        v.changed();
+                    }
                 }
             },
         }
     }
 }
-fn selected_device(
-    language: sodeck_plugin_client::protocol::localization::Language,
-    rows: &[crate::model::Device],
-    selected: Option<&str>,
-    network: bool,
-) -> Value {
-    if let Some(id) = selected {
-        return rows
-            .iter()
-            .find(|d| d.id == id)
-            .map(|d| json!(d))
-            .unwrap_or_else(|| json!({"id":id,"name":crate::localization::in_language(language, "backend.deviceRemoved", serde_json::json!({}), "已移除的设备"),"removed":true}));
-    }
-    let rank = |d: &crate::model::Device| {
-        if !network {
-            return 0;
-        }
-        let loopback = matches!(d.name.as_str(), "lo" | "lo0");
-        let up = d.state.as_deref() == Some("up");
-        let usable = d.addresses.iter().any(|a| {
-            let raw = a
-                .split('/')
-                .next()
-                .unwrap_or(a)
-                .split('%')
-                .next()
-                .unwrap_or(a);
-            match raw.parse::<std::net::IpAddr>() {
-                Ok(std::net::IpAddr::V4(v)) => {
-                    !v.is_loopback() && !v.is_link_local() && !v.is_unspecified()
-                }
-                Ok(std::net::IpAddr::V6(v)) => {
-                    !v.is_loopback() && !v.is_unicast_link_local() && !v.is_unspecified()
-                }
-                _ => false,
-            }
-        });
-        if loopback {
-            5
-        } else if up && usable {
-            0
-        } else if up && !d.addresses.is_empty() {
-            1
-        } else if up {
-            2
-        } else {
-            3
-        }
-    };
-    rows.iter()
-        .min_by_key(|d| (rank(d), d.name.as_str()))
-        .map(|d| json!(d))
-        .unwrap_or(Value::Null)
-}
 fn release(view: &str, epoch: u64, id: &str) -> Work {
     Work {
         view: view.into(),
+        request: None,
         epoch,
         kind: Kind::Release,
         method: "session.exec.release",
@@ -1104,7 +1062,7 @@ fn fail_ticket(v: &mut View, message: &str, quarantine: bool) {
             v.data.collection_error = Some(message.into());
         }
     }
-    v.revision += 1;
+    v.data_changed();
 }
 fn record_history(v: &mut View, at: u64, points: &BTreeMap<String, Option<f64>>) {
     let selected = v.navigation["interfaceId"]
@@ -1201,22 +1159,34 @@ fn shrink(v: &mut View) -> bool {
     }
     if changed {
         v.data.cache_limited = true;
-        v.revision += 1;
+        v.data_changed();
     }
     changed
 }
-pub fn start(app: Arc<Mutex<App>>, client: Client) {
-    let (tx, rx) = mpsc::sync_channel::<Work>(32);
+pub fn start(app: Arc<Mutex<App>>, client: Client) -> std::thread::JoinHandle<()> {
+    const WORKERS: usize = 4;
+    let (wake, changes) = mpsc::sync_channel(1);
+    app.lock().unwrap().wake = Some(wake.clone());
+    let stop = wake.clone();
+    let close = client.on_close(move || {
+        let _ = stop.try_send(());
+    });
+    let (tx, rx) = mpsc::sync_channel::<Work>(WORKERS);
     let rx = Arc::new(Mutex::new(rx));
-    let (done, results) = mpsc::sync_channel(32);
-    for _ in 0..4 {
+    let (done, results) = mpsc::sync_channel(WORKERS);
+    let mut workers = Vec::new();
+    for _ in 0..WORKERS {
+        let wake = wake.clone();
         let rx = rx.clone();
         let done = done.clone();
         let c = client.clone();
-        std::thread::spawn(move || loop {
+        workers.push(std::thread::spawn(move || loop {
             let Ok(work) = rx.lock().unwrap().recv() else {
                 break;
             };
+            if c.is_closed() {
+                break;
+            }
             let result = (|| {
                 let invalid = |_| {
                     RpcError::invalid(crate::localization::t(
@@ -1264,117 +1234,242 @@ pub fn start(app: Arc<Mutex<App>>, client: Client) {
             if done.send(Result { work, result }).is_err() {
                 break;
             }
-        });
+            let _ = wake.try_send(());
+        }));
     }
     std::thread::spawn(move || {
+        let _close = close;
         let mut cleanup = VecDeque::new();
-        while !client.is_closed() {
-            {
+        let mut active = 0;
+        'dispatch: while !client.is_closed() {
+            let due = {
                 let mut a = app.lock().unwrap();
                 a.language = client.locale().language;
                 while let Ok(r) = results.try_recv() {
+                    active -= 1;
                     a.complete(r, &mut cleanup);
                 }
                 a.enforce_budget();
-                while cleanup.len() > 32 {
-                    cleanup.pop_front();
-                }
-            }
-            for _ in 0..8 {
-                let work = cleanup
-                    .pop_front()
-                    .or_else(|| app.lock().unwrap().take_work());
-                let Some(work) = work else { break };
-                if let Err(mpsc::TrySendError::Full(work)) = tx.try_send(work) {
-                    if let Some(v) = app.lock().unwrap().views.get_mut(&work.view) {
-                        v.pending = false;
+                // Reserve a real slot before taking a ticket. Only this thread
+                // sends, so outstanding requests bound both queues and cleanup.
+                while active < WORKERS && !client.is_closed() {
+                    let Some(work) = cleanup.pop_front().or_else(|| a.take_work()) else {
+                        break;
+                    };
+                    if tx.send(work).is_err() {
+                        break 'dispatch;
                     }
-                    break;
+                    active += 1;
+                }
+                a.scheduled = if active < WORKERS {
+                    a.next_deadline(Instant::now())
+                } else {
+                    None
+                };
+                a.scheduled
+            };
+            if client.is_closed() {
+                break;
+            }
+            match due {
+                Some(at) => {
+                    let _ = changes.recv_timeout(at.saturating_duration_since(Instant::now()));
+                }
+                None => {
+                    let _ = changes.recv();
                 }
             }
-            std::thread::sleep(Duration::from_millis(100));
         }
-    });
+        drop(tx);
+        drop(results);
+        for worker in workers {
+            let _ = worker.join();
+        }
+    })
 }
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
-    fn list_expiry_codes_do_not_depend_on_display_language() {
+    fn scheduler_only_wakes_for_runnable_work_and_actual_deadlines() {
+        let now = Instant::now();
         let mut app = App::new(5);
-        app.mount("view", &json!({})).unwrap();
-        app.language = sodeck_plugin_client::protocol::localization::Language::En;
-        let error = app
-            .list("view", &json!({"kind":"filesystems","expectedRevision":0}))
-            .unwrap_err();
-        assert_eq!(error.data["code"], "revisionExpired");
-        assert_eq!(error.message, "List revision expired");
-        let error = app
-            .list("view", &json!({"kind":"filesystems","offset":100}))
-            .unwrap_err();
-        assert_eq!(error.data["code"], "cursorExpired");
-        assert_eq!(error.message, "List cursor expired");
-        app.language = sodeck_plugin_client::protocol::localization::Language::ZhCn;
-        let error = app
-            .list("view", &json!({"kind":"filesystems","offset":100}))
-            .unwrap_err();
-        assert_eq!(error.data["code"], "cursorExpired");
-        assert_eq!(error.message, "列表游标已过期");
+        assert!(app.next_deadline(now).is_none());
+        app.mount("v", &json!({})).unwrap();
+        let v = app.views.get_mut("v").unwrap();
+        v.state_due = now + Duration::from_secs(5);
+        v.connected = true;
+        assert_eq!(v.deadline(now, false), Some(v.state_due));
+        assert_eq!(v.deadline(now, true), Some(now));
+        v.paused = true;
+        assert_eq!(v.deadline(now, true), Some(v.state_due));
+        v.pending = Some(1);
+        assert_eq!(app.next_deadline(now), None);
+        app.scheduled = Some(now - Duration::from_secs(4));
+        let revision = app.views["v"].revision;
+        app.take_work();
+        assert!(app.views["v"].revision > revision);
+    }
+    #[test]
+    fn a_normal_five_second_wait_does_not_reset_the_rates() {
+        let mut app = App::new(5);
+        app.mount("v", &json!({})).unwrap();
+        let v = app.views.get_mut("v").unwrap();
+        v.state_due = Instant::now() + Duration::from_secs(1);
+        let revision = v.revision;
+        app.last_tick -= Duration::from_secs(5);
+        app.last_wall -= Duration::from_secs(5);
+        assert!(app.take_work().is_none());
+        assert_eq!(app.views["v"].revision, revision);
+    }
+    #[test]
+    fn rejected_work_only_relinquishes_its_own_slot() {
+        let mut app = App::new(5);
+        app.mount("v", &json!({})).unwrap();
+        let old = app.take_work().unwrap();
+        app.views.remove("v");
+        app.mount("v", &json!({})).unwrap();
+        let new = app.take_work().unwrap();
+        assert!(app.finish_pending(&old).is_none());
+        assert!(app
+            .finish_pending(&release("v", old.epoch, "old"))
+            .is_none());
+        assert_eq!(app.views["v"].pending, new.request);
+        assert!(app.finish_pending(&new).is_some());
+        assert!(app.views["v"].pending.is_none());
     }
 
     #[test]
-    fn network_selection_prefers_active_routable_addresses_and_keeps_explicit_identity() {
-        use crate::model::Device;
-        let rows = vec![
-            Device {
-                id: "gif".into(),
-                name: "gif0".into(),
-                state: Some("down".into()),
-                ..Device::default()
-            },
-            Device {
-                id: "awdl".into(),
-                name: "awdl0".into(),
-                state: Some("up".into()),
-                addresses: vec!["fe80::1%awdl0/64".into()],
-                ..Device::default()
-            },
-            Device {
-                id: "en".into(),
-                name: "en0".into(),
-                state: Some("up".into()),
-                addresses: vec!["192.0.2.1/24".into(), "2001:db8::1/64".into()],
-                ..Device::default()
-            },
-        ];
+    fn late_collection_after_view_recreation_only_releases_the_original_task() {
+        fn start(app: &mut App, generation: u64) -> Work {
+            app.mount("v", &json!({"workspaceId":"w","serverId":"s","connectionId":format!("c{generation}"),"generation":generation})).unwrap();
+            let v = app.views.get_mut("v").unwrap();
+            v.connected = true;
+            v.family = Some(Family::Linux);
+            v.state_due = Instant::now() + Duration::from_secs(60);
+            let work = app.take_work().unwrap();
+            assert!(matches!(work.kind, Kind::Start));
+            work
+        }
+        for poll in [false, true] {
+            let mut app = App::new(5);
+            let mut cleanup = VecDeque::new();
+            let mut old = start(&mut app, 1);
+            let receipt = json!({"taskId":"old"});
+            let late = if poll {
+                app.complete(
+                    Result {
+                        work: old,
+                        result: Ok(receipt),
+                    },
+                    &mut cleanup,
+                );
+                app.views
+                    .get_mut("v")
+                    .unwrap()
+                    .ticket
+                    .as_mut()
+                    .unwrap()
+                    .poll_due = Instant::now();
+                old = app.take_work().unwrap();
+                assert!(matches!(old.kind, Kind::Poll));
+                json!({"outputComplete":true,"state":"failed"})
+            } else {
+                receipt
+            };
+            app.views.remove("v");
+            let new = start(&mut app, 2);
+            assert_eq!(old.epoch, new.epoch);
+            let before = app.snapshot("v", None).unwrap();
+            app.complete(
+                Result {
+                    work: old,
+                    result: Ok(late),
+                },
+                &mut cleanup,
+            );
+            assert!(app.views["v"]
+                .ticket
+                .as_ref()
+                .is_some_and(|t| t.id.is_none()));
+            assert_eq!(app.snapshot("v", None).unwrap(), before);
+            assert!(app.take_work().is_none());
+            assert_eq!(cleanup.len(), 1);
+            assert_eq!(cleanup[0].method, "session.exec.release");
+            assert_eq!(cleanup[0].params["taskId"], "old");
+            app.complete(
+                Result {
+                    work: new,
+                    result: Ok(json!({"taskId":"new"})),
+                },
+                &mut cleanup,
+            );
+            assert_eq!(
+                app.views["v"].ticket.as_ref().unwrap().id.as_deref(),
+                Some("new")
+            );
+        }
+    }
+
+    #[test]
+    fn collecting_and_navigation_use_the_right_revision() {
+        let mut app = App::new(5);
+        app.mount("v", &json!({})).unwrap();
+        let v = app.views.get_mut("v").unwrap();
+        v.connected = true;
+        v.family = Some(Family::Linux);
+        v.state_due = Instant::now() + Duration::from_secs(60);
+        let initial = app.snapshot("v", None).unwrap();
+        let known = |v: &Value| v["revision"].as_str().map(|s| s.parse().unwrap());
+        app.control(
+            "v",
+            "navigation",
+            &json!({"state":{"scrollTop":12,"expandedGroups":["device"]}}),
+        )
+        .unwrap();
         assert_eq!(
-            selected_device(
-                sodeck_plugin_client::protocol::localization::Language::ZhCn,
-                &rows,
-                None,
-                true
-            )["id"],
-            "en"
-        );
-        assert_eq!(
-            selected_device(
-                sodeck_plugin_client::protocol::localization::Language::ZhCn,
-                &rows,
-                Some("gif"),
-                true
-            )["id"],
-            "gif"
-        );
-        assert_eq!(
-            selected_device(
-                sodeck_plugin_client::protocol::localization::Language::ZhCn,
-                &rows,
-                Some("removed"),
-                true
-            )["removed"],
+            app.snapshot("v", known(&initial)).unwrap()["unchanged"],
             true
         );
+        assert_eq!(
+            app.snapshot("v", None).unwrap()["navigation"]["scrollTop"],
+            12.0
+        );
+        let start = app.take_work().unwrap();
+        let active = app.snapshot("v", known(&initial)).unwrap();
+        assert_eq!(active["collecting"], true);
+        app.complete(
+            Result {
+                work: start,
+                result: Ok(json!({"taskId":"task"})),
+            },
+            &mut VecDeque::new(),
+        );
+        app.control("v", "pause", &json!({})).unwrap();
+        let paused = app.snapshot("v", None).unwrap();
+        assert!(matches!(app.take_work().unwrap().kind, Kind::Cancel));
+        let idle = app.snapshot("v", known(&paused)).unwrap();
+        assert_eq!(idle["collecting"], false);
+        app.control("v", "navigation", &json!({"state":{"interfaceId":"eth0"}}))
+            .unwrap();
+        let selected = app.snapshot("v", known(&idle)).unwrap();
+        assert_eq!(selected["network"]["device"]["id"], "eth0");
+        assert!(app
+            .control(
+                "v",
+                "navigation",
+                &json!({
+                    "state":{"interfaceId":"eth1","diskId":"x".repeat(257)}
+                })
+            )
+            .is_err());
+        assert_eq!(app.snapshot("v", None).unwrap(), selected);
+        assert!(initial["dataRevision"].is_string());
+        for sample in [active, paused, idle, selected] {
+            assert_eq!(sample["dataRevision"], initial["dataRevision"]);
+        }
     }
+
     #[test]
     fn reconnect_rebinds_existing_view_before_exact_target_queries_and_clears_old_samples() {
         let mut a = App::new(5);
@@ -1400,12 +1495,25 @@ mod tests {
             }]),
         );
         a.mount("v", &next).unwrap();
+        assert_eq!(
+            a.mount("v", &first).unwrap_err().data["code"],
+            "staleContext"
+        );
         assert!(a.views["v"].data.cpu.value.is_none());
         assert!(a.views["v"].history.is_empty());
         assert_eq!(a.views.len(), 1);
         let work = a.take_work().unwrap();
         assert_eq!(work.method, "session.target.describe");
         assert_eq!(work.params["expectedContext"], next);
+        a.complete(
+            Result {
+                work,
+                result: Ok(json!({"context":first,"state":"connected"})),
+            },
+            &mut VecDeque::new(),
+        );
+        assert_eq!(a.views["v"].context, next);
+        assert!(!a.views["v"].connected);
     }
     #[test]
     fn dynamic_setting_does_not_speed_up_slow_groups() {
@@ -1451,6 +1559,70 @@ mod tests {
         assert_eq!(next_due(Some(phase), None, phase), None);
     }
     #[test]
+    fn rebind_defers_uncertain_start_retries_and_keeps_the_original_ticket() {
+        let mut app = App::new(5);
+        let mut cleanup = VecDeque::new();
+        let original =
+            json!({"workspaceId":"w","serverId":"s","connectionId":"old","generation":1});
+        let current =
+            json!({"workspaceId":"w","serverId":"s","connectionId":"current","generation":2});
+        app.mount("v", &original).unwrap();
+        let v = app.views.get_mut("v").unwrap();
+        v.connected = true;
+        v.family = Some(Family::Linux);
+        v.state_due = Instant::now() + Duration::from_secs(60);
+        let mut start = app.take_work().unwrap();
+        assert!(matches!(start.kind, Kind::Start));
+        let original_epoch = start.epoch;
+        let original_params = start.params.clone();
+        app.mount("v", &current).unwrap();
+        for _ in 0..2 {
+            let before = Instant::now();
+            app.complete(
+                Result {
+                    work: start,
+                    result: Err(RpcError {
+                        code: -32003,
+                        message: "reply lost".into(),
+                        data: json!({"dispatch":"unknown"}),
+                    }),
+                },
+                &mut cleanup,
+            );
+            let due = app.next_deadline(before).unwrap();
+            assert!(
+                due >= before + Duration::from_secs(1),
+                "stale Start must not spin"
+            );
+            assert!(app.take_work().is_none());
+            app.views
+                .get_mut("v")
+                .unwrap()
+                .ticket
+                .as_mut()
+                .unwrap()
+                .poll_due = Instant::now();
+            start = app.take_work().unwrap();
+            assert_eq!(start.epoch, original_epoch);
+            assert_eq!(start.params, original_params);
+        }
+        app.complete(
+            Result {
+                work: start,
+                result: Ok(json!({"taskId":"old-task"})),
+            },
+            &mut cleanup,
+        );
+        assert!(app.views["v"].ticket.is_none());
+        assert_eq!(cleanup.len(), 1);
+        assert_eq!(cleanup[0].params["taskId"], "old-task");
+        assert_eq!(cleanup[0].epoch, original_epoch);
+        let current_status = app.take_work().unwrap();
+        assert!(matches!(current_status.kind, Kind::State));
+        assert_eq!(current_status.params["expectedContext"], current);
+    }
+
+    #[test]
     fn pause_resolves_an_ambiguous_start_before_releasing_it() {
         let mut a = App::new(5);
         a.mount("v", &json!({})).unwrap();
@@ -1473,6 +1645,14 @@ mod tests {
             },
             &mut cleanup,
         );
+        assert!(a.take_work().is_none());
+        a.views
+            .get_mut("v")
+            .unwrap()
+            .ticket
+            .as_mut()
+            .unwrap()
+            .poll_due = Instant::now();
         let retry = a.take_work().unwrap();
         assert_eq!(retry.params, params);
         a.complete(
@@ -1482,7 +1662,9 @@ mod tests {
             },
             &mut cleanup,
         );
-        assert!(matches!(a.take_work().unwrap().kind, Kind::Cancel));
+        assert_eq!(cleanup.len(), 1);
+        assert_eq!(cleanup[0].params["taskId"], "task");
+        assert!(a.views["v"].ticket.is_none());
     }
     #[test]
     fn pause_during_running_task_resumes_after_cancel_reply() {
@@ -1511,7 +1693,7 @@ mod tests {
             },
             &mut cleanup,
         );
-        assert!(!a.views["v"].pending);
+        assert!(a.views["v"].pending.is_none());
         a.control("v", "resume", &json!({})).unwrap();
         assert!(matches!(a.take_work().unwrap().kind, Kind::Start));
     }
@@ -1558,7 +1740,7 @@ mod tests {
             assert!(matches!(work.kind, Kind::Start));
             let v = a.views.get_mut("v").unwrap();
             collected.push(v.ticket.take().unwrap().group);
-            v.pending = false;
+            v.pending = None;
         }
         assert_eq!(collected, vec![0, 1, 2, 3, 4]);
         assert!(a.take_work().is_none());
@@ -1579,95 +1761,5 @@ mod tests {
         assert!(app.views.values().map(cache_size).sum::<usize>() <= 64 * 1024 * 1024);
         assert!(app.views.values().all(|v| cache_size(v) <= 2 * 1024 * 1024
             && v.data.cpu.value.as_ref().is_some_and(|g| g.value == 23.0)));
-    }
-    #[test]
-    fn filesystem_overview_does_not_warn_on_snap_images() {
-        let mut app = App::new(5);
-        app.mount("v", &json!({})).unwrap();
-        let v = app.views.get_mut("v").unwrap();
-        let mut fixture = json!({"filesystems":[{"id":"/dev/sda1","path":"/","total":"1000","used":"200","available":"800"},{"id":"/dev/loop0","path":"/snap/core20/2318","total":"1000","used":"1000","available":"0"}]});
-        fixture["mountTopology"]=crate::collectors::test_mounts("1 0 8:1 / / rw - ext4 /dev/sda1 rw\n2 1 7:0 / /snap/core20/2318 ro - squashfs /dev/loop0 ro\n");
-        v.data = crate::model::StatusState::fixture(&fixture);
-        let overview = app
-            .list("v", &json!({"kind":"filesystems","group":"overview"}))
-            .unwrap();
-        assert_eq!(
-            overview["total"], 1,
-            "Snap images must not fill the overview"
-        );
-        assert_eq!(
-            app.snapshot("v", None).unwrap()["filesystemSummary"]["warnings"],
-            0
-        );
-    }
-    #[test]
-    fn filesystem_classification_precedes_pagination_and_cursors_are_bounded() {
-        let mut app = App::new(5);
-        app.mount("v", &json!({})).unwrap();
-        let v = app.views.get_mut("v").unwrap();
-        let mut fixture = crate::filesystem::tests::screenshot();
-        for i in 0..40 {
-            fixture["filesystems"].as_array_mut().unwrap().push(json!({"id":i.to_string(),"path":format!("/mnt/{i:02}"),"total":"1000","used":"900","available":"100"}));
-        }
-        v.data = crate::model::StatusState::fixture(&fixture);
-        let raw = app.list("v", &json!({"kind":"filesystems"})).unwrap();
-        assert_eq!(raw["total"], 54);
-        let first = app
-            .list("v", &json!({"kind":"filesystems","group":"overview"}))
-            .unwrap();
-        assert_eq!(first["total"], 41);
-        assert_eq!(first["items"].as_array().unwrap().len(), 32);
-        assert_eq!(first["nextOffset"], 32);
-        let second = app
-            .list(
-                "v",
-                &json!({"kind":"filesystems","group":"overview","offset":32}),
-            )
-            .unwrap();
-        assert_eq!(second["items"].as_array().unwrap().len(), 9);
-        assert_eq!(first["listRevision"], second["listRevision"]);
-        assert!(second["nextOffset"].is_null());
-        assert_eq!(
-            app.snapshot("v", None).unwrap()["filesystemSummary"]["warnings"],
-            40
-        );
-        assert!(app
-            .list("v", &json!({"kind":"filesystems","group":"wrong"}))
-            .is_err());
-        assert!(app
-            .list("v", &json!({"kind":"filesystems","expectedRevision":0}))
-            .is_err());
-        app.views.get_mut("v").unwrap().data = crate::model::StatusState::fixture(
-            &json!({"filesystems":(0..6).map(|i|json!({"id":i.to_string(),"path":format!("/{i}{}","x".repeat(4090)),"total":"1000","used":"900","available":"100"})).collect::<Vec<_>>()}),
-        );
-        let limited = app
-            .list("v", &json!({"kind":"filesystems","group":"primary"}))
-            .unwrap();
-        let n = limited["items"].as_array().unwrap().len();
-        assert!(n > 0 && n < 6);
-        assert_eq!(limited["nextOffset"], n);
-        assert!(serde_json::to_vec(&limited).unwrap().len() < 24 * 1024);
-        app.views
-            .get_mut("v")
-            .unwrap()
-            .data
-            .mounts
-            .entries
-            .values_mut()
-            .next()
-            .unwrap()
-            .mount
-            .path = "x".repeat(25000);
-        assert!(app.list("v", &json!({"kind":"filesystems"})).is_err());
-        app.control(
-            "v",
-            "navigation",
-            &json!({"state":{"expandedGroups":["other-mounts","invalid"]}}),
-        )
-        .unwrap();
-        assert_eq!(
-            app.snapshot("v", None).unwrap()["navigation"]["expandedGroups"],
-            json!(["other-mounts"])
-        );
     }
 }

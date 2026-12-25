@@ -28,7 +28,7 @@ fn producer(instance: &str, view: &str) -> Producer {
         view_id: view.into(),
     }
 }
-fn owner(context: &Context, instance: &str, view: &str) -> Owner {
+pub(super) fn owner(context: &Context, instance: &str, view: &str) -> Owner {
     Owner {
         context: context.clone(),
         producer: producer(instance, view),
@@ -38,7 +38,7 @@ fn owner(context: &Context, instance: &str, view: &str) -> Owner {
         },
     }
 }
-fn filter(topic: &str) -> Filter {
+pub(super) fn filter(topic: &str) -> Filter {
     Filter {
         topics: BTreeSet::from([topic.into()]),
         producer: None,
@@ -46,7 +46,11 @@ fn filter(topic: &str) -> Filter {
     }
 }
 fn fixture() -> (Arc<StateHub>, Owner, Owner, Instant) {
-    let (hub, _) = StateHub::new();
+    let (hub, writer, reader, now, _) = fixture_with_wake();
+    (hub, writer, reader, now)
+}
+pub(super) fn fixture_with_wake() -> (Arc<StateHub>, Owner, Owner, Instant, mpsc::Receiver<()>) {
+    let (hub, wake) = StateHub::new();
     let hub = Arc::new(hub);
     let now = Instant::now();
     let context = context("w1", 1);
@@ -66,16 +70,23 @@ fn fixture() -> (Arc<StateHub>, Owner, Owner, Instant) {
         .unwrap();
         hub.activate_view(owner.producer.clone(), &context).unwrap();
     }
-    (hub, writer, reader, now)
+    (hub, writer, reader, now, wake)
 }
-fn put(hub: &StateHub, owner: &Owner, key: &str, expected: u64, value: Value, now: Instant) -> u64 {
+pub(super) fn put(
+    hub: &StateHub,
+    owner: &Owner,
+    key: &str,
+    expected: u64,
+    value: Value,
+    now: Instant,
+) -> u64 {
     parse_revision(
         &hub.put(owner, "test.facts.v1", key, expected, value, 1000, now)
             .unwrap()["revision"],
     )
     .unwrap()
 }
-fn subscribe_live(hub: &StateHub, owner: &Owner, client: &str, now: Instant) -> String {
+pub(super) fn subscribe_live(hub: &StateHub, owner: &Owner, client: &str, now: Instant) -> String {
     let result = hub
         .subscribe(owner, client, filter("test.facts.v1"), None, now)
         .unwrap();
@@ -94,7 +105,7 @@ fn subscribe_live(hub: &StateHub, owner: &Owner, client: &str, now: Instant) -> 
     .unwrap();
     result["subscriptionId"].as_str().unwrap().into()
 }
-fn ack(hub: &StateHub, owner: &Owner, frame: &Value, now: Instant) -> Value {
+pub(super) fn ack(hub: &StateHub, owner: &Owner, frame: &Value, now: Instant) -> Value {
     hub.acknowledge(
         owner,
         frame["subscriptionId"].as_str().unwrap(),
@@ -1252,19 +1263,28 @@ fn scope_close_and_clear_release_all_retained_resources() {
 }
 
 #[test]
+fn unrelated_unchanged_and_rejected_writes_do_not_schedule_delivery() {
+    let (hub, writer, reader, now, wake) = fixture_with_wake();
+    let revision = put(&hub, &writer, "key", 0, json!(1), now);
+    assert_eq!(wake.try_recv(), Err(mpsc::TryRecvError::Empty));
+    subscribe_live(&hub, &reader, "live", now);
+    wake.try_recv().unwrap();
+    hub.put(&writer, "other.topic", "key", 0, json!(2), 1000, now)
+        .unwrap();
+    assert_eq!(put(&hub, &writer, "key", revision, json!(1), now), revision);
+    assert!(hub
+        .put(&writer, "test.facts.v1", "key", 0, json!(2), 1000, now)
+        .is_err());
+    hub.set_scope_status(&writer.context, Some(true), None, now)
+        .unwrap();
+    assert_eq!(wake.try_recv(), Err(mpsc::TryRecvError::Empty));
+}
+
+#[test]
 fn wake_signal_is_coalesced_and_never_blocks_a_commit() {
-    let (hub, receiver) = StateHub::new();
-    let now = Instant::now();
-    let context = context("w1", 1);
-    hub.adopt_scope(context.clone(), now).unwrap();
-    let owner = Owner {
-        context,
-        producer: Producer::Core,
-        target: DeliveryTarget::Process {
-            instance_id: "core".into(),
-            view_id: "host".into(),
-        },
-    };
+    let (hub, owner, reader, now, receiver) = fixture_with_wake();
+    subscribe_live(&hub, &reader, "live", now);
+    receiver.try_recv().unwrap();
     for i in 0..10 {
         put(&hub, &owner, &i.to_string(), 0, json!(true), now);
     }
@@ -1340,6 +1360,49 @@ fn source_stop_during_initialization_is_delivered_after_snapshot_confirmation() 
     assert_eq!(frame["toRevision"], "2");
     assert_eq!(frame["changes"][0]["reason"], "sourceStopped");
     ack(&hub, &reader, &frame, now);
+}
+
+#[test]
+fn ui_commits_wake_presentation_delivery_only_when_the_projection_changes() {
+    let (hub, wake) = StateHub::new();
+    let now = Instant::now();
+    let root = std::env::temp_dir().join("sodeck-presentation-test");
+    let mut ui = crate::component_ui::Runtime::open(&root).unwrap();
+    let reader = Owner {
+        context: context("w1", 1),
+        producer: Producer::Core,
+        target: DeliveryTarget::Process {
+            instance_id: "core".into(),
+            view_id: "host".into(),
+        },
+    };
+    hub.adopt_scope(reader.context.clone(), now).unwrap();
+    let presentation = filter("workspace.presentation.v1");
+    hub.subscribe(&reader, "focus", presentation.clone(), None, now)
+        .unwrap();
+    hub.subscribe(&reader, "focus", presentation, Some(0), now)
+        .unwrap();
+    let _ = wake.try_recv();
+
+    // No state request or delivery tick follows either change.
+    for window in ["main", "secondary"] {
+        ui.workspaces
+            .entry("w1".into())
+            .or_default()
+            .focused_window_id = Some(window.into());
+        hub.sync_ui(&ui, now).unwrap();
+        wake.try_recv().expect("missing presentation wake");
+        let frame = hub.deliveries(now).pop().unwrap().frame;
+        assert_eq!(
+            frame["changes"][0]["record"]["value"]["focusedWindowId"],
+            window
+        );
+        ack(&hub, &reader, &frame, now);
+        let _ = wake.try_recv();
+        hub.sync_ui(&ui, now).unwrap();
+        assert!(wake.try_recv().is_err());
+        assert!(hub.deliveries(now).is_empty());
+    }
 }
 
 #[test]

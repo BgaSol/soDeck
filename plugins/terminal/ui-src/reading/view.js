@@ -35,7 +35,8 @@ export function createReading(terminal,host,buffers,allowed){
   const jump=button(t("reading.start", {}, "回到起点"),'start',()=>{const e=model.state().entries.find(e=>e.id===selectedId);if(e?.start&&!e.start.isDisposed)go(e.start.line);});sticky.append(stickyIcon,title,jump);host.append(sticky);
   for(const [node,key,property]of [[toolbar,'reading.toolbar','@aria-label'],[navigation,'reading.position','@aria-label'],[previous,'reading.previous','title'],[previous,'reading.previous','@aria-label'],[next,'reading.next','title'],[next,'reading.next','@aria-label'],[add,'reading.add','title'],[add,'reading.add','@aria-label'],[add.querySelector('span'),'reading.add','textContent'],[jump,'reading.start','@aria-label'],[jump.querySelector('span'),'reading.start','textContent']])globalThis.pluginBind?.(node,key,property);
   const live=document.createElement('span');live.className='reading-live';live.setAttribute('role','status');toolbar.append(live);
-  const model=createReadingModel(terminal,buffers,()=>{schedule();for(const listener of listeners)listener();});
+  const changed=()=>{schedule();for(const listener of listeners)listener();};
+  const model=createReadingModel(terminal,buffers,changed);
   const readCheckpoint=createCheckpointReader(data=>{model.restore(data?.model);inputEnabled=data?.inputEnabled===true;});
   const normal=()=>terminal.buffer.active.type==='normal';
   const active=()=>!disposed&&!paused&&allowed()&&normal()&&mode!=='off';
@@ -116,7 +117,7 @@ export function createReading(terminal,host,buffers,allowed){
     revision(){return model.revision()+':'+inputEnabled;},
     submit(){if(!active()||mode!=='auto'||!inputEnabled||model.state().available)return;return buffers.marker(terminal.buffer.active.baseY+terminal.buffer.active.cursorY);},
     submitted(marker,success){if(!marker)return;if(success&&!marker.isDisposed&&normal())model.add('input',marker.line);marker.dispose();},
-    contextActions(row){if(!active())return [];const target=Number.isInteger(row)?row:terminal.getSelectionPosition()?.start.y??terminal.buffer.active.viewportY;const input=model.state().entries.find(e=>e.kind==='input'&&!e.start.isDisposed&&e.start.line===target);return [{get label(){return t('reading.toggleMarker');},action:()=>toggleManual(target)},...(input?[{get label(){return t('reading.removeInput');},action:()=>model.remove(input.id)}]:[]),...(mode==='auto'?[{get label(){return t('reading.enterMarkers');},checked:inputEnabled,get title(){return t('reading.enterHelp');},action:()=>{inputEnabled=!inputEnabled;schedule();}}]:[]),...(model.state().entries.some(e=>e.kind==='input')?[{get label(){return t('reading.clearInputs');},action:()=>model.clearInputs()}]:[])];},
+    contextActions(row){if(!active())return [];const target=Number.isInteger(row)?row:terminal.getSelectionPosition()?.start.y??terminal.buffer.active.viewportY;const input=model.state().entries.find(e=>e.kind==='input'&&!e.start.isDisposed&&e.start.line===target);return [{get label(){return t('reading.toggleMarker');},action:()=>toggleManual(target)},...(input?[{get label(){return t('reading.removeInput');},action:()=>model.remove(input.id)}]:[]),...(mode==='auto'?[{get label(){return t('reading.enterMarkers');},checked:inputEnabled,get title(){return t('reading.enterHelp');},action:()=>{inputEnabled=!inputEnabled;changed();}}]:[]),...(model.state().entries.some(e=>e.kind==='input')?[{get label(){return t('reading.clearInputs');},action:()=>model.clearInputs()}]:[])];},
     pause(){paused=true;cancelAnimationFrame(frame);frame=undefined;sticky.hidden=true;information.open=false;overlay.replaceChildren();},
     resume(){paused=false;schedule();},
     update:schedule,

@@ -260,6 +260,7 @@ struct Batch {
 }
 struct Subscription {
     id: String,
+    delivery: delivery::Progress,
     owner: Owner,
     client_id: String,
     filter: Filter,
@@ -284,6 +285,7 @@ impl Subscription {
     }
     fn reset(&mut self) {
         self.phase = Phase::ResetRequired;
+        self.delivery = Default::default();
         self.pending.clear();
         self.pending_scope = None;
         self.batch = None;
@@ -300,6 +302,8 @@ struct RetiredSubscription {
 
 #[derive(Default)]
 struct Store {
+    // Set at commit points that change a delivery or its deadline.
+    delivery_changed: bool,
     scopes: HashMap<String, Scope>,
     instances: HashSet<(String, String)>,
     sources: BTreeMap<Producer, Context>,
@@ -343,24 +347,26 @@ impl StateHub {
             receiver,
         )
     }
-    fn update<T>(
-        &self,
-        now: Instant,
-        operation: impl FnOnce(&mut Store) -> Result<T, Error>,
-    ) -> Result<T, Error> {
-        let result = {
+    fn update<T>(&self, now: Instant, operation: impl FnOnce(&mut Store) -> T) -> T {
+        let (result, changed) = {
             let mut store = self.inner.lock().unwrap();
             store.expire(now);
-            operation(&mut store)
+            let result = operation(&mut store);
+            (result, std::mem::take(&mut store.delivery_changed))
         };
-        let _ = self.wake.try_send(());
+        if changed {
+            self.wake();
+        }
         result
+    }
+    pub(crate) fn wake(&self) {
+        let _ = self.wake.try_send(());
     }
     pub fn usage(&self) -> Usage {
         self.inner.lock().unwrap().usage()
     }
     pub fn expire(&self, now: Instant) {
-        self.inner.lock().unwrap().expire(now);
+        self.update(now, |_| ());
     }
 
     /// Called only at the connection admission commit, never on a state request.
@@ -398,9 +404,8 @@ impl StateHub {
         })
     }
     pub fn remove_scope(&self, workspace_id: &str, now: Instant) {
-        let _ = self.update(now, |store| {
+        self.update(now, |store| {
             store.remove_scope(workspace_id);
-            Ok(())
         });
     }
     pub fn activate_instance(&self, plugin_id: &str, instance_id: &str) -> Result<(), Error> {
@@ -447,24 +452,21 @@ impl StateHub {
         received_at: u64,
         now: Instant,
     ) {
-        let _ = self.update(now, |store| {
+        self.update(now, |store| {
             store.instances.remove(&(plugin_id.into(), instance_id.into()));
             let producers: Vec<_> = store.sources.keys().filter(|p| matches!(p,
                 Producer::Plugin { plugin_id: p, plugin_instance_id: i, .. } if p == plugin_id && i == instance_id)).cloned().collect();
             for producer in producers { store.remove_source(&producer, "sourceStopped", received_at); }
-            Ok(())
         });
     }
     pub fn remove_view(&self, producer: &Producer, received_at: u64, now: Instant) {
-        let _ = self.update(now, |store| {
+        self.update(now, |store| {
             store.remove_source(producer, "sourceStopped", received_at);
-            Ok(())
         });
     }
     pub fn remove_surface(&self, window_id: &str, surface_id: &str, now: Instant) {
-        let _ = self.update(now, |store| {
+        self.update(now, |store| {
             store.remove_owner(|owner| matches!(&owner.target, DeliveryTarget::Surface { window_id: w, surface_id: s } if w == window_id && s == surface_id));
-            Ok(())
         });
     }
     pub fn set_scope_status(
@@ -511,18 +513,18 @@ impl StateHub {
         if let Some(producer) = producer {
             validate_producer(producer)?;
         }
-        let mut store = self.inner.lock().unwrap();
-        store.expire(now);
-        store.read_admission(owner)?;
-        let scope = store.scope(&owner.context)?;
-        let identity = RecordKey {
-            topic: topic.into(),
-            key: key.into(),
-            producer: producer.unwrap_or(&owner.producer).clone(),
-        };
-        let record = scope.records.get(&identity).map(|r| r.wire()).unwrap_or_else(||
-            json!({"producer":identity.producer,"topic":topic,"key":key,"revision":"0","present":false}));
-        Ok(json!({"scope":scope.wire(),"record":record}))
+        self.update(now, |store| {
+            store.read_admission(owner)?;
+            let scope = store.scope(&owner.context)?;
+            let identity = RecordKey {
+                topic: topic.into(),
+                key: key.into(),
+                producer: producer.unwrap_or(&owner.producer).clone(),
+            };
+            let record = scope.records.get(&identity).map(|r| r.wire()).unwrap_or_else(||
+                json!({"producer":identity.producer,"topic":topic,"key":key,"revision":"0","present":false}));
+            Ok(json!({"scope":scope.wire(),"record":record}))
+        })
     }
     pub fn put(
         &self,
@@ -636,6 +638,7 @@ impl StateHub {
             let snapshot = store.make_snapshot(owner, &filter, None, now)?;
             let result = snapshot.page(0, None);
             store.snapshots.insert(snapshot.id.clone(), snapshot);
+            store.delivery_changed = true;
             Ok(result)
         })
     }
@@ -666,6 +669,7 @@ impl StateHub {
             if &snapshot.owner != owner {
                 return Err(Error::invalid("游标不属于此调用来源"));
             }
+            store.delivery_changed = true;
             if release {
                 if let Some(subscription) = snapshot.subscription.clone() {
                     store.reset_subscription(&subscription);
@@ -706,6 +710,7 @@ impl StateHub {
                         snapshot.deadline = now + limits::SNAPSHOT_IDLE;
                         let result = snapshot.page(0, Some(&id));
                         store.subscriptions.get_mut(&id).unwrap().deadline = now + limits::LEASE;
+                        store.delivery_changed = true;
                         return Ok(result);
                     }
                     Some(revision) if sub.phase == Phase::Initializing => {
@@ -724,6 +729,7 @@ impl StateHub {
                 }
                 let sub = store.subscriptions.get_mut(&id).unwrap();
                 sub.deadline = now + limits::LEASE;
+                store.delivery_changed = true;
                 return Ok(json!({"subscriptionId":id,"confirmedRevision":sub.confirmed_revision.to_string(),"leaseMs":limits::LEASE.as_millis() as u64}));
             }
             if acknowledged_revision.is_some() { return Err(Error::new("subscriptionExpired", "订阅不存在或已过期")); }
@@ -735,11 +741,13 @@ impl StateHub {
             if store.usage().transient_bytes + snapshot.bytes + metadata_bytes > limits::TRANSIENT_BYTES { return Err(Error::limit()); }
             let result = snapshot.page(0, Some(&id));
             store.subscriptions.insert(id.clone(), Subscription {
+                delivery: Default::default(),
                 id, owner: owner.clone(), client_id: client_id.into(), filter, phase: Phase::Initializing,
                 confirmed_revision: snapshot.revision, frontier: snapshot.revision, deadline: now + limits::LEASE,
                 snapshot: Some(snapshot.id.clone()), pending: BTreeMap::new(), pending_scope: None, batch: None, last_ack: None, metadata_bytes,
             });
             store.snapshots.insert(snapshot.id.clone(), snapshot);
+            store.delivery_changed = true;
             Ok(result)
         })
     }
@@ -808,38 +816,14 @@ impl StateHub {
     }
     /// Returns the current part again until acknowledged; sending it is not an ACK.
     pub fn deliveries(&self, now: Instant) -> Vec<Delivery> {
-        let mut store = self.inner.lock().unwrap();
-        store.expire(now);
-        let ids: Vec<_> = store.subscriptions.keys().cloned().collect();
-        let mut deliveries = Vec::new();
-        for id in ids {
-            let sub = store.subscriptions.get(&id).unwrap();
-            if sub.phase == Phase::Initializing {
-                continue;
-            }
-            if sub.phase == Phase::Live
-                && sub.batch.is_none()
-                && (!sub.pending.is_empty() || sub.pending_scope.is_some())
-            {
-                if store.make_batch(&id).is_err() {
-                    store.reset_subscription(&id);
-                }
-            }
-            let sub = store.subscriptions.get(&id).unwrap();
-            let frame = if sub.phase == Phase::ResetRequired {
-                json!({"subscriptionId":id,"clientSubscriptionId":sub.client_id,"context":sub.owner.context,"resetRequired":true})
-            } else if let Some(batch) = &sub.batch {
-                batch.frames[batch.part].clone()
-            } else {
-                continue;
-            };
-            deliveries.push(Delivery {
-                subscription_id: id,
-                target: sub.owner.target.clone(),
-                frame,
-            });
-        }
-        deliveries
+        self.update(now, |store| {
+            store.prepare_batches();
+            store
+                .subscriptions
+                .values()
+                .filter_map(Subscription::frame)
+                .collect()
+        })
     }
     pub fn acknowledge(
         &self,
@@ -861,40 +845,8 @@ impl StateHub {
             if sub.owner != *owner {
                 return Err(Error::invalid("订阅不属于此调用来源"));
             }
-            if sub.phase == Phase::ResetRequired {
-                return Err(Error::new("resetRequired", "订阅需要重新同步"));
-            }
-            if sub
-                .last_ack
-                .as_ref()
-                .is_some_and(|(id, last_part, revision)| {
-                    id == batch_id && *last_part == part && Some(*revision) == applied_revision
-                })
-            {
-                return Ok(
-                    json!({"accepted":true,"confirmedRevision":sub.confirmed_revision.to_string()}),
-                );
-            }
-            let Some(batch) = &mut sub.batch else {
-                return Err(Error::invalid("没有待确认的批次"));
-            };
-            if batch.id != batch_id || part > batch.part || part >= batch.frames.len() {
-                return Err(Error::invalid("批次或帧顺序不符"));
-            }
-            let final_part = part + 1 == batch.frames.len();
-            if (final_part && applied_revision != Some(batch.to_revision))
-                || (!final_part && applied_revision.is_some())
-            {
-                return Err(Error::invalid("只能在收齐批次后确认最终修订号"));
-            }
-            if part == batch.part {
-                if final_part {
-                    sub.confirmed_revision = batch.to_revision;
-                    sub.last_ack = Some((batch.id.clone(), part, batch.to_revision));
-                    sub.batch = None;
-                } else {
-                    batch.part += 1;
-                }
+            if sub.ack(batch_id, part, applied_revision)? {
+                store.delivery_changed = true;
             }
             Ok(json!({"accepted":true,"confirmedRevision":sub.confirmed_revision.to_string()}))
         })
@@ -906,6 +858,8 @@ impl StateHub {
             sequence,
             ..Store::default()
         };
+        drop(store);
+        self.wake();
     }
 
     pub(crate) fn sync_ui(
@@ -913,9 +867,7 @@ impl StateHub {
         ui: &crate::component_ui::Runtime,
         now: Instant,
     ) -> Result<(), Error> {
-        let mut store = self.inner.lock().unwrap();
-        store.expire(now);
-        let operation = |store: &mut Store| {
+        self.update(now, |store| {
             let live: BTreeMap<_, _> = ui
                 .workspaces
                 .values()
@@ -939,19 +891,6 @@ impl StateHub {
                 .collect();
             for producer in gone {
                 store.remove_source(&producer, "sourceStopped", crate::core::now());
-            }
-            for (producer, context) in live {
-                if store.instance(&producer).is_ok()
-                    && store.scope(&context).is_ok()
-                    && !store.sources.contains_key(&producer)
-                {
-                    if store.usage().retained_bytes + source_bytes(&producer, &context)
-                        > limits::RETAINED_BYTES
-                    {
-                        return Err(Error::limit());
-                    }
-                    store.sources.insert(producer, context);
-                }
             }
             store.remove_owner(|owner| match &owner.target {
                 DeliveryTarget::Surface {
@@ -1037,20 +976,103 @@ impl StateHub {
                     Change::Record(record, "updated"),
                 );
             }
+            // A full store may reject new sources, but must still retire old
+            // surfaces and commit the scope and presentation changes above.
+            for (producer, context) in live {
+                if store.instance(&producer).is_ok()
+                    && store.scope(&context).is_ok()
+                    && !store.sources.contains_key(&producer)
+                {
+                    if store.usage().retained_bytes + source_bytes(&producer, &context)
+                        > limits::RETAINED_BYTES
+                    {
+                        return Err(Error::limit());
+                    }
+                    store.sources.insert(producer, context);
+                }
+            }
             Ok(())
+        })
+    }
+}
+impl Subscription {
+    fn frame(&self) -> Option<Delivery> {
+        let frame = if self.phase == Phase::ResetRequired {
+            json!({"subscriptionId":self.id,"clientSubscriptionId":self.client_id,"context":self.owner.context,"resetRequired":true})
+        } else {
+            let batch = self.batch.as_ref()?;
+            batch.frames[batch.part].clone()
         };
-        operation(&mut store)
+        Some(Delivery {
+            subscription_id: self.id.clone(),
+            target: self.owner.target.clone(),
+            frame,
+        })
     }
 
-    pub(crate) fn reset_delivery(&self, id: &str, now: Instant) {
-        let _ = self.update(now, |s| {
-            s.reset_subscription(id);
-            Ok(())
-        });
+    // Only a new ACK releases the current attempt. Duplicate ACKs can arrive
+    // while the next part (or even the next batch) is already in flight.
+    fn ack(
+        &mut self,
+        batch_id: &str,
+        part: usize,
+        applied_revision: Option<u64>,
+    ) -> Result<bool, Error> {
+        if self.phase == Phase::ResetRequired {
+            return Err(Error::new("resetRequired", "订阅需要重新同步"));
+        }
+        if self
+            .last_ack
+            .as_ref()
+            .is_some_and(|(id, last_part, revision)| {
+                id == batch_id && *last_part == part && Some(*revision) == applied_revision
+            })
+        {
+            return Ok(false);
+        }
+        let Some(batch) = &mut self.batch else {
+            return Err(Error::invalid("没有待确认的批次"));
+        };
+        if batch.id != batch_id || part > batch.part || part >= batch.frames.len() {
+            return Err(Error::invalid("批次或帧顺序不符"));
+        }
+        let final_part = part + 1 == batch.frames.len();
+        if applied_revision != final_part.then_some(batch.to_revision) {
+            return Err(Error::invalid("只能在收齐批次后确认最终修订号"));
+        }
+        if part != batch.part {
+            return Ok(false);
+        }
+        self.delivery = Default::default();
+        if final_part {
+            self.confirmed_revision = batch.to_revision;
+            self.last_ack = Some((batch.id.clone(), part, batch.to_revision));
+            self.batch = None;
+        } else {
+            batch.part += 1;
+        }
+        Ok(true)
     }
 }
 
 impl Store {
+    fn prepare_batches(&mut self) {
+        let ids: Vec<_> = self
+            .subscriptions
+            .values()
+            .filter(|s| {
+                s.phase == Phase::Live
+                    && s.batch.is_none()
+                    && (!s.pending.is_empty() || s.pending_scope.is_some())
+            })
+            .map(|s| s.id.clone())
+            .collect();
+        for id in ids {
+            if self.make_batch(&id).is_err() {
+                self.reset_subscription(&id);
+            }
+        }
+    }
     fn id(&mut self, prefix: &str) -> Result<String, Error> {
         self.sequence = self.sequence.checked_add(1).ok_or_else(Error::limit)?;
         Ok(format!("{prefix}-{}", self.sequence))
@@ -1141,6 +1163,7 @@ impl Store {
             .map(|s| (s.id.clone(), s.subscription.clone()))
             .collect();
         for (id, subscription) in expired {
+            self.delivery_changed = true;
             if let Some(subscription) = subscription {
                 self.reset_subscription(&subscription);
             }
@@ -1149,6 +1172,7 @@ impl Store {
     }
     fn retire(&mut self, id: &str, code: &'static str) {
         if let Some(sub) = self.subscriptions.remove(id) {
+            self.delivery_changed = true;
             if let Some(snapshot) = sub.snapshot {
                 self.snapshots.remove(&snapshot);
             }
@@ -1162,6 +1186,7 @@ impl Store {
     }
     fn reset_subscription(&mut self, id: &str) {
         if let Some(sub) = self.subscriptions.get_mut(id) {
+            self.delivery_changed = true;
             if let Some(snapshot) = sub.snapshot.take() {
                 self.snapshots.remove(&snapshot);
             }
@@ -1169,6 +1194,7 @@ impl Store {
         }
     }
     fn remove_owner(&mut self, matches: impl Fn(&Owner) -> bool) {
+        let before = self.subscriptions.len() + self.snapshots.len();
         let ids: Vec<_> = self
             .subscriptions
             .values()
@@ -1183,6 +1209,7 @@ impl Store {
             }
         }
         self.snapshots.retain(|_, s| !matches(&s.owner));
+        self.delivery_changed |= before != self.subscriptions.len() + self.snapshots.len();
         self.retired.retain(|s| !matches(&s.owner));
     }
     fn remove_scope(&mut self, workspace_id: &str) {
@@ -1258,6 +1285,12 @@ impl Store {
             {
                 continue;
             }
+            // Initial subscriptions and in-flight batches already have a
+            // completion/expiry wake. Only a new deliverable batch needs one.
+            self.delivery_changed |= sub.phase == Phase::Live
+                && sub.batch.is_none()
+                && sub.pending.is_empty()
+                && sub.pending_scope.is_none();
             sub.frontier = revision;
             if let Some(key) = &key {
                 sub.pending.insert(key.clone(), change.clone());

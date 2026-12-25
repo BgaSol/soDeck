@@ -2,6 +2,7 @@ pub mod app_data;
 pub mod commands;
 pub mod component_ui;
 pub mod connections;
+mod console_sync;
 mod content_export;
 pub mod core;
 pub mod desktop_behavior;

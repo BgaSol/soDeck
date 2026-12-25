@@ -534,7 +534,11 @@ impl Host {
             .collect()
     }
     pub fn contains(&self, view: &str) -> bool {
-        self.view_ids().iter().any(|id| id == view)
+        self.groups
+            .values()
+            .any(|g| g.view_ids.iter().any(|id| id == view))
+            || self.sidebars.view_location(view).is_some()
+            || self.dialogs.iter().any(|id| id == view)
     }
     pub fn group_of(&self, view: &str) -> Option<String> {
         self.groups

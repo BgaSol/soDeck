@@ -96,7 +96,8 @@ impl CheckBatch {
         state.error = error;
         drop(state);
         self.core.persist_update_cache();
-        self.core.changed();
+        self.core.update_wake().notify_one();
+        self.core.updates_changed();
     }
 }
 #[cfg(feature = "test-fixtures")]
@@ -147,7 +148,8 @@ impl Drop for Operation {
             }
         }
         drop(state);
-        self.core.changed();
+        self.core.update_wake().notify_one();
+        self.core.updates_changed();
     }
 }
 
@@ -159,12 +161,12 @@ impl AppCore {
         state.control.downloads.remove(id);
         state.control.checks.remove(id);
         state.next_check_at = 0;
+        self.update_wake().notify_one();
         drop(state);
         self.persist_update_cache();
     }
     pub fn fail_update(&self, id: &str, error: String) {
         self.update_phase(id, "error", Some(error));
-        self.changed();
     }
     pub fn fail_check(&self, id: &str, error: String) {
         if self
@@ -187,7 +189,7 @@ impl AppCore {
             view.error_stage = Some("install".into());
             view.error = Some(error);
         }
-        self.changed();
+        self.updates_changed();
     }
     pub fn updates_busy(&self) -> bool {
         let state = self.updates.inner.lock().unwrap();
@@ -198,7 +200,6 @@ impl AppCore {
     }
 
     pub fn update_snapshot(&self) -> UpdateSnapshot {
-        let snapshot = self.snapshot();
         let state = self.updates.inner.lock().unwrap();
         let mut items = state.items.clone();
         let mut overview = UpdateOverview {
@@ -214,14 +215,6 @@ impl AppCore {
             incompatible_plugins: Vec::new(),
         };
         let official_preparation = state.official_preparation.clone();
-        if let Some(api) = items.get(CORE_ID).and_then(|v| v.ready_api.as_ref()) {
-            overview.incompatible_plugins = snapshot
-                .plugins
-                .iter()
-                .filter(|p| !sodeck_plugin_protocol::compatible(api, &p.manifest.api_version))
-                .map(|p| p.manifest.name.clone())
-                .collect();
-        }
         for (id, job) in &state.control.downloads {
             if job.retry_at > crate::core::now() && job.retry_at != u64::MAX {
                 if let Some(view) = items.get_mut(id) {
@@ -230,12 +223,34 @@ impl AppCore {
             }
         }
         drop(state);
-        for p in snapshot.plugins {
-            if let Some(version) = p.pending_version {
+        // The installed manifest stays authoritative until restart replaces
+        // it. Progress reads need no instance, directory or connection probe.
+        let language = self.locale().language;
+        let store = self.store.lock().unwrap();
+        if let Some(api) = items.get(CORE_ID).and_then(|v| v.ready_api.as_ref()) {
+            overview.incompatible_plugins = store
+                .plugins
+                .iter()
+                .filter(|p| !sodeck_plugin_protocol::compatible(api, &p.manifest.api_version))
+                .map(|p| {
+                    sodeck_plugin_protocol::localization::translate(
+                        &p.manifest.localizations,
+                        language,
+                        "plugin.name",
+                        &serde_json::json!({}),
+                        &p.manifest.name,
+                    )
+                })
+                .collect();
+            overview.incompatible_plugins.sort();
+        }
+        for p in &store.plugins {
+            if let Some(pending) = &p.pending_update {
+                let version = &pending.manifest.version;
                 let view = items
                     .entry(p.manifest.id.clone())
                     .or_insert_with(|| UpdateView {
-                        id: p.manifest.id,
+                        id: p.manifest.id.clone(),
                         ..Default::default()
                     });
                 view.ready_version = Some(version.clone());
@@ -249,16 +264,16 @@ impl AppCore {
                     "available",
                 ]
                 .contains(&view.phase.as_str())
-                    || view.version.as_ref() == Some(&version)
+                    || view.version.as_ref() == Some(version)
                 {
                     view.phase = "ready".into();
-                    view.version = Some(version);
+                    view.version = Some(version.clone());
                 }
             } else {
                 items
                     .entry(p.manifest.id.clone())
                     .or_insert_with(|| UpdateView {
-                        id: p.manifest.id,
+                        id: p.manifest.id.clone(),
                         phase: if p.manifest.update_source.is_some() {
                             "idle"
                         } else {
@@ -315,7 +330,7 @@ impl AppCore {
         state.checking_all = true;
         state.error = None;
         drop(state);
-        self.changed();
+        self.updates_changed();
         Some(CheckBatch {
             core: self.clone(),
             successes: 0,
@@ -328,8 +343,7 @@ impl AppCore {
     pub fn update_check_ids(&self) -> Vec<String> {
         let mut ids = vec![CORE_ID.to_string()];
         ids.extend(
-            self.snapshot()
-                .plugins
+            self.plugin_views()
                 .into_iter()
                 .filter(|p| p.manifest.update_source.is_some())
                 .map(|p| p.manifest.id),
@@ -407,16 +421,22 @@ impl AppCore {
             ));
         }
         drop(state);
-        self.changed();
+        self.updates_changed();
         Ok(tasks)
     }
 
     pub(crate) fn update_progress(&self, id: &str, downloaded: u64, total: Option<u64>) {
-        if let Some(view) = self.updates.inner.lock().unwrap().items.get_mut(id) {
-            view.downloaded_bytes = downloaded;
-            view.total_bytes = total;
+        let mut state = self.updates.inner.lock().unwrap();
+        let Some(view) = state.items.get_mut(id) else {
+            return;
+        };
+        if (view.downloaded_bytes, view.total_bytes) == (downloaded, total) {
+            return;
         }
-        self.changed();
+        view.downloaded_bytes = downloaded;
+        view.total_bytes = total;
+        drop(state);
+        self.updates_changed();
     }
     pub(crate) fn update_phase(&self, id: &str, phase: &str, error: Option<String>) {
         let mut updates = self.updates.inner.lock().unwrap();
@@ -441,7 +461,7 @@ impl AppCore {
         if let Some(error) = error {
             self.log(None, "error", &format!("更新 {id}：{error}"), None);
         }
-        self.changed();
+        self.updates_changed();
     }
     pub(crate) fn update_operation(self: &Arc<Self>, id: &str) -> Result<Operation, String> {
         let mut updates = self.updates.inner.lock().unwrap();

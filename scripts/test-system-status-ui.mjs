@@ -16,6 +16,7 @@ const assets=fs.mkdtempSync(path.join(os.tmpdir(),'sodeck-status-ui-'));
 await packageMenuAssets(assets);packageStyles(assets);packageSdkAssets(assets);
 packageLocalizationAssets('plugins/system-status',assets);
 const observed = Date.now();
+const revision = value => (9007199254740992n + BigInt(value)).toString();
 const normalInterfaces = [
   { id: 'eth0', name: 'eth0', addresses: ['192.168.10.12/24', 'fe80::d019:2cff:fec8:137/64'] },
   { id: 'eth1', name: 'enp0s31f6', addresses: ['10.0.0.8/16', '10.0.1.8/16', '2001:db8:1234:5678:abcd:ef01:2345:6789/64'] },
@@ -43,7 +44,9 @@ const screenshotFiles = [
   ...['/boot', '/boot/efi'].map((path, i) => ({ id: 'boot-' + i, path, total: '104857600', used: '1048576', available: '103809024', percent: 1, displayGroup: 'auxiliary', filesystemType: i ? 'vfat' : 'ext4', readOnly: false, observedAt: observed }))
 ];
 let snapshot = structuredClone(base), files = structuredClone(normalFiles), interfaces = structuredClone(normalInterfaces), requests = 0, actions = [], seriesKeys = [], historyStep = 5000, historyAt = observed, staggered = false, allGaps = false, failRefresh = false, failSnapshots = false;
-let heldRefresh, rejectRefresh;
+let heldRefresh, failHistory = false, failSelection = false;
+const queries = [], bridgeViolations = [];
+let activeReads = 0, peakReads = 0;
 const windowEnd = 300000;
 assert.equal(chartPath([{ at: windowEnd, value: 20 }], 100, 15000, windowEnd + 120000), 'M144.0 37.2');
 assert.equal(chartPath([{ at: 1000, value: 20 }], 100, 15000, windowEnd + 120000), '');
@@ -51,7 +54,7 @@ assert.equal((chartPath([{ at: 280000, value: 20 }, { at: 285000, value: null },
 assert.deepEqual(timeline([{ points: [{ at: 290000, value: 20 }, { at: 300000, value: null }] }, { points: [{ at: 295000, value: 60 }, { at: 300000, value: 61 }, { at: -1, value: 60 }, { at: 300001, value: 60 }, { at: NaN, value: 60 }] }], windowEnd), [{ at: 290000 }, { at: 295000 }, { at: 300000 }]);
 
 const server = createServer((req, res) => {
-  if (req.url === '/') {
+  if (req.url.split('?')[0] === '/') {
     res.setHeader('Content-Type', 'text/html');
     res.end('<!doctype html><html><body style="margin:0"><iframe title="状态测试" style="border:0;width:100vw;height:100vh" src="/ui/index.html"></iframe></body></html>');
     return;
@@ -69,13 +72,34 @@ const themes = await readTestThemeTokens(browser);
 const page = await browser.newPage({ viewport: { width: 320, height: 760 }, reducedMotion: 'reduce' });
 const errors = [];
 page.on('pageerror', e => errors.push(e.stack || e.message));
-await page.exposeFunction('statusRequest', params => {
+await page.exposeFunction('statusRequest', async (method, params, ready) => {
+  const read = ['snapshot', 'list', 'history'].includes(params.action);
+  if (!ready || method !== (read ? 'read' : 'event')) bridgeViolations.push({method, action: params.action, ready});
+  if (!read) return respond(params);
+  queries.push(params);
+  peakReads = Math.max(++activeReads, peakReads);
+  try {
+    // Keep concurrent requests outstanding long enough to catch issuing all four series at once.
+    await new Promise(resolve => setTimeout(resolve, 5));
+    if (params.action !== 'snapshot') {
+      if (params.expectedRevision == null) bridgeViolations.push({missingRevision: params.action});
+      else if (params.expectedRevision !== revision(snapshot.revision)) return {errorCode: 'revisionExpired'};
+    }
+    const data = respond(params);
+    return params.action === 'history' ? {...data, revision: revision(snapshot.revision)} : data;
+  } finally { activeReads--; }
+});
+function respond(params) {
   requests++; actions.push(params.action);
   if (params.action === 'pause') { snapshot.paused = true; snapshot.revision++; }
   if (params.action === 'resume') { snapshot.paused = false; snapshot.revision++; }
   if (params.action === 'refresh') { if (failRefresh) throw new Error('刷新失败：远端查询超时'); snapshot.revision++; }
-  if (params.action === 'refresh' && heldRefresh) return heldRefresh;
+  if (params.action === 'refresh' && heldRefresh) {
+    heldRefresh.started.resolve();
+    return heldRefresh.reply.promise;
+  }
   if (params.action === 'navigation') {
+    if (failSelection && params.state.interfaceId) throw new Error('切换网卡失败');
     Object.assign(snapshot.navigation, params.state);
     if (params.state.interfaceId) { snapshot.network.device = structuredClone(interfaces.find(item => item.id === params.state.interfaceId)); snapshot.revision++; }
     if (params.state.diskId) { snapshot.disk.device = { id: params.state.diskId, name: params.state.diskId }; snapshot.revision++; }
@@ -92,10 +116,12 @@ await page.exposeFunction('statusRequest', params => {
       } else rows = rows.filter(f => f.displayGroup === params.group);
     }
     const offset = params.offset || 0, items = rows.slice(offset, offset + 32);
-    return { revision: snapshot.revision, listRevision: rows.map(f => f.mountKey).join('|'), items, total: rows.length, offset, nextOffset: offset + items.length < rows.length ? offset + items.length : null };
+    if (offset > rows.length) return {errorCode: 'cursorExpired'};
+    return { revision: revision(snapshot.revision), listRevision: rows.map(f => f.mountKey).join('|'), items, total: rows.length, offset, nextOffset: offset + items.length < rows.length ? offset + items.length : null };
   }
   if (params.action === 'history') {
     seriesKeys.push(params.seriesKey);
+    if (failHistory && params.seriesKey.endsWith(':second')) throw new Error('历史分片读取失败');
     const at = (snapshot.connected ? historyAt : snapshot.groups.find(g => g.name === 'dynamic').observedAt) - (staggered && params.seriesKey === 'memory' ? 1000 : 0);
     if (allGaps) return { points: [{ at: at - 5000, value: null }, { at, value: null }] };
     if (historyStep !== 5000) return { points: [{ at: at - historyStep * 3, value: 20 }, { at: at - historyStep * 2, value: null }, { at: at - historyStep, value: 30 }, { at, value: 23.4 }] };
@@ -114,23 +140,71 @@ await page.exposeFunction('statusRequest', params => {
   snapshot.filesystemSummary.warnings = projectedFiles.filter(f => f.spaceWarning).length;
   historyAt = Date.now();
   const result=structuredClone(snapshot);
+  result.dataRevision = revision(result.dataRevision ?? result.revision);
+  result.changeRevision = result.revision = revision(snapshot.revision);
   if(!result.groups.find(g=>g.name==='identity').observedAt) {result.data.identity={};delete result.data.memoryTotal;}
   if(!result.groups.find(g=>g.name==='dynamic').observedAt) {result.data.cpu={state:'pending'};result.data.memory={state:'pending'};result.network={device:null,rates:null};result.disk={device:null,rates:null};}
   if(!result.groups.some(g=>['dynamic','uptime'].includes(g.name)&&g.observedAt)) delete result.data.uptime;
-  return params.knownRevision === snapshot.revision ? {revision:snapshot.revision,unchanged:true}:result;
-});
-await page.addInitScript(() => {
+  return params.knownRevision === result.revision ? {revision:result.revision,changeRevision:result.changeRevision,unchanged:true}:result;
+}
+await page.addInitScript(context => {
   if (window !== top) return;
+  const candidate = location.search === '?candidate';
+  const settings = {pageId: 'sampling', definitionToken: 'status', revision: '1'};
+  let ready = false;
   addEventListener('message', async e => {
     const m = e.data;
     if (m?.channel !== 'sodeck-ui-v2') return;
-    if (m.type === 'ready') e.source.postMessage({ channel: m.channel, type:'mount',locale:{preference:'zh-CN',language:'zh-CN',revision:'1'}, surfaceId: 'test', data: window.statusInitial, tokens: {}, visible: true }, '*');
+    if (m.type === 'ready') {
+      window.mountStatus = (context, data) => {
+        ready = false;
+        e.source.postMessage({ channel: m.channel, type:'mount',locale:{preference:'zh-CN',language:'zh-CN',revision:'1'}, surfaceId: 'test', viewId:'status', context, data, tokens: {}, settings, visible: true, readOnly: candidate, capabilities:{viewRead:true,viewChanged:location.search !== '?legacy'} }, '*');
+      };
+      window.mountStatus(window.statusInitial?.context ?? context, window.statusInitial);
+    }
+    if (m.type === 'prepared') {
+      window.prepared = m.flush;
+      window.activate = () => {
+        ready = true;
+        e.source.postMessage({channel: m.channel, type: 'surfaceReady', surfaceId: 'test'}, '*');
+        e.source.postMessage({channel: m.channel, type: 'settingsChanged', surfaceId: 'test', settings}, '*');
+      };
+      if (!candidate) window.activate();
+    }
+    if (m.type === 'flushed') window.flushed = m.id;
     if (m.type === 'request') {
-      try { const data = await window.statusRequest(m.params); e.source.postMessage({ channel: m.channel, type: 'response', surfaceId: 'test', id: m.id, data }, '*'); }
+      try {
+        const data = m.method === 'settings' ? {accepted:true} : await window.statusRequest(m.method, m.params, ready);
+        if ((window.holdCPU && m.params.seriesKey === 'cpu') || (window.holdRoot && m.params.action === 'snapshot')) {
+          window.holdCPU = window.holdRoot = false;
+          await new Promise((resolve, reject) => {
+            window.release = error => {
+              delete window.release;
+              if (error) reject(new Error(error)); else resolve();
+            };
+          });
+        }
+        if (window.invalidCursor && m.params.kind === 'interfaces') {
+          data.items = [];
+          data.nextOffset = 0;
+        }
+        if (window.rejectSnapshot && m.params.action === 'snapshot') data.errorCode = window.rejectSnapshot;
+        const result = data.errorCode ? {error: {code:-32000,message:data.errorCode,data:{code:data.errorCode}}} : {data};
+        e.source.postMessage({channel: m.channel, type: 'response', surfaceId: 'test', id: m.id, ...result}, '*');
+      }
       catch (error) { e.source.postMessage({ channel: m.channel, type: 'response', surfaceId: 'test', id: m.id, error: {code:-32000,message:error.message,data:{code:'fixtureError'}} }, '*'); }
     }
   });
-});
+}, base.context);
+async function signal(type, detail = {}) {
+  await page.evaluate(message => document.querySelector('iframe').contentWindow.postMessage({channel: 'sodeck-ui-v2', surfaceId: 'test', ...message}, '*'), {type, ...detail});
+}
+const notify = () => signal('viewChanged', {viewId:'status',context:snapshot.context,revision:revision(snapshot.revision)});
+async function replaceContext(context) {
+  await signal('contextChanged', {context});
+  await signal('unmount');
+  await page.evaluate(context => window.mountStatus(context), context);
+}
 async function applyTheme(theme) {
   await page.evaluate(tokens => document.querySelector('iframe').contentWindow.postMessage({ channel: 'sodeck-ui-v2', type: 'themeChanged', surfaceId: 'test', tokens }, '*'), themes[theme]);
 }
@@ -147,11 +221,26 @@ async function selectInterface(id) { await openInterfaces(); await frame.locator
 try {
   await page.goto('http://127.0.0.1:' + server.address().port);
   await frame.locator('#cpu').filter({ hasText: '23.4%' }).waitFor();
+  assert.equal(queries.filter(q => q.action === 'snapshot').length, 1, 'The settings replay must not interrupt the initial projection');
+  assert.deepEqual(bridgeViolations, [], 'Status queries must use the read-only bridge');
+  assert(peakReads <= 2, 'One Surface allows two reads');
+  const good = revision(snapshot.revision);
+  failHistory = true;
+  snapshot.revision++; snapshot.data.identity.hostname = 'awaiting-history';
+  await notify();
+  await frame.locator('#notice').filter({hasText:'历史分片读取失败'}).waitFor();
+  assert.equal(await frame.locator('#host-name').innerText(), base.data.identity.hostname, 'Do not expose a partial revision');
+  const retryAt = queries.length;
+  failHistory = false;
+  await frame.locator('#host-name').filter({hasText:'awaiting-history'}).waitFor();
+  assert.equal(queries.slice(retryAt).find(q => q.action === 'snapshot')?.knownRevision, good, 'A failed history page must not advance the applied revision');
+  snapshot.data.identity.hostname = base.data.identity.hostname; snapshot.revision++;
+  await refresh();
   assert.equal(await frame.locator('#device').evaluate(e => e.open), true, 'Device card opens on first mount');
   assert.equal(await frame.locator('#disks').evaluate(e => e.open), true, 'Disk card opens on first mount');
   const readingNode = await frame.locator('#memory .reading-value').elementHandle();
   await refresh();
-  assert(await readingNode.evaluate(e => e.isConnected), 'Polling preserves the original readout node');
+  assert(await readingNode.evaluate(e => e.isConnected), 'A refresh preserves the original readout node');
   const footerBefore = await frame.locator('#footer').boundingBox();
   await frame.locator('#scroll').evaluate(e => e.scrollTop = e.scrollHeight);
   const footerAfter = await frame.locator('#footer').boundingBox();
@@ -211,6 +300,7 @@ try {
   await page.waitForFunction(() => document.querySelector('iframe').contentDocument.activeElement?.dataset.interfaceId === 'eth0');
   await page.keyboard.press('ArrowDown');
   interfaces[1].addresses.push('172.16.0.9/16'); snapshot.revision++;
+  await notify();
   await frame.locator('[data-interface-id="eth1"]').filter({ hasText: '172.16.0.9/16' }).waitFor();
   assert.equal(await frame.locator('[data-interface-id="eth1"]').evaluate(e => e === document.activeElement), true, 'Background topology updates must preserve keyboard focus');
   await page.keyboard.press('Tab');
@@ -233,7 +323,9 @@ try {
   interfaces = structuredClone(normalInterfaces); snapshot.network.device = structuredClone(normalInterfaces[0]); snapshot.revision++; await refresh();
   await frame.locator('#device summary').click();
   await frame.locator('#device summary').focus();
+  const idleAt = queries.length;
   await new Promise(resolve => setTimeout(resolve, 1100));
+  assert.equal(queries.length, idleAt, 'Visible freshness updates must not read the plugin');
   assert(await frame.locator('#device summary').evaluate(e => e === document.activeElement));
   await frame.locator('#device summary').click();
   await frame.locator('#resource-chart').focus();
@@ -254,8 +346,13 @@ try {
   await frame.getByRole('button', { name: '暂停', exact: true }).click();
   await frame.getByRole('button', { name: '恢复', exact: true }).waitFor();
   assert.match(await frame.locator('#notice').innerText(), /暂停前数据/);
+  snapshot.groups.find(g => g.name === 'dynamic').observedAt = Date.now() - 25000;
   await refresh();
   assert.equal(snapshot.paused, true, 'Refresh must retain pause');
+  const pausedAt = queries.length, age = await frame.locator('#update-age').textContent();
+  await page.waitForFunction(age => document.querySelector('iframe').contentDocument.querySelector('#update-age').textContent !== age, age, {timeout: 3000});
+  assert.equal(queries.length, pausedAt, 'Paused status ages locally without requesting a snapshot');
+  snapshot.groups.find(g => g.name === 'dynamic').observedAt = Date.now();
   await frame.getByRole('button', { name: '恢复', exact: true }).click();
   await frame.getByRole('button', { name: '暂停', exact: true }).waitFor();
 
@@ -319,6 +416,7 @@ try {
   assert(await frame.locator('body').evaluate(e => e.scrollWidth <= e.clientWidth));
 
   snapshot = structuredClone(base); snapshot.revision += 100; files = structuredClone(normalFiles); Object.assign(files[1], { percent: 91.8, used: '492847497216', available: '44023414784' });
+  snapshot.groups.find(g => g.name === 'dynamic').observedAt = Date.now();
   await refresh(); assert.equal(await frame.locator('.filesystem.warning').count(), 1);
   await frame.locator('#scroll').evaluate(e => e.scrollTop = 0);
   await page.screenshot({ path: 'artifacts/system-status-ui/capacity-light.png' });
@@ -336,7 +434,7 @@ try {
   await page.screenshot({ path: 'artifacts/system-status-ui/refresh-failed-light.png' });
   await page.setViewportSize({ width: 320, height: 760 });
   await frame.locator('#disks summary').click();
-  failRefresh = false; await refresh(); assert.equal(await frame.locator('#notice').isVisible(), false);
+  failRefresh = false; await refresh(); assert.equal(await frame.locator('#notice').isVisible(), false, await frame.locator('#notice').innerText());
 
   files = Array.from({ length: 34 }, (_, i) => ({ ...normalFiles[0], id: 'fs-' + i, path: '/mnt/' + i }));
   snapshot.revision++; await refresh();
@@ -346,7 +444,10 @@ try {
   await frame.locator('#next').click();
   await frame.locator('#page-label').filter({ hasText: '33–34 / 34' }).waitFor();
   await frame.locator('#previous').click(); await frame.locator('#page-label').filter({ hasText: '1–32 / 34' }).waitFor();
+  await frame.locator('#next').click();
+  await frame.locator('#page-label').filter({ hasText: '33–34 / 34' }).waitFor();
   files = structuredClone(normalFiles); snapshot.revision++; await refresh();
+  assert.equal(await frame.locator('#page-label').textContent(), '1–2 / 2', 'A removed cursor returns to the first page');
   await frame.locator('#all-filesystems').click();
 
   files = structuredClone(screenshotFiles); snapshot.revision++; await refresh();
@@ -363,6 +464,7 @@ try {
   await snap.evaluate(e => { window.retainedFilesystem = e; });
   await refresh(); await snap.locator('summary').focus();
   snapshot.revision++;
+  await notify();
   await page.waitForTimeout(1500);
   assert(await snap.evaluate(e => e === window.retainedFilesystem && e.open && document.activeElement === e.querySelector('summary')));
   assert.match(await snap.locator('dl').innerText(), /squashfs.*只读/s);
@@ -380,6 +482,7 @@ try {
   await boot.evaluate(e => { window.retainedBoot = e; });
   Object.assign(files.find(f => f.id === 'boot-0'), { percent: 90, displayGroup: 'primary', spaceWarning: true });
   snapshot.revision++;
+  await notify();
   await frame.locator('#filesystems .filesystem.warning').waitFor();
   assert(await boot.evaluate(e => e === window.retainedBoot && e.open && document.activeElement === e.querySelector('summary')), 'Risk promotion preserves the focused details node');
   assert.equal(await frame.locator('#filesystems .filesystem.warning').count(), 1);
@@ -419,13 +522,13 @@ try {
   await frame.locator('#collection > summary').click();
 
   historyStep = 5000; snapshot.groups.forEach(g => g.observedAt = Date.now() - 360000); snapshot.revision++;
-  await page.evaluate(() => document.querySelector('iframe').contentWindow.postMessage({ channel: 'sodeck-ui-v2', type: 'visibilityChanged', surfaceId: 'test', visible: true }, '*'));
+  await notify();
   await frame.locator('#network-peak').filter({ hasText: '等待有效采样' }).waitFor();
   assert.equal(await frame.locator('#network-chart .series.first').getAttribute('d'), '');
   await frame.locator('#scroll').evaluate(e => e.scrollTop = 0);
   await page.screenshot({ path: 'artifacts/system-status-ui/expired-history-light.png' });
   snapshot.connected = true; snapshot.groups.forEach(g => g.observedAt = Date.now()); snapshot.revision++; allGaps = true;
-  await page.evaluate(() => document.querySelector('iframe').contentWindow.postMessage({ channel: 'sodeck-ui-v2', type: 'visibilityChanged', surfaceId: 'test', visible: true }, '*'));
+  await notify();
   await frame.locator('#refresh:enabled').waitFor();
   await refresh();
   assert.equal(await frame.locator('#network-peak').innerText(), '等待有效采样');
@@ -437,7 +540,7 @@ try {
 
   const newContext = { ...base.context, connectionId: 'connection-2', generation: 2 };
   failSnapshots = true;
-  await page.evaluate(context => document.querySelector('iframe').contentWindow.postMessage({ channel: 'sodeck-ui-v2', type: 'contextChanged', surfaceId: 'test', context }, '*'), newContext);
+  await replaceContext(newContext);
   await frame.locator('#notice').filter({ hasText: '首次读取失败' }).waitFor();
   assert.equal(await frame.locator('#cpu').innerText(), '采样中');
   assert.equal(await frame.locator('#host-name').innerText(), '服务器');
@@ -450,6 +553,7 @@ try {
   await new Promise(resolve => setTimeout(resolve, 1200));
   assert.equal(await frame.locator('#host-name').innerText(), '服务器', 'Old-context response restored the previous host');
   snapshot.context = newContext; snapshot.groups.forEach(g => g.observedAt = null); snapshot.revision++;
+  await notify();
   await frame.locator('#connection').filter({ hasText: '已连接' }).waitFor();
   assert.equal(await frame.locator('#cpu').innerText(), '正在读取');
   assert.equal(await frame.locator('#memory').innerText(), '正在读取');
@@ -462,15 +566,17 @@ try {
   assert.equal(await frame.locator('.filesystem').count(), 0);
   await page.screenshot({ path: 'artifacts/system-status-ui/context-warming-light.png' });
   snapshot.data.identity.hostname = 'new-connection-host'; snapshot.groups.find(g => g.name === 'identity').observedAt = Date.now(); snapshot.revision++;
+  await notify();
   await frame.locator('#host-name').filter({ hasText: 'new-connection-host' }).waitFor();
   assert.equal(await frame.locator('#host-architecture').innerText(), 'x86_64');
   assert.equal(await frame.locator('#cpu').innerText(), '正在读取');
   snapshot.groups.forEach(g => g.observedAt = Date.now()); snapshot.revision++;
+  await notify();
   await frame.locator('#cpu').filter({ hasText: '23.4%' }).waitFor();
   await frame.locator('.filesystem').first().waitFor();
 
   snapshot = structuredClone(base); snapshot.revision += 200; snapshot.data.memory = { value: null, state: 'unsupported' }; snapshot.network = { device: null, rates: null };
-  await page.evaluate(() => document.querySelector('iframe').contentWindow.postMessage({ channel: 'sodeck-ui-v2', type: 'contextChanged', surfaceId: 'test' }, '*'));
+  await replaceContext(base.context);
   await frame.locator('#memory').filter({ hasText: '暂不可用' }).waitFor();
   await frame.locator('#receive').filter({ hasText: '暂不可用' }).waitFor();
   await page.waitForFunction(() => document.querySelector('iframe').contentDocument.querySelector('#resource-chart .series.first')?.getAttribute('d'));
@@ -537,24 +643,152 @@ try {
   assert.equal(await frame.locator('#device').evaluate(e => e.open), false, 'Saved empty expansion list is respected');
   assert.equal(await frame.locator('#disks').evaluate(e => e.open), false);
   snapshot.navigation = {expandedGroups: ['device', 'disks'], scrollTop: 180};
+  const restoredAt = actions.length;
   await page.reload(); await frame.locator('.filesystem').first().waitFor();
   await page.waitForFunction(() => document.querySelector('iframe').contentDocument.querySelector('#scroll').scrollTop >= 179);
+  await page.waitForTimeout(350);
+  assert(!actions.slice(restoredAt).includes('navigation'), 'Restoring a saved position must not write it back to the workspace');
   await frame.locator('#scroll').evaluate(e => e.scrollTop = 50);
   await new Promise(resolve => setTimeout(resolve, 1100));
   assert.equal(Math.round(await frame.locator('#scroll').evaluate(e => e.scrollTop)), 50, 'Periodic updates do not restore scroll again');
-  heldRefresh = new Promise((resolve, reject) => { rejectRefresh = reject; });
+  heldRefresh = {started:Promise.withResolvers(),reply:Promise.withResolvers()};
   await frame.locator('#refresh').click();
+  await heldRefresh.started.promise;
   await page.waitForFunction(() => document.querySelector('iframe').contentDocument.querySelector('#refresh').disabled);
   const nextContext = {...base.context, connectionId: 'connection-after-control', generation: 9};
   snapshot.context = nextContext; snapshot.revision++;
-  await page.evaluate(context => document.querySelector('iframe').contentWindow.postMessage({channel: 'sodeck-ui-v2', type: 'contextChanged', surfaceId: 'test', context}, '*'), nextContext);
+  await replaceContext(nextContext);
   await frame.locator('#refresh:enabled').waitFor();
-  rejectRefresh(new Error('旧连接的迟到刷新错误')); heldRefresh = null;
+  heldRefresh.reply.reject(new Error('旧连接的迟到刷新错误')); heldRefresh = null;
   await new Promise(resolve => setTimeout(resolve, 150));
   assert.equal(await frame.locator('#notice').isVisible(), false, 'Late control failure cannot replace the new connection status');
   assert(actions.includes('refresh') && actions.includes('pause') && actions.includes('resume'));
+
+  const stateOnly = queries.length;
+  snapshot.dataRevision = snapshot.revision;
+  snapshot.collecting = true; snapshot.revision++;
+  snapshot.groups.find(g => g.name === 'dynamic').observedAt = Date.now();
+  await notify();
+  await frame.locator('#freshness').filter({hasText: '正在采集'}).waitFor();
+  assert(queries.slice(stateOnly).every(q => q.action === 'snapshot'), 'Changing only the collection state reuses lists and histories');
+  failSelection = true;
+  await selectInterface('eth1');
+  await frame.locator('#notice').filter({hasText:'切换网卡失败'}).waitFor();
+  assert.match(await frame.locator('#interface').innerText(), /192\.168\.10\.12/);
+  failSelection = false;
+  await selectInterface('eth1');
+  await frame.locator('#interface').filter({hasText: '10.0.1.8/16'}).waitFor();
+  assert.doesNotMatch(await frame.locator('#notice').textContent(), /切换网卡失败/);
+  assert.deepEqual(queries.slice(stateOnly).filter(q => q.action !== 'snapshot').map(q => q.seriesKey),
+    ['net:eth1:first', 'net:eth1:second'], 'Device selection only refreshes its own series');
+  delete snapshot.dataRevision;
+
+  const burstAt = queries.length;
+  await page.evaluate(() => { window.holdRoot = true; });
+  await signal('resumed');
+  await page.waitForFunction(() => !!window.release);
+  for (let i = 0; i < 20; i++) {
+    snapshot.revision++; snapshot.data.identity.hostname = 'burst-' + i;
+    await notify();
+  }
+  await page.evaluate(() => window.release());
+  await frame.locator('#host-name').filter({hasText:'burst-19'}).waitFor();
+  await notify();
+  await page.waitForTimeout(100);
+  assert.equal(queries.slice(burstAt).filter(q=>q.action === 'snapshot').length, 2, 'Twenty changes during a read coalesce to one additional root');
+  const resumeAt = queries.length;
+  await page.evaluate(() => { window.holdRoot = true; });
+  await signal('resumed');
+  await page.waitForFunction(() => !!window.release);
+  snapshot.revision++; snapshot.data.identity.hostname = 'after-lost-event';
+  await signal('resumed');
+  await signal('resumed');
+  await page.evaluate(() => window.release());
+  await frame.locator('#host-name').filter({hasText:'after-lost-event'}).waitFor();
+  assert.equal(queries.slice(resumeAt).filter(q=>q.action === 'snapshot').length, 2, 'A reactivation during a read still verifies current data');
+  const committed = revision(snapshot.revision);
+  await page.evaluate(() => { window.holdCPU = true; });
+  snapshot.revision++; snapshot.data.identity.hostname = 'interrupted';
+  await notify();
+  await page.waitForFunction(() => !!window.release);
+  snapshot.revision++; snapshot.data.identity.hostname = 'after-expiry';
+  const expiredAt = queries.length;
+  await page.evaluate(() => window.release());
+  await frame.locator('#host-name').filter({hasText: 'after-expiry'}).waitFor();
+  assert.equal(queries.slice(expiredAt).find(q => q.action === 'snapshot').knownRevision, committed, 'An expired page cannot advance the applied revision');
+
+  await page.evaluate(() => { window.invalidCursor = true; });
+  snapshot.revision++; snapshot.data.identity.hostname = 'after-cursor';
+  await notify();
+  await frame.locator('#notice').filter({hasText: '分页数据不完整'}).waitFor();
+  assert.equal(await frame.locator('#host-name').innerText(), 'after-expiry');
+  await page.evaluate(() => { window.invalidCursor = false; });
+  await frame.locator('#host-name').filter({hasText: 'after-cursor'}).waitFor();
+
+  await page.evaluate(() => { window.holdCPU = true; });
+  snapshot.revision++; snapshot.data.identity.hostname = 'after-rollback';
+  await notify();
+  await page.waitForFunction(() => !!window.release);
+  await signal('flush', {freeze: true, id: 'move'});
+  await page.waitForFunction(() => window.flushed === 'move');
+  const frozenAt = queries.length;
+  const frozenAge = await frame.locator('#update-age').textContent();
+  snapshot.revision++;
+  await notify();
+  await signal('resumed');
+  await page.evaluate(() => window.release('冻结后的迟到读取错误'));
+  await page.waitForTimeout(1100);
+  assert.equal(queries.length, frozenAt, 'Frozen surfaces must not poll or retry');
+  assert.equal(await frame.locator('#update-age').textContent(), frozenAge, 'The local age clock stops on freeze');
+  assert.doesNotMatch(await frame.locator('#notice').textContent(), /迟到读取错误/);
+  assert.equal(await frame.locator('#host-name').innerText(), 'after-cursor');
+  await signal('transferCancelled');
+  await frame.locator('#host-name').filter({hasText: 'after-rollback'}).waitFor();
+  assert.equal(queries.slice(frozenAt).filter(q => q.action === 'snapshot').length, 1);
+
+  await signal('unmount');
+  const stoppedAt = queries.length;
+  await signal('surfaceReady');
+  await signal('visibilityChanged', {visible: true});
+  await page.waitForTimeout(1100);
+  assert.equal(queries.length, stoppedAt);
+
+  await page.addInitScript(initial => { window.statusInitial = initial; }, {
+    ...snapshot,revision:revision(snapshot.revision),dataRevision:revision(snapshot.dataRevision ?? snapshot.revision)
+  });
+  const url = page.url();
+  await page.goto(url + '?candidate');
+  await page.waitForFunction(() => window.prepared);
+  await frame.locator('#host-name').filter({hasText: 'after-rollback'}).waitFor();
+  assert.equal(queries.length, stoppedAt, 'A candidate only displays the supplied mount data');
+  await page.evaluate(() => window.activate());
+  await frame.locator('.filesystem').first().waitFor();
+  assert.equal(queries[stoppedAt].knownRevision, undefined, 'Mount data is not a completed projection');
+
+  for (const code of ['staleContext', 'invalidParams']) {
+    await page.evaluate(value => { window.rejectSnapshot = value; }, code);
+    await signal('resumed');
+    await frame.locator('#notice').filter({hasText: code}).waitFor();
+    const invalidAt = queries.length;
+    await page.waitForTimeout(1100);
+    assert.equal(queries.length, invalidAt, code + ' must not retry automatically');
+  }
+  const controlsAt = actions.filter(action => action === 'refresh').length;
+  await page.evaluate(() => { delete window.rejectSnapshot; });
+  await frame.locator('#refresh').click();
+  await frame.locator('.filesystem').first().waitFor();
+  assert.equal(actions.filter(action => action === 'refresh').length, controlsAt, 'A read retry must not start a remote collection');
+
+  await page.goto(url + '?legacy');
+  await frame.locator('#notice').filter({hasText:'请升级 SoDeck'}).waitFor();
+  assert.equal(await frame.locator('#refresh').isDisabled(), true);
+  const legacyAt = queries.length;
+  await page.waitForTimeout(1100);
+  assert.equal(queries.length, legacyAt, 'No fallback to event on old hosts');
+  assert.deepEqual(bridgeViolations, []);
+  assert.equal(peakReads, 2);
   assert.deepEqual(errors, []);
-  console.log('Status UI: shared CPU/memory chart, matching/misaligned timestamps, one-series and gap states, keyboard cursor, forced colors and 100% readouts, three themes/seven widths, existing filesystem/network/lifecycle regressions passed.');
+  console.log('Status UI: read-only projection, two concurrent requests, revision/cursor recovery, handoff and retry, charts, keyboard, three themes/seven widths and filesystem/network regressions passed.');
 } catch(error) {
   console.error({errors,actions,seriesKeys,body:await frame.locator('body').innerText(),paths:await frame.locator('.series').evaluateAll(rows=>rows.map(p=>p.outerHTML))});
   throw error;

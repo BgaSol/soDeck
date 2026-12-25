@@ -11,7 +11,7 @@ page.setDefaultTimeout(10000);
 await page.route(url,route=>route.fulfill({contentType:'text/html',body:`<!doctype html><html data-theme="light"><meta charset="utf-8"><style>html,body,iframe{margin:0;width:100%;height:100%;border:0}</style><iframe></iframe><script type="module">
 import '/style.css';import {themeTokens} from '/theme.ts';
 const iframe=document.querySelector('iframe');const post=m=>iframe.contentWindow.postMessage({channel:'sodeck-ui-v2',surfaceId:'reading-ui',...m},location.origin);
-let offset=0,packet=0,checkpoint={data:[],offset:0,metadata:{}},upload,ui;const acks=new Map(),flushes=new Map();window.writes=[];
+window.saved=[];let offset=0,packet=0,checkpoint={data:[],offset:0,metadata:{}},upload,ui;const acks=new Map(),flushes=new Map();window.writes=[];
 const send=(kind,data=[],metadata,at=offset)=>new Promise(resolve=>{const id=++packet;acks.set(id,resolve);post({type:'data',data:{kind,data,metadata,offset:at,packet:id}});});
 window.emit=async text=>{const data=new TextEncoder().encode(text);for(let pos=0;pos<data.length;pos+=16384){const slice=Array.from(data.subarray(pos,pos+16384));offset+=slice.length;await send('data',slice);}};
 window.flush=()=>new Promise(resolve=>{const id=crypto.randomUUID();flushes.set(id,resolve);post({type:'flush',id,freeze:true});});
@@ -25,17 +25,75 @@ if(m.method==='data'){
 if(p.op==='write'&&window.failWrite){post({type:'response',id:m.id,error:{code:-32000,message:'fixture input rejected',data:{}}});return;}
 if(p.op==='attach')void(async()=>{await send('reset',[],{...checkpoint.metadata,ui},checkpoint.offset);for(let pos=0;pos<checkpoint.data.length;pos+=16384)await send('snapshot',checkpoint.data.slice(pos,pos+16384),undefined,checkpoint.offset);await send('restore');await send('caughtUp');})();
 if(p.op==='ack'){acks.get(p.packet)?.();acks.delete(p.packet);}if(p.op==='write')window.writes.push(p.data);
-if(p.op==='checkpoint'){if(p.begin)upload={data:[],offset:p.offset,metadata:p.metadata};upload.data.push(...p.data);if(p.done)checkpoint=upload;}
+if(p.op==='checkpoint'){
+  if(p.begin)upload={data:[],offset:p.offset,metadata:p.metadata};
+  upload.data.push(...p.data);
+  if(p.done){
+    if(window.failSave){window.failSave=false;post({type:'response',id:m.id,error:{code:'requestTimeout',message:'transient save failure'}});return;}
+    checkpoint=upload;window.saved.push(p.offset);
+    if(window.hold){window.release=()=>{window.release=undefined;post({type:'response',id:m.id,data:{}});};return;}
+  }
+}
 if(p.op==='metadata')ui=p.metadata;
 }post({type:'response',id:m.id,data:{}});
 });iframe.src='/__terminal__/index.html';</script></html>`}));
-await page.route(url+'__terminal__/**',route=>{const relative=new URL(route.request().url()).pathname.replace('/__terminal__/','');let body=fs.readFileSync(path.join('plugins/terminal/ui',relative));if(relative==='reading/view.js')body=Buffer.from(body.toString().replace('const readCheckpoint=', 'window.testReading=model;const readCheckpoint='));if(relative==='vendor/xterm.js')body=Buffer.concat([body,Buffer.from('\n;window.RealTerminal=Terminal;window.Terminal=class extends RealTerminal{constructor(o){super(o);window.testTerminal=this;}};')]);return route.fulfill({contentType:{'.js':'text/javascript','.css':'text/css','.html':'text/html','.woff2':'font/woff2'}[path.extname(relative)]||'application/octet-stream',body});});
+await page.route(url+'__terminal__/**',route=>{const relative=new URL(route.request().url()).pathname.replace('/__terminal__/','');let body=fs.readFileSync(path.join('plugins/terminal/ui',relative));if(relative==='view.js')body=Buffer.from(`
+  const jobs=window.checkpointJobs=new Map();
+  let now=0;
+  const performance={now:()=>now};
+  const setInterval=()=>{window.periodic=true;};
+  const setTimeout=(fn,delay)=>{jobs.set(fn,now+delay);return fn;};
+  const clearTimeout=fn=>jobs.delete(fn);
+  window.advance=ms=>{now+=ms;for(const [fn,due] of [...jobs])if(due<=now){jobs.delete(fn);fn();}};
+`+body);if(relative==='reading/view.js')body=Buffer.from(body.toString().replace('const readCheckpoint=', 'window.testReading=model;const readCheckpoint='));if(relative==='vendor/xterm.js')body=Buffer.concat([body,Buffer.from('\n;window.RealTerminal=Terminal;window.Terminal=class extends RealTerminal{constructor(o){super(o);window.testTerminal=this;}};')]);return route.fulfill({contentType:{'.js':'text/javascript','.css':'text/css','.html':'text/html','.woff2':'font/woff2'}[path.extname(relative)]||'application/octet-stream',body});});
 const frame=page.frameLocator('iframe'),child=()=>page.frames().find(f=>f.url().includes('/__terminal__/'));
 const osc=(kind,id,result)=>'\x1b]633;SODECK;reading-test;reading;1;'+kind+';'+id+(result===undefined?'':';'+result)+'\x07';
 const emit=text=>page.evaluate(text=>window.emit(text),text);
 const contextMenu=async()=>{await frame.locator('.xterm-helper-textarea').focus();await page.keyboard.press('Shift+F10');await frame.getByRole('menu').waitFor();};
 try{
   await page.goto(url);await page.waitForFunction(()=>window.ready);await child().waitForFunction(()=>window.testTerminal.options.fontFamily.includes('SoDeckFont') && window.testTerminal.rows > 24);
+  const advance=ms=>child().evaluate(ms=>window.advance(ms),ms);
+  const idle=()=>child().waitForFunction(()=>window.checkpointJobs.size===0);
+  assert(!await child().evaluate(()=>window.periodic),'The terminal must not check idle history every second');
+  await idle();
+  await page.evaluate(()=>window.hold=true);
+  await emit('tail');
+  await advance(9999);
+  assert.deepEqual(await page.evaluate(()=>window.saved),[]);
+  await advance(1);
+  await page.waitForFunction(()=>window.release);
+  await emit(' next');
+  await page.evaluate(()=>{window.hold=false;window.release();});
+  await child().waitForFunction(()=>window.checkpointJobs.size===1);
+  await advance(10000);
+  await page.waitForFunction(()=>window.saved.length===2);
+  assert.deepEqual(await page.evaluate(()=>window.saved),[4,9]);
+  await emit('\x1b[');
+  await advance(30000);
+  await idle();
+  assert.equal(await page.evaluate(()=>window.saved.length),2);
+  await emit('0m');
+  await advance(0);
+  await page.waitForFunction(()=>window.saved.length===3);
+  await idle();
+  // Cancel during the forced save, then receive a final frame while the
+  // acknowledgement is pending. There may be no later frame to wake us.
+  await emit(' force');
+  await page.evaluate(()=>{window.hold=true;window.moving=window.flush();});
+  await page.waitForFunction(()=>window.release);
+  await page.evaluate(()=>window.lifecycle('transferCancelled'));
+  assert(await page.evaluate(()=>window.moving));
+  await emit(' after');
+  await page.evaluate(()=>{window.hold=false;window.release();});
+  await child().waitForFunction(()=>window.checkpointJobs.size===1,undefined,{timeout:1800});
+  await page.evaluate(()=>window.failSave=true);
+  await advance(10000);
+  await child().waitForFunction(()=>window.checkpointJobs.size===1);
+  await advance(999);
+  assert.equal(await page.evaluate(()=>window.saved.length),4,'transient failure waits before retry');
+  await advance(1);
+  await page.waitForFunction(()=>window.saved.length===5);
+  assert.deepEqual(await page.evaluate(()=>window.saved.slice(-2)),[19,25]);
   await emit('\x1b]633;SODECK;reading-test;ready;'+Buffer.from('/var/log/edge-api').toString('hex')+';'+Buffer.from('/tmp/identity').toString('hex')+'\x07');
   assert.equal(await frame.locator('.reading-directory').textContent(),'/var/log/edge-api','Local directory context does not require shared-state RPC');
   await emit(osc('prompt',0)+'$ '+osc('input',0));
@@ -98,9 +156,20 @@ try{
   await emit('\x1b]633;SODECK-READING;1;begin\x07\x1b]633;SODECK-READING;1;part;7b7d\x07\x1b]633;SODECK-READING;1;end\x07');
   await child().evaluate(()=>window.testTerminal.scrollToLine(20));await frame.locator('.terminal-command-sticky:not([hidden])').waitFor();
   await emit('\x1b[?1049h');await child().waitForFunction(()=>document.querySelector('[aria-label="添加标记"]').disabled);assert.equal(await frame.getByRole('button',{name:'添加标记',exact:true}).isDisabled(),true);
-  await emit('\x1b[?1049l');await contextMenu();
+  await emit('\x1b[?1049l');
+  const beforeTail=await page.evaluate(()=>window.saved.length);
+  await child().waitForFunction(()=>window.checkpointJobs.size===1);
+  await advance(10000);
+  await page.waitForFunction(count=>window.saved.length>count,beforeTail);
+  await idle();
+  await contextMenu();
   await frame.getByRole('menuitemcheckbox',{name:/回车辅助标记/}).click();
   assert.equal(await frame.getByRole('menu').count(),0);assert(await frame.locator('.xterm-helper-textarea').evaluate(element=>element===document.activeElement),'Closing a reading action restores terminal input focus');
+  const beforeToggle=await page.evaluate(()=>window.saved.length);
+  await child().waitForFunction(()=>window.checkpointJobs.size===1);
+  await advance(10000);
+  await page.waitForFunction(count=>window.saved.length>count,beforeToggle);
+  assert(await page.evaluate(()=>window.saved.at(-1)===window.saved.at(-2)),'reading options save at the same output offset');
   await frame.locator('.xterm-helper-textarea').focus();await page.keyboard.press('Enter');await page.waitForFunction(()=>window.writes.length>0);
   await child().waitForFunction(()=>window.testReading.state().entries.some(e=>e.kind==='input'));
   const inputCount=await child().evaluate(()=>window.testReading.state().entries.filter(e=>e.kind==='input').length);

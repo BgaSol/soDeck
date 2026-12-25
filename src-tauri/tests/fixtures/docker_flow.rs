@@ -34,17 +34,20 @@ async fn openssh_docker_plugin() {
     let token = mount["surfaceId"].as_str().unwrap();
     f.core.ui_surface_ready("main", token).unwrap();
     let event = |token: &str, mut data: Value| {
+        if matches!(data["action"].as_str(),Some("snapshot"|"browser.page"|"browser.object"|"browser.collection"|"browser.locate"|"browser.tasks")) {
+            return f.core.ui_read("main",token,data).unwrap();
+        }
         if matches!(data["action"].as_str(),Some("openLogs"|"openTerminal"|"operate"|"tunnel.create"|"tunnel.reveal"|"browser.stats")) {
-            let current=f.core.ui_event("main",token,json!({"action":"snapshot"})).unwrap();
+            let current=f.core.ui_read("main",token,json!({"action":"snapshot"})).unwrap();
             data["expectedContext"]=current["context"].clone();data["scopeEpoch"]=current["scopeEpoch"].clone();data["engineId"]=current["engine"]["id"].clone();data["endpoint"]=current["endpoint"].clone();
         }
-        f.core.ui_event("main", token, data.clone()).unwrap_or_else(|error|panic!("{data}: {error}; snapshot: {:?}",f.core.ui_event("main",token,json!({"action":"snapshot"})))) };
+        f.core.ui_event("main", token, data.clone()).unwrap_or_else(|error|panic!("{data}: {error}; snapshot: {:?}",f.core.ui_read("main",token,json!({"action":"snapshot"})))) };
     async fn idle(f: &Fixture, token: &str) -> Value {
         let end = std::time::Instant::now() + Duration::from_secs(150);
         loop {
             let snapshot = f
                 .core
-                .ui_event("main", token, json!({"action":"snapshot"}))
+                .ui_read("main",token,json!({"action":"snapshot"}))
                 .unwrap();
             if snapshot["busy"] == false && snapshot["refresh"]["active"]!=true && snapshot["state"]!="loading" && (snapshot["kind"]!="browser" || snapshot["state"]!="ready" || !matches!(snapshot["indexes"]["container"]["phase"].as_str(),Some("loading"|"unloaded"))) {
                 return snapshot;
@@ -64,11 +67,11 @@ async fn openssh_docker_plugin() {
     async fn observed(f:&Fixture,token:&str,id:&str)->Value {
         f.core.ui_event("main",token,json!({"action":"browser.load","resource":{"kind":"container","id":id}})).unwrap();
         let end=std::time::Instant::now()+Duration::from_secs(40);
-        loop{let o=f.core.ui_event("main",token,json!({"action":"browser.object","resource":{"kind":"container","id":id}})).unwrap();if o["relation"]["phase"]=="ready"{return o;}assert!(std::time::Instant::now()<end,"{o}");tokio::time::sleep(Duration::from_millis(50)).await;}
+        loop{let o=f.core.ui_read("main",token,json!({"action":"browser.object","resource":{"kind":"container","id":id}})).unwrap();if o["relation"]["phase"]=="ready"{return o;}assert!(std::time::Instant::now()<end,"{o}");tokio::time::sleep(Duration::from_millis(50)).await;}
     }
     async fn loaded(f:&Fixture,token:&str,kind:&str)->Value {
         let end=std::time::Instant::now()+Duration::from_secs(60);
-        loop {let snapshot=f.core.ui_event("main",token,json!({"action":"snapshot"})).unwrap();if snapshot["indexes"][kind]["phase"]=="unloaded"{f.core.ui_event("main",token,json!({"action":"browser.load","branchKind":kind,"scopeEpoch":snapshot["scopeEpoch"]})).unwrap();}else if snapshot["indexes"][kind]["phase"]!="loading"{assert_eq!(snapshot["indexes"][kind]["phase"],"ready","{snapshot}");return snapshot;}assert!(std::time::Instant::now()<end,"{snapshot}");tokio::time::sleep(Duration::from_millis(50)).await;}
+        loop {let snapshot=f.core.ui_read("main",token,json!({"action":"snapshot"})).unwrap();if snapshot["indexes"][kind]["phase"]=="unloaded"{f.core.ui_event("main",token,json!({"action":"browser.load","branchKind":kind,"scopeEpoch":snapshot["scopeEpoch"]})).unwrap();}else if snapshot["indexes"][kind]["phase"]!="loading"{assert_eq!(snapshot["indexes"][kind]["phase"],"ready","{snapshot}");return snapshot;}assert!(std::time::Instant::now()<end,"{snapshot}");tokio::time::sleep(Duration::from_millis(50)).await;}
     }
     for kind in ["image","network","volume"] {event(token,json!({"action":"browser.load","branchKind":kind,"scopeEpoch":browser["scopeEpoch"]}));loaded(&f,token,kind).await;}
     let observation=observed(&f,token,&id).await;
@@ -150,8 +153,17 @@ async fn openssh_docker_plugin() {
     let mount = f.core.ui_attach("main", logs_id).unwrap();
     let logs = mount["surfaceId"].as_str().unwrap();
     f.core.ui_surface_ready("main", logs).unwrap();
-    let snapshot = idle(&f, logs).await;
-    assert_eq!(snapshot["state"], "ready", "{snapshot}");
+    async fn log_target(f:&Fixture,token:&str)->Value {
+        let deadline=std::time::Instant::now()+Duration::from_secs(40);
+        loop{
+            let result=f.core.ui_read("main",token,json!({"op":"status"})).unwrap();
+            if result["targetBusy"]==false && result["targetState"]!="loading" {return result;}
+            assert!(std::time::Instant::now()<deadline);
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+    let snapshot=log_target(&f,logs).await;
+    assert_eq!(snapshot["targetState"], "ready", "{snapshot}");
     event(logs,json!({"action":"logs.open","requestId":"native-logs","intentSequence":"1","range":{"kind":"latest"}}));
     let deadline=std::time::Instant::now()+Duration::from_secs(40);
     let capture=loop{let state=f.core.ui_read("main",logs,json!({"op":"status"})).unwrap();if state["ready"]==true&&state["active"]==false&&state["windowTotal"].as_u64().unwrap_or(0)>0{break state;}assert!(std::time::Instant::now()<deadline,"{state}");tokio::time::sleep(Duration::from_millis(50)).await;};
@@ -168,11 +180,17 @@ async fn openssh_docker_plugin() {
     operate(
         json!({"action":"operate","requestId":"docker-pause","intentSequence":"1","operation":"pause"}),
     );
-    idle(&f,token).await;assert_eq!(status(),"paused");
+    let settled=idle(&f,token).await;
+    assert_eq!(settled["operation"]["state"],"succeeded","pause: {settled}");
+    assert_eq!(settled["indexes"]["container"]["phase"],"ready","pause: {settled}");
+    assert_eq!(status(),"paused","pause: {settled}");
     operate(
         json!({"action":"operate","requestId":"docker-unpause","intentSequence":"2","operation":"unpause"}),
     );
-    idle(&f,token).await;assert_eq!(status(),"running");
+    let settled=idle(&f,token).await;
+    assert_eq!(settled["operation"]["state"],"succeeded","unpause: {settled}");
+    assert_eq!(settled["indexes"]["container"]["phase"],"ready","unpause: {settled}");
+    assert_eq!(status(),"running","unpause: {settled}");
     let stop = json!({"action":"operate","requestId":"docker-stop-once","intentSequence":"3","operation":"stop"});
     operate(stop.clone());
     operate(stop);
@@ -182,7 +200,10 @@ async fn openssh_docker_plugin() {
     operate(
         json!({"action":"operate","requestId":"docker-start","intentSequence":"4","operation":"start"}),
     );
-    idle(&f,token).await;assert_eq!(status(),"running");
+    let settled=idle(&f,token).await;
+    assert_eq!(settled["operation"]["state"],"succeeded","start: {settled}");
+    assert_eq!(settled["indexes"]["container"]["phase"],"ready","start: {settled}");
+    assert_eq!(status(),"running","start: {settled}");
     operate(
         json!({"action":"operate","requestId":"docker-restart","intentSequence":"5","operation":"restart"}),
     );
@@ -196,10 +217,10 @@ async fn openssh_docker_plugin() {
     );
     assert_eq!(idle(&f, token).await["operation"]["state"], "succeeded");
     assert!(status().is_null(),"removed container must leave the browser list");
-    assert_eq!(idle(&f,logs).await["state"],"gone","existing logs reflect sidebar deletion");
+    assert_eq!(log_target(&f,logs).await["targetState"],"gone","existing logs reflect sidebar deletion");
     async fn proof(f:&Fixture,token:&str,resource:&Value)->Value {
-        let snapshot=f.core.ui_event("main",token,json!({"action":"snapshot"})).unwrap();f.core.ui_event("main",token,json!({"action":"browser.load","resource":resource,"scopeEpoch":snapshot["scopeEpoch"]})).unwrap();
-        let end=std::time::Instant::now()+Duration::from_secs(60);loop {let result=f.core.ui_event("main",token,json!({"action":"browser.object","resource":resource})).unwrap();if result["relation"]["phase"]!="loading" {assert_eq!(result["relation"]["complete"],true,"{result}");return result;}assert!(std::time::Instant::now()<end,"{result}");tokio::time::sleep(Duration::from_millis(50)).await;}
+        let snapshot=f.core.ui_read("main",token,json!({"action":"snapshot"})).unwrap();f.core.ui_event("main",token,json!({"action":"browser.load","resource":resource,"scopeEpoch":snapshot["scopeEpoch"]})).unwrap();
+        let end=std::time::Instant::now()+Duration::from_secs(60);loop {let result=f.core.ui_read("main",token,json!({"action":"browser.object","resource":resource})).unwrap();if result["relation"]["phase"]!="loading" {assert_eq!(result["relation"]["complete"],true,"{result}");return result;}assert!(std::time::Instant::now()<end,"{result}");tokio::time::sleep(Duration::from_millis(50)).await;}
     }
     for kind in ["image","network","volume"] {loaded(&f,token,kind).await;}
     for (kind,target) in [("volume",std::env::var("SODECK_TEST_DOCKER_FREE_VOLUME").unwrap()),("network",std::env::var("SODECK_TEST_DOCKER_NETWORK").unwrap()),("image",image_id)] {
@@ -215,7 +236,7 @@ async fn openssh_docker_plugin() {
     loop {let snapshot=event(token,json!({"action":"snapshot"}));if !matches!(snapshot["pull"]["state"].as_str(),Some("opening"|"running")){assert_eq!(snapshot["pull"]["state"],"succeeded","{snapshot}");break;}assert!(std::time::Instant::now()<end,"{snapshot}");tokio::time::sleep(Duration::from_millis(100)).await;}
     f.core.disconnect_connection("main", &context).unwrap();
     event(logs, json!({"action":"refresh"}));
-    assert!(idle(&f, logs).await["error"].is_string());
+    assert!(log_target(&f,logs).await["targetError"].is_string());
     let capture=f.core.ui_read("main",logs,json!({"op":"status"})).unwrap();let mut retained_rows=Vec::new();loop{let page=f.core.ui_read("main",logs,json!({"op":"window","revision":capture["revision"],"start":retained_rows.len(),"count":100})).unwrap();retained_rows.extend(page["rows"].as_array().unwrap().iter().cloned());if retained_rows.len()>=page["total"].as_u64().unwrap()as usize{break;}}let retained=serde_json::to_vec(&retained_rows).unwrap();
     assert_eq!(
         retained, lines,

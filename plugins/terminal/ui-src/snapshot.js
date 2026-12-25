@@ -1,8 +1,8 @@
 const t=(key,args={},fallback='')=>globalThis.pluginT?.(key,args,fallback)??fallback.replace(/\{([A-Za-z][A-Za-z0-9_]*)\}/g,(token,name)=>Object.hasOwn(args,name)?String(args[name]):token);
 // xterm 6.0.0 / SerializeAddon 0.14.0 adapter. No live buffer or addon is mutated.
 // Historical rows are immutable except ring recycling; copy only recycled pending rows and the screen.
-function capture(terminal){
-  const subscriptions=[];let processed=0;
+function capture(terminal,subscriptions){
+  let processed=0;
   const copy=view=>{const result=Object.create(Object.getPrototypeOf(view));result._line=view._line.clone();return result;};
   function buffer(source){
     const rows=[],pending=new WeakMap();
@@ -12,24 +12,36 @@ function capture(terminal){
     return {type:source.type,baseY:source.baseY,cursorX:source.cursorX,cursorY:source.cursorY,viewportY:source.viewportY,length:source.length,getLine:y=>rows[y],getNullCell:()=>source.getNullCell()};
   }
   const normal=buffer(terminal.buffer.normal),alternate=buffer(terminal.buffer.alternate),attr=terminal._core?._inputHandler?._curAttrData;
-  if(!attr?.clone){subscriptions.forEach(s=>s.dispose());throw new Error(t("history.stylesUnsupported", {}, "当前 xterm 版本无法保存终端样式"));}
+  if(!attr?.clone)throw new Error(t("history.stylesUnsupported", {}, "当前 xterm 版本无法保存终端样式"));
   const frozen={cols:terminal.cols,rows:terminal.rows,modes:{...terminal.modes},buffer:{normal,alternate,active:terminal.buffer.active.type==='alternate'?alternate:normal},_core:{_inputHandler:{_curAttrData:attr.clone()}}};
-  return {terminal:frozen,processed(value){processed=value;},dispose(){subscriptions.forEach(s=>s.dispose());}};
+  return {terminal:frozen,processed(value){processed=value;}};
 }
 export async function* snapshotChunks(terminal,serialize,pause) {
-  const channel=new MessageChannel();let resume;channel.port1.onmessage=()=>resume?.();
-  pause??=()=>new Promise(resolve=>{resume=resolve;channel.port2.postMessage(0);});
-  const frozen=capture(terminal),source=frozen.terminal,addon=new serialize.constructor();addon.activate(source);
-  const length=source.buffer.normal.length;
+  const subscriptions=[];
+  let channel,addon;
   try{
-  for(let start=0;start<length;){
-    // The final slice must include the screen and one history row; the addon's screen-only path omits trailing blank rows.
-    const end=length-start<=64+source.rows?length-1:start+63,last=end===length-1;
-    // ECH preserves isWrapped; EL would clear it on the overlapping row.
-    const prefix=start?`\x1b[0m\r\x1b[${source.cols}X`:'';
-    yield prefix+(last?addon.serialize({scrollback:length-start-source.rows}):addon.serialize({range:{start,end},excludeAltBuffer:true,excludeModes:true}));
-    if(last)return;
-    start=end;frozen.processed(start);await pause();
+    const frozen=capture(terminal,subscriptions),source=frozen.terminal;
+    addon=new serialize.constructor();
+    addon.activate(source);
+    const length=source.buffer.normal.length;
+    for(let start=0;start<length;){
+      // Include the screen and one history row in the final slice to retain trailing blanks.
+      const end=length-start<=64+source.rows?length-1:start+63,last=end===length-1;
+      // ECH preserves isWrapped; EL would clear it on the overlapping row.
+      const prefix=start?`\x1b[0m\r\x1b[${source.cols}X`:'';
+      yield prefix+(last?addon.serialize({scrollback:length-start-source.rows}):addon.serialize({range:{start,end},excludeAltBuffer:true,excludeModes:true}));
+      if(last)return;
+      start=end;frozen.processed(start);
+      if(pause)await pause();
+      else{
+        channel??=new MessageChannel();
+        await new Promise(resolve=>{channel.port1.onmessage=resolve;channel.port2.postMessage(0);});
+      }
+    }
+  }finally{
+    channel?.port1.close();
+    channel?.port2.close();
+    for(const subscription of subscriptions)subscription.dispose();
+    addon?.dispose();
   }
-  }finally{frozen.dispose();addon.dispose();channel.port1.close();channel.port2.close();}
 }

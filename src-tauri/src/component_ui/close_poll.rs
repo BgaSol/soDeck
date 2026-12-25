@@ -23,7 +23,7 @@ impl AppCore {
             } else {
                 self.files.cancel_pending(&view.id)
             };
-            let reply = self.ui_plugin_call(
+            let reply = self.ui_close_call(
                 &view,
                 "ui.beforeClose",
                 if save {
@@ -31,14 +31,21 @@ impl AppCore {
                 } else {
                     json!({"cancelTasks":true})
                 },
+                std::time::Duration::from_secs(5),
             );
             let reply = match reply {
                 Ok(reply) => reply,
                 Err(error) if save => return Err(error.to_string()),
-                Err(_) => json!({"metadata":{"busy":false}}),
+                Err(_) => {
+                    let fallback = json!({"metadata":{"busy":false}});
+                    self.ui_state().apply_metadata(
+                        &view.id,
+                        &fallback["metadata"],
+                        MetadataSource::Reply(&view),
+                    )?;
+                    fallback
+                }
             };
-            self.ui_state()
-                .update_metadata(&view.id, &reply["metadata"])?;
             if file_pending
                 || reply["metadata"]["busy"] == true
                 || (save && reply["metadata"]["dirty"] == true)

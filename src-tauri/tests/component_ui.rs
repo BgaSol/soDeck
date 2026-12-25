@@ -211,6 +211,67 @@ fn exact_tab_targets_reject_replaced_hosts_moved_pages_and_changed_request_targe
     f.core.select_workspace_tab("main", &w.context).unwrap();
 }
 #[test]
+fn shared_state_surface_receives_focus_freeze_and_resume_on_commit() {
+    use sodeck::lifecycle::Target;
+    let f = v2_fixture();
+    f.core.register_close_host("main").unwrap();
+    let w = f.open("presentation");
+    let (id, token) = page(&f, &w.context, "main", "/presentation", None);
+    let (send, events) = std::sync::mpsc::channel();
+    f.core.set_listener(Arc::new(move |name, event| {
+        if name == "component-state-changed" {
+            let _ = send.send(event);
+        }
+    }));
+    let request = |params: &Value| {
+        f.core
+            .state_surface_request("main", &token, params)
+            .unwrap()
+    };
+    let mut subscribe = json!({
+        "op":"subscribe", "expectedContext":w.context, "clientSubscriptionId":"watch",
+        "filter":{"topics":["workspace.presentation.v1"]}
+    });
+    let initial = request(&subscribe);
+    subscribe["acknowledgedRevision"] = initial["revision"].clone();
+    request(&subscribe);
+    // No state read or snapshot between the UI commit and the delivery.
+    let receive = || {
+        let event = events
+            .recv_timeout(std::time::Duration::from_secs(3))
+            .unwrap();
+        assert_eq!(event["windowId"], "main");
+        assert_eq!(event["surfaceId"], token);
+        let frame = &event["data"];
+        assert_eq!(frame["subscriptionId"], initial["subscriptionId"]);
+        request(&json!({
+            "op":"ack", "expectedContext":w.context, "subscriptionId":frame["subscriptionId"],
+            "batchId":frame["batchId"], "part":frame["part"], "appliedRevision":frame["toRevision"]
+        }));
+        frame["changes"][0].clone()
+    };
+    f.core
+        .ui_action("main", &w.context, json!({"op":"focus","viewId":id}))
+        .unwrap();
+    assert_eq!(receive()["record"]["value"]["focusedViewId"], id);
+    let op = f
+        .core
+        .close_prepare(
+            "main",
+            "close-presentation",
+            Target::Workspace {
+                id: w.context.workspace_id.clone(),
+            },
+        )
+        .unwrap();
+    assert_eq!(receive()["scope"]["reason"], "workspaceClosing");
+    f.core
+        .close_decide("main", &op.id, op.decision_revision, "cancel")
+        .unwrap();
+    assert_eq!(receive()["scope"]["reason"], "resumed");
+}
+
+#[test]
 fn shared_state_crosses_two_real_plugin_processes_and_cleans_stopped_sources() {
     let f = Fixture::new();
     f.load().unwrap();
@@ -1903,6 +1964,354 @@ fn per_view_entry_is_validated_persisted_and_resolved_independently() {
     );
 }
 #[test]
+fn asynchronous_busy_updates_only_notify_real_changes() {
+    let f = v2_fixture();
+    let w = f.open("metadata");
+    let (id, _) = page(&f, &w.context, "main", "/changes", None);
+    let instance = f.core.ui_state().workspaces[&w.context.workspace_id].views[0]
+        .plugin_instance_id
+        .clone();
+    let notifications = Arc::new(AtomicUsize::new(0));
+    let observed = notifications.clone();
+    f.core.set_listener(Arc::new(move |name, _| {
+        if name == "workspaces-changed" {
+            observed.fetch_add(1, Ordering::Relaxed);
+        }
+    }));
+    for (busy, count) in [(false, 0), (true, 1), (true, 1), (false, 2)] {
+        let update = json!({"viewId":id,"metadata":{"busy":busy}});
+        f.core
+            .ui_process_update("test.ui", &instance, &update)
+            .unwrap();
+        assert_eq!(notifications.load(Ordering::Relaxed), count);
+    }
+}
+
+#[test]
+fn asynchronous_busy_updates_survive_inflight_metadata_replies() {
+    let f = v2_fixture();
+    let w = f.open("metadata-order");
+    for method in ["ui.event", "ui.getView", "ui.beforeClose"] {
+        let opened = f
+            .core
+            .ui_action(
+                "main",
+                &w.context,
+                json!({
+                    "op":"open", "key":"test.ui:editor", "resourceKey":method, "requestId":method,
+                    "params":{"interleaveBusy":method}
+                }),
+            )
+            .unwrap();
+        let id = opened["viewId"].as_str().unwrap();
+        let view = || {
+            f.core.ui_state().workspaces[&w.context.workspace_id]
+                .views
+                .iter()
+                .find(|v| v.id == id)
+                .unwrap()
+                .clone()
+        };
+        let mount = f.core.ui_attach("main", id).unwrap();
+        let token = mount["surfaceId"].as_str().unwrap();
+        f.core.ui_surface_ready("main", token).unwrap();
+        if method == "ui.getView" {
+            assert_eq!(mount["view"]["busy"], true);
+        } else if method == "ui.event" {
+            f.core
+                .ui_event("main", token, json!({"text":"draft"}))
+                .unwrap();
+            assert!(view().dirty, "non-busy fields must still be committed");
+        } else if method == "ui.beforeClose" {
+            let plan = f
+                .core
+                .ui_close_prepare("main", vec![], Some(id.into()))
+                .unwrap();
+            assert!(plan["dirty"].as_array().unwrap().is_empty());
+            assert!(
+                !view().busy,
+                "a frozen push must not change the close decision"
+            );
+            f.finish(&plan, "cancel").unwrap();
+        }
+        assert!(view().busy, "lost asynchronous busy during {method}");
+    }
+}
+
+#[test]
+fn frozen_busy_updates_preserve_close_checks_and_resume_after_host_loss() {
+    let f = v2_fixture();
+    let w = f.open("frozen-metadata");
+    let (id, _) = page(&f, &w.context, "main", "/freeze", None);
+    let view = || {
+        f.core.ui_state().workspaces[&w.context.workspace_id]
+            .views
+            .iter()
+            .find(|v| v.id == id)
+            .unwrap()
+            .clone()
+    };
+    let instance = view().plugin_instance_id;
+    let push = |metadata: Value| {
+        f.core.ui_process_update(
+            "test.ui",
+            &instance,
+            &json!({"viewId":id,"metadata":metadata}),
+        )
+    };
+    let prepare = || {
+        f.core
+            .ui_close_prepare("main", vec![], Some(id.clone()))
+            .unwrap()
+    };
+
+    let plan = prepare();
+    for invalid in [
+        json!({"busy":true,"dirty":true}),
+        json!({"busy":1}),
+        json!({"title":"changed"}),
+    ] {
+        assert!(push(invalid).is_err());
+    }
+    assert_eq!(push(json!({"busy":true})).unwrap()["accepted"], true);
+    assert!(!view().busy && !view().dirty);
+    // This recheck starts after the push and reports idle. Cancelling must not resurrect it.
+    let result = f
+        .core
+        .ui_close_poll("main", plan["token"].as_str().unwrap(), true)
+        .unwrap();
+    assert!(result["waiting"].as_array().unwrap().is_empty());
+    f.finish(&plan, "cancel").unwrap();
+    assert!(!view().busy);
+
+    let plan = prepare();
+    for busy in [true, false] {
+        push(json!({"busy":busy})).unwrap();
+        assert!(!view().busy);
+    }
+    f.finish(&plan, "cancel").unwrap();
+    assert!(!view().busy);
+
+    let _plan = prepare();
+    push(json!({"busy":true})).unwrap();
+    f.core.close_host_lost("main");
+    assert!(view().busy);
+
+    let plan = prepare();
+    push(json!({"busy":true})).unwrap();
+    f.finish(&plan, "discard").unwrap();
+    assert!(push(json!({"busy":false})).is_err());
+}
+
+#[test]
+fn private_view_changes_are_versioned_directed_and_retried_until_the_matching_ack() {
+    use sodeck::component_ui::dispatch;
+    use std::time::Duration;
+    let f = changes_fixture();
+    let w = f.open("notify");
+    let (id, token) = page(&f, &w.context, "main", "/watch", None);
+    let (send, events) = std::sync::mpsc::channel();
+    f.core.set_listener(Arc::new(move |name, event| {
+        if matches!(name, "component-view-changed" | "workspaces-changed") {
+            let _ = send.send(event);
+        }
+    }));
+    assert_eq!(
+        f.core.ui_read("main", &token, json!({})).unwrap()["observe"],
+        true
+    );
+    let notify = |revision: &str, context: Value| {
+        f.core.ui_event("main",&token,json!({
+        "rpc":"ui.changed","params":{"viewId":id,"expectedContext":context,"revision":revision}
+    })).unwrap()
+    };
+    let send = |revision: &str| {
+        assert_eq!(
+            notify(revision, json!(w.context)),
+            json!({"accepted":true,"revision":revision})
+        )
+    };
+    let receive = |revision: &str| {
+        let message = events.recv_timeout(Duration::from_secs(3)).unwrap();
+        assert_eq!(
+            message,
+            json!({"windowId":"main","surfaceId":token,"viewId":id,"context":w.context,"revision":revision})
+        );
+        message
+    };
+    for invalid in ["", "-1", "+1", "00", "18446744073709551616"] {
+        assert_eq!(
+            notify(invalid, json!(w.context))["rpcError"]["code"],
+            -32602
+        );
+    }
+    let mut stale = w.context.clone();
+    stale.connection_id.push('x');
+    assert_eq!(
+        notify("1", json!(stale))["rpcError"]["data"]["code"],
+        "staleContext"
+    );
+    let first = "9007199254740993";
+    let second = "18446744073709551615";
+    send(first);
+    let old = receive(first);
+    receive(first);
+    send(second);
+    let current = receive(second);
+    let ack = |window, payload| dispatch(&f.core, window, "viewChangedAck", payload);
+    assert!(ack("wrong", current.clone()).is_err());
+    for (name, value) in [
+        ("viewId", json!("other")),
+        ("surfaceId", json!("other")),
+        ("context", json!(stale)),
+    ] {
+        let mut wrong = current.clone();
+        wrong[name] = value;
+        assert!(ack("main", wrong).is_err());
+    }
+    ack("main", old).unwrap();
+    receive(second);
+    ack("main", current.clone()).unwrap();
+    ack("main", current).unwrap();
+    send(first);
+    send(second);
+    assert!(events.recv_timeout(Duration::from_millis(1100)).is_err());
+}
+
+fn changes_fixture() -> Fixture {
+    let f = Fixture::new();
+    let path = f.plugin.join("plugin.json");
+    let mut manifest: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    manifest["apiVersion"] = json!("2.5");
+    fs::write(&path, manifest.to_string()).unwrap();
+    fs::write(f.plugin.join("mode"), "view-changes").unwrap();
+    f.load().unwrap();
+    f
+}
+
+#[test]
+fn private_view_changes_follow_the_active_surface_through_freeze_rollback_move_and_remount() {
+    use sodeck::component_ui::dispatch;
+    use sodeck::workbench_move::{Destination, Scope};
+    use std::time::Duration;
+    let f = changes_fixture();
+    let w = f.open("observe");
+    let (id, original) = page(&f, &w.context, "main", "/changes", None);
+    let (_, control) = page(&f, &w.context, "main", "/control", None);
+    let (tx, events) = std::sync::mpsc::channel();
+    f.core.set_listener(Arc::new(move |name, event| {
+        if name == "component-view-changed" {
+            let _ = tx.send(event);
+        }
+    }));
+    let observed = |window: &str, token: &str| {
+        f.core
+            .ui_read(window, token, json!({"observe":true}))
+            .unwrap()["observe"]
+            == true
+    };
+    let notify = |revision: &str| {
+        let response = f
+            .core
+            .ui_event(
+                "main",
+                &control,
+                json!({"rpc":"ui.changed","params":{
+                    "viewId":id,"expectedContext":w.context,"revision":revision
+                }}),
+            )
+            .unwrap();
+        assert_eq!(response["accepted"], true);
+    };
+    let receive = |window: &str, token: &str, revision: &str| {
+        let message = events.recv_timeout(Duration::from_secs(3)).unwrap();
+        assert_eq!(
+            message,
+            json!({"windowId":window,"surfaceId":token,"viewId":id,"context":w.context,"revision":revision})
+        );
+        message
+    };
+    let start = |request: &str, register| {
+        f.core
+            .prepare_workbench_move(
+                "main",
+                &w.context.workspace_id,
+                "child",
+                0,
+                request.to_owned(),
+                register,
+                Scope::View { id: id.clone() },
+                Destination::default(),
+            )
+            .unwrap()
+    };
+    let attach = || {
+        let mount = f.core.ui_attach("child", &id).unwrap();
+        assert_eq!(mount["capabilities"]["viewChanged"], true);
+        let token = mount["surfaceId"].as_str().unwrap().to_owned();
+        assert!(!observed("child", &token));
+        f.core.ui_surface_ready("child", &token).unwrap();
+        token
+    };
+    let plan = f
+        .core
+        .ui_close_prepare("main", vec![], Some(id.clone()))
+        .unwrap();
+    assert!(!observed("main", &original));
+    notify("1");
+    f.finish(&plan, "cancel").unwrap();
+    assert!(observed("main", &original));
+
+    let m = start("cancel-move", true);
+    f.core.workspace_state().ready("child").unwrap();
+    let candidate = attach();
+    assert!(!observed("child", &candidate));
+    assert!(observed("main", &original));
+    notify("2");
+    let old = receive("main", &original, "2");
+    dispatch(&f.core, "main", "viewChangedAck", old.clone()).unwrap();
+    f.core.begin_transfer_drain(&m).unwrap();
+    f.core.transfer_drained("main", &m.token).unwrap();
+    assert!(!observed("main", &original));
+    notify("3");
+    let restored = attach();
+    assert!(!observed("child", &restored));
+    f.core.cancel_workbench_move(&m);
+    assert!(observed("main", &original));
+    assert!(f.core.ui_read("child", &restored, json!({})).is_err());
+    notify("4");
+    dispatch(
+        &f.core,
+        "main",
+        "viewChangedAck",
+        receive("main", &original, "4"),
+    )
+    .unwrap();
+
+    let m = start("commit-move", false);
+    finish_transfer(&f, &m, std::slice::from_ref(&id));
+    let moved = f.core.ui_state().mounted_surface(&id, "child").unwrap();
+    assert!(observed("child", &moved));
+    assert!(dispatch(&f.core, "main", "viewChangedAck", old).is_err());
+    notify("5");
+    let pending = receive("child", &moved, "5");
+    f.core.ui_detach("child", &moved);
+    notify("6");
+    let remounted = attach();
+    assert!(observed("child", &remounted));
+    assert!(dispatch(&f.core, "child", "viewChangedAck", pending).is_err());
+    notify("7");
+    dispatch(
+        &f.core,
+        "child",
+        "viewChangedAck",
+        receive("child", &remounted, "7"),
+    )
+    .unwrap();
+    assert!(events.recv_timeout(Duration::from_millis(350)).is_err());
+}
+
+#[test]
 fn ui_read_bounds_local_pages_and_fences_detached_replies() {
     let f = v2_fixture();
     let w = f.open("read");
@@ -1920,6 +2329,21 @@ fn ui_read_bounds_local_pages_and_fences_detached_replies() {
         (v.title.clone(), v.dirty)
     };
     let title = metadata().0;
+    assert!(f
+        .core
+        .ui_read("main", &token, json!({"observe":true}))
+        .unwrap()["observe"]
+        .is_null());
+    let old = f
+        .core
+        .ui_event(
+            "main",
+            &token,
+            json!({"rpc":"ui.changed",
+        "params":{"viewId":id,"expectedContext":w.context,"revision":"1"}}),
+        )
+        .unwrap();
+    assert!(old["rpcError"].is_object());
     assert_eq!(
         f.core
             .ui_read("main", &token, json!({"op":"window"}))

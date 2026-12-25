@@ -43,6 +43,50 @@ fn defaults_and_legacy_preferences_never_enable_network() {
 }
 
 #[test]
+fn waiting_follows_visibility_hourly_limit_and_server_backoff() {
+    let (_root, core) = setup();
+    let now = crate::core::now();
+    let mono = Instant::now();
+    assert_eq!(core.weather.next_wait(now, mono), None);
+    core.set_weather_ambience_enabled(true).unwrap();
+    core.weather.set_visible(true);
+    assert_eq!(core.weather.next_wait(now, mono), Some(Duration::ZERO));
+    let (epoch, _) = core.weather.begin(now, mono).unwrap();
+    assert_eq!(core.weather.next_wait(now, mono), None);
+    core.weather
+        .finish(epoch, Err(provider::Failure::new("test")));
+    let at = mono + Duration::from_millis(HOUR - 50);
+    assert_eq!(
+        core.weather.next_wait(now + HOUR - 50, at),
+        Some(Duration::from_millis(50))
+    );
+    core.weather.state.lock().unwrap().cache.not_before = now + HOUR + 300;
+    assert_eq!(
+        core.weather.next_wait(now + HOUR - 50, at),
+        Some(Duration::from_millis(350))
+    );
+    core.weather.set_visible(false);
+    assert_eq!(core.weather.next_wait(now, mono), None);
+}
+
+#[test]
+fn no_attempt_yet_still_honors_backoff_and_direct_shutdown() {
+    let (_root, core) = setup();
+    let now = crate::core::now();
+    let mono = Instant::now();
+    core.set_weather_ambience_enabled(true).unwrap();
+    core.weather.set_visible(true);
+    core.weather.state.lock().unwrap().cache.not_before = now + 60000;
+    assert!(core.weather.begin(now, mono).is_none());
+    assert_eq!(
+        core.weather.next_wait(now, mono),
+        Some(Duration::from_secs(60))
+    );
+    core.shutdown().unwrap();
+    assert_eq!(core.weather.next_wait(now + 60000, mono), None);
+}
+
+#[test]
 fn one_attempt_per_hour_even_after_failure_and_reopen() {
     let (root, core) = setup();
     let now = crate::core::now();

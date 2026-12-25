@@ -52,6 +52,7 @@ export class ConnectionsUi {
     },{signal:this.events.signal});
   }
   async refresh(): Promise<void> {
+    if(this.events.signal.aborted)return;
     if (this.refreshing) { this.again = true; return this.refreshing; }
     this.refreshing = (async () => { do { this.again = false; this.apply(await this.call<ConnectionView[]>("connection", { command: { op: "snapshot" } })); } while (this.again); })().finally(() => { this.refreshing = undefined; });
     return this.refreshing;
@@ -103,6 +104,7 @@ export class ConnectionsUi {
     }
   }
   private apply(views: ConnectionView[]) {
+    if(this.events.signal.aborted)return;
     const previous = this.views;
     this.dismissed = new Set([...this.dismissed].filter(id => views.some(v => v.question?.id === id)));
     this.views = views; this.disconnection.apply(views); this.update(views);
@@ -184,6 +186,6 @@ export class ConnectionsUi {
     }));
     document.body.append(node); node.showModal();enterMotion(node); node.querySelector<HTMLElement>("input,button")?.focus();
   }
-  dispose(){this.disconnection.dispose();this.stopLocale();this.events.abort();this.closePrompt();this.progress.remove();this.intents.clear();}
+  dispose(){this.again=false;this.disconnection.dispose();this.stopLocale();this.events.abort();this.closePrompt();this.progress.remove();this.intents.clear();}
 
 }

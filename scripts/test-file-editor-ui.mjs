@@ -172,7 +172,11 @@ try{
  await page.route(url+'editor-page.html',route=>route.fulfill({contentType:'text/html',body:`<!doctype html><html lang="en"><head><meta charset="utf-8"><link rel="stylesheet" href="/file-editor/editor.css"></head><body><main id="root"></main><script type="module">
  import {mountRemoteFileEditor} from '/file-editor/index.js';
  const bytes=new TextEncoder().encode('server { # 中文 Save 导出草稿 \\n}\\n'),draftRef={documentId:'document',revision:'1'};
- window.requests=[];window.sodeck={locale:{preference:'en',language:'en',revision:'1'},request:async(method,params)=>{requests.push({method,params});if(params.action==='draft.describe'){await new Promise(resolve=>window.finishReading=resolve);return {path:'/etc/保存.conf',size:bytes.length,draftRef};}if(params.action==='draft.chunk')return {draftRef,data:Array.from(bytes)};if(params.action==='save.status')return {state:'idle'};return {};},prepared(){queueMicrotask(()=>dispatchEvent(new CustomEvent('sodeck:surfaceReady')));},flushed(){}};
+ window.requests=[];window.sodeck={locale:{preference:'en',language:'en',revision:'1'},request:async(method,params)=>{requests.push({method,params});if(params.action==='draft.describe'){await new Promise(resolve=>window.finishReading=resolve);return {path:'/etc/保存.conf',size:bytes.length,draftRef};}if(params.action==='draft.chunk')return {draftRef,data:Array.from(bytes)};if(params.action==='save.status'){
+   if(!params.requestId)return {state:'running',request:{requestId:'original'}};
+   if(window.jobState==='unreachable')throw new Error('lost receipt');
+   return {state:window.jobState||'running'};
+ }return {};},prepared(){queueMicrotask(()=>dispatchEvent(new CustomEvent('sodeck:surfaceReady')));},flushed(){}};
  const mount={readOnly:false,context:{workspaceId:'w',serverId:'s',connectionId:'c',generation:1},data:{fileId:'file',path:'/etc/保存.conf'},tokens:{panel:'#ffffff',text:'#263044',muted:'#64748b','color-scheme':'light'},settings:{pageId:'editor',definitionToken:'settings',revision:'1',values:{font:{source:'local',family:'monospace'},fontSize:14,lineHeight:1.5,wordWrap:false,tabSize:4}}};
  window.pageEditor=mountRemoteFileEditor({root:document.querySelector('#root'),mount});
  window.changeLanguage=language=>{sodeck.locale={preference:language,language,revision:String(Number(sodeck.locale.revision)+1)};document.documentElement.lang=language;dispatchEvent(new CustomEvent('sodeck:localeChanged',{detail:{locale:sodeck.locale}}));};
@@ -195,6 +199,18 @@ try{
  assert.match(await page.evaluate(()=>realEditor.value()),/中文 Save 导出草稿/,'File content is preserved verbatim');
  await page.evaluate(()=>changeLanguage('en'));assert.equal(await page.getByRole('button',{name:'Export draft',exact:true}).count(),1);
  assert.equal(await page.evaluate(()=>requests.filter(r=>r.params.action==='draft.describe').length),1,'Language switches do not reload the document');
+ const countAction=action=>page.evaluate(action=>requests.filter(r=>r.params.action===action).length,action);
+ await page.waitForFunction(()=>requests.filter(r=>r.params.action==='save.status'&&r.params.requestId==='original').length>=3);
+ assert.equal(await countAction('editorState'),1,'A stable pending receipt updates the tab only once');
+ await page.evaluate(()=>window.jobState='unreachable');
+ const attempts=await countAction('save.status');
+ await page.waitForFunction(n=>requests.filter(r=>r.params.action==='save.status').length>=n+2,attempts);
+ assert.equal(await countAction('error'),1,'Repeating the same read failure does not re-report the error');
+ await page.evaluate(()=>window.jobState='committing');
+ await page.waitForFunction(()=>requests.filter(r=>r.params.action==='editorState').length===2);
+ await page.evaluate(()=>window.jobState='committed');
+ await page.waitForFunction(()=>requests.filter(r=>r.params.action==='editorState').length===3);
+ assert.equal(await countAction('save'),0,'Recovering a receipt never resubmits the save');
  await page.evaluate(()=>dispatchEvent(new CustomEvent('sodeck:connectionChanged',{detail:{connected:false,connectionEnded:true,workspaceConnected:true}})));
  const originalHistory=await page.evaluate(()=>realEditor.value());
  await page.evaluate(()=>{dispatchEvent(new CustomEvent('sodeck:transferCancelled'));realEditor.focus();});

@@ -83,7 +83,12 @@ try{
  await page.addScriptTag({url:origin+'/__dom.js'});
  await page.evaluate(()=>{window.sodeck.prepared=()=>{};});
  await page.addScriptTag({url:origin+'/plugins/network-proxy/ui/view.js'});
- await page.evaluate(()=>dispatchEvent(new CustomEvent('sodeck:mount',{detail:{context:{serverId:'server'},visible:false,readOnly:false,data:{draft:{id:'draft',revision:0,name:'中文 draft',type:'tcpForward',bind:{host:'127.0.0.1',port:0},target:{host:'db.internal',port:80}},catalog:{rules:[],total:0}},tokens:{}}})));
+ await page.evaluate(()=>{
+  const data={revision:'1',changeRevision:'1',draft:{id:'draft',revision:0,name:'中文 draft',type:'tcpForward',bind:{host:'127.0.0.1',port:0},target:{host:'db.internal',port:80}},catalog:{rules:[],total:0}};
+  sodeck.request=async (method,p)=>method==='read'?{unchanged:true,revision:'1',changeRevision:'1'}:{...data,draft:p.rule};
+  dispatchEvent(new CustomEvent('sodeck:mount',{detail:{context:{serverId:'server'},visible:true,readOnly:false,capabilities:{viewRead:true,viewChanged:true},data,tokens:{}}}));
+  dispatchEvent(new CustomEvent('sodeck:surfaceReady'));
+ });
  await page.getByText('New tunnel',{exact:true}).waitFor();
  await page.locator('[name="name"]').fill('Do not translate 中文');
  await page.evaluate(()=>{window.networkInput=document.querySelector('[name="name"]');networkInput.setSelectionRange(2,6);});

@@ -1,4 +1,5 @@
 import {fixtureBinary} from './cargo-fixture.mjs';
+import {forwardCloseEvent} from './fixtures/events.js';
 import {pluginUiFile,fixtureError} from './plugin-ui-fixture.mjs';
 import {completedAction} from './component-command-fixture.mjs';
 // Shipped network plugin UI, actual core service, and isolated OpenSSH.
@@ -7,13 +8,23 @@ import fs from 'node:fs';import os from 'node:os';import path from 'node:path';i
 import {spawn,spawnSync} from 'node:child_process';import {createServer} from 'vite';import {chromium} from 'playwright';
 const build=spawnSync('cargo',['build','--manifest-path','src-tauri/Cargo.toml','--features','test-fixtures','--locked','--bin','catalog-fixture'],{stdio:'inherit',windowsHide:true});if(build.status!==0)throw new Error('Fixture build failed');
 const data=fs.mkdtempSync(path.join(os.tmpdir(),'sodeck-network-ui-'));
-const child=spawn(fixtureBinary('catalog-fixture'),[data],{stdio:['pipe','pipe','inherit'],windowsHide:true});
+const child=spawn(fixtureBinary('catalog-fixture'),[data],{stdio:['pipe','pipe','inherit'],windowsHide:true,env:{...process.env,SODECK_TEST_CLOSE_EVENTS:'1',SODECK_TEST_VIEW_EVENTS:'1'}});
+let page;
 const pending=[],errors=[],actions=[];let clipboard='';child.on('exit',()=>{for(const p of pending.splice(0))p.reject(new Error('Core fixture exited'));});
-readline.createInterface({input:child.stdout}).on('line',line=>{const r=JSON.parse(line),p=pending.shift();if(!p)throw new Error('Unexpected fixture response');r.error?p.reject(fixtureError(r.error)):p.resolve(r.value);});
+readline.createInterface({input:child.stdout}).on('line',line=>{
+  const r=JSON.parse(line);
+  if(r.event==='component-view-changed'){
+    if(page&&!page.isClosed())void page.evaluate(({event,payload})=>window.emitTestEvent(event,payload),r).catch(e=>{if(!page.isClosed())errors.push(String(e));});
+    return;
+  }
+  if(forwardCloseEvent(r,page?[page]:[]))return;
+  const p=pending.shift();if(!p)throw new Error('Unexpected fixture response');
+  r.error?p.reject(fixtureError(r.error)):p.resolve(r.value);
+});
 const call=(command,args={})=>new Promise((resolve,reject)=>{pending.push({resolve,reject});child.stdin.write(JSON.stringify({command,args})+'\n');});
 const service=net.createServer(socket=>socket.pipe(socket));await new Promise(r=>service.listen(0,'127.0.0.1',r));
 const vite=await createServer({server:{host:'127.0.0.1',port:0}});await vite.listen();const url=vite.resolvedUrls.local[0];const browser=await chromium.launch({headless:true});
-const page=await browser.newPage({viewport:{width:1180,height:760}});page.on('pageerror',e=>errors.push(String(e)));
+page=await browser.newPage({viewport:{width:1180,height:760}});page.on('pageerror',e=>errors.push(String(e)));
 await page.exposeBinding('testInvoke',(_,command,args={})=>{if(command==='clipboard_text'){clipboard=args.text;return null;}if(command==='component_ui'&&args.operation==='event')actions.push(args.args);return call(command,{...args,window:'main'});});
 await page.route(url+'__plugin__/**',route=>{const relative=new URL(route.request().url()).pathname.split('/').slice(3).join('/');return route.fulfill({contentType:{'.js':'text/javascript','.css':'text/css','.html':'text/html','.svg':'image/svg+xml'}[path.extname(relative)]||'application/octet-stream',body:fs.readFileSync(pluginUiFile(process.env.SODECK_TEST_NETWORK_PLUGIN,relative))});});
 await page.route(url+'__fixture_events.js',route=>route.fulfill({contentType:'text/javascript',body:fs.readFileSync('scripts/fixtures/events.js')}));
@@ -34,11 +45,17 @@ try{
  const scroll=await editor.locator('.scroll').evaluate(el=>({scroll:el.scrollHeight,client:el.clientHeight,top:el.scrollTop}));assert(scroll.scroll>scroll.client&&scroll.top>0);assert(await editor.getByRole('button',{name:'保存',exact:true}).isVisible());
  fs.mkdirSync('artifacts/network-ui',{recursive:true});await page.screenshot({path:'artifacts/network-ui/editor-narrow.png'});
  await editor.getByRole('button',{name:'保存',exact:true}).click();await editor.locator('form').waitFor({state:'detached'});await page.setViewportSize({width:1180,height:760});
- const instrument=()=>sidebar.locator('#app').evaluate(()=>{window.refreshes=0;const request=sodeck.request;sodeck.request=async(method,params)=>{const result=await request(method,params);if(method==='event'&&params.action==='snapshot')window.refreshes++;return result;};});
+ const instrument=()=>sidebar.locator('#app').evaluate(()=>{window.refreshes=0;const request=sodeck.request;sodeck.request=async(method,params)=>{const result=await request(method,params);if(method==='read'&&params.action==='snapshot')window.refreshes++;return result;};});
  await instrument();
- const cycles=async()=>{const before=await sidebar.locator('#app').evaluate(()=>window.refreshes);try{await wait(()=>sidebar.locator('#app').evaluate((el,n)=>window.refreshes>=n+2,before));}catch(e){console.log({refreshes:await sidebar.locator('#app').evaluate(()=>window.refreshes),error:await sidebar.locator('#error').textContent(),actions:actions.slice(-5)});throw e;}};
+ const cycles=async()=>{
+   const before=await sidebar.locator('#app').evaluate(()=>{window.dispatchEvent(new CustomEvent('sodeck:resumed'));return window.refreshes;});
+   await wait(()=>sidebar.locator('#app').evaluate((el,n)=>window.refreshes>n,before));
+ };
  const listRow=sidebar.getByRole('button',{name:'应用服务',exact:true});
  await listRow.focus();await listRow.evaluate(el=>window.stableRow=el);await cycles();
+ const idle=await sidebar.locator('#app').evaluate(()=>window.refreshes);
+ await new Promise(resolve=>setTimeout(resolve,1700));
+ assert.equal(await sidebar.locator('#app').evaluate(()=>window.refreshes),idle,'An idle manager makes no repeated reads');
  assert(await listRow.evaluate(el=>el===window.stableRow&&el===document.activeElement),'List row identity and focus survive real refreshes');
  assert.equal(await sidebar.getByRole('button',{name:'上一页规则',exact:true}).count(),1);
  if(await listRow.getAttribute('aria-expanded')!=='true')await listRow.click();assert.equal(await sidebar.getByRole('button',{name:'启动',exact:true}).isEnabled(),true);await sidebar.getByRole('button',{name:'启动',exact:true}).click();await sidebar.getByRole('button',{name:'停止',exact:true}).waitFor();
@@ -71,7 +88,7 @@ try{
  };
  // Existing manager, cross-page reveal and one retained draft share the real service.
  await sidebar.locator('#app').evaluate(async()=>{
-   const snapshot=await sodeck.request('event',{action:'snapshot'}),serverId=snapshot.catalog.rules[0].rule.serverId;
+   const snapshot=await sodeck.request('read',{action:'snapshot'}),serverId=snapshot.catalog.rules[0].rule.serverId;
    for(let i=0;i<20;i++){
      const rule={id:'navigation-'+i,serverId,revision:0,name:'导航 '+i,type:'socks5',bind:{host:'127.0.0.1',port:0}};
      const edit=await sodeck.request('event',{action:'edit.begin',rule});
@@ -82,7 +99,7 @@ try{
  await sidebar.locator(`[data-select="${firstId}"]`).getByRole('button',{name:'编辑',exact:true}).click();
  await editor.locator('input[name=name]').fill('未保存的修改');await cycles();
  const originalInput=editor.locator('input[name=name]');await originalInput.evaluate(el=>window.stableInput=el);await cycles();
- assert(await originalInput.evaluate(el=>el===window.stableInput&&el===document.activeElement),'Editing input survives polling');
+ assert(await originalInput.evaluate(el=>el===window.stableInput&&el===document.activeElement),'Editing input survives reconciliation');
  await page.evaluate(()=>{void manager.exit();});await page.locator('.component-close-dialog').getByRole('button',{name:'取消',exact:true}).click();await page.locator('.component-close-dialog').waitFor({state:'detached'});
  assert.equal(await originalInput.inputValue(),'未保存的修改');await echo();
  await revealRule('navigation-19','last-rule');assert.equal(await sidebar.locator('form').count(),0);assert.equal(await sidebar.locator('.detail').count(),1);
@@ -101,15 +118,24 @@ try{
  await sidebar.getByRole('button',{name:'删除规则',exact:true}).click();await sidebar.getByRole('button',{name:'确认删除',exact:true}).click();await sidebar.getByText('连接远端网络',{exact:true}).waitFor();
  await sidebar.getByRole('button',{name:'新建',exact:true}).click();await editor.locator('input[name=port]').waitFor();assert.equal(await editor.locator('input[name=port]').inputValue(),'2080');assert(!await editor.locator('input[name=auto]').isChecked());assert.equal(await editor.locator('input[name=host]').count(),0);
  await editor.locator('input[name=name]').fill('SOCKS 检查');await editor.locator('input[name=auto]').check();await editor.getByRole('button',{name:'保存',exact:true}).click();await editor.locator('form').waitFor({state:'detached'});
- await sidebar.getByRole('button',{name:'启动',exact:true}).click();await sidebar.getByRole('button',{name:'停止',exact:true}).waitFor();await sidebar.getByRole('textbox',{name:'检查主机',exact:true}).fill('typed.example');await cycles();
+ await sidebar.getByRole('button',{name:'启动',exact:true}).click();
+ // Starting listeners can already be stopped. Wait for the live notification
+ // before using this listener's identity in the diagnostic fixture.
+ await sidebar.getByText('本机入口已监听',{exact:true}).waitFor();
+ await sidebar.getByRole('textbox',{name:'检查主机',exact:true}).fill('typed.example');await cycles();
  assert.equal(await sidebar.getByRole('textbox',{name:'检查主机',exact:true}).inputValue(),'typed.example');assert(await sidebar.getByRole('textbox',{name:'检查主机',exact:true}).evaluate(el=>el===document.activeElement));
- // Render a structured failure through the shipped manager; remote rejection is covered separately.
- await sidebar.locator('#app').evaluate(async()=>{
-   const data=await sodeck.request('event',{action:'snapshot'}),catalog=data.catalog,row=catalog.rules[0];
-   row.rule.type='tcpForward';row.rule.target={host:'127.0.0.1',port:8080};row.run.rule=structuredClone(row.rule);row.run.lastError=null;
-   catalog.checks[row.rule.id]={listenerId:row.run.snapshot.listenerId,checking:false,ok:false,observedAt:Date.now(),target:row.rule.target,failure:{code:'forwardingDenied',stage:'targetConnect',message:'SSH 服务器拒绝端口转发',hint:'请检查 AllowTcpForwarding、DisableForwarding、PermitOpen 或登录密钥限制。',diagnostic:'Failed to open channel (AdministrativelyProhibited) <untrusted>'}};
-   const request=sodeck.request;sodeck.request=(method,p)=>method==='event'&&p.action==='snapshot'?Promise.resolve({catalog}).then(data=>{window.refreshes++;return data;}):request(method,p);
- });
+ // Overlay only the structured failure. Keep observing the actual listener
+ // and its revision on every read. Remote rejection is covered separately.
+ await sidebar.locator('#app').evaluate(()=>{
+   const request=sodeck.request,observedAt=Date.now();
+   sodeck.request=async(method,p)=>{
+     if(method!=='read'||p.action!=='snapshot'||p.cursor)return request(method,p);
+     const data=await request(method,{action:'snapshot'}),{catalog}=data,row=catalog.rules[0];
+     row.rule.type='tcpForward';row.rule.target={host:'127.0.0.1',port:8080};row.run.rule=structuredClone(row.rule);
+     catalog.checks[row.rule.id]={listenerId:row.run.snapshot.listenerId,checking:false,ok:false,observedAt,target:row.rule.target,failure:{code:'forwardingDenied',stage:'targetConnect',message:'SSH 服务器拒绝端口转发',hint:'请检查 AllowTcpForwarding、DisableForwarding、PermitOpen 或登录密钥限制。',diagnostic:'Failed to open channel (AdministrativelyProhibited) <untrusted>'}};
+     return data;
+   };
+ });await cycles();
  await sidebar.getByText('SSH 服务器拒绝端口转发',{exact:true}).waitFor();assert.equal(await sidebar.getByText('本机入口已监听',{exact:true}).count(),1);
  assert.equal(await sidebar.locator('.client-failure').count(),0);assert(await sidebar.getByRole('button',{name:'停止',exact:true}).isEnabled());
  const diagnostic=sidebar.getByText('诊断详情',{exact:true});assert(!await diagnostic.evaluate(el=>el.parentElement.open));await diagnostic.click();await diagnostic.focus();await cycles();

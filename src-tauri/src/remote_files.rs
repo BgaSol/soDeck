@@ -6,11 +6,11 @@ use russh_sftp::{
 };
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use std::time::Duration;
 use std::{
     collections::{HashMap, VecDeque},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
-    time::Duration,
 };
 use tokio::io::AsyncWriteExt;
 use tokio_util::sync::CancellationToken;
@@ -141,15 +141,11 @@ impl Files {
             r.operations.cancel_pending();
             let resource = r.clone();
             tauri::async_runtime::spawn(async move {
-                while resource.tasks.active() != 0 {
-                    tokio::time::sleep(Duration::from_millis(10)).await;
-                }
+                resource.tasks.idle().await;
                 *resource.state.lock().await = State::default();
                 resource.operations.end_connection().await;
                 resource.transports.close();
-                while !resource.transports.finished() {
-                    tokio::time::sleep(Duration::from_millis(10)).await;
-                }
+                resource.transports.idle().await;
                 resource.remote_done.cancel();
             });
         }
@@ -195,16 +191,12 @@ impl Resource {
         self.operations.cancel_pending();
         let resource = self.clone();
         tauri::async_runtime::spawn(async move {
-            while !resource.tasks.finished() {
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
+            resource.tasks.idle().await;
             *resource.state.lock().await = State::default();
             *resource.editor.lock().unwrap() = editor::Editor::default();
             resource.operations.clear().await;
             resource.transports.close();
-            while !resource.transports.finished() {
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
+            resource.transports.idle().await;
             resource.done.cancel();
         });
     }

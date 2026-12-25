@@ -3,8 +3,11 @@ use std::time::{Duration, Instant};
 
 impl AppCore {
     fn close_handed_off(&self, id: &str) -> bool {
-        if self.operation(id).adopted_by.is_some() || self.operation(id).phase.terminal() {
-            self.close_mutate(id, |o| o.working = false);
+        let op = self.operation(id);
+        if op.adopted_by.is_some() || op.phase.terminal() {
+            if op.working {
+                self.close_mutate(id, |o| o.working = false);
+            }
             true
         } else {
             false
@@ -22,14 +25,17 @@ impl AppCore {
             .collect()
     }
     pub(crate) fn close_mutate(&self, id: &str, change: impl FnOnce(&mut Operation)) {
-        let progress = {
+        let (progress, restored) = {
             let mut ui = self.ui_state();
             let op = ui.lifecycle.operations.get_mut(id).unwrap();
             let before = (op.phase, op.error.clone());
             change(op);
             op.revision += 1;
             let progress = (before!=(op.phase,op.error.clone())).then(||json!({"operationId":id,"target":op.target,"phase":op.phase,"error":op.error,"views":op.views}));
+            let released = !before.0.terminal() && op.phase.terminal();
+            let mut restored = Vec::new();
             if op.phase == Phase::Aborted && matches!(op.target, Target::Application { .. }) {
+                restored = ui.lifecycle.release_adopted(id);
                 // Aborted is observable only after admission has been restored
                 // in the same reservation critical section.
                 let active = ui.lifecycle.operations.values().any(|o| {
@@ -39,13 +45,19 @@ impl AppCore {
                 });
                 self.set_closing(active);
             }
+            if released {
+                ui.resume_busy_updates();
+            }
             self.sync_shared_ui_locked(&ui);
-            progress
+            (progress, restored)
         };
         if let Some(progress) = progress {
             self.log(None, "info", "关闭步骤变更", Some(progress));
         }
         self.close_changed(id);
+        for child in restored {
+            self.close_changed(&child);
+        }
     }
     pub(crate) fn close_abort(&self, id: &str) {
         if self.operation(id).configuration_apply.is_some() {
@@ -82,17 +94,13 @@ impl AppCore {
                 && !self.operation(id).saved.contains(&v.id)
         }) {
             loop {
-                let reply = self.ui_plugin_call_observed(
+                let reply = self.ui_close_call(
                     view,
                     "ui.beforeClose",
                     Value::Null,
-                    None,
                     Duration::from_secs(5).min(deadline.saturating_duration_since(Instant::now())),
                 );
                 if let Ok(reply) = reply {
-                    let _ = self
-                        .ui_state()
-                        .update_metadata(&view.id, &reply["metadata"]);
                     if reply["metadata"]["busy"] != true && !self.files.saving(&view.id) {
                         break;
                     }
@@ -123,15 +131,6 @@ impl AppCore {
                 .map(|t| t.movement.clone());
             if let Some(m) = movement {
                 self.cancel_workbench_move(&m);
-            }
-        }
-        let adopted = self.operation(id).adopted;
-        {
-            let mut ui = self.ui_state();
-            for old in adopted {
-                if let Some(o) = ui.lifecycle.operations.get_mut(&old) {
-                    o.adopted_by = None;
-                }
             }
         }
         self.close_mutate(id, |o| {
@@ -203,19 +202,13 @@ impl AppCore {
                     errors.push("组件状态检查尚未完成，请返回处理或明确放弃".into());
                     break;
                 }
-                match self.ui_plugin_call_observed(
+                if let Err(e) = self.ui_close_call(
                     view,
                     "ui.beforeClose",
                     Value::Null,
-                    None,
                     Duration::from_secs(5).min(deadline.saturating_duration_since(Instant::now())),
                 ) {
-                    Ok(reply) => {
-                        let _ = self
-                            .ui_state()
-                            .update_metadata(&view.id, &reply["metadata"]);
-                    }
-                    Err(e) => errors.push(format!("{}：{e}", view.title)),
+                    errors.push(format!("{}：{e}", view.title));
                 }
                 if self.close_handed_off(id) {
                     return;
@@ -227,13 +220,6 @@ impl AppCore {
             return;
         }
         let op = self.operation(id);
-        for (window, report) in &op.inputs {
-            if let Some(report) = report {
-                if let Some(e) = report["error"].as_str() {
-                    errors.push(format!("{window}：{e}"));
-                }
-            }
-        }
         let mut dirty: Vec<Value> = self
             .close_views(id)
             .iter()
@@ -272,6 +258,13 @@ impl AppCore {
             }
         }
         self.close_mutate(id, |o| {
+            // A host can be lost while a plugin is answering beforeClose.
+            // Review the current reports atomically with the decision revision.
+            for (window, report) in &o.inputs {
+                if let Some(error) = report.as_ref().and_then(|r| r["error"].as_str()) {
+                    errors.push(format!("{window}：{error}"));
+                }
+            }
             o.phase = Phase::Deciding;
             o.working = false;
             o.dirty = dirty;
@@ -361,17 +354,14 @@ impl AppCore {
                             self.close_mutate(id, |o| o.save_started.push(view.id.clone()));
                         }
                         self.close_mutate(id, |o| o.saving_view = Some(view.id.clone()));
-                        let mut reply = self.ui_plugin_call_observed(
+                        let mut reply = self.ui_close_call(
                             view,
                             if started { "ui.beforeClose" } else { "ui.save" },
                             Value::Null,
-                            None,
                             Duration::from_secs(5)
                                 .min(deadline.saturating_duration_since(Instant::now())),
                         )?;
                         while reply["metadata"]["busy"] == true {
-                            self.ui_state()
-                                .update_metadata(&view.id, &reply["metadata"])?;
                             if self.operation(id).adopted_by.is_some()
                                 || self.operation(id).orphaned
                             {
@@ -381,17 +371,14 @@ impl AppCore {
                                 return Err("保存仍在进行，请核对原任务结果".into());
                             }
                             std::thread::sleep(Duration::from_millis(100));
-                            reply = self.ui_plugin_call_observed(
+                            reply = self.ui_close_call(
                                 view,
                                 "ui.beforeClose",
                                 Value::Null,
-                                None,
                                 Duration::from_secs(5)
                                     .min(deadline.saturating_duration_since(Instant::now())),
                             )?;
                         }
-                        self.ui_state()
-                            .update_metadata(&view.id, &reply["metadata"])?;
                         if self.ui_state().resource_view(&view.id)?.dirty {
                             return Err("组件仍有未保存修改，请返回原页面处理".into());
                         }

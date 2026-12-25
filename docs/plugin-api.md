@@ -1,12 +1,12 @@
-# 外置插件 API 2.4
+# 外置插件 API 2.5
 
-API 2.4 随核心 2.18.0 交付；发行状态与验收范围见[版本记录](releases/v2.18.0.md)。
+API 2.5 从[核心 2.20.0](releases/v2.20.0.md)开始提供。API 2.4 随[核心 2.18.0](releases/v2.18.0.md)交付。
 
 本文定义当前核心与插件的唯一 SDK 基线。功能操作见[功能索引](README.md)，工程与打包见[开发指南](development.md)。插件是可信扩展，分进程用于生命周期与故障恢复；不声明权限列表，不引入授权或沙箱流程。
 
 ## 版本与 SDK 边界
 
-清单必须声明 version、apiVersion:"2.4"、target 和包内入口。API 使用规范 major.minor：主版本相同且核心 minor 不低于插件要求才可加载。API 1 插件停止执行，但已安装登记、启用意图、数据和更新来源保留，可在管理页升级；不加载历史 UI、能力或 RPC 适配。当前 SDK 基线为 2.4，增加连接结束与页面保留；2.3 引入统一显示语言；六插件使用同一份协议与客户端。核心仍可加载兼容的旧 2.x 插件；2.2 及更早版本保留原初始化信封，不接收新语言回调，继续显示自己的原文。采用当前 SDK 的新插件须声明 2.4，旧核心按原版本检查拒绝，不伪装成旧 API。
+清单必须声明 version、apiVersion:"2.5"、target 和包内入口。API 使用规范 major.minor：主版本相同且核心 minor 不低于插件要求才可加载。API 1 插件停止执行，但已安装登记、启用意图、数据和更新来源保留，可在管理页升级；不加载历史 UI、能力或 RPC 适配。2.5 增加[私有视图变化通知](#私有视图变化通知)，2.4 引入连接结束与页面保留，2.3 引入统一显示语言。六个插件共用协议与客户端。核心仍可加载兼容的旧 2.x 插件；2.2 及更早版本保留原初始化信封，不接收新语言回调，继续显示自己的原文。当前 SDK 构建的全部插件均须声明 2.5，包括没有发送新通知的插件。先升级核心，再独立升级插件。旧核心拒绝新包，旧插件在新核心上仍可按原方式刷新。
 
 - [plugin-protocol](../crates/plugin-protocol/src/lib.rs) 是核心与 Rust 客户端共同使用的数据契约；[Request](../crates/plugin-protocol/src/requests.rs) 定义当前控制方法、参数、Context 和错误。业务 payload、共享状态值及插件 UI data 仍由插件定义。
 - [plugin-client](../crates/plugin-client/src/lib.rs) 统一初始化、有界并发收发、命令票据和文件编辑生命周期。插件通过 `client.request(api::call::Target(api::ViewContext { ... }))` 等封闭请求入口调用服务；稳定的会话、程序、exec/process 和资源回执由关联类型解码，领域快照及插件自定内容保留 JSON。底层原始方法名发送为私有实现。初始化前或重复初始化失败，不执行业务回调。反向调用先按共享 `Callback` 校验方法、Context 与核心字段，插件业务状态机可以投影已校验的回调内容。
@@ -16,7 +16,7 @@ API 2.4 随核心 2.18.0 交付；发行状态与验收范围见[版本记录](r
 ## 清单与初始化
 
 ```json
-{"id":"example.plugin","name":"示例","version":"1.0.0","apiVersion":"2.4","target":"x86_64-pc-windows-msvc","entry":"bin/example.exe","updateSource":{"repository":"BgaSol/soDeck","tagPrefix":"plugin-example-v"}}
+{"id":"example.plugin","name":"示例","version":"1.0.0","apiVersion":"2.5","target":"x86_64-pc-windows-msvc","entry":"bin/example.exe","updateSource":{"repository":"BgaSol/soDeck","tagPrefix":"plugin-example-v"}}
 ```
 
 version 按 SemVer 校验；API 与组件版本独立。每包对应一个正式支持的平台架构，Unix 入口保留执行位。ui、commands、settings 可按实际使用声明，但它们不再分别声明 apiVersion。
@@ -63,7 +63,7 @@ API 2.4 的 UI View 定义可声明 `connectionChange: "retain" | "refresh"`，�
 
 `ui.beforeClose`、`ui.save` 继续检查输入与执行用户明确选择的草稿保存；`ui.disposeView` 仍表示最终释放。retain 页的 create/getView 不得将原 Owner 或 Context 换成当前连接。挂载和 connectionChanged 可携带 `connectionEnded:true`；`workspaceConnected` 仅表示工作区有有效连接，不授予历史页操作资格。历史页的 session.target.describe 返回原目标、disconnected、lastConnected 和空 capabilities。
 
-终端及文件编辑器使用 retain；文件目录、网络管理、系统状态、Docker 与 MCP 工具使用 refresh。新组件要求 API 2.4，旧核心按次版本检查拒绝；各组件独立构建和发行，核心包不依赖业务插件。
+终端及文件编辑器使用 retain；文件目录、网络管理、系统状态、Docker 与 MCP 工具使用 refresh。连接切换行为要求至少 API 2.4。各组件独立构建和发行，核心包不依赖业务插件。
 
 ## 插件图标
 
@@ -158,7 +158,7 @@ const {mountRemoteFileEditor} = await import('./file-editor/index.js');
 const editor = mountRemoteFileEditor({root: document.querySelector('#root'), mount});
 ```
 
-同一 iframe 只能有一个标准编辑页。SDK 接管 prepared、激活、flush、设置、主题和卸载；组件不要重复发送回执。可选 configureDownloads(bindings) 获得 path、fileId、data、event、request、message、host；返回组件原有传输对象（download/visibility/invalidate/dispose），并自行处理其任务事件和 busy。没有此接点时仍提供编辑、保存、取消保存和草稿导出。
+同一 iframe 只能有一个标准编辑页。SDK 接管 prepared、激活、flush、设置、主题和卸载，组件不要重复发送回执。可选 configureDownloads(bindings) 获得 path、fileId、data、event、request、message、host。返回的传输对象沿用 download、visibility、invalidate、dispose，可选实现 activate()、freeze(frozen) 和 connection(connected, connectionEnded)。SDK 在激活、冻结与恢复、连接变化时调用对应方法。未提供 connection 时仍在 Context 改变时调用 invalidate。任务事件和 busy 由组件处理。没有此接点时仍提供编辑、保存、取消保存和草稿导出。
 
 release.json 声明 build.fileEditor:true；设置页使用 {id,viewTypes,fileEditor:true}。打包展开 packages/file-editor/settings.json，复制 SDK 的 JS/CSS/Worker/许可证及设置字体；模板标记不进入 plugin.json。SDK 与使用插件同包更新，不另建运行时版本协商；核心 API 基线为 2.0。不依赖文件插件的 ID、目录或进程。
 
@@ -172,6 +172,10 @@ release.json 声明 build.fileEditor:true；设置页使用 {id,viewTypes,fileEd
 | `ui.createView` | 逻辑实例初始化；同 view/Context 幂等，建立插件状态及所需资源。依赖显示尺寸的资源可等页面准备后再创建。核心按当前实例与 Context 缓存结果，失败不会靠反复挂载重试创建 |
 | `ui.getView` | 读取已存在实例的显示数据；保持原 PTY/草稿/任务，不创建资源，不替代视图创建。大正文和终端输出继续走既有数据流 |
 | `ui.event`、`ui.beforeClose`、`ui.save`、`ui.disposeView` | 继续使用原业务与关闭契约；迁移期间不调用 dispose，真正关闭时才清理实例 |
+
+插件可调用 `ui.updateView({viewId,metadata})` 上报 title、dirty 或 busy。核心核对所属实例，仅在字段发生实际变化时通知工作台。普通事件和默认挂载回复必须仍属于原实例、逻辑 View 和 Context。如果在途期间有主动 busy 上报，核心忽略回复中的 busy，仍处理其他有效字段。
+
+关闭冻结期间只有单独上报布尔 busy 的更新可被接纳。核心暂存最新值，关闭或保存检查以 `ui.beforeClose` 或 `ui.save` 的实际回复为依据。成功复核 busy 会替代复核开始前的暂存值。复核期间的新上报留待取消关闭后恢复。重绑、实例替换和移除会清除旧值。`ui.updateView` 没有 Context 字段，插件须按 View 串行发送，换代后重新核对当前值。
 
 界面消息通道为 `sodeck-ui-v2`。宿主 `mount` 附带 `surfaceId`、`readOnly`、Context、数据；每次挂载取得新的输入身份。插件用 `prepared`报告显示准备完成，并声明 `flush:true` 以参加输入同步。准备完成只说明可显示，插件须等待 `surfaceReady` 后才启用编辑、输入、PTY resize 和状态发布。
 
@@ -450,13 +454,19 @@ revision 为十进制字符串，definitionToken 为插件当前程序版本、s
 
 filter 为 `{topics:[...] ,producer?,key?}`，需要 1–8 个明确主题。快照页可重读，包括最后一页；游标绑定原来源和 Context，空闲 30 秒到期。初始快照确认前缓存增量，确认后才开始投递。订阅租约 60 秒，客户端应每 30 秒续订。
 
-核心发送带 ID 的 `state.changed` 请求，或向目标页面发送 `sodeck:stateChanged`。帧含 subscriptionId/clientSubscriptionId/context/batchId/fromRevision/toRevision/part/parts/changes。change 为 `{op:"put"|"remove",record}` 或 `{op:"scope",scope}`；part 从 0 开始，全部帧原子应用后推进 toRevision。进程回复 `{accepted:true,batchId,part,appliedRevision?}`；同一帧重试内容不变，最近一批重复确认幂等。未确认的进程投递最多重试三次，通知等待按到期回收；不会阻塞生产者或保留无限 RPC。
+核心发送带 ID 的 `state.changed` 请求，或向目标页面发送 `sodeck:stateChanged`。帧含 subscriptionId/clientSubscriptionId/context/batchId/fromRevision/toRevision/part/parts/changes。change 为 `{op:"put"|"remove",record}` 或 `{op:"scope",scope}`。part 从 0 开始，全部帧原子应用后推进 toRevision。进程回复 `{accepted:true,batchId,part,appliedRevision?}`，仅末帧携带 appliedRevision，值必须等于 toRevision。同一帧重试内容不变，最近一批重复确认幂等。
+
+每帧等待确认 5 秒，含首次在内最多投递 3 次。进程提前拒绝或管道中断时，两次重试分别退避 100 和 500 毫秒。次数耗尽或确认的修订不符时，核心将订阅标记为 `resetRequired`，尝试发送一次重置提示。提示无需普通分片确认，续订也能发现重置。
 
 错误代码包含 invalidParams/revisionConflict/workspaceClosing/staleContext/sourceStopped/scopeClosed/resourceLimit/snapshotExpired/subscriptionExpired/resetRequired。冲突需重新读取并判断最新意图；不得拿新版本重放旧目标。收到 resetRequired，或本地租约到期，应弃用投影并用新客户端 ID 重同步。旧 Context/source 停止不自动恢复。冻结或断线后既有读取/续订/ACK/释放仍可执行，写入拒绝；scope.connected/frozen 独立。
 
 额度：记录 16 KiB，进程帧 32 KiB、页面帧 24 KiB（含路由余量）；范围数据 4 MiB，全局当前与临时数据各 32 MiB，每范围 4096 个记录/墓碑，每实例 32 个订阅，单订阅待发与在途共 1 MiB。超限保留旧事实或要求重新同步。view/实例停止清理其事实，surface 销毁只释放页面订阅，移窗保留逻辑事实，重连创建空的新 Context。
 
-页面使用随插件打包的 [state.js](../packages/plugin-sdk/src/state.js)：`new SharedState(mount)`，`request(op,params)`，`watch(filter,onProjection)`，最终 `dispose()`。watch 会分页、原子拼批、确认、续订及重同步；onProjection 收到 null 表示当前不可用。Rust 使用 [plugin-client::shared_state](../crates/plugin-client/src/shared_state.rs) 的 request/Watch::open/snapshot/renew，持有 Watch 时每 30 秒调用 renew；snapshot 为 None 或 renew 失败时由调用者在有效 Context 内重建。两者使用同一组线协议样例测试。
+页面使用随插件打包的 [state.js](../packages/plugin-sdk/src/state.js)。`new SharedState(mount)` 创建客户端，`request(op,params)` 发起请求，`watch(filter,onProjection)` 返回订阅。SDK 负责初始分页、分帧原子应用、确认和续订。每个订阅按顺序发送确认和续订，检查墙钟与单调钟，窗口恢复时重新检查有效期。订阅失效后 `watch.valid` 为假，`onProjection(null)` 表示当前不可用。依赖共享事实的操作须在提交前同时复核订阅和业务有效期。
+
+`watch.dispose()` 只停止该订阅。就绪前取消不会发出首次订阅。已发出时立即用原 `clientSubscriptionId` 退订，作废尚未发送的确认和续订，忽略迟到回复。`client.dispose()` 结束全部订阅和等待就绪的请求。重新挂载、卸载或 Context 改变时 SDK 自动销毁原客户端，核心在 Surface 失效时回收其订阅。纯展示订阅的隐藏与恢复由页面管理。
+
+Rust 使用 [plugin-client::shared_state](../crates/plugin-client/src/shared_state.rs) 的 request/Watch::open/snapshot/renew，持有 Watch 时每 30 秒调用 renew。snapshot 为 None 或 renew 失败时由调用者在有效 Context 内重建。两者使用同一组线协议样例测试。
 
 首批业务契约：Core 发布 `workspace.presentation.v1/current` 的 activeEditorViewId；终端发布 `terminal.location.v1/current` 的 state/path/pathStyle/filesystemView/terminalId/outputOffset/observedAt；系统状态发布 `filesystem.mounts.v1` 的 mount 与 scan-status，以及同源同 mountId 的 `filesystem.capacity.v1`。容量字节数使用十进制字符串，业务新鲜度由 observedAt/staleAfterMs 表达。扫描 coverage 与 publishState 分开：complete/partial/unsupported 描述采集覆盖，publishing/synced/limited 描述共享副本。没有跨记录事务。
 
@@ -476,4 +486,37 @@ filter 为 `{topics:[...] ,producer?,key?}`，需要 1–8 个明确主题。快
 
 read 不修改宿主 metadata、不触发宿主整体刷新；允许已挂载的只读候选 Surface，仍核对 window/Surface/View/实例及 Context，登记在途调用，View 封闭后拒绝新查询。回复返回时再次核对原挂载和 View 身份，过期结果不得作用到新挂载。页面每 Surface 最多两个并发查询，核心 View 在途上限 16。真正的业务意图继续使用 event 和原输入权检查；不引入插件授权流程。
 
-ui.views[].entry 可选，使用与 ui.entry 相同的包内相对资源验证；声明时该视图使用自己的入口，省略则沿用 ui.entry。持久安装清单保留此字段，注册投影只输出一个解析后的 entry。旧插件不受影响，新插件通过可选挂载能力检测提示升级；不增加 initialize 字段或历史数据通路。
+ui.views[].entry 可选，使用与 ui.entry 相同的包内相对资源验证。声明时该视图使用自己的入口，省略则沿用 ui.entry。持久安装清单保留此字段，注册投影只输出一个解析后的 entry。
+
+### 私有视图变化通知
+
+API 2.5 的挂载消息增加 `capabilities.viewChanged=true`。页面在 `prepared` 前注册事件，获得 `surfaceReady` 且可见时执行一次根查询。只读候选、冻结期间、历史留存页和未就绪挂载不登记变化。新页面同时检查 `viewRead` 和 `viewChanged`，能力不足时提示升级核心。
+
+1. 核心仅为该 View 唯一就绪的活动挂载在 `ui.getView` 的 `data.read` 旁附加 `observe:true`。支持此功能的插件只在成功的根查询中登记下一次变化，包含 `unchanged`。返回的 `changeRevision` 覆盖本次快照。默认挂载、翻页和详情不消耗登记。
+2. 插件首次变化后发送 `ui.changed {viewId,expectedContext,revision}`。核心按 RPC 实例、View、完整 Context 和存活状态校验，返回 `{accepted:true,revision}` 只表示接纳。两处修订属于同一实例、View 与 Context，使用无前导零的 u64 十进制字符串，零写作 `"0"`。JS 按整数比较。相同或较低版本幂等，变更后的下一次根读会重新登记。
+3. 核心定向发送 `component-view-changed {windowId,surfaceId,viewId,context,revision}`，只保留当前挂载最高待确认版本。宿主校验身份并转交页面。SDK 对递增版本派发 `sodeck:viewChanged`，其 `detail` 为 `{viewId,context,revision}`。重复或乱序版本仍按原号经宿主内部 `viewChangedAck` 回执。旧回执不能结束较新的投递。回执不代表页面已应用，也不确认业务操作。
+4. 页面合并在途通知，完整读完相关子页再提交版本。若已知版本更高则再读一轮。隐藏时停止读取，重新显示、窗口激活（`sodeck:resumed`）、取消冻结和重挂载时核对当前值。失效挂载不保留历史。插件到核心及核心到页面各自最多在 250 毫秒、1 秒、3 秒后补送，耗尽后记录一次诊断。持续丢失时须通过下一次恢复或用户重读追平。
+
+Rust [插件客户端](../crates/plugin-client/src/lib.rs)提供 `Client::on_close`，返回的 `CloseRegistration` 在存活期间登记一次关闭唤醒。已关闭时立即调用，提前丢弃登记可撤回尚未取走的回调。通讯结束时停止接纳，先解除未决 RPC 等待，再在锁外执行唤醒。回调只发信号，工作线程被唤醒后复核 `is_closed()`。线程的回收由所有者在通信循环返回后执行。
+
+下列为各插件包内的根查询。分页、正文和详情只读，不重新登记。各插件自行解释业务版本。
+
+| 页面 | 根查询 | 修订和子页 |
+| --- | --- | --- |
+| 网络隧道 | `{action:"snapshot",knownRevision?}` | `changeRevision` 等于 `revision`。大页按 `cursor` 读取同一份快照，实时流量变化留到下一轮处理 |
+| Docker 资源树 | `{action:"snapshot"}` | `changeRevision` 等于 `revision`。`browser.tasks` 可传 `expectedRevision` 核对任务版本 |
+| Docker 日志 | `{op:"status"}` | `changeRevision` 覆盖目标和日志状态。`targetBusy` 表示目标请求在途，`targetState` 和 `targetError` 在此期间可能属于上次观测。正文分页单独使用 `revision` |
+| MCP 侧栏 | `{action:"snapshot"}` | `changeRevision` 覆盖本地目标和任务变化，`task` 取详情或输出，过长的回复用 `part` 按原编号和偏移继续读取 |
+
+### 文件任务与系统状态的本地查询
+
+文件插件在同包页面与进程之间使用以下本地查询。请求须来自当前 View 和完整 Context，记录限同一工作区和服务器。过期绑定返回 `staleContext`，未知动作或字段拒绝执行。
+
+- `{action:"clipboardStatus",revision,targetPath}` 仅供当前文件树查询。revision 为本地剪贴板修订字符串。匹配时返回 `{remote:true,clipboardId,kind}`，否则返回 `{remote:false,reason}`。不登记变化通知，不创建选择或任务。实际粘贴仍由 `ui.event` 核对并接纳。
+- `{action:"readTasks",knownRevision?}` 返回 `{revision,changeRevision,tasks,next,directoryRevision,directoryFloor,directories}`。修订为十进制字符串，已知修订相同可仅返回 `{revision,changeRevision,directoryRevision,unchanged:true}`。目录项为 `{path,revision}`。若本地已处理的目录修订小于 directoryFloor，须保守刷新。
+- `{action:"readTasks",cursor}` 沿用首页快照，返回 `{revision,tasks,next}`。每页最多 24 条，next 为空表示结束。游标过期返回 `cursorExpired`，从首页重读，完整读取后才提交修订。
+- `{action:"readItems",batchId,offset}` 从字节偏移读取已落盘结果，初始 offset 为 0。返回 `{entries,offset,hasMore}`，下一次使用返回的 offset。越界、非记录边界或记录已清除时拒绝。摘要和结果单项经展示裁剪仍超出页面上限时返回 `resourceLimit`。
+
+文件任务的决定通过 `ui.event` 单独提交。`resolveConflict` 携带 `batchId` 和当前 `conflict.itemId` 对应的 `conflictId`。`confirmBatch` 携带 `batchId` 和当前 `receiptId`。每次等待只接收一次匹配的决定，后续步骤重新编号。
+
+系统状态的根查询为 `snapshot`，文件任务为不带游标的 `readTasks`。两者的 `changeRevision` 均等于快照 `revision`。系统状态的 `dataRevision` 单独标记列表与曲线内容。`knownRevision`、列表与历史查询的 `expectedRevision`、操作回包的修订均使用相同的十进制字符串格式。子页修订过期返回 `revisionExpired`，页面从根查询重读。

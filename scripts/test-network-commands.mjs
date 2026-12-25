@@ -10,6 +10,7 @@ import {until} from './docker-process.mjs';
 export async function verifyNetworkCommands(executable,{requireGrouped=false}={}){
   const directory=fs.mkdtempSync(path.join(os.tmpdir(),'sodeck-network-commands-'));
   const context={workspaceId:'commands',serverId:'server',connectionId:'connected',generation:1};
+  let failService=true,failedAt=0,serviceRetry=0,lostRemove=false,removeChecked=false;
   const records=new Map(),listeners=new Map(),probes=new Map();let selectionMode='success',holdCleanup=false,unexpectedOpens=0;const rejectedPeers=new Set();let creates=0,lostPut=false,loseCreate=true,failLookup=false;
   const key=p=>JSON.stringify([p.viewId,p.expectedContext,p.topic,p.key]);
   const snapshot=entry=>({state:'observed',listenerId:entry.id,cleanupComplete:entry.closed,snapshot:{state:entry.closed?'closed':'running',cleanupComplete:entry.closed,address:entry.address,clients:[...probes].filter(([,v])=>v===entry.id).map(([probeId])=>({id:entry.id+'@probe:'+probeId,probeId,target:{state:entry.probeFailure?'failed':'relaying'}}))}});
@@ -18,12 +19,19 @@ export async function verifyNetworkCommands(executable,{requireGrouped=false}={}
     if(method==='net.tcp.open'){unexpectedOpens++;throw new Error('Temporary listeners may only forward tagged probes');}
     if(['logging.write','messages.publish'].includes(method))return {};
     if(method==='state.put'){
+      if(p.topic==='network.tunnelService.v1'){
+        if(failService){failService=false;failedAt=Date.now();throw new Error('Service unavailable');}
+        serviceRetry||=Date.now()-failedAt;
+      }
       const old=records.get(key(p));if((old?.revision||'0')!==p.expectedRevision)throw new Error('revisionConflict');
       const value={revision:String(BigInt(old?.revision||'0')+1n),value:p.value,present:true};records.set(key(p),value);
       if(!lostPut){lostPut=true;throw new Error('put committed but reply lost');}return {revision:value.revision};
     }
-    if(method==='state.get')return {record:records.get(key(p))||{revision:'0',present:false}};
-    if(method==='state.remove'){const old=records.get(key(p));if(old?.revision!==p.expectedRevision)throw new Error('revisionConflict');records.delete(key(p));return {};}
+    if(method==='state.get'){
+      if(p.key==='delete-test'&&lostRemove)removeChecked=true;
+      return {record:records.get(key(p))||{revision:'0',present:false}};
+    }
+    if(method==='state.remove'){const old=records.get(key(p));if(old?.revision!==p.expectedRevision)throw new Error('revisionConflict');records.delete(key(p));if(p.key==='delete-test'){lostRemove=true;throw new Error('remove committed but reply lost');}return {};}
     if(method==='net.poll'){const entries=[...listeners.values()].filter(e=>e.operation.startsWith('probe-')&&!e.closed&&!e.injected);for(const e of entries)e.injected=true;return {items:entries.map(e=>({listenerId:e.id,streamId:'ordinary-'+e.id}))};}
     if(method==='net.listener.create'){
       creates++;const socket=net.createServer();await new Promise(resolve=>socket.listen(p.bind.port,p.bind.host,resolve));
@@ -61,6 +69,11 @@ export async function verifyNetworkCommands(executable,{requireGrouped=false}={}
     const reused=await ensure();assert.equal(reused.disposition,'reused');assert.equal(reused.ruleId,first.ruleId);
     await until(async()=>[...records.values()],values=>values.some(r=>r.value.rule?.id===first.ruleId&&r.value.run?.snapshot.state==='running')&&values.some(r=>r.value.publishState==='synced'));
     assert(lostPut,'Publisher must recover a committed put whose reply was lost');
+    assert(serviceRetry>=200&&serviceRetry<4500,'Failed service CAS must retry with backoff before the next heartbeat');
+    await save({id:'delete-test',serverId:'server',name:'temporary',revision:0,type:'socks5',bind:{host:'127.0.0.1',port:0}});
+    await until(async()=>[...records.values()].some(r=>r.value.rule?.id==='delete-test'),Boolean);
+    await event({action:'delete',id:'delete-test',revision:1});
+    await until(async()=>removeChecked,Boolean);
     await until(()=>row(first.ruleId),r=>r?.run&&[...records.values()].some(v=>v.value.rule?.id===first.ruleId&&v.value.check?.ok));
     failLookup=true;await until(()=>row(first.ruleId),r=>Boolean(r.run?.queryError));await assert.rejects(ensure(),/tunnelStateUnknown/);assert.equal(creates,1);failLookup=false;
     await until(()=>row(first.ruleId),r=>!r.run?.queryError);

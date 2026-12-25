@@ -3,7 +3,7 @@
 use std::sync::{Arc, Mutex};
 
 #[derive(Default)]
-pub(crate) struct Tasks(Mutex<State>);
+pub(crate) struct Tasks(Mutex<State>, tokio::sync::Notify);
 #[derive(Default)]
 struct State {
     closing: bool,
@@ -33,6 +33,15 @@ impl Tasks {
     pub(crate) fn close(&self) {
         self.0.lock().unwrap().closing = true;
     }
+    pub(crate) async fn idle(&self) {
+        loop {
+            let changed = self.1.notified();
+            if self.active() == 0 {
+                return;
+            }
+            changed.await;
+        }
+    }
     pub(crate) fn finished(&self) -> bool {
         let state = self.0.lock().unwrap();
         state.closing && state.active == 0
@@ -43,7 +52,12 @@ impl Tasks {
 }
 impl Drop for Task {
     fn drop(&mut self) {
-        self.0 .0.lock().unwrap().active -= 1;
+        let mut state = self.0 .0.lock().unwrap();
+        state.active -= 1;
+        if state.active == 0 {
+            drop(state);
+            self.0 .1.notify_waiters();
+        }
     }
 }
 
@@ -86,6 +100,24 @@ impl<S: tokio::io::AsyncWrite + Unpin> tokio::io::AsyncWrite for TrackedStream<S
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn only_the_last_exit_releases_all_waiters() {
+        let tasks = Arc::new(Tasks::default());
+        let a = tasks.enter().unwrap();
+        let b = tasks.enter().unwrap();
+        tasks.close();
+        let waiting = async {
+            tokio::join!(tasks.idle(), tasks.idle());
+        };
+        tokio::pin!(waiting);
+        drop(a);
+        tokio::select! {biased; _=&mut waiting=>panic!("released too soon"),_=tokio::task::yield_now()=>{}}
+        drop(b);
+        tokio::time::timeout(std::time::Duration::from_secs(1), waiting)
+            .await
+            .unwrap();
+        tasks.idle().await;
+    }
     #[test]
     fn cancellation_does_not_hide_running_workers_or_accept_late_children() {
         let tasks = Arc::new(Tasks::default());

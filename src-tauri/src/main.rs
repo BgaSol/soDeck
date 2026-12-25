@@ -447,6 +447,42 @@ async fn component_data(
 }
 
 #[tauri::command]
+fn register_console(window: tauri::WebviewWindow, app: State<Application>, registration: String) {
+    app.core.register_console(window.label(), registration);
+}
+
+#[tauri::command]
+fn console_ack(
+    window: tauri::WebviewWindow,
+    app: State<Application>,
+    registration: String,
+    sequence: u64,
+) {
+    app.core
+        .console_ack(window.label(), &registration, sequence);
+}
+
+#[tauri::command]
+fn console_logs(
+    window: tauri::WebviewWindow,
+    app: State<Application>,
+    registration: String,
+    active: bool,
+) {
+    app.core.console_logs(window.label(), &registration, active);
+}
+
+#[tauri::command]
+fn unread_count(app: State<Application>) -> usize {
+    app.core.unread_count()
+}
+
+#[tauri::command]
+fn network_sample(app: State<Application>) -> serde_json::Value {
+    app.core.network_sample()
+}
+
+#[tauri::command]
 fn network_snapshot(app: State<Application>) -> serde_json::Value {
     app.core.network_snapshot()
 }
@@ -791,6 +827,15 @@ fn close_status(
     app.core.close_status_result(window.label(), &operation_id)
 }
 #[tauri::command]
+fn close_ack(
+    window: tauri::WebviewWindow,
+    app: State<Application>,
+    operation_id: String,
+    revision: u64,
+) {
+    app.core.close_ack(window.label(), &operation_id, revision);
+}
+#[tauri::command]
 fn close_operations(
     window: tauri::WebviewWindow,
     app: State<Application>,
@@ -1120,8 +1165,22 @@ fn run() -> Result<(), String> {
             app.manage(login_startup.clone());
             let handle = app.handle().clone();
             core.set_listener(Arc::new(move |name, value| {
+                if name == "core-close-redelivery" {
+                    // Redelivery belongs to the affected webviews only. Never
+                    // run DesktopShell's window presentation a second time.
+                    if let Some(windows) = value["windows"].as_array() {
+                        for window in windows.iter().filter_map(serde_json::Value::as_str) {
+                            let _ = handle.emit_to(window,"core-close-changed",&value["operation"]);
+                        }
+                    }
+                    return;
+                }
                 if handle.try_state::<DesktopShell>().is_some() { DesktopShell::on_core_event(&handle, name, &value); }
-                if name == "component-state-changed" {
+                if matches!(name, "core-changed" | "updates-changed" | "plugins-changed" | "logs-changed" | "messages-changed") {
+                    // Console delivery is coalesced per registered document.
+                    return;
+                }
+                if matches!(name, "component-state-changed" | "component-view-changed" | "console-changed") {
                     if let Some(window)=value["windowId"].as_str() {let _=handle.emit_to(window,name,value.clone());}
                 } else {let _ = handle.emit(name, value);}
             }));
@@ -1171,6 +1230,7 @@ fn run() -> Result<(), String> {
         })
         .on_page_load(|webview, payload| {
             if payload.event() == tauri::webview::PageLoadEvent::Started {
+                if let Some(app) = webview.try_state::<Application>() { app.core.remove_console(webview.label()); }
                 if let Some(shell) = webview.try_state::<DesktopShell>() { shell.page_started(webview.label()); }
                 if let Some(touchbar)=webview.try_state::<sodeck::touchbar::TouchBar>(){touchbar.page_started(webview.app_handle(),webview.label());}
             }
@@ -1180,7 +1240,7 @@ fn run() -> Result<(), String> {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if !shell.handed_off() { api.prevent_close(); shell.close_requested(window.app_handle(), window.label()); }
             }
-            if let tauri::WindowEvent::Focused(true) = event { window.state::<DesktopWindows>().focused(window.label()); }
+            if let tauri::WindowEvent::Focused(true) = event { window.state::<DesktopWindows>().focused(window.label()); window.state::<Application>().core.resume_services(); }
             if matches!(event, tauri::WindowEvent::Focused(_) | tauri::WindowEvent::Resized(_)) { DesktopShell::changed(window.app_handle()); }
             if matches!(event,tauri::WindowEvent::Focused(_)|tauri::WindowEvent::Resized(_)){window.state::<sodeck::touchbar::TouchBar>().refresh(window.app_handle(),window.label());}
             if matches!(event, tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_)) {
@@ -1190,6 +1250,7 @@ fn run() -> Result<(), String> {
                 window.state::<sodeck::touchbar::TouchBar>().destroyed(window.app_handle(),window.label());
                 shell.page_started(window.label());
                 let desktop = window.state::<DesktopWindows>();
+                desktop.core.remove_console(window.label());
                 desktop.core.close_host_lost(window.label()); desktop.remove_surface(window.app_handle(), window.label()); desktop.core.workspace_changed();
                 if window.label() == "main" && !desktop.core.is_closing() && !shell.handed_off() {
                     let native = window.app_handle().clone(); let recreate = native.clone();
@@ -1214,6 +1275,11 @@ fn run() -> Result<(), String> {
             save_settings_for_surface,
             component_data,
             network_snapshot,
+            network_sample,
+            unread_count,
+            register_console,
+            console_ack,
+            console_logs,
             sodeck::connections::desktop::connection,
             sodeck::connections::desktop::connection_disconnection,
             server_catalog,
@@ -1229,7 +1295,7 @@ fn run() -> Result<(), String> {
             login_startup_state,
             set_login_startup,
             close_register_host,
-            close_prepare,close_status,close_operations,close_report_inputs,close_decide,close_retry,close_exit_after_failure,
+            close_prepare,close_status,close_ack,close_operations,close_report_inputs,close_decide,close_retry,close_exit_after_failure,
             add_plugin,
             official_plugins,
             install_official_plugin,
@@ -1294,6 +1360,9 @@ fn run() -> Result<(), String> {
     // Defer activation until setup resolves the native login event and presents a window.
     app.set_activation_policy(tauri::ActivationPolicy::Accessory);
     app.run(|handle, event| {
+        if matches!(event, tauri::RunEvent::Resumed) {
+            handle.state::<Application>().core.resume_services();
+        }
         if matches!(event, tauri::RunEvent::Exit) {
             handle.state::<Application>().core.detach_host();
         }

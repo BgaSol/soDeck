@@ -91,6 +91,7 @@ pub fn cancel(service: &Service, view: &str) {
         if let Some(id) = s.run.clone() {
             let _ = a.stop(&id);
         }
+        a.changed_view(view);
     }
     drop(a);
     service.changed();
@@ -140,6 +141,7 @@ pub fn ensure(
             run: None,
             cancelled: false,
         });
+        a.changed_view(&manager);
         manager
     };
     service.changed();
@@ -178,6 +180,7 @@ pub fn ensure(
                 };
                 s.run = Some(id.clone());
                 a.start_rule(&manager, rule.clone(), language, true)?;
+                a.changed_view(&manager);
             }
             service.changed();
             let attempt = (|| {
@@ -185,12 +188,15 @@ pub fn ensure(
                     let a = service.state.lock().unwrap();
                     let s = a.creation.as_ref().unwrap();
                     if s.cancelled
+                        || client.is_closed()
                         || a.views.get(&manager).is_none_or(|v| v.context != *context)
                         || Instant::now() >= deadline
                     {
                         return Err(crate::failure::cancelled(language, FailureStage::Check));
                     }
-                    let r = a.runs.get(&id).unwrap();
+                    let Some(r) = a.runs.get(&id) else {
+                        return Err(crate::failure::cancelled(language, FailureStage::Check));
+                    };
                     if r.query_error.is_none() && r.snapshot["state"] == "running" {
                         break (r.listener.clone(), r.snapshot.clone());
                     }
@@ -199,7 +205,7 @@ pub fn ensure(
                     }
                     let _ = service
                         .selection_changed
-                        .wait_timeout(a, Duration::from_millis(200))
+                        .wait_timeout(a, deadline.saturating_duration_since(Instant::now()))
                         .unwrap();
                     if client.is_closed() {
                         return Err(crate::failure::cancelled(language, FailureStage::Check));
@@ -218,6 +224,7 @@ pub fn ensure(
                 let mut a = service.state.lock().unwrap();
                 a.creation.as_mut().unwrap().phase = "closingProbe";
                 a.stop(&id)?;
+                a.changed_view(&manager);
             }
             service.changed();
             // A result (including a timeout) never substitutes for actual resource release.
@@ -231,10 +238,6 @@ pub fn ensure(
                     a.creation.as_mut().unwrap().run = None;
                     break;
                 }
-                let _ = service
-                    .selection_changed
-                    .wait_timeout(a, Duration::from_millis(200))
-                    .unwrap();
                 if client.is_closed() {
                     return Err(crate::localization::text(
                         language,
@@ -243,6 +246,7 @@ pub fn ensure(
                         "cancelled：地址检查已取消",
                     ));
                 }
+                drop(service.selection_changed.wait(a).unwrap());
             }
             match attempt {
                 Ok(_) => {
@@ -270,7 +274,9 @@ pub fn ensure(
                 ));
             }
             s.phase = "committing";
+            a.changed_view(&manager);
         }
+        service.publish();
         service.ensure_targets(
             context,
             targets,
@@ -281,7 +287,11 @@ pub fn ensure(
             true,
         )
     })();
-    service.state.lock().unwrap().creation = None;
+    {
+        let mut a = service.state.lock().unwrap();
+        a.creation = None;
+        a.changed_view(&manager);
+    }
     service.changed();
     result
 }

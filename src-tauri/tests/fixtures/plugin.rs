@@ -55,6 +55,7 @@ fn main() {
     let mut data = None;
     let mut ui_views: std::collections::HashMap<String, Value> = std::collections::HashMap::new();
     let mut pending_reentry = None;
+    let mut pending_metadata = None;
     let mut pending_terminal = None;
     let mut pending_sessions = std::collections::HashMap::<String, Value>::new();
     let mut pending_actions = std::collections::HashMap::<String, (Value, bool)>::new();
@@ -170,6 +171,7 @@ fn main() {
                         s.starts_with("session.")
                             || s.starts_with("connections.")
                             || *s == "servers.list"
+                            || *s == "ui.changed"
                             || s.starts_with("state.")
                             || s.starts_with("commands.")
                     }) {
@@ -261,7 +263,7 @@ fn main() {
                     let value = if query["oversized"] == true {
                         json!({"text":"x".repeat(25 * 1024)})
                     } else {
-                        json!({"query":query,"text":ui_views[id]["text"]})
+                        json!({"query":query,"text":ui_views[id]["text"],"observe":p["data"]["observe"]})
                     };
                     let response = json!({"jsonrpc":"2.0","id":frame["id"],"result":{"data":value,"metadata":{"title":"must-not-change","dirty":false}}});
                     if query["delay"] == true {
@@ -296,6 +298,15 @@ fn main() {
                     _ => (),
                 }
                 let result = json!({"data":v,"metadata":{"dirty":v["dirty"],"busy":false}});
+                if p["params"]["interleaveBusy"] == method {
+                    // Hold the ordinary reply until the host has committed the push.
+                    pending_metadata = Some((frame["id"].clone(), result));
+                    send(
+                        json!({"jsonrpc":"2.0","id":"fixture-metadata","method":"ui.updateView",
+                        "params":{"viewId":id,"metadata":{"busy":true}}}),
+                    );
+                    continue;
+                }
                 if method == "ui.disposeView"
                     && matches!(
                         v["text"].as_str(),
@@ -377,7 +388,7 @@ fn main() {
                     fs::write(format!("{directory}/child-pid"), child.id().to_string()).unwrap();
                 }
                 send(
-                    json!({"jsonrpc":"2.0","id":frame["id"],"result":{"apiVersion":"2.2","commandHandlers":if mode=="second-command" {json!(["second.open.v1"])} else {json!(["terminal.open.v1"])}}}),
+                    json!({"jsonrpc":"2.0","id":frame["id"],"result":{"apiVersion":if mode=="view-changes" {"2.5"} else {"2.2"},"commandHandlers":if mode=="second-command" {json!(["second.open.v1"])} else {json!(["terminal.open.v1"])}}}),
                 );
                 eprintln!("fixture diagnostic");
                 send(
@@ -503,6 +514,14 @@ fn main() {
                         json!({"jsonrpc":"2.0","id":id,"result":{"data":frame["result"]}})
                     });
                 }
+            }
+            _ if frame["id"] == "fixture-metadata" => {
+                let (id, result) = pending_metadata.take().unwrap();
+                send(if frame["result"]["accepted"] == true {
+                    json!({"jsonrpc":"2.0","id":id,"result":result})
+                } else {
+                    json!({"jsonrpc":"2.0","id":id,"error":frame["error"]})
+                });
             }
             _ if frame["id"] == "fixture-reentry" => {
                 if let Some(id) = pending_reentry.take() {

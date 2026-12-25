@@ -100,7 +100,7 @@ dependencies = [
 
 [[package]]
 name = "sodeck-terminal"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "serde_json",
  "sodeck-plugin-client",

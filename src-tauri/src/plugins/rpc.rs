@@ -2,7 +2,6 @@ use super::{localization::Localizer, Output};
 use serde_json::{json, Value};
 use std::{
     io::{self, BufRead, BufReader, BufWriter, Read, Write},
-    process::ChildStdin,
     sync::mpsc::SyncSender,
     thread,
 };
@@ -36,13 +35,18 @@ pub(super) struct Writer {
     wake: SyncSender<()>,
 }
 
-pub(super) fn spawn_writer(input: ChildStdin, localizer: Localizer) -> Writer {
+pub(super) fn spawn_writer(
+    input: impl Write + Send + 'static,
+    localizer: Localizer,
+    output: SyncSender<Output>,
+) -> Writer {
     use std::sync::mpsc;
     // A full batch of completed inbound calls must fit even before the writer
     // thread gets CPU time. Ordinary outbound calls cannot occupy these slots.
     let (priority, urgent) = mpsc::sync_channel::<Vec<u8>>(64);
     let (calls, normal) = mpsc::sync_channel::<Vec<u8>>(16);
     let (wake, ready) = mpsc::sync_channel(1);
+    let feedback = localizer.clone();
     thread::spawn(move || {
         let mut input = BufWriter::new(input);
         loop {
@@ -59,6 +63,11 @@ pub(super) fn spawn_writer(input: ChildStdin, localizer: Localizer) -> Writer {
                 },
             };
             if input.write_all(&bytes).and_then(|_| input.flush()).is_err() {
+                let _ = output.send(Output::Broken(feedback.text(
+                    "rpc.unread",
+                    &json!({}),
+                    "The plugin did not read core responses in time. Communication stopped",
+                )));
                 break;
             }
         }
@@ -179,6 +188,26 @@ pub(super) fn spawn_reader(
 mod tests {
     use super::*;
     use std::{collections::VecDeque, io::Read};
+
+    #[test]
+    fn failed_stdin_wakes_supervisor_without_another_rpc() {
+        struct Closed;
+        impl Write for Closed {
+            fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+                Err(io::ErrorKind::BrokenPipe.into())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        let writer = spawn_writer(Closed, Localizer(std::sync::Weak::new()), tx);
+        queue_frame(&writer, json!({"method":"ui.getView"})).unwrap();
+        assert!(matches!(
+            rx.recv_timeout(std::time::Duration::from_secs(1)),
+            Ok(Output::Broken(_))
+        ));
+    }
 
     #[test]
     fn pipe_failures_use_current_language_and_diagnostics_keep_their_bytes() {

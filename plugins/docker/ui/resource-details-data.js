@@ -25,7 +25,15 @@ export class ResourceDetailsData {
   }
 
   update(node, snapshot) { this.node = node; this.snapshot = snapshot; }
-  enabled(value) { this.active = value; if (!value) this.wanted = false; }
+  enabled(value) {
+    if (this.active && !value) {
+      this.epoch++;
+      this.wanted=false;
+      if(this.running)this.readKey=null;
+      this.running=null;
+    }
+    this.active=value;
+  }
   offset(name) { return this.offsets[name] || 0; }
   previous(name) { return this.previousOffsets[name]?.at(-1) ?? (this.offset(name) ? 0 : null); }
   page(name) {

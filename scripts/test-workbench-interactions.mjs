@@ -7,6 +7,7 @@ import {packageMenuAssets} from './plugin-menu-assets.mjs';
 import {createServer} from 'vite';
 import {chromium} from 'playwright';
 import {readCatalogs} from './plugin-localization-assets.mjs';
+import {forwardCloseEvent} from './fixtures/events.js';
 
 let server,browser,menuAsset;
 before(async()=>{await packageMenuAssets('artifacts/menu-position/test-runtime');menuAsset=fs.readFileSync('artifacts/menu-position/test-runtime/ui/text-menu.js','utf8');server=await createServer({server:{port:0,strictPort:false}});await server.listen();browser=await chromium.launch({headless:true});});
@@ -118,6 +119,159 @@ test('middle-click closes the captured tab once without selecting or taking text
     await page.evaluate(()=>{document.querySelector('[data-tab-id="0"] [role="tab"]').textContent='Updated';gesture.validate();});
     await page.mouse.up({button:'middle'});
     assert.equal(await page.evaluate(()=>closedTabs.length),4,'A title update retains the original tab');
+  } finally {await page.close();}
+});
+
+async function closeFixture(){
+  const page=await fixture();
+  await page.route('**/__fixture_events.js',route=>route.fulfill({contentType:'text/javascript',body:fs.readFileSync('scripts/fixtures/events.js')}));
+  await page.evaluate(async()=>{
+    const {installFixtureEvents}=await import('/__fixture_events.js');
+    window.__TAURI_INTERNALS__={};installFixtureEvents();
+    window.CloseCoordinator=(await import('/close.ts')).CloseCoordinator;
+  });
+  return page;
+}
+
+test('close requests stay idle and share a result even when the terminal event precedes prepare',async()=>{
+  const page=await closeFixture();
+  try {
+    await page.clock.install();
+    await page.evaluate(async()=>{
+      window.counts={lists:0,status:0};
+      window.op={id:'early',window:'main',target:{kind:'views',ids:['a']},phase:'cleaning',revision:4,inputRound:2,decisionRevision:1,workspaces:[],views:['a'],inputs:{main:{}},dirty:[]};
+      window.acks=[];
+      window.closer=new CloseCoordinator(async (command,args)=>{
+        if(command==='close_ack'){acks.push(args);return;}
+        if(command==='close_register_host')return;
+        if(command==='close_operations'){counts.lists++;return [];}
+        if(command==='close_status'){counts.status++;return op;}
+        if(command==='close_prepare'){
+          if(op.id==='early')emitTestEvent('core-close-changed',{...op,phase:'completed',revision:5});
+          return op;
+        }
+        throw new Error('Unexpected command '+command);
+      },()=> 'main',async()=>[],()=>{},()=>{});
+      await closer.start();
+    });
+    await page.clock.fastForward(300000);
+    assert.deepEqual(await page.evaluate(()=>counts),{lists:1,status:0});
+    assert.equal(await page.evaluate(()=>closer.request(op.target)),true);
+    await page.evaluate(()=>{
+      window.op={...op,id:'shared'};
+      window.results=[];
+      for(let i=0;i<2;i++)void closer.request(op.target).then(done=>results.push(done));
+    });
+    await page.clock.runFor(3200);
+    assert.deepEqual(await page.evaluate(()=>({counts,results})),{counts:{lists:1,status:0},results:[]});
+    await page.evaluate(()=>{
+      emitTestEvent('core-close-changed',{...op,phase:'aborted',revision:3});
+    });
+    const completed=await page.evaluate(()=>({...op,phase:'completed',revision:5}));
+    for(let attempt=0;attempt<2;attempt++)
+      forwardCloseEvent({event:'core-close-redelivery',payload:{windows:['main'],operation:completed}},[page]);
+    await page.waitForFunction(()=>acks.length===3);
+    assert.deepEqual(await page.evaluate(()=>results),[true,true]);
+    assert.deepEqual(await page.evaluate(()=>acks.map(a=>[a.operationId,a.revision])),[['early',5],['shared',5],['shared',5]]);
+    await page.evaluate(()=>{window.op={...op,id:'dispose'};window.waiting=closer.request(op.target);});
+    await page.evaluate(()=>closer.dispose());
+    assert.equal(await page.evaluate(()=>waiting),false);
+    await page.clock.runFor(1200);
+    assert.deepEqual(await page.evaluate(()=>counts),{lists:1,status:0});
+  } finally {await page.close();}
+});
+
+test('native close events cross the fixture bridge and reuse one input report per round',async()=>{
+  const page=await closeFixture();
+  try {
+    const op={id:'native',window:'main',target:{kind:'application',action:'exit'},phase:'preparing',revision:1,inputRound:1,decisionRevision:1,workspaces:[],views:[],inputs:{main:null},dirty:[]};
+    await page.evaluate(async op=>{
+      window.flushes=0;window.collects=0;window.submitted=[];
+      window.closer=new CloseCoordinator(async(command,args)=>{
+        if(command==='close_register_host')return;
+        if(command==='close_ack')return;
+        if(command==='close_operations')return [];
+        if(command==='close_status')return op;
+        if(command==='close_report_inputs'){
+          submitted.push(args.report);
+          if(submitted.length===1)throw new Error('Lost first submission');
+          return {...op,revision:2,inputs:{main:args.report}};
+        }
+        throw new Error('Unexpected command '+command);
+      },()=> 'main',async()=>{flushes++;return ['surface'];},(_,blocked)=>window.blocked=blocked,()=>{});
+      closer.hostInputs=async()=>{collects++;return [];};
+      await closer.start();
+    },op);
+    assert.equal(forwardCloseEvent({value:'command response'},[page]),false);
+    assert.equal(forwardCloseEvent({event:'core-close-changed',payload:op},[page]),true);
+    await page.waitForFunction(()=>submitted.length===2,undefined,{timeout:3000});
+    forwardCloseEvent({event:'core-close-changed',payload:op},[page]);
+    forwardCloseEvent({event:'core-close-changed',payload:{...op,revision:3,phase:'aborted'}},[page]);
+    await page.waitForFunction(()=>blocked===false);
+    const result=await page.evaluate(()=>({flushes,collects,submitted}));
+    assert.equal(result.flushes,1);
+    assert.equal(result.collects,1);
+    assert.equal(result.submitted.length,2);
+    assert.deepEqual(result.submitted[0],result.submitted[1]);
+    await page.evaluate(()=>closer.dispose());
+  } finally {await page.close();}
+});
+
+test('close recovery confirms newly discovered active and terminal revisions',async()=>{
+  const page=await closeFixture();
+  try {
+    await page.evaluate(async()=>{
+      window.acks=[];
+      const op={id:'recovered',window:'main',target:{kind:'views',ids:['a']},phase:'cleaning',revision:4,inputRound:2,decisionRevision:1,workspaces:[],views:['a'],inputs:{main:{}},dirty:[]};
+      let reads=0;
+      window.closer=new CloseCoordinator(async(command,args)=>{
+        if(command==='close_register_host')return;
+        if(command==='close_ack'){acks.push(args.revision);return;}
+        if(command==='close_operations')return ++reads<3?[op]:[];
+        if(command==='close_status')return {...op,phase:'completed',revision:5};
+        throw new Error('Unexpected command '+command);
+      },()=> 'main',async()=>[],(_,blocked)=>window.blocked=blocked,()=>{});
+      await closer.start();
+      await closer.recover();
+      await closer.recover();
+      closer.dispose();
+    });
+    assert.deepEqual(await page.evaluate(()=>({acks,blocked})),{acks:[4,5],blocked:false});
+  } finally {await page.close();}
+});
+
+test('expired close receipts release blocked views and expose the next pending dialog',async()=>{
+  const page=await closeFixture();
+  try {
+    await page.evaluate(async()=>{
+      window.pendingClose={id:'first',window:'main',target:{kind:'views',ids:['a']},phase:'deciding',revision:2,inputRound:1,decisionRevision:1,workspaces:[],views:['a'],inputs:{main:{}},dirty:[{title:'First draft'}]};
+      window.second={...pendingClose,id:'second',views:['b'],dirty:[{title:'Second draft'}]};
+      window.closer=new CloseCoordinator(async(command,args)=>{
+        if(command==='close_register_host'||command==='close_ack')return;
+        if(command==='close_operations')return window.recovering?[second]:[];
+        if(command==='close_prepare')return pendingClose;
+        if(command==='close_status'&&args.operationId==='first')throw {data:{code:'closeOperationExpired'}};
+        throw new Error('Unexpected command '+command);
+      },()=> 'main',async()=>[],ids=>window.blockedViews=ids,()=>{});
+      await closer.start();
+      window.receipt=closer.request(pendingClose.target);
+    });
+    await page.getByText('First draft').waitFor();
+    await page.evaluate(()=>{
+      emitTestEvent('core-close-changed',second);
+      window.recovering=true;
+      window.dispatchEvent(new Event('focus'));
+    });
+    assert.equal(await page.evaluate(()=>receipt),false);
+    assert.deepEqual(await page.evaluate(()=>blockedViews),['b']);
+    assert.match(await page.locator('.component-close-dialog').innerText(),/Second draft/);
+    await page.evaluate(()=>{
+      closer.receive(pendingClose);
+      closer.receive({...pendingClose,id:'second',revision:3,phase:'aborted'});
+    });
+    assert.deepEqual(await page.evaluate(()=>blockedViews),[]);
+    assert.equal(await page.locator('.component-close-dialog').count(),0);
+    await page.evaluate(()=>closer.dispose());
   } finally {await page.close();}
 });
 
@@ -341,9 +495,10 @@ test('file progress reflects observed bytes and only interpolates the same curre
     await page.addScriptTag({content:fs.readFileSync('plugins/files/ui/transfer.js','utf8')});
     await page.evaluate(()=>{
       window.tasks=[{id:'batch',state:'running',kind:'upload',current:'/a',currentOperation:{id:'copy',received:'25',total:'100',transfer:{phase:'transferring',commitState:'pending'}},completedBytes:'0',transferredBytes:'25',completed:0,failed:0,skipped:0}];
-      window.transfers=new FileTransfers({host:document.querySelector('#chrome'),event:async()=>({tasks}),refresh:async()=>{},message:text=>{throw new Error(text);}});
-      transfers.panel.open=true;clearTimeout(transfers.timer);
-      window.paintTasks=async()=>{await transfers.poll();clearTimeout(transfers.timer);};
+      let revision=0;
+      window.transfers=new FileTransfers({mount:{capabilities:{viewRead:true,viewChanged:true}},host:document.querySelector('#chrome'),request:async()=>({revision:String(++revision),changeRevision:String(revision),tasks:structuredClone(tasks)}),message:text=>{throw new Error(text);}});
+      transfers.panel.open=true;
+      window.paintTasks=async()=>{await (transfers.ready?transfers.readCurrent():transfers.activate());};
     });
     await page.evaluate(()=>paintTasks());
     const meter=page.getByRole('progressbar');
@@ -372,21 +527,22 @@ test('file progress reflects observed bytes and only interpolates the same curre
   } finally { await page.close(); }
 });
 
-test('file task rows and meters survive polling and one completion batch has one notice',async()=>{
+test('file task rows and meters survive updates and one completion batch has one notice',async()=>{
   const page=await fixture();
   try {
     await page.addScriptTag({content:fs.readFileSync('plugins/files/ui/transfer.js','utf8')});
     await page.evaluate(async()=>{
       window.tasks=[1,2].map(id=>({id:String(id),state:'running',kind:'upload',current:'/a',currentOperation:{id:'copy',received:'25',total:'100',transfer:{phase:'transferring',commitState:'pending'}},completedBytes:'0',transferredBytes:'25',completed:0,failed:0,skipped:0}));
-      window.messages=[];window.transfers=new FileTransfers({host:document.querySelector('#chrome'),event:async()=>({tasks}),refresh:async()=>{},message:text=>messages.push(text)});
-      transfers.panel.open=true;clearTimeout(transfers.timer);await transfers.poll();clearTimeout(transfers.timer);
+      let revision=0;
+      window.messages=[];window.transfers=new FileTransfers({mount:{capabilities:{viewRead:true,viewChanged:true}},host:document.querySelector('#chrome'),request:async()=>({revision:String(++revision),changeRevision:String(revision),tasks:structuredClone(tasks)}),message:text=>messages.push(text)});
+      transfers.panel.open=true;await transfers.activate();
       window.row=document.querySelector('[data-batch="1"]');window.fill=row.querySelector('.transfer-progress span');
       row.querySelector('button').focus();
-      tasks[0].currentOperation.received='75';await transfers.poll();clearTimeout(transfers.timer);
+      tasks[0].currentOperation.received='75';await transfers.readCurrent();
     });
     assert(await page.evaluate(()=>row===document.querySelector('[data-batch="1"]')&&fill===row.querySelector('.transfer-progress span')));
-    assert.equal(await page.evaluate(()=>document.activeElement.dataset.control),'1/取消任务','Polling keeps focus on the same logical task control');
-    await page.evaluate(async()=>{for(const task of tasks)task.state='completed';await transfers.poll();clearTimeout(transfers.timer);});
+    assert.equal(await page.evaluate(()=>document.activeElement.dataset.control),'1/取消任务','A task update keeps focus on the same logical task control');
+    await page.evaluate(async()=>{for(const task of tasks)task.state='completed';await transfers.readCurrent();});
     assert(await page.evaluate(()=>row===document.querySelector('[data-batch="1"]')&&transfers.groups.completed.list.contains(row)));
     assert.deepEqual(await page.evaluate(()=>messages),['2 项文件任务已结束']);
   } finally {await page.close();}
@@ -409,9 +565,102 @@ test('file tree refresh retains row identity, scroll and an open pointer menu',a
     assert.equal(await page.evaluate(()=>tree.tree.scrollTop),await page.evaluate(()=>scrollBefore),'Reusing rows must capture scroll before moving any existing node');
     await page.waitForTimeout(200);
     assert(await page.evaluate(()=>retainedRow===tree.row('/item-35')&&retainedMenu===tree.menu&&retainedMenu.isConnected));
+    const changes=await page.evaluate(async()=>{
+      const calls=[], messages=[],root=tree.nodes.get('/');
+      root.pages=2;
+      const closed=tree.node('/closed');closed.loaded=true;
+      let fail=true;
+      tree.message=text=>messages.push(text);
+      tree.data=async(action,{path,next,cursor})=>{
+        if(action==='closeDirectory'){calls.push('close '+cursor);return;}
+        calls.push(path+(next?' page2':' page1'));
+        if(next&&fail)throw new Error('remote read failed');
+        return {entries:Array.from({length:50},(_,i)=>({name:'item-'+(next?50+i:i),attrs:{kind:'file',size:1024}})),more:!next,cursor:next?null:'next'};
+      };
+      await tree.refreshChanged(new Set(['/other','/closed']),()=>true);
+      let failure;
+      try{await tree.refreshChanged(new Set(['/']),()=>true);}catch(e){failure=e.message;}
+      const preserved=root.children.length;
+      fail=false;
+      await tree.refreshChanged(new Set(['/']),()=>true);
+      return {calls,messages,failure,preserved,closedLoaded:closed.loaded,pages:root.pages,
+        stable:retainedRow===tree.row('/item-35')&&retainedMenu===tree.menu&&tree.tree.scrollTop===scrollBefore};
+    });
+    assert.deepEqual(changes,{calls:['/ page1','/ page2','close next','/ page1','/ page2'],messages:[],failure:'remote read failed',
+      preserved:100,closedLoaded:false,pages:2,stable:true},'Task invalidation touches only loaded directories, retaining pages and their reading position');
   }finally{await page.close();}
 });
 
+test('recursive deletion refreshes parents before children and retires only detached branches',async()=>{
+  const page=await fixture();
+  try {
+    await page.addScriptTag({content:fs.readFileSync('plugins/files/ui/tree.js','utf8')});
+    const results=await page.evaluate(async()=>{
+      const results=[];
+      for(const paths of [['/ui-target/nested','/ui-target','/'],['/','/ui-target','/ui-target/nested'],null]){
+        const reads=[],closed=[];
+        const host=document.createElement('section');document.body.append(host);
+        const tree=new FileTree(host,{message:()=>{},data:async(action,{path,cursor})=>{
+          if(action==='closeDirectory'){closed.push(cursor);return;}
+          reads.push(path);
+          if(path.startsWith('/ui-target'))throw new Error('No such file');
+          return {entries:path==='/'?[{name:'kept',attrs:{kind:'directory'}}]:[],more:false};
+        }});
+        for(const path of ['/','/ui-target','/ui-target/nested','/kept']){
+          const node=tree.node(path);node.loaded=true;
+          if(path!=='/')tree.nodes.get(path.slice(0,path.lastIndexOf('/'))||'/').children.push(path);
+          if(path.startsWith('/ui-target'))node.cursor=path;
+          tree.expanded.add(path);
+        }
+        tree.render();tree.select(tree.nodes.get('/ui-target/nested'));
+        const kept=tree.row('/kept');
+        let error;
+        try{await tree.refreshChanged(paths&&new Set(paths),()=>true);}catch(e){error=e.message;}
+        results.push({error,reads,closed:closed.sort(),cached:[...tree.nodes.keys()],expanded:tree.snapshot().expanded,
+          selected:tree.selected,retained:kept===tree.row('/kept')});
+        tree.dispose();host.remove();
+      }
+      return results;
+    });
+    for(const [index,result] of results.entries()){
+      assert.equal(result.error,undefined);
+      assert.deepEqual(result.reads,index===2?['/','/kept']:['/']);
+      assert.deepEqual(result.closed,['/ui-target','/ui-target/nested']);
+      assert.deepEqual(result.cached,['/','/kept']);
+      assert.deepEqual(result.expanded,['/','/kept']);
+      assert.equal(result.selected,'/');
+      assert(result.retained);
+    }
+  } finally {await page.close();}
+});
+test('a collapsed parent defers a recursive change and a retired in-flight child cannot repopulate the tree',async()=>{
+  const page=await fixture();
+  try{
+    await page.addScriptTag({content:fs.readFileSync('plugins/files/ui/tree.js','utf8')});
+    const result=await page.evaluate(async()=>{
+      const reads=[],closed=[],held=Promise.withResolvers();
+      const tree=new FileTree(document.querySelector('#tree-host'),{message:()=>{},data:async(action,{path,cursor})=>{
+        if(action==='closeDirectory'){closed.push(cursor);return;}
+        reads.push(path);
+        if(path==='/old' && tree.expanded.has('/'))return held.promise;
+        return {entries:[],more:false};
+      }});
+      const root=tree.node('/'),child=tree.node('/old');
+      root.loaded=child.loaded=true;root.children=[child.path];
+      tree.expanded.add(child.path);tree.render();
+      await tree.refreshChanged(new Set(['/','/old']),()=>true);
+      const before=[...reads];
+      tree.expanded.add('/');
+      const prior=tree.load(child);
+      await tree.refresh();
+      const recreated=tree.node('/old');
+      held.resolve({entries:[{name:'stale',attrs:{kind:'file'}}],cursor:'late',more:true});
+      await prior;
+      return {before,reads,closed,replaced:child!==recreated,stale:tree.nodes.has('/old/stale')};
+    });
+    assert.deepEqual(result,{before:[],reads:['/old','/'],closed:['late'],replaced:true,stale:false});
+  }finally{await page.close();}
+});
 test('overflow controls stay fixed, animation merges input and direct pixels interrupt it',async()=>{
   const page=await stripFixture();
   try{
@@ -775,28 +1024,124 @@ test('update progress preserves wheel scrolling and expanded notes',async()=>{
   }finally{await page.close();}
 });
 
-const fileFixture=async(inFrame=false)=>{
-  const page=await fixture();
-  let surface=page;
-  if(inFrame){await page.setViewportSize({width:900,height:700});await page.evaluate(()=>{document.body.innerHTML='<iframe id="files" src="/__interactions__" style="position:fixed;left:40px;top:30px;width:600px;height:540px;border:0"></iframe>';});surface=await page.frameLocator('#files').owner().elementHandle().then(handle=>handle.contentFrame());await surface.waitForFunction(()=>window.render);page.fileSurface=surface;}
+const installFileUi=async surface=>{
   await surface.addStyleTag({content:fs.readFileSync('plugins/files/ui/style.css','utf8')});
   await surface.addScriptTag({content:menuAsset});
   await surface.addScriptTag({content:fs.readFileSync('plugins/files/ui/tree.js','utf8')});
   await surface.addScriptTag({content:fs.readFileSync('plugins/files/ui/transfer.js','utf8')});
+};
+
+async function fileHandoffFixture(){
+  const page=await fixture();
+  await installFileUi(page);
+  await page.route('**/__files__/**',route=>{
+    const name=new URL(route.request().url()).pathname.slice('/__files__/'.length);
+    const body=name==='sdk/state.js'?'export class SharedState {watch(){return {dispose(){}}} dispose(){}}':
+      name==='file-editor/open.js'?'export function openRemoteFile(){}':fs.readFileSync('plugins/files/ui/'+name);
+    return route.fulfill({contentType:'text/javascript',body});
+  });
+  await page.evaluate(async()=>{
+    document.querySelector('#tree-host').id='root';
+    window.emit=(name,detail={})=>dispatchEvent(new CustomEvent('sodeck:'+name,{detail}));
+    window.replies=[];window.saved=[];window.stat=Promise.withResolvers();
+    window.sodeck={
+      prepared:()=>{window.filesReady=true;},
+      flushed:(id,error)=>replies.push([id,!!error]),
+      request:async(method,args)=>{
+        if(method==='read')return {revision:'1',changeRevision:'1',tasks:[]};
+        if(method==='event'&&args.action==='navigation'){
+          saved.push(args.state.selected);
+          return window.write?.promise;
+        }
+        if(args.action==='home')return {path:'/'};
+        if(args.action==='list')return {entries:[{name:'late.txt',attrs:{kind:'file'}}]};
+        if(args.action==='stat'&&args.path==='/')return {path:'/',attrs:{kind:'directory'}};
+        if(args.action==='stat'&&args.path==='/late.txt'){window.locating=true;return stat.promise;}
+        throw new Error('Unexpected '+method+' '+args.action);
+      }
+    };
+    await import('/__files__/view.js');
+    emit('mount',{viewType:'files',data:{fileId:'files'},context:{workspaceId:'w'},capabilities:{viewRead:true,viewChanged:true}});
+  });
+  await page.waitForFunction(()=>window.filesReady);
+  return page;
+}
+test('file handoff freezes manual navigation before a late stat can change selection',async()=>{
+  const page=await fileHandoffFixture();
+  try{
+    await page.evaluate(()=>{
+      emit('surfaceReady');
+      const input=document.querySelector('.pathbar input');
+      input.value='/late.txt';input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter'}));
+      emit('flush',{id:'freeze',freeze:true});
+    });
+    await page.waitForFunction(()=>window.locating&&replies.length);
+    await page.evaluate(()=>stat.resolve({path:'/late.txt',attrs:{kind:'file'}}));
+    assert.equal(await page.locator('.tree-row[aria-selected=true]').getAttribute('data-path'),'/');
+    assert.deepEqual(await page.evaluate(()=>({saved,replies})),{saved:['/'],replies:[['freeze',false]]});
+  }finally{await page.close();}
+});
+test('file handoff cancellation immediately rejects only the original flush and permits the next',async()=>{
+  const page=await fileHandoffFixture();
+  try{
+    await page.evaluate(()=>{
+      window.write=Promise.withResolvers();
+      emit('surfaceReady');emit('flush',{id:'old',freeze:true});
+    });
+    await page.waitForFunction(()=>saved.length===1);
+    assert.deepEqual(await page.evaluate(()=>{
+      emit('transferCancelled');
+      return {replies,inert:document.querySelector('#root').inert};
+    }),{replies:[['old',true]],inert:false});
+    await page.evaluate(()=>{
+      document.querySelector('[data-path="/late.txt"]').click();
+      emit('flush',{id:'new',freeze:true});
+      write.resolve();
+    });
+    await page.waitForFunction(()=>replies.length>=2);
+    assert.deepEqual(await page.evaluate(()=>({saved,replies,inert:document.querySelector('#root').inert})),
+      {saved:['/','/late.txt'],replies:[['old',true],['new',false]],inert:true});
+  }finally{await page.close();}
+});
+const fileFixture=async(inFrame=false)=>{
+  const page=await fixture();
+  let surface=page;
+  if(inFrame){await page.setViewportSize({width:900,height:700});await page.evaluate(()=>{document.body.innerHTML='<iframe id="files" src="/__interactions__" style="position:fixed;left:40px;top:30px;width:600px;height:540px;border:0"></iframe>';});surface=await page.frameLocator('#files').owner().elementHandle().then(handle=>handle.contentFrame());await surface.waitForFunction(()=>window.render);page.fileSurface=surface;}
+  await installFileUi(surface);
   const taskGroups=await surface.evaluate(async()=>{
     const host=document.createElement('div');document.body.append(host);
     const tasks=['completed','failed','partial','needsReview','awaitingConflict','running'].map((state,index)=>({id:String(index),state,kind:'upload',completed:1,failed:state==='failed'?1:0,skipped:0,bytes:0}));
-    const panel=new FileTransfers({host,event:async()=>({tasks}),refresh:async()=>{},message:()=>{}});await panel.poll();
+    const panel=new FileTransfers({mount:{capabilities:{viewRead:true,viewChanged:true}},host,request:async()=>({revision:'1',changeRevision:'1',tasks}),message:()=>{}});await panel.activate();
     const first={attention:panel.groups.attention.list.childElementCount,active:panel.groups.active.list.childElementCount,completed:panel.groups.completed.list.childElementCount,collapsed:!panel.groups.completed.group.open};
-    panel.groups.completed.group.open=true;await panel.poll();first.expanded=panel.groups.completed.group.open;
+    panel.groups.completed.group.open=true;await panel.readCurrent();first.expanded=panel.groups.completed.group.open;
     panel.dispose();host.remove();return first;
   });
   assert.deepEqual(taskGroups,{attention:4,active:1,completed:1,collapsed:true,expanded:true},'Only successful tasks collapse; review/failure/conflict stay visible');
-  await surface.evaluate(()=>{
+  await surface.evaluate(async()=>{
     window.operations=[];window.clipboard={revision:'1',hasFiles:false};window.remote={remote:false,reason:'没有可粘贴的文件'};
     window.sodeckClipboard={writeText:async text=>{clipboard={revision:String(Number(clipboard.revision)+1),hasFiles:false};operations.push(['path',text]);}};
-    const transfers=Object.create(FileTransfers.prototype);
-    Object.assign(transfers,{contextEpoch:0,disposed:false,target:()=>tree.targetDirectory(),message:()=>{},data:async(action,args)=>{if(action==='input.revision')return {...clipboard};if(action==='stat')return {attrs:{kind:'directory'}};if(action==='input.clipboard')return {inputId:'local',revision:clipboard.revision};return {};},event:async args=>{if(args.action==='clipboardStatus')return {...remote};if(args.action==='pasteEntries')return {selectionId:args.selectionId,kind:'copy'};return {};},start:async params=>operations.push(['start',params]),download:async roots=>operations.push(['download',roots]),copy:async roots=>operations.push(['copy',roots]),mutate:async(kind,roots,target)=>operations.push([kind,roots,target])});
+    window.menuQueries=[];
+    const transfers=new FileTransfers({mount:{capabilities:{viewRead:true,viewChanged:true}},host:document.createElement('div'),request:async(method,query)=>{
+      if(query.action==='clipboardStatus'){menuQueries.push({method,...query});return {...remote};}
+      return {revision:'1',changeRevision:'1',tasks:[]};
+    }});
+    await transfers.activate();
+    Object.assign(transfers,{
+      target:()=>tree.targetDirectory(),message:()=>{},
+      data:async action=>{
+        if(action==='input.revision'){menuQueries.push(action);return {...clipboard};}
+        if(action==='stat'){menuQueries.push(action);return {attrs:{kind:'directory'}};}
+        if(action==='input.clipboard')return {inputId:'local',revision:clipboard.revision};
+        return {};
+      },
+      event:async args=>{
+        if(args.action==='clipboardStatus')throw new Error('Clipboard queries must not use the event bridge');
+        if(args.action==='pasteEntries')return {selectionId:args.selectionId,kind:'copy'};
+        return {};
+      },
+      start:async params=>operations.push(['start',params]),download:async roots=>operations.push(['download',roots]),
+      copy:async roots=>operations.push(['copy',roots]),mutate:async(kind,roots,target)=>operations.push([kind,roots,target])
+    });
     window.transfers=transfers;
     window.tree=new FileTree(document.querySelector('#tree-host'),{data:transfers.data,event:async()=>{},request:async()=>{},download:()=>{},message:()=>{},transfers});
     const root=tree.node('/home'),dir=tree.node('/home/dw'),file=tree.node('/home/config.txt',{kind:'file',size:12});
@@ -808,6 +1153,120 @@ const fileFixture=async(inFrame=false)=>{
   if(inFrame)await surface.addStyleTag({content:'html,body{height:100%;overflow:hidden}#tree-host{height:100%!important}'});
   return page;
 };
+test('file menu reads only on demand, coalesces signals and rechecks on paste',async()=>{
+  const page=await fileFixture();
+  try{
+    await page.clock.install();
+    await page.evaluate(()=>openMenu());
+    await page.clock.fastForward(300000);
+    const status=revision=>({method:'read',action:'clipboardStatus',revision,targetPath:'/home/dw'});
+    const initial=['input.revision','stat',status('1')];
+    assert.deepEqual(await page.evaluate(()=>menuQueries),initial);
+    await page.evaluate(()=>{
+      const data=transfers.data;
+      window.held=Promise.withResolvers();
+      transfers.data=async action=>{
+        const result=await data(action);
+        if(action==='input.revision'){transfers.data=data;await held.promise;}
+        return result;
+      };
+      dispatchEvent(new Event('focus'));
+      clipboard={revision:'2',hasFiles:true};
+      for(let i=0;i<10;i++)dispatchEvent(new Event('sodeck:fileClipboardChanged'));
+      held.resolve();
+    });
+    const paste=page.getByRole('menuitem',{name:'粘贴',exact:true});
+    await page.waitForFunction(()=>!document.querySelector('.tree-menu .paste').parentElement.disabled);
+    assert.deepEqual(await page.evaluate(()=>menuQueries),[...initial,'input.revision','input.revision',status('2')]);
+    await page.evaluate(()=>{
+      window.notices=[];tree.message=text=>notices.push(text);
+      clipboard={revision:'3',hasFiles:true};
+    });
+    await paste.click();
+    await page.waitForFunction(()=>notices.length);
+    assert.deepEqual(await page.evaluate(()=>operations),[]);
+    assert.deepEqual(await page.evaluate(()=>menuQueries.slice(-3)),['input.revision','stat',status('3')]);
+    const count=await page.evaluate(()=>menuQueries.length);
+    await page.evaluate(()=>{
+      openMenu('file');
+      for(const type of ['focus','sodeck:fileClipboardChanged','sodeck:resumed'])dispatchEvent(new Event(type));
+    });
+    await page.clock.fastForward(300000);
+    assert.equal(await page.evaluate(()=>menuQueries.length),count);
+  }finally{await page.close();}
+});
+test('file menus, native inputs and drag work retire on hide, freeze and disposal',async()=>{
+  const page=await fileFixture();
+  try{
+    const result=await page.evaluate(async()=>{
+      const events=[];
+      const data=transfers.data;
+      for(const transition of ['visibility','freeze']){
+        const held=Promise.withResolvers();
+        transfers.data=(action,args)=>action==='input.revision'?held.promise:data(action,args);
+        openMenu();
+        const old=tree.menu.querySelector('.paste').parentElement;
+        transfers[transition](transition==='freeze');tree.suspendInteractions();
+        await transfers[transition](transition!=='freeze');
+        held.resolve({revision:'old',hasFiles:true});
+        await new Promise(resolve=>setTimeout(resolve,0));
+        dispatchEvent(new Event('sodeck:fileClipboardChanged'));
+        events.push([tree.menu===null,old.disabled,menuQueries.length]);
+      }
+      const held=Promise.withResolvers(),released=Promise.withResolvers();
+      transfers.data=(action,args)=>{
+        if(action==='input.drop')return held.promise;
+        if(action==='input.release')released.resolve(args.inputId);
+        return data(action,args);
+      };
+      const rect=tree.row('/home/dw').getBoundingClientRect();
+      const point={x:rect.left+10,y:rect.top+rect.height/2};
+      tree.nativeDrop({...point,dropType:'drop',dropId:'input'});
+      transfers.visibility(false);tree.suspendInteractions();await transfers.visibility(true);
+      held.resolve({inputId:'old-drop'});
+      events.push(await released.promise);
+      tree.nativeDrop({...point,dropType:'over'});
+      events.push([!!tree.dropTimer,!!tree.dropScroll]);
+      tree.suspendInteractions();
+      const edge=tree.tree.getBoundingClientRect();
+      tree.nativeDrop({x:edge.left+10,y:edge.top+4,dropType:'over'});
+      events.push(!!tree.dropScroll);
+      tree.dispose();
+      tree.nativeDrop({...point,dropType:'over'});
+      events.push([!!tree.dropTimer,!!tree.dropScroll,!!document.querySelector('.drop-target'),operations.length]);
+      return events;
+    });
+    assert.deepEqual(result,[[true,true,1],[true,true,2],'old-drop',[true,false],true,[false,false,false,0]]);
+  }finally{await page.close();}
+});
+test('file mount changes update only affected rows and survive tree row reuse',async()=>{
+  const page=await fileFixture();
+  try{
+    const result=await page.evaluate(()=>{
+      const row=tree.row('/home/dw'), root=tree.row('/home');
+      const publish=(label,detail)=>tree.setMounts(new Map([
+        ['/home',{label:'root',detail:'unchanged'}],['/home/dw',{label,detail}]
+      ]));
+      publish('data','first');
+      const observer=new MutationObserver(()=>{});
+      observer.observe(tree.tree,{subtree:true,attributes:true,childList:true});
+      const changed=()=>observer.takeRecords().filter(r=>r.target!==tree.tree).map(r=>r.target.closest('.tree-row')?.dataset.path);
+      const detail=row.querySelector('.mount-detail'),label=detail.firstChild;
+      publish('data','first');tree.render();
+      const idle=changed();
+      publish('data','second');
+      const touched=changed(),sameLabel=detail.firstChild===label;
+      tree.expanded.add('/home/dw');tree.render();
+      const reused=row===tree.row('/home/dw')&&row.title.endsWith('second')&&row.querySelector('.mount-detail')?.textContent==='data';
+      tree.expanded.clear();tree.render();publish('new','latest');tree.expanded.add('/home');tree.render();
+      const restored=tree.row('/home/dw').querySelector('.mount-detail').textContent;
+      tree.setMounts(new Map());
+      observer.disconnect();
+      return {idle,touched,sameLabel,reused,restored,removed:root.title==='/home'&&!tree.tree.querySelector('.mount-row,.mount-detail')};
+    });
+    assert.deepEqual(result,{idle:[],touched:['/home/dw'],sameLabel:true,reused:true,restored:'new',removed:true});
+  }finally{await page.close();}
+});
 test('file menu has real paste states, stable target, short labels and cancellable late results',async()=>{
   const page=await fileFixture();
   try{
@@ -817,7 +1276,7 @@ test('file menu has real paste states, stable target, short labels and cancellab
     assert.equal(await page.getByRole('menuitem',{name:'展开 / 折叠',exact:true}).count(),0);
     assert.equal(await page.getByRole('menuitem',{name:'重命名（当前后端不支持）',exact:true}).isDisabled(),true);
     assert.equal(await page.getByRole('menuitem',{name:'剪切（当前后端不支持）',exact:true}).isDisabled(),true);
-    await page.evaluate(()=>{window.originalMenu=tree.menu;clipboard={revision:'2',hasFiles:true};tree.readMenuState();});
+    await page.evaluate(()=>{window.originalMenu=tree.menu;clipboard={revision:'2',hasFiles:true};dispatchEvent(new Event('sodeck:fileClipboardChanged'));});
     await page.waitForFunction(()=>!document.querySelector('.tree-menu button[title="正在读取剪贴板"]')&&[...document.querySelectorAll('.tree-menu button')].some(b=>b.textContent==='粘贴'&&!b.disabled));
     assert.equal(await page.evaluate(()=>tree.menu===originalMenu),true);
     await paste.click();await page.waitForFunction(()=>operations.some(op=>op[0]==='start'));

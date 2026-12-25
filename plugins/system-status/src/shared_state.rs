@@ -70,8 +70,39 @@ impl Publisher {
             .get(key)
             .is_some_and(|(_, current)| current == value)
     }
+    // Deadline queries and dispatch must agree about which status transition
+    // takes priority. Planning does not advance a CAS or discard tombstones.
+    fn plan(&self) -> Option<Job> {
+        if self.scan.is_null() {
+            return None;
+        }
+        let status = ("filesystem.mounts.v1".into(), "scan-status".into());
+        let item = self
+            .desired
+            .iter()
+            .find(|(key, desired)| **key != status && self.dirty(key, desired));
+        let mut value = self.scan.clone();
+        if item.is_none() && value["publishState"] != "limited" {
+            value["publishState"] = json!("synced");
+        }
+        let status_value = Some(value);
+        let (key, value) = if self.dirty(&status, &status_value) {
+            (status, status_value)
+        } else {
+            let (key, value) = item?;
+            (key.clone(), value.clone())
+        };
+        Some(Job {
+            revision: self.known.get(&key).map(|(revision, _)| revision.clone()),
+            key,
+            value,
+        })
+    }
+    pub fn deadline(&self, now: Instant) -> Option<Instant> {
+        self.plan().map(|_| self.retry.unwrap_or(now))
+    }
     pub fn next(&mut self) -> Option<Job> {
-        if self.retry.is_some_and(|at| at > Instant::now()) || self.scan.is_null() {
+        if self.retry.is_some_and(|at| at > Instant::now()) {
             return None;
         }
         let obsolete: Vec<_> = self
@@ -84,31 +115,7 @@ impl Publisher {
             self.desired.remove(&key);
             self.known.remove(&key);
         }
-        let status = ("filesystem.mounts.v1".into(), "scan-status".into());
-        let mut value = self.scan.clone();
-        if self.scan["publishState"] != "limited"
-            && !self
-                .desired
-                .iter()
-                .any(|(k, v)| *k != status && self.dirty(k, v))
-        {
-            value["publishState"] = json!("synced");
-        }
-        self.desired.insert(status.clone(), Some(value));
-        let key = if self.dirty(&status, &self.desired[&status]) {
-            status
-        } else {
-            self.desired
-                .iter()
-                .find(|(k, v)| self.dirty(k, v))?
-                .0
-                .clone()
-        };
-        Some(Job {
-            value: self.desired[&key].clone(),
-            revision: self.known.get(&key).map(|(r, _)| r.clone()),
-            key,
-        })
+        self.plan()
     }
     pub fn complete(&mut self, job: Job, result: Result<Value, sodeck_plugin_client::RpcError>) {
         match result {
@@ -240,6 +247,55 @@ mod tests {
         assert_eq!(p.scan["publishState"], "limited");
         assert!(p.bytes() < 960 * 1024);
     }
+    #[test]
+    fn deadlines_track_status_priority_removal_and_retry_without_side_effects() {
+        let mut p = Publisher::default();
+        let now = Instant::now();
+        assert_eq!(p.deadline(now), None);
+        let key = ("filesystem.mounts.v1".to_string(), "mount".to_string());
+        let status = (
+            "filesystem.mounts.v1".to_string(),
+            "scan-status".to_string(),
+        );
+        p.scan = json!({"publishState":"publishing"});
+        p.desired.insert(key.clone(), None);
+        p.known
+            .insert(key.clone(), ("1".into(), Some(json!({"path":"/old"}))));
+        p.known.insert(
+            status.clone(),
+            ("2".into(), Some(json!({"publishState":"synced"}))),
+        );
+        let before = p.known.clone();
+        assert_eq!(p.deadline(now), Some(now));
+        assert_eq!(p.deadline(now), Some(now));
+        assert_eq!(p.known, before);
+        let job = p.next().unwrap();
+        assert_eq!(job.key, status);
+        assert_eq!(job.value.as_ref().unwrap()["publishState"], "publishing");
+        p.complete(job, Ok(json!({"revision":"3"})));
+        let remove = p.next().unwrap();
+        assert_eq!(remove.key, key);
+        assert!(remove.value.is_none());
+        p.complete(remove, Err(sodeck_plugin_client::RpcError::local("lost")));
+        let retry = p.retry.unwrap();
+        assert!(retry > now);
+        assert_eq!(p.deadline(now), Some(retry));
+        assert!(p.next().is_none());
+        p.retry = Some(now);
+        let read = p.next().unwrap();
+        assert_eq!(read.key, key);
+        assert!(read.revision.is_none());
+        p.complete(read, Ok(json!({"record":{"revision":"4","present":false}})));
+        assert_eq!(p.deadline(now), Some(now));
+        let synced = p.next().unwrap();
+        assert_eq!(synced.key, status);
+        assert_eq!(synced.value.as_ref().unwrap()["publishState"], "synced");
+        p.complete(synced, Ok(json!({"revision":"5"})));
+        assert!(p.deadline(now).is_none());
+        assert!(p.next().is_none());
+        assert!(!p.desired.contains_key(&key));
+    }
+
     #[test]
     fn late_write_and_conflict_reconcile_to_latest_observation() {
         let mut p = Publisher::default();

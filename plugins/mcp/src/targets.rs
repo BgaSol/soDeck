@@ -50,6 +50,7 @@ pub struct Target {
     pub view: String,
     pub context: Context,
     pub closed: AtomicBool,
+    pub sidebar: Mutex<crate::ui::Sidebar>,
     exec: Mutex<Admission>,
     file: Mutex<Admission>,
 }
@@ -61,6 +62,7 @@ impl Target {
             view,
             context,
             closed: AtomicBool::new(false),
+            sidebar: Mutex::default(),
             exec: Mutex::new(Admission::default()),
             file: Mutex::new(Admission::default()),
         }
@@ -73,6 +75,11 @@ impl Target {
     }
     pub fn release_admission(&self, kind: Kind) {
         self.admission(kind).lock().unwrap().busy = false;
+    }
+    fn retire(&self) {
+        self.closed.store(true, Ordering::Release);
+        // History retains this Target after a rebind. Its UI registration must end now.
+        *self.sidebar.lock().unwrap() = Default::default();
     }
 }
 
@@ -317,7 +324,7 @@ impl App {
             context,
         ));
         if let Some(old) = views.insert(view.into(), target) {
-            old.closed.store(true, Ordering::Release);
+            old.retire();
         }
         self.target_changes.send_modify(|n| *n += 1);
         Ok(())
@@ -336,7 +343,7 @@ impl App {
             return Ok(());
         }
         if let Some(target) = views.remove(view) {
-            target.closed.store(true, Ordering::Release);
+            target.retire();
             self.target_changes.send_modify(|n| *n += 1);
         }
         Ok(())
@@ -380,6 +387,12 @@ impl App {
         targets
     }
     pub fn observe_target(&self, target: &Target) -> Result<Observation, Value> {
+        let ticket = target.sidebar.lock().unwrap().begin_observation();
+        let result = self.describe_target(target);
+        target.sidebar.lock().unwrap().observed(ticket, &result);
+        result
+    }
+    fn describe_target(&self, target: &Target) -> Result<Observation, Value> {
         if target.closed.load(Ordering::Acquire) {
             return Err(failure(
                 "staleContext",

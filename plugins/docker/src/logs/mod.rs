@@ -53,11 +53,13 @@ struct ViewState {
 struct Session {
     state: Mutex<ViewState>,
     sender: mpsc::SyncSender<(u64, Work)>,
+    wake: mpsc::SyncSender<()>,
     intent: AtomicU64,
     closed: AtomicBool,
     active: AtomicBool,
 }
 pub struct Logs {
+    workers: crate::Workers,
     sessions: Mutex<BTreeMap<String, Arc<Session>>>,
     app: runtime::Shared,
     client: Client,
@@ -91,8 +93,9 @@ struct Batch {
     publish: bool,
 }
 impl Logs {
-    pub fn new(client: Client, app: runtime::Shared) -> Arc<Self> {
+    pub fn new(client: Client, app: runtime::Shared, workers: crate::Workers) -> Arc<Self> {
         Arc::new(Self {
+            workers,
             sessions: Mutex::new(BTreeMap::new()),
             app,
             client,
@@ -116,6 +119,7 @@ impl Logs {
             .into());
         }
         let (tx, rx) = mpsc::sync_channel(8);
+        let (wake, signal) = mpsc::sync_channel(1);
         let session = Arc::new(Session {
             state: Mutex::new(ViewState {
                 store: Store::new(self.budget.clone(), self.ids.clone()),
@@ -134,6 +138,7 @@ impl Logs {
                 focus: None,
             }),
             sender: tx,
+            wake,
             intent: AtomicU64::new(0),
             closed: AtomicBool::new(false),
             active: AtomicBool::new(false),
@@ -142,7 +147,11 @@ impl Logs {
         let service = self.clone();
         let current = session.clone();
         let view = view.to_owned();
-        std::thread::spawn(move || service.run(view, current, rx));
+        let mut workers = self.workers.lock().unwrap();
+        workers.retain(|w| !w.is_finished());
+        workers.push(std::thread::spawn(move || {
+            service.run(view, current, rx, signal)
+        }));
         Ok(session)
     }
     pub fn event(
@@ -309,7 +318,9 @@ impl Logs {
                         .map(Selection::value)
                         .unwrap_or(Value::Null),
                     "coverage":state.coverage,"conditions":serde_json::to_string(&state.store.conditions).unwrap()}),"{header}\n身份：{identity}\n时段：{range}\n覆盖：{coverage}\n条件：{conditions}");
-                return state.store.export_begin(record.as_deref(), context, header);
+                let result = state.store.export_begin(record.as_deref(), context, header);
+                let _ = session.wake.try_send(());
+                return result;
             }
             Command::ExportEnd { token } => {
                 state.store.export_end(&token)?;
@@ -359,9 +370,20 @@ impl Logs {
                 }
             }
         }
+        if state.store.dirty {
+            state.store.refresh();
+        }
+        let _ = session.wake.try_send(());
         Ok(json!({"accepted":true}))
     }
-    pub fn read(&self, view: &str, query: &Value) -> Result<Value, String> {
+
+    pub fn read(
+        &self,
+        view: &str,
+        context: &Value,
+        query: &Value,
+        observe: bool,
+    ) -> Result<Value, String> {
         let read: Read = serde_json::from_value(query.clone()).map_err(|e| {
             crate::localization::t(
                 &self.client,
@@ -370,27 +392,34 @@ impl Logs {
                 "日志只读查询无效：{detail}",
             )
         })?;
-        let target = self.app.lock().unwrap().snapshot(view)?;
-        let sessions = self.sessions.lock().unwrap();
-        if !sessions.contains_key(view) && matches!(read, Read::Status) {
-            return Ok(
-                json!({"version":2,"ready":false,"nextIntent":"1","total":0,"navigation":{},"targetState":target["state"],"targetError":target["error"]}),
-            );
+        let session = self.sessions.lock().unwrap().get(view).cloned();
+        if matches!(read, Read::Status) {
+            // Registration covers both readiness of the target and the session.
+            // Never hold App while waiting for a long history operation.
+            let state = session.as_ref().map(|s| s.state.lock().unwrap());
+            let mut app = self.app.lock().unwrap();
+            let target = app
+                .views
+                .get(view)
+                .filter(|v| v.context == *context && v.kind == "logs")
+                .ok_or("staleContext")?;
+            let mut value=state.as_ref().map(|s|status(s,self.budget.used())).unwrap_or_else(||json!({"version":2,"ready":false,"nextIntent":"1","total":0,"navigation":{}}));
+            value["targetState"] = target.data["state"].clone();
+            value["targetBusy"] = json!(target.busy);
+            value["targetError"] = target.data["error"].clone();
+            return app.read_result(&self.client, view, value, true, observe);
         }
-        let session = sessions.get(view).ok_or(crate::localization::t(
-            &self.client,
-            "logs.log.session.has.not.started",
-            json!({}),
-            "日志会话尚未开始",
-        ))?;
+        let session = session.ok_or_else(|| {
+            crate::localization::t(
+                &self.client,
+                "logs.log.session.has.not.started",
+                json!({}),
+                "日志会话尚未开始",
+            )
+        })?;
         let state = session.state.lock().unwrap();
         match read {
-            Read::Status => {
-                let mut value = status(&state, self.budget.used());
-                value["targetState"] = target["state"].clone();
-                value["targetError"] = target["error"].clone();
-                Ok(value)
-            }
+            Read::Status => unreachable!(),
             Read::Window {
                 revision,
                 start,
@@ -418,6 +447,7 @@ impl Logs {
         if let Some(session) = self.sessions.lock().unwrap().remove(view) {
             session.closed.store(true, Ordering::Release);
             session.intent.fetch_add(1, Ordering::AcqRel);
+            let _ = session.wake.try_send(());
         }
     }
     fn permit(&self) -> Result<HistoryPermit, String> {
@@ -763,7 +793,14 @@ impl Logs {
         view: String,
         session: Arc<Session>,
         receiver: mpsc::Receiver<(u64, Work)>,
+        signal: mpsc::Receiver<()>,
     ) {
+        let wake = session.wake.clone();
+        let _stop = self.client.on_close(move || {
+            let _ = wake.try_send(());
+        });
+        let mut published = Value::Null;
+        let mut dirty = false;
         let mut follow: Option<Reader> = None;
         let mut batch: Option<Batch> = None;
         let mut retired: Vec<Reader> = vec![];
@@ -777,7 +814,9 @@ impl Logs {
             if !self.app.lock().unwrap().views.contains_key(&view) {
                 break;
             }
+            let mut immediate = false;
             while let Ok((generation, work)) = receiver.try_recv() {
+                immediate = true;
                 if generation != session.intent.load(Ordering::Acquire) {
                     continue;
                 }
@@ -1064,6 +1103,8 @@ impl Logs {
                             busy |= !page.waiting;
                             let mut state = session.state.lock().unwrap();
                             state.store.language = self.client.locale().language;
+                            dirty |=
+                                !page.rows.is_empty() || page.finished || state.error_is_transient;
                             if state.error_is_transient {
                                 state.error = None;
                                 state.error_is_transient = false;
@@ -1103,6 +1144,7 @@ impl Logs {
                             }
                         }
                         Err(error) => {
+                            dirty = true;
                             if reader.status_unavailable {
                                 let mut state = session.state.lock().unwrap();
                                 state.store.language = self.client.locale().language;
@@ -1124,6 +1166,7 @@ impl Logs {
                 }
             }
             if current && batch.is_some() {
+                dirty = true;
                 let result = self.advance(
                     &view,
                     &session,
@@ -1166,9 +1209,11 @@ impl Logs {
                     }
                 }
             }
-            if last_meta.elapsed() > Duration::from_secs(5)
+            if check_meta(&session, &metadata, automatic, reconnects)
+                && last_meta.elapsed() >= Duration::from_secs(5)
                 && !session.closed.load(Ordering::Acquire)
             {
+                immediate = true;
                 let observed = Metadata::read(&self.app, &self.client, &view);
                 if let Err(error) = &observed {
                     session.state.lock().unwrap().error = Some(error.clone());
@@ -1231,19 +1276,59 @@ impl Logs {
                 }
                 last_meta = Instant::now();
             }
-            if last_refresh.elapsed() > Duration::from_millis(120) {
+            // A held reader still needs the unseen-count change. Body revisions
+            // alone do not cover receipts, coverage, loading, or end of stream.
+            const MERGE: Duration = Duration::from_millis(120);
+            let ended = session.active.load(Ordering::Acquire) != batch.is_some()
+                || session.state.lock().unwrap().follow != follow.is_some();
+            if immediate || ended || dirty && last_refresh.elapsed() >= MERGE {
                 let mut state = session.state.lock().unwrap();
                 state.store.language = self.client.locale().language;
                 state.store.refresh();
                 state.active = batch.is_some();
                 state.follow = follow.is_some();
-                session.active.store(batch.is_some(), Ordering::Release);
+                session.active.store(state.active, Ordering::Release);
+                let mut next = status(&state, 0);
+                if let Some(engine) = next["source"]["engine"].as_object_mut() {
+                    engine.remove("systemTime");
+                }
+                if next != published && !session.closed.load(Ordering::Acquire) {
+                    let mut app = self.app.lock().unwrap();
+                    if let Some(v) = app.views.get_mut(&view) {
+                        v.progress(if ended || immediate || !state.follow && !state.active {
+                            Duration::ZERO
+                        } else {
+                            Duration::from_millis(60)
+                        });
+                    }
+                    published = next;
+                }
+                dirty = false;
                 last_refresh = Instant::now();
             }
             retired.retain_mut(|reader| !reader.release(&self.client));
-            if !busy {
-                std::thread::sleep(Duration::from_millis(25));
+            if busy {
+                continue;
             }
+            let mut deadline = (follow.is_some() || batch.is_some() || !retired.is_empty())
+                .then(|| Instant::now() + Duration::from_millis(25));
+            if dirty {
+                deadline =
+                    Some(deadline.map_or(last_refresh + MERGE, |at| at.min(last_refresh + MERGE)));
+            }
+            if check_meta(&session, &metadata, automatic, reconnects) {
+                let at = last_meta + Duration::from_secs(5);
+                deadline = Some(deadline.map_or(at, |d| d.min(at)));
+            }
+            let woke = if let Some(at) = deadline {
+                signal
+                    .recv_timeout(at.saturating_duration_since(Instant::now()))
+                    .is_ok()
+            } else {
+                signal.recv().is_ok()
+            };
+            // Hold, query, context and export commands update the store directly.
+            dirty |= woke;
         }
         if let Some(mut reader) = follow {
             reader.cancel(&self.client);
@@ -1262,6 +1347,18 @@ impl Logs {
         }
         session.state.lock().unwrap().closed = true;
     }
+}
+fn check_meta(
+    session: &Session,
+    metadata: &Option<Metadata>,
+    automatic: bool,
+    reconnects: usize,
+) -> bool {
+    if !automatic || metadata.is_none() {
+        return false;
+    }
+    let state = session.state.lock().unwrap();
+    state.follow || state.store.mode == Mode::Latest && reconnects < 3
 }
 fn status(state: &ViewState, budget: usize) -> Value {
     let mut value = state.store.status();

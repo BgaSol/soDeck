@@ -22,6 +22,8 @@ pub struct Service {
     pub(crate) changes: Mutex<()>,
     pub(crate) selection_changed: std::sync::Condvar,
     wake: SyncSender<()>,
+    runtime_wake: SyncSender<()>,
+    workers: Mutex<Vec<std::thread::JoinHandle<()>>>,
 }
 pub fn now() -> u64 {
     SystemTime::now()
@@ -32,6 +34,7 @@ pub fn now() -> u64 {
 impl Service {
     pub fn new(directory: PathBuf, client: Client) -> Arc<Self> {
         let (wake, receive) = mpsc::sync_channel(1);
+        let (runtime_wake, work) = mpsc::sync_channel(1);
         let locale_client = client.clone();
         let service = Arc::new(Self {
             language: Box::new(move || locale_client.locale().language),
@@ -47,35 +50,53 @@ impl Service {
             changes: Mutex::new(()),
             selection_changed: std::sync::Condvar::new(),
             wake,
+            runtime_wake,
+            workers: Mutex::default(),
         });
         let worker = service.clone();
         let runtime_client = client.clone();
-        std::thread::spawn(move || {
+        let weak = Arc::downgrade(&service);
+        let runtime = std::thread::spawn(move || {
+            let _closed = runtime_client.on_close(move || {
+                if let Some(service) = weak.upgrade() {
+                    service.changed();
+                }
+            });
             while !runtime_client.is_closed() {
-                runtime::tick(&worker.state, &runtime_client);
-                worker.auto_checks(&runtime_client);
-                worker.changed();
-                std::thread::sleep(Duration::from_millis(35));
+                if worker.state.lock().unwrap().has_work() {
+                    runtime::tick(&worker, &runtime_client);
+                    worker.auto_checks(&runtime_client);
+                }
+                if runtime_client.is_closed() {
+                    break;
+                }
+                if worker.state.lock().unwrap().has_work() {
+                    let _ = work.recv_timeout(Duration::from_millis(35));
+                } else if work.recv().is_err() {
+                    break;
+                }
             }
+            // Pair the final notify with the selection waiter's predicate lock.
+            let _state = worker.state.lock().unwrap();
+            worker.selection_changed.notify_all();
         });
-        crate::publication::start(service.clone(), client, receive);
+        let publisher = crate::publication::start(service.clone(), client, receive);
+        service.workers.lock().unwrap().extend([runtime, publisher]);
         service
+    }
+    pub fn join(&self) {
+        let workers = std::mem::take(&mut *self.workers.lock().unwrap());
+        for worker in workers {
+            let _ = worker.join();
+        }
+    }
+    pub fn publish(&self) {
+        let _ = self.wake.try_send(());
     }
     pub fn changed(&self) {
         self.selection_changed.notify_all();
-        let _ = self.wake.try_send(());
-    }
-    pub fn response(&self, id: &str) -> Result<Value, String> {
-        let a = self.state.lock().unwrap();
-        let v = a.views.get(id).ok_or(crate::localization::text(
-            (self.language)(),
-            "view.closed",
-            &json!({}),
-            "视图已关闭",
-        ))?;
-        Ok(
-            json!({"data":{"kind":v.kind,"draft":v.draft,"draftRevision":v.draft_revision.to_string(),"navigation":v.navigation,"navigationRevision":v.navigation_revision.to_string(),"dirty":v.dirty,"writePending":a.write_view.as_deref()==Some(id),"catalog":a.snapshot(&v.server,v.navigation["offset"].as_u64().unwrap_or(0) as usize),"creation":a.creation.as_ref().filter(|s|s.context==v.context).map(|s|s.summary())},"metadata":{"dirty":v.dirty,"busy":a.write_view.as_deref()==Some(id)}}),
-        )
+        let _ = self.runtime_wake.try_send(());
+        self.publish();
     }
     pub fn rule_for(&self, view: &str, id: &str) -> Result<Rule, String> {
         let a = self.state.lock().unwrap();
@@ -176,6 +197,7 @@ impl Service {
         v.draft_base = rule.clone();
         v.draft = rule;
         v.dirty = false;
+        v.page.changed(Duration::ZERO);
         Ok(())
     }
     pub fn update_draft(&self, view: &str, rule: Value, expected: &Value) -> Result<(), String> {
@@ -235,6 +257,7 @@ impl Service {
             ))?;
         v.dirty = rule != v.draft_base;
         v.draft = rule;
+        v.page.changed(Duration::ZERO);
         Ok(())
     }
     pub fn cancel_edit(&self, view: &str, expected: &Value) -> Result<(), String> {
@@ -274,9 +297,13 @@ impl Service {
         v.draft = Value::Null;
         v.draft_base = Value::Null;
         v.dirty = false;
+        v.page.changed(Duration::ZERO);
         Ok(())
     }
     pub fn save(&self, view: &str) -> Result<Value, String> {
+        self.save_as(view, &Value::Null)
+    }
+    pub fn save_as(&self, view: &str, data: &Value) -> Result<Value, String> {
         let _gate = self.changes.try_lock().map_err(|_| {
             crate::localization::text(
                 (self.language)(),
@@ -293,6 +320,21 @@ impl Service {
                 &json!({}),
                 "视图已关闭",
             ))?;
+            if data.get("requestId").is_some()
+                && (data["requestId"]
+                    .as_str()
+                    .is_none_or(|s| s.is_empty() || s.len() > 128)
+                    || data["draftRevision"] != v.draft_revision.to_string()
+                    || v.draft.is_null())
+            {
+                return Err(crate::localization::text(
+                    (self.language)(),
+                    "draft.changed",
+                    &json!({}),
+                    "草稿已变化，请重新读取",
+                )
+                .into());
+            }
             if v.draft.is_null() {
                 return Ok(v.draft.clone());
             }
@@ -334,15 +376,34 @@ impl Service {
                 v.draft.clone(),
                 v.draft_revision,
             );
+            let receipt = json!({"requestId":data["requestId"],"draftRevision":v.draft_revision.to_string(),"ruleId":v.draft["id"],"state":"pending"});
+            a.views.get_mut(view).unwrap().page.receipt = receipt;
             a.write_view = Some(view.into());
+            a.changed_view(view);
             values
         };
         candidate.language = (self.language)();
         let result = candidate.save(&server, draft);
         let mut a = self.state.lock().unwrap();
         a.write_view = None;
+        if let Some(v) = a.views.get_mut(view) {
+            let receipt = &mut v.page.receipt;
+            if receipt["draftRevision"] == revision.to_string()
+                && receipt["requestId"] == data["requestId"]
+            {
+                match &result {
+                    Ok(saved) => {
+                        receipt["state"] = json!("committed");
+                        receipt["ruleRevision"] = saved["revision"].clone();
+                    }
+                    Err(_) => receipt["state"] = json!("failed"),
+                }
+            }
+        }
+        a.changed_view(view);
         if let Ok(saved) = &result {
             a.rules = candidate;
+            a.changed_server(&server, Duration::ZERO);
             let offset = a
                 .rules
                 .items
@@ -407,13 +468,16 @@ impl Service {
             }
             let values = (a.rules.clone(), v.server.clone());
             a.write_view = Some(view.into());
+            a.changed_view(view);
             values
         };
         candidate.language = (self.language)();
         let result = candidate.delete(&server, id, revision);
         let mut a = self.state.lock().unwrap();
         a.write_view = None;
+        a.changed_view(view);
         if result.is_ok() {
+            a.changed_server(&server, Duration::ZERO);
             a.rules = candidate;
             a.runs.remove(id);
             a.checks.remove(id);
@@ -522,6 +586,7 @@ impl Service {
                 json!({"checking":true,"listenerId":values.0,"runId":values.3["operationId"]}),
             );
             a.runs.get_mut(id).unwrap().auto_check = false;
+            a.changed_run(id, Duration::ZERO);
             values
         };
         let service = self.clone();
@@ -554,6 +619,7 @@ impl Service {
                     ),
                     Err(error) => (false, error.message.clone(), Some(error)),
                 };
+                a.changed_run(&id, Duration::ZERO);
                 a.checks.insert(id,json!({"checking":false,"listenerId":listener,"runId":request["operationId"],"observedAt":now(),"ok":ok,"message":message,"failure":failure,"target":if rule["type"]=="tcpForward"{&rule["target"]}else{&target}}));
             }
             drop(a);
@@ -582,10 +648,7 @@ impl Service {
     pub fn dispose(&self, id: &str) {
         crate::target_selection::cancel(self, id);
         let mut a = self.state.lock().unwrap();
-        for r in a.runs.values_mut().filter(|r| r.view == id) {
-            r.stop_requested = true;
-            r.auto_check = false;
-        }
+        a.stop_view(id);
         a.views.remove(id);
         drop(a);
         self.changed();
@@ -606,15 +669,13 @@ impl Service {
             .get(id)
             .is_some_and(|v| !context.is_null() && v.context != *context)
         {
-            for r in a.runs.values_mut().filter(|r| r.view == id) {
-                r.stop_requested = true;
-                r.auto_check = false;
-            }
+            a.stop_view(id);
             let v = a.views.get_mut(id).unwrap();
             v.context = context.clone();
+            v.page = Default::default();
+            drop(a);
+            self.changed();
         }
-        drop(a);
-        self.changed();
     }
     pub fn ensure(
         &self,
@@ -644,6 +705,14 @@ impl Service {
         group: bool,
     ) -> Result<Value, String> {
         let target = preferred.unwrap_or_else(|| targets[0].clone());
+        let server = context["serverId"].as_str().ok_or_else(|| {
+            crate::localization::text(
+                (self.language)(),
+                "params.server",
+                &json!({}),
+                "invalidParams：缺少服务器",
+            )
+        })?;
         let _gate = self.changes.try_lock().map_err(|_| {
             crate::localization::text(
                 (self.language)(),
@@ -711,6 +780,7 @@ impl Service {
                     } else {
                         a.start(&manager, &id, (self.language)())?;
                         a.runs.get_mut(&id).unwrap().auto_check = true;
+                        self.changed();
                         "started"
                     };
                     return Ok(crate::commands::accepted(&a, &id, disposition));
@@ -742,25 +812,19 @@ impl Service {
             let value = json!({"id":id,"serverId":context["serverId"],"revision":0,"name":name,"type":"tcpForward","bind":{"host":"127.0.0.1","port":0},"target":target.value()});
             let candidate = a.rules.clone();
             a.write_view = Some(manager.clone());
+            a.changed_view(&manager);
             (manager, candidate, value)
         };
         candidate.language = (self.language)();
-        let saved = candidate.save(
-            context["serverId"]
-                .as_str()
-                .ok_or(crate::localization::text(
-                    (self.language)(),
-                    "params.server",
-                    &json!({}),
-                    "invalidParams：缺少服务器",
-                ))?,
-            create,
-        );
+        let saved = candidate.save(server, create);
         let mut a = self.state.lock().unwrap();
         a.write_view = None;
+        a.changed_view(&manager);
         let saved = saved.map_err(|e| format!("storageUnavailable：{e}"))?;
         let id = saved["id"].as_str().unwrap();
         a.rules = candidate;
+        a.changed_server(server, Duration::ZERO);
+        self.publish();
         if a.views.get(&manager).is_none_or(|v| v.context != *context) {
             return Ok(
                 json!({"version":1,"outcome":"savedNotStarted","ruleId":id,"ruleRevision":saved["revision"],"reasonCode":"workspaceClosing","message":crate::localization::text((self.language)(), "rule.savedClosed", &json!({}), "规则已保存，工作区已结束，尚未启动")}),
@@ -798,6 +862,7 @@ mod editor_tests {
                 views: HashMap::from([(
                     "manager".into(),
                     View {
+                        page: Default::default(),
                         server: "server".into(),
                         kind: "manager".into(),
                         context,
@@ -813,6 +878,8 @@ mod editor_tests {
             changes: Mutex::new(()),
             selection_changed: std::sync::Condvar::new(),
             wake,
+            runtime_wake: mpsc::sync_channel(1).0,
+            workers: Mutex::default(),
         }
     }
     #[test]

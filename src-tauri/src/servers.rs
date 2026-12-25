@@ -454,7 +454,9 @@ impl AppCore {
         store.load_error = None;
         let view = store.view(language);
         drop(store);
-        self.changed();
+        drop(_operation);
+        self.application_changed();
+        self.event("server-catalog-changed", Value::Null);
         Ok(view)
     }
 }
@@ -489,7 +491,6 @@ fn effective_secret(
 
 impl AppCore {
     pub(crate) fn publish_catalog_changed(&self) {
-        self.changed();
         self.workspace_changed();
         self.event("server-catalog-changed", Value::Null);
     }

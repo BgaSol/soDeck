@@ -33,7 +33,8 @@ impl OfficialInstall {
             }
         }
         drop(state);
-        self.core.changed();
+        self.core.update_wake().notify_one();
+        self.core.updates_changed();
     }
 }
 
@@ -93,7 +94,7 @@ impl UpdateService {
         });
         drop(state);
         drop(mutation);
-        self.core.changed();
+        self.core.updates_changed();
         Some(OfficialInstall {
             core: self.core.clone(),
             preparation: true,
@@ -149,7 +150,7 @@ impl UpdateService {
                     p.phase = "catalog".into();
                 }
             }
-            core.changed();
+            core.updates_changed();
             let result = (|| {
                 if core.is_closing() {
                     return Err(update_text(
@@ -185,7 +186,7 @@ impl UpdateService {
                     }
                     p.phase = "installing".into();
                 }
-                core.changed();
+                core.updates_changed();
                 let mut single_error = None;
                 for plugin in targets {
                     if core.is_closing() {
@@ -198,7 +199,9 @@ impl UpdateService {
                         .into());
                     }
                     if core
-                        .snapshot()
+                        .store
+                        .lock()
+                        .unwrap()
                         .plugins
                         .iter()
                         .any(|p| p.manifest.id == plugin.id)

@@ -32,6 +32,7 @@ export class LogsPage {
   private anchor?: LogAnchor;
   private pane: 'list'|'detail' = 'list';
   constructor(private api = {logs:core.logs,copy:(text:string)=>navigator.clipboard.writeText(text)}) {}
+  onPauseChanged?: () => void;
   mount(host: HTMLElement | null) {
     if (this.host === (host ?? undefined)) return;
     this.anchor = this.captureAnchor() ?? this.anchor;
@@ -68,7 +69,7 @@ export class LogsPage {
     this.active=active;this.invalidate();
     if(active)void this.refresh();
   }
-  openSource(pluginId: string) { this.invalidate();clearTimeout(this.queryTimer);this.queryTimer=undefined;this.state.filter={...this.state.filter,pluginId};this.state.paused=false;this.state.feedback='';this.render();void this.refresh(); }
+  openSource(pluginId: string) { this.invalidate();clearTimeout(this.queryTimer);this.queryTimer=undefined;this.state.filter={...this.state.filter,pluginId};this.state.paused=false;this.state.feedback='';this.onPauseChanged?.();this.render();void this.refresh(); }
   private invalidate(){++this.revision;this.readAgain=false;this.state.reading=false;}
   private debounce(){clearTimeout(this.queryTimer);this.queryTimer=setTimeout(()=>{this.queryTimer=undefined;void this.refresh();},250);this.renderStatus();}
   private change(input: HTMLInputElement) {
@@ -138,7 +139,7 @@ export class LogsPage {
     const s=this.state;s.feedback='';
     if(action==='select'&&id){s.selectedId=id;s.selectedSnapshot=undefined;this.pane='detail';this.render();if(this.host!.querySelector('.activity-back')!.getBoundingClientRect().width)this.host!.querySelector<HTMLElement>('[data-detail-focus]')?.focus();return;}
     if(action==='back'){this.pane='list';this.render();this.host?.querySelector<HTMLElement>(`[data-log-action="select"][data-id="${CSS.escape(s.selectedId)}"]`)?.focus();return;}
-    if(action==='pause'){this.invalidate();s.paused=!s.paused;this.render();if(!s.paused)void this.refresh();return;}
+    if(action==='pause'){this.invalidate();s.paused=!s.paused;this.render();this.onPauseChanged?.();if(!s.paused)void this.refresh();return;}
     if(action==='clear'){this.invalidate();clearTimeout(this.queryTimer);this.queryTimer=undefined;s.filter={pluginId:'',level:'',query:''};s.sinceInput=s.untilInput=s.validation='';this.render();this.host?.querySelector<HTMLElement>('#clear-log-filters')?.focus();void this.refresh();return;}
     if(action==='latest'){s.following=true;s.rangeMoved=false;this.anchor=undefined;this.restoreAnchor();this.renderStatus();return;}
     if(action==='retry'){void this.refresh();return;}

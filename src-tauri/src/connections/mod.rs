@@ -218,6 +218,7 @@ pub(crate) struct Attempt {
     previous_endpoint: Option<String>,
     cancel: CancellationToken,
     done: CancellationToken,
+    progress: tokio::sync::Notify,
     counters: Arc<io::Counters>,
     core: Weak<AppCore>,
     session: Mutex<Option<Arc<route::Session>>>,
@@ -265,6 +266,7 @@ impl Attempt {
         v
     }
     fn changed(&self) {
+        self.progress.notify_waiters();
         if let Some(core) = self.core.upgrade() {
             core.event("connections-changed", serde_json::Value::Null);
             core.notify_connection_change(&self.view().server_id);
@@ -296,8 +298,14 @@ impl Attempt {
         let start = Instant::now();
         let paused = self.paused();
         tokio::pin!(future);
-        let mut timer = tokio::time::interval(Duration::from_millis(250));
+        let budget = Duration::from_secs(30);
         loop {
+            let progress = self.progress.notified();
+            let question = self.state.lock().unwrap().question_clock.is_some();
+            let used = start
+                .elapsed()
+                .saturating_sub(self.paused().saturating_sub(paused));
+            let remaining = budget.saturating_sub(used);
             tokio::select! { biased;
                 _=self.cancel.cancelled()=>return Err(Error::cancelled()),
                 result=&mut future=>{
@@ -306,7 +314,8 @@ impl Attempt {
                     if self.cancel.is_cancelled(){return Err(Error::cancelled());}
                     return result.map_err(|mut e|{if e.stage.is_empty(){e.stage=stage.into();}e.localized(self.language())});
                 },
-                _=timer.tick()=>if start.elapsed().saturating_sub(self.paused().saturating_sub(paused))>=Duration::from_secs(30){return Err(Error {stage:stage.into(),..Error::source("timeout", "stageTimeout", serde_json::json!({}), "当前连接阶段超过 30 秒，请检查路径或服务")});}
+                _=progress=>continue,
+                _=tokio::time::sleep(remaining), if !question=>if start.elapsed().saturating_sub(self.paused().saturating_sub(paused))>=budget{return Err(Error {stage:stage.into(),..Error::source("timeout", "stageTimeout", serde_json::json!({}), "当前连接阶段超过 30 秒，请检查路径或服务")});}
             }
         }
     }
@@ -416,6 +425,7 @@ impl Attempt {
 }
 
 pub(crate) struct Connections {
+    pub(crate) configuration_changed: Arc<tokio::sync::Notify>,
     pub(crate) registry: Mutex<registry::Registry>,
     host_keys: Arc<host_keys::HostKeys>,
     #[cfg(feature = "test-fixtures")]
@@ -424,6 +434,7 @@ pub(crate) struct Connections {
 impl Connections {
     pub fn open(root: &std::path::Path) -> Self {
         Self {
+            configuration_changed: Arc::default(),
             registry: Mutex::new(registry::Registry::default()),
             host_keys: Arc::new(host_keys::HostKeys::open(root)),
             #[cfg(feature = "test-fixtures")]
@@ -915,6 +926,7 @@ impl AppCore {
             previous_endpoint,
             cancel: CancellationToken::new(),
             done: CancellationToken::new(),
+            progress: tokio::sync::Notify::new(),
             counters: Arc::new(io::Counters::default()),
             core: Arc::downgrade(self),
             session: Mutex::new(None),
@@ -1111,6 +1123,7 @@ mod cancellation_tests {
             previous_endpoint: None,
             cancel: CancellationToken::new(),
             done: CancellationToken::new(),
+            progress: tokio::sync::Notify::new(),
             counters: Arc::new(io::Counters::default()),
             core: Weak::new(),
             session: Mutex::new(None),

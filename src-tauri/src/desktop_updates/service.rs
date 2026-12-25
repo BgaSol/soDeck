@@ -100,16 +100,42 @@ impl UpdateService {
             if let Some(service) = weak.upgrade() {
                 service.initialize(&handle).await;
             }
-            let mut wait = delay;
+            // A user can resume a persisted download during the startup delay.
+            tokio::select! {
+                biased;
+                _ = stop.cancelled() => return,
+                _ = wake.notified() => {},
+                _ = tokio::time::sleep(delay) => {},
+            }
+            let mut retry_after: Option<tokio::time::Instant> = None;
             loop {
-                tokio::select! { _ = stop.cancelled() => break, _ = tokio::time::sleep(wait) => {}, _ = wake.notified() => {} }
                 let Some(service) = weak.upgrade() else {
                     break;
                 };
-                if !service.core.is_closing() {
+                let wait = service.core.update_delay(crate::core::now()).map(|wait| {
+                    wait.max(retry_after.map_or(Duration::ZERO, |at| {
+                        at.saturating_duration_since(tokio::time::Instant::now())
+                    }))
+                });
+                if wait == Some(Duration::ZERO) {
                     let _ = service.check(&handle, None, true).await;
+                    // A failed admission or cache write must not spin on an
+                    // overdue timestamp. Ordinary completion advances the due time.
+                    retry_after = (service.core.update_delay(crate::core::now())
+                        == Some(Duration::ZERO))
+                    .then(|| tokio::time::Instant::now() + interval);
+                    if stop.is_cancelled() {
+                        break;
+                    }
+                    continue;
                 }
-                wait = interval;
+                drop(service);
+                match wait {
+                    Some(wait) => {
+                        tokio::select! {_=stop.cancelled()=>break,_=wake.notified()=>{},_=tokio::time::sleep(wait)=>{}}
+                    }
+                    None => tokio::select! {_=stop.cancelled()=>break,_=wake.notified()=>{}},
+                }
             }
         });
     }
@@ -203,12 +229,11 @@ impl UpdateService {
                 Vec::new()
             };
             let recovering = !retries.is_empty() || !core.pending_downloads().is_empty();
-            if automatic
-                && !recovering
-                && (!core.snapshot().preferences.automatic_updates
-                    || core.update_overview().next_check_at > crate::core::now())
-            {
-                return Ok(None);
+            if automatic && !recovering {
+                let enabled = core.store.lock().unwrap().preferences.automatic_updates;
+                if !enabled || core.update_overview().next_check_at > crate::core::now() {
+                    return Ok(None);
+                }
             }
             let run = match core.begin_update_run() {
                 Ok(run) => run,

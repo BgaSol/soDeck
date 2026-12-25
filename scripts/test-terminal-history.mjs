@@ -9,6 +9,32 @@ try {
   await page.setContent('<!doctype html><meta charset="utf-8">');
   for(const file of ['@xterm/xterm/lib/xterm.js','@xterm/addon-serialize/lib/addon-serialize.js'])await page.addScriptTag({path:path.resolve('plugins/terminal/node_modules',file)});
   await page.addScriptTag({content:fs.readFileSync('plugins/terminal/ui-src/snapshot.js','utf8').replaceAll('export ','')});
+  const leaks=await page.evaluate(async()=>{
+    const Channel=window.MessageChannel;
+    let subscriptions=0,ports=0,addons=0;
+    window.MessageChannel=class {
+      constructor(){
+        const port=()=>{ports++;return {close(){ports--;}};};
+        this.port1=port();this.port2=port();
+      }
+    };
+    try{
+      const results=[];
+      for(const stage of ['buffer','styles','construct','activate']){
+        const lines={onTrim(){subscriptions++;return {dispose(){subscriptions--;}};}};
+        const normal={length:0,_buffer:{lines}},alternate=stage==='buffer'?{length:1,getLine(){}}:normal;
+        const source={buffer:{active:normal,normal,alternate},_core:{_inputHandler:{_curAttrData:{clone(){if(stage==='styles')throw Error(stage);}}}}};
+        const serializer={constructor:class {
+          constructor(){if(stage==='construct')throw Error(stage);addons++;}
+          activate(){if(stage==='activate')throw Error(stage);}
+          dispose(){addons--;}
+        }};
+        try{await snapshotChunks(source,serializer).next();}catch{results.push({stage,subscriptions,ports,addons});}
+      }
+      return results;
+    }finally{window.MessageChannel=Channel;}
+  });
+  assert.deepEqual(leaks,['buffer','styles','construct','activate'].map(stage=>({stage,subscriptions:0,ports:0,addons:0})));
   const result=await page.evaluate(async()=>{
     const terminal=new Terminal({allowProposedApi:true,cols:120,rows:24,scrollback:100000});
     const addon=new SerializeAddon.SerializeAddon();terminal.loadAddon(addon);

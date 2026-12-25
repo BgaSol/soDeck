@@ -208,6 +208,8 @@ pub struct Registered {
     pub entry: String,
     pub available: bool,
     pub icon_url: Option<String>,
+    #[serde(skip)]
+    view_changes: bool,
 }
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -255,6 +257,10 @@ pub struct View {
     #[serde(skip)]
     pub(crate) creation:
         std::sync::Arc<std::sync::Mutex<Option<Result<(), sodeck_plugin_protocol::ApiError>>>>,
+    #[serde(skip)]
+    busy_updates: BusyUpdates,
+    #[serde(skip)]
+    attaching: std::sync::Arc<std::sync::Mutex<()>>,
     pub definition_key: String,
     pub plugin_id: String,
     pub plugin_instance_id: String,
@@ -272,6 +278,36 @@ pub struct View {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ended_target: Option<crate::workspaces::ConnectionTarget>,
 }
+impl View {
+    fn same_binding(&self, original: &Self) -> bool {
+        self.id == original.id
+            && self.context == original.context
+            && self.plugin_instance_id == original.plugin_instance_id
+            && std::sync::Arc::ptr_eq(&self.creation, &original.creation)
+    }
+
+    fn reset_binding(&mut self) {
+        self.creation = Default::default();
+        self.attaching = Default::default();
+        self.busy_updates = Default::default();
+        self.busy = false;
+    }
+}
+
+#[derive(Clone, Default)]
+struct BusyUpdates {
+    // Counts pushes, including repeats. A reply already in flight can carry an older value.
+    revision: u64,
+    deferred: Option<bool>,
+}
+
+enum MetadataSource<'a> {
+    Direct,
+    Push,
+    Reply(&'a View),
+    Close(&'a View, u64),
+}
+
 #[derive(Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceUi {
@@ -326,11 +362,22 @@ impl WorkspaceUi {
           "otherViews":self.views.iter().filter_map(|v|self.view_window(&v.id).filter(|w|w!=window).map(|w|json!({"id":v.id,"definitionKey":v.definition_key,"title":v.title,"pluginId":v.plugin_id,"titleMessage":v.title_message,"windowId":w}))).collect::<Vec<_>>(),"focusedViewId":self.focused_view_id,"focusedWindowId":self.focused_window_id})
     }
 }
+// All paths that remove a Surface (including retain/clear and window loss)
+// end its output readers. Cloning the token never prolongs the mount.
+#[derive(Default)]
+struct SurfaceLifetime(tokio_util::sync::CancellationToken);
+impl Drop for SurfaceLifetime {
+    fn drop(&mut self) {
+        self.0.cancel();
+    }
+}
 pub(crate) struct Surface {
+    lifetime: SurfaceLifetime,
     pub(crate) window: String,
     pub(crate) view: String,
     pub(crate) ready: bool,
     pub(crate) phase: SurfacePhase,
+    changes: changes::Delivery,
 }
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum SurfacePhase {
@@ -362,12 +409,14 @@ pub struct Runtime {
 }
 mod actions;
 mod background;
+mod changes;
 mod close;
 mod close_poll;
 mod host;
 mod layout;
 mod tools;
 pub(crate) use background::start_background;
+pub(crate) use changes::ViewDeadlines;
 
 #[tauri::command]
 pub async fn component_ui(
@@ -427,6 +476,9 @@ pub fn dispatch(
             Ok(Value::Null)
         }
         "read" => core.ui_read(window, text("surfaceId")?, args["query"].clone()),
+        "viewChangedAck" => {
+            core.ui_view_changed_ack(window, text("surfaceId")?, text("viewId")?, &args)
+        }
         "event" => core.ui_event(window, text("surfaceId")?, args["event"].clone()),
         "state" => core
             .state_surface_request(window, text("surfaceId")?, &args["input"])

@@ -115,6 +115,12 @@ try {
     for(const plugin of [terminal||flags.docker?'terminal':null,files?'files':null,network||flags.docker?'network-proxy':null,status?'system-status':null,flags.docker?'docker':null].filter(Boolean)){
       env[`SODECK_TEST_${(plugin==='network-proxy'?'NETWORK':plugin.toUpperCase().replaceAll('-','_'))}_PLUGIN`]=testPluginDirectory(plugin);
     }
+    if(flags['system-status']){
+      const root=env.SODECK_TEST_SYSTEM_STATUS_PLUGIN;
+      const manifest=JSON.parse(fs.readFileSync(path.join(root,'plugin.json'),'utf8'));
+      const test=spawnSync(process.execPath,['scripts/view-changes-process.mjs',path.join(root,manifest.entry)],{stdio:'inherit',windowsHide:true,env});
+      if(test.status!==0)throw new Error('View notification process regressions failed');
+    }
     if(files){const root=env.SODECK_TEST_FILES_PLUGIN;const manifest=JSON.parse(fs.readFileSync(path.join(root,'plugin.json'),'utf8'));const test=spawnSync(process.execPath,['scripts/test-files-process.mjs'],{stdio:'inherit',windowsHide:true,env:{...env,SODECK_TEST_FILES_EXECUTABLE:path.join(root,manifest.entry)}});if(test.status!==0)throw new Error('File process regressions failed');}
     if(network){const root=env.SODECK_TEST_NETWORK_PLUGIN;const manifest=JSON.parse(fs.readFileSync(path.join(root,'plugin.json'),'utf8'));const test=spawnSync(process.execPath,['scripts/test-network-process.mjs'],{stdio:'inherit',windowsHide:true,env:{...env,SODECK_TEST_NETWORK_EXECUTABLE:path.join(root,manifest.entry)}});if(test.status!==0)throw new Error('Network process regressions failed');}
       const result = uiOnly ? 0 : await new Promise((resolve, reject) => {

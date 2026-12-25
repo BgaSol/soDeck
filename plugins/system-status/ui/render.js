@@ -46,10 +46,12 @@ export function createRenderer(state) {
   function readingNote(id, data) {
     const old = Boolean(readingOld(data));
     $(id).classList.toggle('reading-old', old);
-    $(id).title = [data?.reason, data?.observedAt ? t("ui.last.success",{},"最后成功 · ") + age(data.observedAt) : '', old ? t("ui.last.reading.retained",{},"保留上次读数") : ''].filter(Boolean).join(' · ');
+    const title = [data?.reason, data?.observedAt ? t("ui.last.success",{},"最后成功 · ") + age(data.observedAt) : '', old ? t("ui.last.reading.retained",{},"保留上次读数") : ''].filter(Boolean).join(' · ');
+    if ($(id).title !== title) $(id).title = title;
     const note = $(id + '-note');
-    note.textContent = old ? t("ui.retained",{},"保留读数 · ") + age(data.observedAt) : data?.state === 'unavailable' ? (data.reason || t("ui.data.source.read.failed",{},"数据源读取失败")) : '';
-    note.hidden = !note.textContent;
+    text(id + '-note', old ? t("ui.retained",{},"保留读数 · ") + age(data.observedAt) : data?.state === 'unavailable' ? (data.reason || t("ui.data.source.read.failed",{},"数据源读取失败")) : '');
+    const hidden = !note.textContent;
+    if (note.hidden !== hidden) note.hidden = hidden;
   }
   function metric(id, data) {
     readingNote(id, data);
@@ -65,8 +67,9 @@ export function createRenderer(state) {
     readingValue(id, split < 0 ? label : label.slice(0, split), split < 0 ? '' : label.slice(split + 1));
   }
   function buttonLabel(id, value) {
-    $(id).querySelector('.sr-only').textContent = value;
-    $(id).title = value;
+    const label = $(id).querySelector('.sr-only');
+    if (label.textContent !== value) label.textContent = value;
+    if ($(id).title !== value) $(id).title = value;
   }
   function collectionDetails() {
     const { snapshot } = state();
@@ -81,7 +84,9 @@ export function createRenderer(state) {
     }
   }
   function freshness() {
-    const { snapshot, actionError, pollError, controlPending } = state();
+    const { snapshot, actionError, pollError, controlPending, canRetry } = state();
+    $('refresh').disabled = controlPending || (!canRetry && !snapshot?.connected);
+    $('pause').disabled = controlPending || !!pollError || !snapshot?.connected;
     if (!snapshot) {
       text('notice', actionError || pollError);
       $('notice').hidden = !actionError && !pollError;
@@ -90,12 +95,12 @@ export function createRenderer(state) {
       text('update-age', t("ui.waiting.for.data.from.this.connection",{},"等待当前连接数据"));
       text('connection', t("ui.reading",{},"正在读取"));
       text('collection-summary', t("ui.pending",{},"待读取"));
-      $('pause').disabled = $('refresh').disabled = true;
       $('app').classList.remove('stale', 'offline');
       return;
     }
     const g = group('dynamic');
     const isStale = stale('dynamic');
+    text('resource-end', !snapshot.connected || snapshot.paused || isStale ? t("ui.current.time.previous.reading.retained",{},"当前时间 · 保留旧值") : t("ui.now",{},"现在"));
     const sourceFailure = Object.values(snapshot.data.sourceErrors || {}).some(group => Object.keys(group).length);
     for (const [id, data] of [['cpu', snapshot.data.cpu], ['memory', snapshot.data.memory], ['receive', snapshot.network?.rates], ['send', snapshot.network?.rates], ['read', snapshot.disk?.rates], ['write', snapshot.disk?.rates]]) readingNote(id, data);
     const status = !snapshot.connected ? t("ui.disconnected",{},"已断线") : snapshot.paused ? t("ui.paused",{},"已暂停") : pollError || actionError ? t("ui.read.failed",{},"读取失败") : sourceFailure ? t("ui.some.metrics.could.not.be.read",{},"部分指标读取失败") : isStale ? t("ui.data.is.stale",{},"数据已过期") : snapshot.collecting ? t("ui.collecting",{},"正在采集") : g?.observedAt ? t("ui.collecting.2",{},"采集中") : t("ui.reading",{},"正在读取");
@@ -104,9 +109,8 @@ export function createRenderer(state) {
     text('connection', snapshot.connected ? t("ui.connected",{},"已连接") : t("ui.disconnected.2",{},"已断开"));
     text('collection-summary', snapshot.paused ? t("ui.paused",{},"已暂停") : snapshot.intervalSeconds + t("ui.seconds.per.collection",{}," 秒 / 次"));
     buttonLabel('pause', snapshot.paused ? t("ui.resume",{},"恢复") : t("ui.pause",{},"暂停"));
-    $('pause').querySelector('use').setAttribute('href', snapshot.paused ? '#play-icon' : '#pause-icon');
-    $('pause').disabled = controlPending || !snapshot.connected;
-    $('refresh').disabled = controlPending || !snapshot.connected;
+    const icon = $('pause').querySelector('use'), href = snapshot.paused ? '#play-icon' : '#pause-icon';
+    if (icon.getAttribute('href') !== href) icon.setAttribute('href', href);
     $('app').classList.toggle('stale', !snapshot.connected || snapshot.paused || isStale);
     $('app').classList.toggle('offline', !snapshot.connected);
     const message = actionError || pollError || snapshot.data.collectionError || (sourceFailure ? t("ui.some.metrics.could.not.be.read.last.successful.readings",{},"部分指标读取失败，保留最后成功读数。可刷新重试或展开采集详情。") : '') || (!snapshot.connected ? t("ui.disconnected.last.readings.are.retained.reconnect.in.the.workbench",{},"连接已断开，保留最后一次数据。请在工作台重新连接。") : snapshot.paused ? t("ui.collection.is.paused.previous.readings.are.shown.refresh.collects",{},"采集已暂停，展示暂停前数据。刷新可读取一轮，之后保持暂停。") : isStale ? t("ui.live.data.is.stale.last.readings.are.retained.refresh",{},"动态数据已过期，保留最后一次读数。可刷新重试或查看采集详情。") : '');
@@ -123,8 +127,12 @@ export function createRenderer(state) {
     } else text('uptime-short', group('uptime')?.observedAt || group('dynamic')?.observedAt ? t("ui.uptime.not.provided",{},"运行时间未提供") : t("ui.uptime.pending",{},"运行时间待读取"));
     for (const node of document.querySelectorAll('.filesystem [data-observed-at]')) {
       const at = Number(node.dataset.observedAt);
-      node.textContent = t("ui.capacity.2",{},"容量 · ") + age(at);
-      node.hidden = !node.classList.contains('detail-age') && snapshot.connected && !snapshot.paused && at && Date.now() - at < 120000;
+      const hidden = !node.classList.contains('detail-age') && snapshot.connected && !snapshot.paused && !!at && Date.now() - at < 120000;
+      if (node.hidden !== hidden) node.hidden = hidden;
+      if (!hidden) {
+        const label = t("ui.capacity.2",{},"容量 · ") + age(at);
+        if (node.textContent !== label) node.textContent = label;
+      }
     }
     collectionDetails();
 
@@ -233,7 +241,7 @@ export function createRenderer(state) {
     const cpuPoints = histories.cpu.filter(p => p.at >= end - 300000 && Number.isFinite(p.value));
     text('cpu-peak', cpuPoints.length ? t("ui.peak",{},"峰值 ") + Math.max(...cpuPoints.map(p => p.value)).toFixed(1) + '%' : '');
     text('network-peak', networkPoints.length ? t("ui.peak",{},"峰值 ") + rate(peak) : t("ui.waiting.for.valid.readings",{},"等待有效采样"));
-    text('resource-end', snapshot && (!snapshot.connected || snapshot.paused || stale('dynamic')) ? t("ui.current.time.previous.reading.retained",{},"当前时间 · 保留旧值") : t("ui.now",{},"现在"));
+    if (!snapshot) text('resource-end', t("ui.now",{},"现在"));
     if ($('history-details').open) {
       $('history-values').replaceChildren(...timeline(resources, end).map(p => Object.assign(document.createElement('li'), { textContent: new Date(p.at).toLocaleTimeString(globalThis.sodeck?.locale?.language||'zh-CN',{hour12:false}) + ' · ' + resources.map(s => { const value = s.points.find(sample => sample.at === p.at)?.value; return s.label + ' ' + (Number.isFinite(value) ? value.toFixed(1) + '%' : t("ui.sampling.gap",{},"采样缺口")); }).join(' / ') })));
     }

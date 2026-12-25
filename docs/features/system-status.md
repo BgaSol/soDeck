@@ -13,6 +13,8 @@
 
 每工作区串行，全插件最多四个远端任务。暂停只影响当前工作区；暂停时刷新仅采一轮并继续保持暂停。合并重复刷新，错过周期后跳过积压，不无限补采。慢命令可以推迟动态采样，界面显示实际观察时间与成功时间。Linux 容量每轮最多读取 16 个路径并轮转，挂载多时单项观察间隔可能超过 60 秒。
 
+调度器按实际采样、任务回执、发布重试和控制变化安排工作。没有视图或清理任务时阻塞。存在视图时每 5 秒核对核心本地连接状态，即使暂停也能发现重连，这一步不执行远端命令。旧连接的启动回执丢失时沿用原票据核对，确认后释放旧任务。正常等待采样周期不会重置速率，休眠或明显时钟跳变后重新建立基线。
+
 趋势最多保留五分钟/100 点，并按缓存预算收缩。速率来自计数差与真实时间窗口；计数回退、重连、设备变化和采样缺口不补零。断线、暂停和过期保留最后读数并明确标注，不把旧数据当实时值。
 
 Linux/OpenWrt 走 procfs 与 POSIX sh，不 source os-release、不依赖远端 Python/SFTP；容量只查询可明确识别的本地文件系统，排除 NFS/CIFS。Windows 使用 PowerShell CIM/性能计数器；macOS/BSD/其他 Unix 使用各自可用的命令路径。缺少可靠来源的字段显示不可用。
@@ -61,9 +63,15 @@ macOS 的根卷与 Data 卷进入主要存储；已确认本地 APFS、带 `nobr
 
 ## 生命周期与入口
 
-逻辑 view 独立于 iframe，隐藏停止页面轮询但继续后台采集。断线/重连代次隔离旧结果，关闭工作区或插件后释放受管任务；取消单个命令不关闭共享连接。容量共享经核心发布，文件插件只消费已确认的快照。
+页面就绪且可见时立即核对一次，此后按[变化通知](../plugin-api.md#私有视图变化通知)读取插件本地快照。数据稳定时不反复查询。已有读数的时龄由页面本地更新，暂停采集后仍会增长。隐藏、交接冻结或卸载时停止展示查询和时龄更新。候选页面先显示挂载数据，获得输入权后开始同步。重新显示、窗口激活、移窗回滚或取消关闭时重新核对。若通知和补送全部丢失，可切走再切回查看当前值。
 
-- 实现：[采集与平台解析](../../plugins/system-status/src/collectors.rs)、[类型化状态](../../plugins/system-status/src/model.rs)、[计数与归并](../../plugins/system-status/src/metrics.rs)、[挂载目录](../../plugins/system-status/src/mounts.rs)、[调度与查询](../../plugins/system-status/src/scheduler.rs)、[文件系统投影](../../plugins/system-status/src/filesystem.rs)、[共享发布](../../plugins/system-status/src/shared_state.rs)、[页面调度](../../plugins/system-status/ui/view.js)、[DOM 呈现](../../plugins/system-status/ui/render.js)、[接口选择器](../../plugins/system-status/ui/interface-picker.js)。
+后台采集仍按上方设置执行。关闭工作区或插件后释放受管任务，取消单个命令不关闭共享连接。容量共享经核心发布，文件插件只消费已确认的快照。系统状态 [0.10.0](../../plugins/system-status/CHANGELOG.md#0100) 的通知机制要求核心 2.20.0 或更高版本。
+
+快照、列表和趋势走[只读页面查询](../plugin-api.md#只读页面查询与视图入口)，不会启动远端采集、改变标题或触发工作台刷新。页面同时最多进行两次查询，列表和趋势按同一快照版本读取，全部成功后才显示这一轮结果。仅采集状态变化时复用已有列表与曲线。选网卡时更新对应曲线，滚动和折叠只保存导航。暂停、恢复、手动采集及保存导航仍走操作入口。
+
+读取中遇到新版本，页面保留上一轮完整内容，下次从快照核对。临时错误在 250 毫秒、1 秒和 3 秒后有限重试，连续失败时显示错误。此时点击刷新只重读本地状态，恢复后再次点击才手动采集。收到旧连接的快照时，丢弃内容，只对当前连接做有限重读。如果宿主或插件明确拒绝请求，指出连接已更换、页面已关闭或参数无效，就停止自动重试。不支持只读查询的核心会提示升级。断线重连或同一 View 重建时，旧查询、旧操作和旧采集回包不能修改新连接的数据或释放新任务的名额。
+
+- 实现：[采集与平台解析](../../plugins/system-status/src/collectors.rs)、[类型化状态](../../plugins/system-status/src/model.rs)、[计数与归并](../../plugins/system-status/src/metrics.rs)、[挂载目录](../../plugins/system-status/src/mounts.rs)、[采集调度](../../plugins/system-status/src/scheduler.rs)、[本地查询](../../plugins/system-status/src/scheduler/read.rs)、[文件系统投影](../../plugins/system-status/src/filesystem.rs)、[共享发布](../../plugins/system-status/src/shared_state.rs)、[页面调度](../../plugins/system-status/ui/view.js)、[分页与整轮读取](../../plugins/system-status/ui/projection.js)、[DOM 呈现](../../plugins/system-status/ui/render.js)、[接口选择器](../../plugins/system-status/ui/interface-picker.js)。
 - 核心能力：[session_exec.rs](../../src-tauri/src/session_exec.rs)、[后台 view](../../src-tauri/src/component_ui/background.rs)、[共享状态](../../src-tauri/src/shared_state.rs)。契约见[插件 API](../plugin-api.md)。
 - 回归：[系统状态夹具](../../src-tauri/tests/fixtures/system_status_flow.rs)、[UI](../../scripts/test-system-status-ui.mjs)、[实际包](../../scripts/test-plugin-package.mjs)、[跨插件联动](../../scripts/test-component-communication.mjs)。源码和设备验证分开记录，运行方法见[开发指南](../development.md)。
 

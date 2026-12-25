@@ -181,7 +181,7 @@ async fn openssh_mcp_plugin(){
     assert_eq!(tool(&client,url,&token,"sodeck_targets_list",json!({})).await["targets"].as_array().unwrap().len(),3,"showing the sidebar does not duplicate background targets");
     interactive_remote_checks(&f,&client,url,&token,&target["targetId"]).await;
     let job=tool(&client,url,&token,"sodeck_exec_start",json!({"targetId":target["targetId"],"requestId":"page-lifecycle","waitMs":0,"command":if cfg!(windows){"powershell.exe -NoProfile -Command \"Start-Sleep -Seconds 2; Write-Output sodeck-page-survived\""}else{"sleep 2; printf sodeck-page-survived"}})).await;assert!(job.get("wait").is_none());
-    let detail=f.core.ui_event("main",surface,json!({"action":"task","taskId":job["taskId"],"cursor":"0"})).unwrap();assert_eq!(detail["taskId"],job["taskId"]);assert_eq!(detail["done"],false);
+    let detail=f.core.ui_read("main",surface,json!({"action":"task","taskId":job["taskId"],"outputMode":"none"})).unwrap();assert_eq!(detail["taskId"],job["taskId"]);assert_eq!(detail["done"],false);
     f.core.ui_action("main",&contexts[0],json!({"op":"hideTool","viewId":page})).unwrap();
     let result=done(&client,url,&token,&job["taskId"]).await;assert_eq!(result["native"]["exitCode"],0);assert!(result["output"]["stdout"].as_str().unwrap().contains("sodeck-page-survived"));
     let reopened=f.core.ui_action("main",&contexts[0],json!({"op":"toggle","key":"sodeck.mcp:status","requestId":"show-sidebar-again"})).unwrap();assert_eq!(reopened["viewId"],page,"hiding the sidebar retains its background view");let attached=f.core.ui_attach("main",page).unwrap();

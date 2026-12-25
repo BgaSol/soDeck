@@ -39,6 +39,8 @@
   "ui.time.not.provided": "时间未提供",
   "ui.standard.error": "标准错误：\n",
   "ui.unknown.state": "状态未知",
+  "ui.updateCore": "请更新 SoDeck 核心后重新打开侧栏。",
+  "mcp.sidebar.pageExpired": "侧栏分页已过期，请刷新。",
   "ui.download.finished": "下载已结束",
   "ui.finalizing": "正在收尾",
   "ui.cancellation.requested": "已请求取消",

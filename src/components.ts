@@ -34,7 +34,9 @@ interface ToolResult {status:string;revision?:number;persistence?:string;error?:
 interface UiWorkspace {tools?:ToolEntry[];returnLocations?:Record<string,ReturnLocation>;groupReturnLocations?:Record<string,ReturnLocation>;unavailableTools?:{key:string;groupId?:string;side?:string;zone?:string}[];otherViews?:{id:string;definitionKey:string;title:string;windowId:string}[]; views: View[]; preferences: Record<string, Preference>; editor: string | null; host?:WorkbenchHost }
 export interface UiProjection { definitions: Record<string, Definition>; actions?: Record<string, ActionDefinition>; defaultCreateAction?: string; pendingAction?: ActionResult[]; workspaces: Record<string, UiWorkspace>; error?: string; layoutSaveError?:string; transfers?:Transfer[] }
 export interface WorkbenchSnapshot extends UiProjection { workspace:Projection }
-interface Surface { readOnly?:boolean; readPending?:number; transferEpoch?:string; node: HTMLDivElement; frame: HTMLIFrameElement; view: View; token?: string; chain: Promise<unknown>; deferred: Map<string,MessageEvent>; visible: boolean; initialized: boolean; mounted?: boolean; acceptsLocalFiles?: boolean; focusPending?: number; activationPending?:number; activationEpoch?:number; flushable?: boolean; flushing?: {id: string; done: (error?: string) => void}; timeout: ReturnType<typeof setTimeout> }
+interface ViewChange { windowId:string; surfaceId:string; viewId:string; context:Context; revision:string }
+interface Attachment { surfaceId:string; data:unknown; view:View; readOnly?:boolean; capabilities?:{viewRead?:boolean;viewChanged?:boolean} }
+interface Surface { released?:boolean; viewChanged?:boolean; readOnly?:boolean; readPending?:number; transferEpoch?:string; node: HTMLDivElement; frame: HTMLIFrameElement; view: View; token?: string; chain: Promise<unknown>; deferred: Map<string,MessageEvent>; visible: boolean; initialized: boolean; mounted?: boolean; acceptsLocalFiles?: boolean; focusPending?: number; activationPending?:number; activationEpoch?:number; flushable?: boolean; flushing?: {id: string; done: (error?: string) => void}; timeout: ReturnType<typeof setTimeout> }
 interface Shell { region: DomRegion; tabStrips?: Map<string, {strip?:TabStrip;scroll:number;active:string|null;seen?:boolean}>; node: HTMLElement; surfaces: Map<string, Surface>; observer: ResizeObserver; workspace: Workspace; ui: UiWorkspace; railCapacity?: number; layoutFrame?: number; motionKey?: string; layoutBefore?: Map<Element, DOMRect>; sidebar:SidebarWorkbench; renderedSlots?:Map<string,string>; closingSlots?:Map<string,{id:string;slot:Element}> }
 interface MenuEntry { label: string; action: () => Promise<unknown>; extra?: MenuEntry; checked?: boolean; disabled?: boolean; separatorBefore?: boolean }
 const empty = (): UiWorkspace => ({ views: [], preferences: {}, editor: null });
@@ -82,6 +84,10 @@ export class Components {
   private localeUnsubscribe?:()=>void;
   private themeUnsubscribe?: () => void;
   private hostVisible = true;
+  private attaching = new Map<string, Promise<void>>();
+  private viewListener?: Promise<void>;
+  private stopChanges?: UnlistenFn;
+  private stopFocus?: UnlistenFn;
   private settingsListener?: UnlistenFn;
   private locateListener?:UnlistenFn;
   onNavigationChanged?:()=>void;
@@ -121,6 +127,10 @@ export class Components {
   async sync(state: Projection, ui:UiProjection) {
     if(this.state?.window.activeWorkspace!==state.window.activeWorkspace){this.closeMenu();this.cancelSidebarGestures();}
     if (this.disposed) return;
+    if (!this.state) {
+      void listen('tauri://focus', this.resumeVisibleViews, {target:{kind:'Window', label:state.window.id}})
+        .then(stop => {if (this.disposed) stop(); else this.stopFocus = stop;}).catch(error=>this.notify(String(error)));
+    }
     this.state = state; this.definitions = ui.definitions; this.transfers=ui.transfers??[];
     this.layoutSaveFailed=Boolean(ui.layoutSaveError);
     this.actions=ui.actions??{};
@@ -172,7 +182,7 @@ export class Components {
       const d = this.definitions[v.definitionKey]; if (!d) continue;
       let surface = shell.surfaces.get(v.id);
       if (surface && surface.view.pluginInstanceId !== v.pluginInstanceId) { this.removeSurface(surface); shell.surfaces.delete(v.id); surface = undefined; }
-      if (surface && (surface.view.context.connectionId !== v.context.connectionId || surface.view.context.generation !== v.context.generation)) {
+      if (surface && !sameContext(surface.view.context, v.context)) {
         if(surface.token)this.clipboard.discard(surface.token);
         this.post(surface, {type: "contextChanged", context: v.context});
         this.removeSurface(surface);shell.surfaces.delete(v.id);surface=undefined;
@@ -568,28 +578,118 @@ export class Components {
     try { const settings = await this.call("settings_for_surface", {surfaceId: token}); if(surface.token===token && !this.disposed && settings) this.post(surface,{type:"settingsChanged",settings}); }
     catch(error) { if(surface.token===token && !this.disposed)this.surfaceError(surface,tr("components.unable.to.read.component.settings",{},"读取组件设置失败：")+surfaceError(error).message); }
   }
+  private current(surface: Surface) {
+    return !this.disposed && !surface.released &&
+      this.shells.get(surface.view.context.workspaceId)?.surfaces.get(surface.view.id) === surface;
+  }
+
+  private listenForChanges() {
+    return this.viewListener ??= listen<ViewChange>('component-view-changed', ({payload}) => {
+      if (payload.windowId !== this.state?.window.id) return;
+      const {surfaceId, viewId, context, revision} = payload;
+      const surface = this.shells.get(context.workspaceId)?.surfaces.get(viewId);
+      if (!surface?.viewChanged || surface.token !== surfaceId || !surface.mounted || surface.readOnly ||
+          !sameContext(surface.view.context, context) || !this.current(surface)) return;
+      // Hidden and frozen pages still acknowledge delivery. They read on recovery.
+      this.post(surface, {type:'viewChanged', viewId, context, revision});
+    }).then(unlisten => {
+      if (this.disposed) unlisten();
+      else this.stopChanges = unlisten;
+    }).catch(error => {
+      this.viewListener = undefined;
+      throw error;
+    });
+  }
+
+  private resumeVisibleViews = () => {
+    if (!this.hostVisible || this.disposed) return;
+    for (const shell of this.shells.values()) for (const s of shell.surfaces.values()) {
+      if (s.viewChanged && s.visible && s.mounted && !s.readOnly && s.frame.dataset.stateReady &&
+          !this.closeBlocked.has(s.view.id) && !this.movingViews.has(s.view.id)) this.post(s,{type:'resumed'});
+    }
+  };
+
+  private async attachSurface(surface: Surface) {
+    if (!this.current(surface)) return;
+    const {id, context, pluginInstanceId} = surface.view;
+    const result = await this.invoke<Attachment>('attach', {viewId:id});
+    const {surfaceId, view, capabilities} = result;
+    if (!this.current(surface) || view.id !== id || view.pluginInstanceId !== pluginInstanceId ||
+        !sameContext(view.context, context) || Boolean(result.readOnly) !== Boolean(surface.readOnly)) {
+      await this.invoke('detach', {surfaceId}).catch(()=>{});
+      if (this.current(surface)) throw new Error(tr('components.original.ui.was.unloaded.input.cannot.be.confirmed'));
+      return;
+    }
+    surface.token = surfaceId;
+    surface.viewChanged = capabilities?.viewChanged;
+    if (surface.viewChanged) await this.listenForChanges();
+    if (!this.current(surface)) return;
+    const settings = await this.call('settings_for_surface', {surfaceId});
+    if (!this.current(surface)) return;
+    this.shared.attach(surfaceId, context, message => this.post(surface, message));
+    const workspace = this.shells.get(context.workspaceId)!.workspace;
+    this.post(surface, {
+      type:'mount', locale:locale(), readOnly:surface.readOnly, capabilities, context, viewId:id,
+      viewType:view.definitionKey.split(':')[1], connected:!surface.view.endedTarget && workspace.connected,
+      connectionEnded:!!surface.view.endedTarget, workspaceConnected:workspace.connected,
+      serverName:surface.view.endedTarget?.name ?? workspace.name,
+      data:result.data, tokens:this.tokens(), settings, visible:surface.visible
+    });
+    surface.frame.dataset.surfaceId = surfaceId;
+  }
+
+  private async prepareSurface(surface: Surface) {
+    await this.invoke('ready', {surfaceId:surface.token});
+    if (!this.current(surface)) return;
+    clearTimeout(surface.timeout);
+    surface.mounted = true;
+    surface.node.removeAttribute('aria-busy');
+    this.scheduleLayout(surface.view.context.workspaceId);
+    await this.refreshSettings(surface);
+    if (!this.current(surface)) return;
+    await this.refresh();
+    if (!this.current(surface) || !surface.visible) return;
+    if (surface.activationPending === this.focusEpoch) this.activateSurface(surface);
+    if (surface.focusPending === this.focusEpoch) this.focusSurface(surface);
+  }
+
   private outside = (event: PointerEvent) => { if (this.menu && !this.menu.contains(event.target as Node) && !this.menuAnchor?.contains(event.target as Node)) this.closeMenu(); };
   private message = (event: MessageEvent) => {
     if (!event.data || event.data.channel !== "sodeck-ui-v2") return;
     const surface = [...this.shells.values()].flatMap(s => [...s.surfaces.values()]).find(s => s.frame.contentWindow === event.source);
-    if (!surface || event.data.channel!=="sodeck-ui-v2") return;
+    if (!surface || !this.current(surface)) return;
     const expectedOrigin = new URL(surface.frame.src).origin;
     if (expectedOrigin !== "null" && event.origin !== expectedOrigin) return;
     const message = event.data;
     if (message.type === "ready") {
       if (surface.initialized) return; surface.initialized = true;
-      surface.chain = this.invoke<{ surfaceId: string; data: unknown; view: View; readOnly?:boolean; capabilities?:{viewRead?:boolean} }>("attach", { viewId: surface.view.id }).then(async result => {
-        surface.token = result.surfaceId; surface.readOnly=result.readOnly;
-        this.shared.attach(result.surfaceId,result.view.context,message=>this.post(surface,message));
-        const settings = await this.call("settings_for_surface", {surfaceId: result.surfaceId});
-        this.post(surface, { type: "mount", locale:locale(), readOnly:result.readOnly, capabilities:result.capabilities, connected: !surface.view.endedTarget&&this.shells.get(surface.view.context.workspaceId)?.workspace.connected, connectionEnded:!!surface.view.endedTarget,workspaceConnected:this.shells.get(surface.view.context.workspaceId)?.workspace.connected, context: result.view.context, serverName: surface.view.endedTarget?.name??this.shells.get(surface.view.context.workspaceId)?.workspace.name, viewId: surface.view.id, viewType: surface.view.definitionKey.split(":")[1], data: result.data, tokens: this.tokens(), settings, visible: surface.visible });
-        surface.frame.dataset.surfaceId = result.surfaceId;
-      }).catch(error => this.surfaceError(surface, String(error)));
+      const id = surface.view.id;
+      const job = (this.attaching.get(id) ?? Promise.resolve())
+        .then(() => this.attachSurface(surface))
+        .catch(error => { if (this.current(surface)) this.surfaceError(surface, String(error)); })
+        .finally(() => { if (this.attaching.get(id) === job) this.attaching.delete(id); });
+      this.attaching.set(id, job);
+      surface.chain = job;
       return;
     }
     if (!surface.token || message.surfaceId !== surface.token) return;
+    if (message.type === 'viewChangedAck') {
+      const {viewId,context,revision} = message;
+      if (surface.viewChanged && surface.mounted && !surface.readOnly && viewId === surface.view.id &&
+          context && sameContext(context, surface.view.context) && typeof revision === 'string') {
+        // Only the core owns retries and knows which revision is outstanding.
+        void this.invoke('viewChangedAck', {surfaceId:surface.token, viewId, context:surface.view.context, revision}).catch(()=>{});
+      }
+      return;
+    }
     if (message.type === "interaction") { if (surface.visible && !surface.readOnly && !this.movingViews.has(surface.view.id)) { if(this.interactedViews.get(surface.view.context.workspaceId)!==surface.view.id)this.activateSurface(surface); void this.invoke("action",{context:surface.view.endedTarget?(this.shells.get(surface.view.context.workspaceId)?.workspace.context??surface.view.context):surface.view.context,action:{op:"focus",viewId:surface.view.id}}).catch(()=>{}); this.focusEpoch++; if(document.activeElement===surface.frame)this.clipboard.retain(surface.token); this.closeMenu(); this.content.dispatchEvent(new Event("surface-interaction")); } return; }
-    if (message.type === "prepared") { surface.flushable = message.flush === true; surface.acceptsLocalFiles = message.localFiles === true; clearTimeout(surface.timeout); void this.invoke("ready", { surfaceId: surface.token }).then(async () => { surface.mounted = true; surface.node.removeAttribute("aria-busy"); this.scheduleLayout(surface.view.context.workspaceId); await this.refreshSettings(surface); await this.refresh(); if(surface.activationPending===this.focusEpoch&&surface.visible)this.activateSurface(surface);if (surface.focusPending === this.focusEpoch && surface.visible) this.focusSurface(surface); }).catch(error => this.surfaceError(surface, String(error))); return; }
+    if (message.type === 'prepared') {
+      if (surface.flushable !== undefined) return;
+      surface.flushable = message.flush === true;
+      surface.acceptsLocalFiles = message.localFiles === true;
+      void this.prepareSurface(surface).catch(error => { if (this.current(surface)) this.surfaceError(surface, String(error)); });
+      return;
+    }
     if (message.type === "flushed" && surface.flushing && surface.flushing.id === message.id) { surface.flushing.done(message.error); return; }
     if (message.type !== "request" || typeof message.id !== "string") return;
     const requestId = message.id;
@@ -681,6 +781,7 @@ export class Components {
     let error = s.node.querySelector<HTMLElement>(".component-error");
     if (!error) { error = document.createElement("div"); error.className = "component-error"; error.setAttribute("role", "alert"); s.node.append(error); }
     const definition = this.definitions[s.view.definitionKey];
+    if (!s.mounted || !definition?.available) this.releaseSurface(s);
     error.innerHTML = `<p>${e(message)}</p>${definition ? `<button data-action="locate-plugin" data-id="${e(definition.pluginId)}">${ht("components.view.plugin",{},"查看插件")}</button><button data-action="plugin-logs" data-id="${e(definition.pluginId)}">${ht("components.view.logs",{},"查看日志")}</button>` : `<button data-action="manage-plugins">${ht("components.open.plugin.management",{},"打开插件管理")}</button>`}`;
     if(definition?.available){const retry=document.createElement('button');retry.textContent=tr("components.retry.display",{},"重试显示");retry.addEventListener('click',()=>{if(this.closeBlocked.has(s.view.id)||s.readOnly)return;const shell=this.shells.get(s.view.context.workspaceId);if(!shell||shell.surfaces.get(s.view.id)!==s)return;this.removeSurface(s);shell.surfaces.delete(s.view.id);this.paint(shell);});error.prepend(retry);}
   }
@@ -936,7 +1037,23 @@ export class Components {
     for(const event of waiting)this.message(event);
   }
   private async run(action: () => Promise<unknown>) { try { await action(); } catch (error) { this.notify(String(error)); } }
-  private removeSurface(s: Surface) { if(s.token)void this.invoke("detach",{surfaceId:s.token}).catch(()=>{}); s.deferred.clear();s.flushing?.done(tr("components.original.ui.was.unloaded.input.cannot.be.confirmed",{},"原有界面已卸载，输入无法确认"));clearTimeout(s.timeout); if(s.token)this.clipboard.discard(s.token); this.shared.detach(s.token); this.data.detach(s.token); this.post(s, { type: "unmount" }); s.node.remove(); }
+  private releaseSurface(s: Surface) {
+    if (s.released) return;
+    s.released = true;
+    s.mounted = false;
+    clearTimeout(s.timeout);
+    s.deferred.clear();
+    s.flushing?.done(tr('components.original.ui.was.unloaded.input.cannot.be.confirmed',{},'原有界面已卸载，输入无法确认'));
+    const surfaceId = s.token;
+    if (!surfaceId) return;
+    this.post(s,{type:'unmount'});
+    s.token = undefined;
+    this.clipboard.discard(surfaceId);
+    this.shared.detach(surfaceId);
+    this.data.detach(surfaceId);
+    void this.invoke('detach',{surfaceId}).catch(()=>{});
+  }
+  private removeSurface(s: Surface) { this.releaseSurface(s); s.node.remove(); }
   private destroy(shell: Shell) { if(this.drag.source?.workspaceId===shell.workspace.context.workspaceId)void this.drag.cancel();shell.sidebar.dispose();shell.region.dispose(); for(const saved of shell.tabStrips?.values()??[])saved.strip?.dispose(); if (shell.layoutFrame !== undefined) cancelAnimationFrame(shell.layoutFrame); shell.observer.disconnect(); for (const f of shell.surfaces.values()) this.removeSurface(f); shell.node.remove(); }
-  dispose() { this.tabClose.dispose();this.content.removeEventListener("contextmenu",this.toolMenuEvent);this.content.removeEventListener("keydown",this.toolMenuEvent);this.cancelGestures();window.removeEventListener("blur",this.cancelGestures);this.surfaceLayer.remove(); this.creation.dispose(); this.shared.dispose();this.content.removeEventListener("pointerdown",this.dragDown);document.removeEventListener("keydown",this.layoutKey); this.settingsListener?.();this.locateListener?.(); this.fileDrop.dispose(); this.disposed = true; this.closeMenu(); window.removeEventListener("message", this.message); document.removeEventListener("pointerdown", this.outside); document.removeEventListener("pointerdown", this.interaction, true); document.removeEventListener("keydown", this.interaction, true); this.themeUnsubscribe?.();this.localeUnsubscribe?.(); for (const shell of this.shells.values()) this.destroy(shell); }
+  dispose() { this.tabClose.dispose();this.content.removeEventListener("contextmenu",this.toolMenuEvent);this.content.removeEventListener("keydown",this.toolMenuEvent);this.cancelGestures();window.removeEventListener("blur",this.cancelGestures);this.surfaceLayer.remove(); this.creation.dispose(); this.shared.dispose();this.content.removeEventListener("pointerdown",this.dragDown);document.removeEventListener("keydown",this.layoutKey); this.settingsListener?.();this.locateListener?.();this.stopChanges?.();this.stopFocus?.(); this.fileDrop.dispose(); this.disposed = true; this.closeMenu(); window.removeEventListener("message", this.message); document.removeEventListener("pointerdown", this.outside); document.removeEventListener("pointerdown", this.interaction, true); document.removeEventListener("keydown", this.interaction, true); this.themeUnsubscribe?.();this.localeUnsubscribe?.(); for (const shell of this.shells.values()) this.destroy(shell); }
 }

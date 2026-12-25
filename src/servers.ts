@@ -27,6 +27,7 @@ interface Frame {preview?:ChangePreview;previewKey?:string;previewTimer?:ReturnT
 export class ServerManager {
   private stopLocale=subscribeLocale(()=>withLanguageUpdate(()=>{if(this.catalog)this.tree=connectionTree(this.catalog);this.render();for(const f of this.frames){if(f.kind==='editor')this.renderEditor(f);else f.refresh?.();}}));
   onSelection?:()=>void;
+  onCatalogReady?:()=>void;
   private connections: ConnectionView[] = [];
   setConnections(views: ConnectionView[]) { this.connections = views; this.render(); for(const f of this.frames)if(f.draft)this.schedulePreview(f); }
   private catalog?: Catalog;
@@ -99,6 +100,7 @@ export class ServerManager {
     if(this.catalog&&catalog.revision<this.catalog.revision)return;
     const previous=this.tree?.index.get(this.state.selected);
     this.catalog=catalog;this.tree=connectionTree(catalog);this.readError='';this.sharing.catalogChanged();
+    this.onCatalogReady?.();
     const tree=this.tree!,used=new Set(catalog.servers.flatMap(server=>server.tagIds));
     this.state.tags=this.state.tags.filter(id=>used.has(id));
     if(this.state.selected&&!tree.index.has(this.state.selected)){this.state.selected=previous?this.recordPath(previous.recordId):'';if(!this.state.selected){this.state.detailOpen=false;this.notify(t("servers.selected.entry.no.longer.exists",{},"所选资料已不存在"));}}

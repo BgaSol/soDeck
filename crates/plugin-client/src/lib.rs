@@ -10,6 +10,8 @@ use std::{
     time::Duration,
 };
 mod localization;
+mod view_changes;
+pub use view_changes::ViewObserver;
 const MAX: usize = sodeck_plugin_protocol::FRAME_LIMIT;
 #[derive(Clone)]
 pub struct Client {
@@ -22,9 +24,42 @@ struct Inner {
     initialized: AtomicU8,
     writer: Mutex<io::Stdout>,
     pending: Mutex<HashMap<String, mpsc::SyncSender<Result<Value, RpcError>>>>,
+    changes: Arc<view_changes::Dispatcher>,
+    on_close: Mutex<HashMap<u64, Box<dyn FnOnce() + Send>>>,
     sequence: AtomicU64,
 }
+
+/// Keep this guard for the lifetime of an idle worker. Dropping it unregisters
+/// the wakeup unless closure has already taken ownership of the callback.
+#[must_use]
+pub struct CloseRegistration {
+    inner: std::sync::Weak<Inner>,
+    id: u64,
+}
+impl Drop for CloseRegistration {
+    fn drop(&mut self) {
+        if let Some(inner) = self.inner.upgrade() {
+            let callback = inner.on_close.lock().unwrap().remove(&self.id);
+            drop(callback);
+        }
+    }
+}
 impl Client {
+    fn new() -> Self {
+        Self {
+            inner: Arc::new(Inner {
+                closed: AtomicBool::new(false),
+                initialized: AtomicU8::new(0),
+                writer: Mutex::new(io::stdout()),
+                pending: Mutex::new(HashMap::new()),
+                changes: Arc::default(),
+                on_close: Mutex::default(),
+                sequence: AtomicU64::new(0),
+                state: shared_state::Inbox::default(),
+                locale: Mutex::new(sodeck_plugin_protocol::localization::LocaleState::initial()),
+            }),
+        }
+    }
     fn message(&self, key: &str, fallback: &str) -> String {
         localization::text(self.locale().language, key, fallback)
     }
@@ -62,20 +97,67 @@ impl Client {
         &self,
         request: R,
     ) -> Result<R::Reply, RpcError> {
+        self.request_with_timeout(request, sodeck_plugin_protocol::REQUEST_TIMEOUT)
+    }
+    fn request_with_timeout<R: sodeck_plugin_protocol::requests::Call>(
+        &self,
+        request: R,
+        timeout: Duration,
+    ) -> Result<R::Reply, RpcError> {
         let frame = serde_json::to_value(request.into_request())
             .map_err(|e| RpcError::invalid(e.to_string()))?;
-        R::decode_reply(
-            self.send_request(frame["method"].as_str().unwrap(), frame["params"].clone())?,
-        )
+        R::decode_reply(self.send_request(
+            frame["method"].as_str().unwrap(),
+            frame["params"].clone(),
+            timeout,
+        )?)
     }
     pub fn is_closed(&self) -> bool {
         self.inner.closed.load(Ordering::Acquire)
     }
-    fn send(&self, frame: Value) -> Result<(), RpcError> {
-        if self.inner.closed.load(Ordering::Acquire) {
-            return Err(RpcError::not_sent(
+    /// Only signal the worker. Never wait for it or perform RPC here, since a
+    /// reader or a failed writer may initiate closure. Capture weak owners.
+    pub fn on_close(&self, wake: impl FnOnce() + Send + 'static) -> CloseRegistration {
+        let id = self.inner.sequence.fetch_add(1, Ordering::Relaxed);
+        let mut callbacks = self.inner.on_close.lock().unwrap();
+        if self.is_closed() {
+            drop(callbacks);
+            wake();
+        } else {
+            callbacks.insert(id, Box::new(wake));
+        }
+        CloseRegistration {
+            inner: Arc::downgrade(&self.inner),
+            id,
+        }
+    }
+    fn closed_error(&self) -> RpcError {
+        RpcError::not_sent(self.message("closed", "Core communication has ended"))
+    }
+    // Serialize closure with request admission. Never wait for replies or
+    // call back into the transport while holding the pending or writer lock.
+    fn close(&self) {
+        let pending = {
+            let mut requests = self.inner.pending.lock().unwrap();
+            if self.inner.closed.swap(true, Ordering::AcqRel) {
+                return;
+            }
+            std::mem::take(&mut *requests)
+        };
+        self.inner.changes.stop();
+        for reply in pending.into_values() {
+            let _ = reply.send(Err(RpcError::local(
                 self.message("closed", "Core communication has ended"),
-            ));
+            )));
+        }
+        let callbacks = std::mem::take(&mut *self.inner.on_close.lock().unwrap());
+        for wake in callbacks.into_values() {
+            wake();
+        }
+    }
+    fn send(&self, frame: Value) -> Result<(), RpcError> {
+        if self.is_closed() {
+            return Err(self.closed_error());
         }
         let mut bytes =
             serde_json::to_vec(&frame).map_err(|e| RpcError::not_sent(e.to_string()))?;
@@ -86,11 +168,22 @@ impl Client {
             ));
         }
         let mut out = self.inner.writer.lock().unwrap();
-        out.write_all(&bytes)
-            .and_then(|_| out.flush())
-            .map_err(|e| RpcError::local(e.to_string()))
+        if self.is_closed() {
+            return Err(self.closed_error());
+        }
+        let result = out.write_all(&bytes).and_then(|_| out.flush());
+        drop(out);
+        result.map_err(|e| {
+            self.close();
+            RpcError::local(e.to_string())
+        })
     }
-    fn send_request(&self, method: &str, params: Value) -> Result<Value, RpcError> {
+    fn send_request(
+        &self,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+    ) -> Result<Value, RpcError> {
         let id = format!(
             "plugin-{}",
             self.inner.sequence.fetch_add(1, Ordering::Relaxed)
@@ -98,6 +191,9 @@ impl Client {
         let (tx, rx) = mpsc::sync_channel(1);
         {
             let mut pending = self.inner.pending.lock().unwrap();
+            if self.is_closed() {
+                return Err(self.closed_error());
+            }
             if pending.len() >= 32 {
                 return Err(self.busy());
             }
@@ -106,13 +202,12 @@ impl Client {
         let result = self
             .send(json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}))
             .and_then(|_| {
-                rx.recv_timeout(sodeck_plugin_protocol::REQUEST_TIMEOUT)
-                    .map_err(|error| match error {
-                        mpsc::RecvTimeoutError::Timeout => self.timeout(),
-                        mpsc::RecvTimeoutError::Disconnected => {
-                            RpcError::local(self.message("closed", "Core communication has ended"))
-                        }
-                    })?
+                rx.recv_timeout(timeout).map_err(|error| match error {
+                    mpsc::RecvTimeoutError::Timeout => self.timeout(),
+                    mpsc::RecvTimeoutError::Disconnected => {
+                        RpcError::local(self.message("closed", "Core communication has ended"))
+                    }
+                })?
             });
         self.inner.pending.lock().unwrap().remove(&id);
         result
@@ -139,17 +234,7 @@ pub fn run_with_commands(
         + Sync
         + 'static,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let client = Arc::new(Client {
-        inner: Arc::new(Inner {
-            closed: AtomicBool::new(false),
-            initialized: AtomicU8::new(0),
-            writer: Mutex::new(io::stdout()),
-            pending: Mutex::new(HashMap::new()),
-            sequence: AtomicU64::new(0),
-            state: shared_state::Inbox::default(),
-            locale: Mutex::new(sodeck_plugin_protocol::localization::LocaleState::initial()),
-        }),
-    });
+    let client = Client::new();
     let handler = Arc::new(handler);
     let (tx, rx) = mpsc::sync_channel::<Value>(32);
     let rx = Arc::new(Mutex::new(rx));
@@ -160,6 +245,9 @@ pub fn run_with_commands(
         std::thread::spawn(move || loop {
             let frame = { rx.lock().unwrap().recv() };
             let Ok(frame) = frame else { break };
+            if client.is_closed() {
+                break;
+            }
             let method = frame["method"].as_str().unwrap_or_default();
             let result = (|| -> Result<Value, RpcError> {
                 let callback = sodeck_plugin_protocol::callbacks::Callback::decode(
@@ -172,7 +260,7 @@ pub fn run_with_commands(
                             .map_err(|e| RpcError::invalid(e.to_string()))?;
                     if !sodeck_plugin_protocol::compatible(&init.core_api_version, API_VERSION) {
                         return Err(RpcError::invalid(
-                            client.message("apiMismatch", "Core API mismatch; API 2.4 is required"),
+                            client.message("apiMismatch", "Core API mismatch; API 2.5 is required"),
                         ));
                     }
                     client
@@ -219,10 +307,28 @@ pub fn run_with_commands(
             let _ = client.send(response);
         });
     }
-    let mut input = io::stdin().lock();
-    loop {
+    run_reader(&client, tx, io::stdin().lock())
+}
+fn run_reader(
+    client: &Client,
+    tx: mpsc::SyncSender<Value>,
+    input: impl BufRead,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let result = read_frames(client, tx, input);
+    client.close();
+    // The dispatcher may be waiting for a reply. Close the pending requests
+    // before joining. A writer failure on that thread must never self-join.
+    client.inner.changes.join();
+    result
+}
+fn read_frames(
+    client: &Client,
+    tx: mpsc::SyncSender<Value>,
+    mut input: impl BufRead,
+) -> Result<(), Box<dyn std::error::Error>> {
+    while !client.is_closed() {
         let line = read_control_line(&mut input)?;
-        if line.is_empty() {
+        if line.is_empty() || client.is_closed() {
             break;
         }
         if line.len() > MAX {
@@ -263,7 +369,8 @@ pub fn run_with_commands(
                 client.send(json!({"jsonrpc":"2.0","id":frame["id"],"error":{"code":-32001,"message":client.message("queueFull","The plugin queue is full")}}))?;
             }
         } else if let Some(id) = frame["id"].as_str() {
-            if let Some(reply) = client.inner.pending.lock().unwrap().remove(id) {
+            let reply = client.inner.pending.lock().unwrap().remove(id);
+            if let Some(reply) = reply {
                 let result = if frame.get("error").is_some() {
                     Err(RpcError::from_frame(&frame["error"]))
                 } else {
@@ -272,12 +379,6 @@ pub fn run_with_commands(
                 let _ = reply.send(result);
             }
         }
-    }
-    client.inner.closed.store(true, Ordering::Release);
-    for (_, reply) in client.inner.pending.lock().unwrap().drain() {
-        let _ = reply.send(Err(RpcError::local(
-            client.message("closed", "Core communication has ended"),
-        )));
     }
     Ok(())
 }
@@ -296,18 +397,24 @@ mod tests {
     use std::{collections::VecDeque, io::BufReader};
 
     #[test]
+    fn close_wakes_current_and_late_workers_once_without_holding_the_registry() {
+        let client = Client::new();
+        let (tx, rx) = mpsc::channel();
+        drop(client.on_close(|| panic!("unregistered worker")));
+        let nested = client.clone();
+        let guard = client.on_close(move || {
+            let _late = nested.on_close(move || tx.send(()).unwrap());
+        });
+        client.close();
+        client.close();
+        rx.recv_timeout(Duration::from_secs(1)).unwrap();
+        drop(guard);
+        assert!(client.inner.on_close.lock().unwrap().is_empty());
+    }
+
+    #[test]
     fn locally_rejected_requests_never_claim_an_unknown_effect() {
-        let client = Client {
-            inner: Arc::new(Inner {
-                state: shared_state::Inbox::default(),
-                locale: Mutex::new(sodeck_plugin_protocol::localization::LocaleState::initial()),
-                closed: AtomicBool::new(false),
-                initialized: AtomicU8::new(2),
-                writer: Mutex::new(io::stdout()),
-                pending: Mutex::new(HashMap::new()),
-                sequence: AtomicU64::new(1),
-            }),
-        };
+        let client = Client::new();
         let large = json!({"bytes":"x".repeat(MAX)});
         assert_eq!(client.send(large).unwrap_err().data["dispatch"], "notSent");
         client.inner.closed.store(true, Ordering::Release);
@@ -335,6 +442,43 @@ mod tests {
             "notSent"
         );
         assert_eq!(RpcError::timeout().data["dispatch"], "unknown");
+    }
+
+    #[test]
+    fn eof_bad_frames_and_input_errors_close_pending_requests_and_refuse_new_work() {
+        for (step, ok) in [
+            (ReadStep::data(vec![]), true),
+            (ReadStep::data(b"{broken\n".as_slice()), false),
+            (ReadStep::data(b"{}\n".as_slice()), false),
+            (ReadStep::data(vec![b'x'; MAX + 1]), false),
+            (ReadStep::Error(io::ErrorKind::BrokenPipe, "closed"), false),
+        ] {
+            let client = Client::new();
+            let (reply, pending) = mpsc::sync_channel(1);
+            client
+                .inner
+                .pending
+                .lock()
+                .unwrap()
+                .insert("already-sent".into(), reply);
+            let (tx, _rx) = mpsc::sync_channel(1);
+            let input = BufReader::new(ScriptedRead::new([step]));
+            assert_eq!(run_reader(&client, tx, input).is_ok(), ok);
+            client.close();
+            assert!(client.is_closed());
+            assert_eq!(
+                pending.try_recv().unwrap().unwrap_err().data["dispatch"],
+                "unknown"
+            );
+            assert_eq!(
+                client
+                    .send_request("test", json!({}), Duration::ZERO)
+                    .unwrap_err()
+                    .data["dispatch"],
+                "notSent"
+            );
+            assert!(client.inner.pending.lock().unwrap().is_empty());
+        }
     }
 
     enum ReadStep {
@@ -503,17 +647,7 @@ mod tests {
     }
     #[test]
     fn locale_inbox_never_accepts_late_or_invalid_revisions() {
-        let client = Client {
-            inner: Arc::new(Inner {
-                state: shared_state::Inbox::default(),
-                locale: Mutex::new(sodeck_plugin_protocol::localization::LocaleState::initial()),
-                closed: AtomicBool::new(false),
-                initialized: AtomicU8::new(2),
-                writer: Mutex::new(io::stdout()),
-                pending: Mutex::new(HashMap::new()),
-                sequence: AtomicU64::new(0),
-            }),
-        };
+        let client = Client::new();
         let next = sodeck_plugin_protocol::localization::LocaleState {
             language: sodeck_plugin_protocol::localization::Language::ZhCn,
             revision: "3".into(),

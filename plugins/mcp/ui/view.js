@@ -1,16 +1,21 @@
-import {t,htmlT} from './localization.js';
+import {createSidebarReads} from './sidebar-read.js';
+import {t} from './localization.js';
 import {createRow,updateRow,paintDetail} from './task-view.js';
 import {presentTask,preview} from './task-presentation.js';
 import {createOutputReader} from './output-reader.js';
 import {createConfigPopover} from './config-popover.js';
 const $=id=>document.getElementById(id), pane=$('content');
-const event=async data=>{const value=await sodeck.request('event',data);return value.data ?? value;};
-let mounted=false,visible=false,epoch=0,timer,pending=false,again=false,snapshot,selected,returnPosition,config,observer,factSequence=0,reading=0,rotation=0,initial=true,factsStale=false;
+const event=data=>sodeck.request('event',data);
+let mounted=false,visible=false,ready=false,frozen=false,supported=false,epoch=0;
+let pending=false,queued=false,manual=false,writing=false,round=0,known=-1n,wanted=-1n,retries=0,retryTimer,clock;
+let snapshot,selected,returnPosition,config,observer,selection=0,previewing=false,initial=true;
 const rows=new Map(),previews=new Map(),inView=new Set(),animations=new Set();
-const owner=()=>mounted && visible?epoch:null;
+const owner=()=>mounted && supported && visible && ready && !frozen?epoch:null;
+const read=createSidebarReads(owner);
 function setText(el,value){value=String(value ?? '');if(el.textContent!==value)el.textContent=value;}
 function mergeTask(previous,next){
   if(!previous || previous.taskId!==next.taskId)return next;
+  if(previous.input && !next.input && previous.revision===next.revision)return previous;
   if(BigInt(previous.revision || '0')>BigInt(next.revision || '0'))return previous;
   return {...next,input:next.input ?? previous.input,directory:next.directory ?? previous.directory,file:next.file ?? previous.file,evidence:{...next.evidence,path:next.evidence?.path ?? previous.evidence?.path}};
 }
@@ -28,9 +33,9 @@ function accept(task) {
   if(!selected || task.taskId!==selected.taskId || !belongs(task))return;
   selected=mergeTask(selected,task);paintDetail(presentTask(selected,Date.now()));reader.update(selected);
 }
-const reader=createOutputReader({request:event,valid:()=>selected?owner():null,accept,onBusy:value=>{reading=Math.max(0,reading+(value?1:-1));}});
+const reader=createOutputReader({request:read,valid:()=>selected?owner():null,belongs});
 function closeDetail(restore=false) {
-  factSequence++;reader.close();selected=null;$('detail').hidden=true;$('overview').hidden=false;$('evidence-details').open=false;
+  selection++;reader.close();selected=null;$('detail').hidden=true;$('overview').hidden=false;$('evidence-details').open=false;
   for(const row of rows.values())row.button.removeAttribute('aria-current');
   if(restore) {
     const row=rows.get(returnPosition?.taskId),button=row?.button;
@@ -42,7 +47,7 @@ function closeDetail(restore=false) {
   returnPosition=null;
 }
 function reset() {
-  epoch++;config?.close(false,false);closeDetail();previews.clear();inView.clear();observer?.disconnect();
+  config?.close(false,false);closeDetail();previews.clear();inView.clear();observer?.disconnect();
   for(const row of rows.values())row.li.remove();rows.clear();initial=true;$('new-tasks').hidden=true;$('directory-details').open=false;
 }
 function anchor() {
@@ -89,80 +94,232 @@ function render(data) {
 }
 function selectTask(id,button) {
   const task=snapshot?.tasks.find(value=>value.taskId===id);if(!task)return;
+  if(owner()===null)return;
   notice('');
   config.close(false,false);$('server-info').open=false;$('directory-details').open=false;
   returnPosition={taskId:id,scrollTop:pane.scrollTop,top:button.getBoundingClientRect().top};
-  factSequence++;reader.close();selected=task;$('overview').hidden=true;$('detail').hidden=false;$('new-tasks').hidden=true;
+  selection++;reader.close();selected=task;$('overview').hidden=true;$('detail').hidden=false;$('new-tasks').hidden=true;
   paintDetail(presentTask(task,Date.now()));pane.scrollTop=0;$('detail-close').focus({preventScroll:true});reader.open(task);animate($('detail'),4);
-  if(task.kind!=='exec')void loadFacts();
+  tick();
+  void refresh(false,true);
 }
-async function loadFacts() {
-  if(!selected || owner()===null)return;
-  const context=owner(),id=selected.taskId,seq=++factSequence;
-  try {
-    const value=await event({action:'task',taskId:id,outputMode:'none'});
-    if(context===owner() && selected?.taskId===id && seq===factSequence){accept(value);if(factsStale){$('freshness').hidden=true;factsStale=false;}}
-  } catch(error) {if(context===owner() && selected?.taskId===id && seq===factSequence){notice(t("ui.task.state.read.failed",{},"任务状态读取失败：")+(error.message || error));factsStale=true;setText($('freshness'),t("ui.task.facts.may.be.stale",{},"任务事实可能已过期"));$('freshness').hidden=false;}}
+
+// Keep duration labels live without asking the plugin or repainting a log.
+function tick(){
+  clearTimeout(clock);
+  if(owner()===null)return;
+  const tasks=selected?[selected]:snapshot?.tasks.filter(t=>inView.has(t.taskId)) || [];
+  const now=Date.now();
+  let running=false;
+  for(const task of tasks){
+    if(task.done)continue;
+    running=true;
+    const model=presentTask(task,now);
+    if(selected && model.file)setText($('file-summary'),model.file.summary);
+    else setText(selected?$('detail-time'):rows.get(task.taskId).duration,model.durationLabel);
+  }
+  if(running)clock=setTimeout(tick,1000);
 }
-async function loadPreviews() {
-  const candidates=snapshot.tasks.filter(task=>task.kind==='exec' && inView.has(task.taskId) && previews.get(task.taskId)?.bytes!==task.outputInfo?.savedBytes);
-  const rotate=list=>list.length?[...list.slice(rotation%list.length),...list.slice(0,rotation%list.length)]:[];
-  const active=rotate(candidates.filter(task=>!task.done)),done=rotate(candidates.filter(task=>task.done));
-  const batch=[...active.slice(0,done.length?3:4),...done.slice(0,Math.max(1,4-active.length))].slice(0,4);rotation++;
-  for(const task of batch) {
-    if(owner()===null || selected || reading)return;
-    const context=owner();
-    try {
-      const value=await event({action:'task',taskId:task.taskId,tail:true});
-      if(context!==owner() || selected || !belongs(value) || !rows.has(task.taskId))return;
-      const cached={text:preview(value.output),bytes:value.output?.savedBytes ?? value.outputInfo?.savedBytes};
-      previews.set(task.taskId,cached);updateRow(rows.get(task.taskId),presentTask(snapshot.tasks.find(t=>t.taskId===task.taskId),Date.now()),cached);
-    } catch(error) {
-      if(context===owner() && !selected && rows.has(task.taskId)){const cached={text:previews.get(task.taskId)?.text || t("ui.preview.could.not.be.read.refresh.to.retry",{},"预览读取失败，请刷新重试。")};previews.set(task.taskId,cached);updateRow(rows.get(task.taskId),presentTask(task,Date.now()),cached);}
+
+async function loadPreviews(){
+  if(previewing || owner()===null || !snapshot || selected || pending || writing)return;
+  const context=owner(),seq=selection,ticket=round;
+  const candidates=snapshot.tasks.filter(task=>task.kind==='exec' && inView.has(task.taskId) &&
+    (!previews.has(task.taskId) || previews.get(task.taskId).bytes!==task.outputInfo?.savedBytes));
+  if(!candidates.length)return;
+  previewing=true;
+  // One preview at a time leaves the other slot available for a root or user read.
+  try{
+    for(const task of candidates.slice(0,4)){
+      const id=task.taskId,bytes=task.outputInfo?.savedBytes;
+      const current=()=>context===owner() && seq===selection && ticket===round && !selected && inView.has(id) &&
+        snapshot.tasks.some(t=>t.taskId===id && t.outputInfo?.savedBytes===bytes);
+      if(!current() || pending || writing)break;
+      let cached;
+      try{
+        const value=await read({action:'task',taskId:id,tail:true},current);
+        if(!current())break;
+        if(!belongs(value) || value.taskId!==id || !value.output)throw new Error('invalidTask');
+        cached={text:preview(value.output),bytes};
+      }catch{
+        if(!current())break;
+        cached={text:previews.get(id)?.text || t("ui.preview.could.not.be.read.refresh.to.retry",{},"预览读取失败，请刷新重试。"),bytes,failed:true};
+      }
+      previews.set(id,cached);
+      updateRow(rows.get(id),presentTask(snapshot.tasks.find(t=>t.taskId===id),Date.now()),cached);
+    }
+  }finally{
+    previewing=false;
+    void loadPreviews();
+  }
+}
+
+const delays=[250,1000,3000];
+function stale(error,detail){
+  notice((detail?t("ui.task.state.read.failed",{},"任务状态读取失败："):'')+(error.message || error));
+  setText($('freshness'),detail?t("ui.task.facts.may.be.stale",{},"任务事实可能已过期"):t("ui.state.may.be.stale",{},"状态可能已过期"));
+  $('freshness').hidden=false;
+  setCancelAvailability(false);
+  if(retries>=delays.length || ['invalidParams','staleContext','surfaceClosed','taskNotFound','resourceLimit'].includes(error.data?.code ?? error.code))return;
+  retryTimer=setTimeout(()=>void refresh(),delays[retries++]);
+}
+function setCancelAvailability(available){
+  $('detail-cancel').disabled=!available;
+  for(const row of rows.values())row.stop.disabled=!available;
+}
+async function refresh(force=false,detailOnly=false){
+  if(owner()===null)return;
+  clearTimeout(retryTimer);
+  if(force){manual=true;retries=0;}
+  if(!$('freshness').hidden)detailOnly=false;
+  if(pending || writing){queued=true;return;}
+  pending=true;
+  const context=owner(),ticket=round,requested=wanted,explicit=manual;
+  const current=()=>context===owner() && ticket===round;
+  manual=queued=false;
+  let facts=false;
+  try{
+    let result;
+    if(!detailOnly || explicit){
+      if(explicit){
+        for(const [id,entry] of previews)if(entry.failed)previews.delete(id);
+        await event({action:'refreshTarget',force:true});
+      }
+      if(!current())return;
+      result=await read({action:'snapshot'},current);
+      if(!current())return;
+      if(result.needsObservation && !explicit){
+        await event({action:'refreshTarget'});
+        if(!current())return;
+        result=await read({action:'snapshot'},current);
+        if(!current())return;
+      }
+      if(!result?.runId || !result.targetId || !result.target || !Array.isArray(result.tasks) || typeof result.changeRevision!=='string' ||
+        !/^(0|[1-9][0-9]{0,19})$/.test(result.changeRevision) || BigInt(result.changeRevision)<known)
+        throw new Error(t("ui.target.state.snapshot.is.invalid.refresh.to.retry",{},"目标状态快照无效，请刷新。"));
+    }
+    let detail;
+    const seq=selection;
+    if(selected && (!result || belongs(result))){
+      const id=selected.taskId,row=result?.tasks.find(t=>t.taskId===id);
+      if(explicit || !selected.input || (row?BigInt(row.revision)>BigInt(selected.revision):!selected.done)){
+        facts=true;
+        try {
+          detail=await read({action:'task',taskId:id,outputMode:'none'},()=>current() && seq===selection);
+          if(seq===selection && (!belongs(detail) || detail.taskId!==id))
+            throw new Error(t("ui.target.state.snapshot.is.invalid.refresh.to.retry",{},"目标状态快照无效，请刷新。"));
+        }catch(error){if(seq===selection)throw error;}
+      }
+    }
+    if(!current())return;
+    if(result){
+      render(result);
+      known=BigInt(result.changeRevision);
+      if(result.needsObservation || known<requested)throw new Error(t("ui.state.may.be.stale",{},"状态可能已过期"));
+    }
+    if(detail && seq===selection)accept(detail);
+    if(result && !$('freshness').hidden){notice('');$('freshness').hidden=true;}
+    setCancelAvailability(true);
+    retries=0;
+  }catch(error){
+    if(current())stale(error,facts);
+  }finally{
+    pending=false;
+    if(owner()!==null){
+      tick();
+      if(queued || wanted>requested && wanted>known)void refresh();
+      else void loadPreviews();
     }
   }
 }
-async function refresh(manual=false) {
-  if(owner()===null)return;
-  if(pending){if(manual)again=true;return;}
-  clearTimeout(timer);pending=true;const context=owner();
-  try {
-    const result=await event({action:'snapshot'});
-    if(context!==owner())return;
-    render(result);$('freshness').hidden=true;
-    if(selected)await loadFacts();else await loadPreviews();
-  } catch(error) {if(context===owner()){notice(error.message || String(error));setText($('freshness'),t("ui.state.may.be.stale",{},"状态可能已过期"));$('freshness').hidden=false;}}
-  finally {pending=false;if(owner()!==null){timer=setTimeout(()=>void refresh(),again || context!==owner()?0:1500);again=false;}}
-}
 async function cancel(id,button) {
-  const task=selected?.taskId===id?selected:snapshot?.tasks.find(task=>task.taskId===id);if(!task || owner()===null)return;
-  const context=owner();button.disabled=true;
-  try {const result=await event({action:'cancel',taskId:id});if(context===owner()){if(result.result)accept(result.result);notice(result.cancelRequested?t("ui.cancellation.requested.waiting.for.the.actual.remote.result",{},"已请求取消，等待远端实际结果。"):t("ui.operation.is.finalizing.or.finished.check.its.actual.result",{},"操作已进入收尾或结束，请查看实际结果。"));void refresh(true);}}
-  catch(error){if(context===owner())notice(error.message || String(error));}
-  finally {button.disabled=false;}
+  const task=selected?.taskId===id?selected:snapshot?.tasks.find(task=>task.taskId===id);
+  if(!task || owner()===null || writing || !$('freshness').hidden)return;
+  const context=owner();
+  writing=true;round++;setCancelAvailability(false);
+  try{
+    const result=await event({action:'cancel',taskId:id});
+    if(context===owner()){
+      if(result.result)accept(result.result);
+      notice(result.cancelRequested?t("ui.cancellation.requested.waiting.for.the.actual.remote.result",{},"已请求取消，等待远端实际结果。"):t("ui.operation.is.finalizing.or.finished.check.its.actual.result",{},"操作已进入收尾或结束，请查看实际结果。"));
+    }
+  }catch(error){if(context===owner())notice(error.message || String(error));}
+  finally{
+    writing=false;
+    if(context===owner())setCancelAvailability(true);
+    if(context===owner() || queued)void refresh();
+  }
 }
-$('detail-close').onclick=()=>{closeDetail(true);void refresh(true);};
+$('detail-close').onclick=()=>{closeDetail(true);tick();void loadPreviews();};
 $('detail-cancel').onclick=()=>cancel(selected?.taskId,$('detail-cancel'));
-$('refresh').onclick=()=>{void refresh(true);void config.readSettings();};
+$('refresh').onclick=()=>void refresh(true);
 $('new-tasks').onclick=()=>{pane.scrollTop=pane.scrollHeight;$('new-tasks').hidden=true;};
 pane.addEventListener('scroll',()=>{if(pane.scrollHeight-pane.clientHeight-pane.scrollTop<48)$('new-tasks').hidden=true;},{passive:true});
-$('reveal').onclick=async()=>{try{await sodeck.request('data',{op:'pluginData',action:'reveal',relative:['evidence']});}catch(error){notice(error.message || String(error));}};
-const motion=matchMedia('(prefers-reduced-motion: reduce)');motion.addEventListener('change',stopAnimations);
-addEventListener('sodeck:mount',({detail})=>{
-  epoch++;mounted=true;visible=detail.visible!==false;theme(detail.tokens);
-  config ||= createConfigPopover({request:event,host:(method,params)=>sodeck.request(method,params),owner});
-  observer=new IntersectionObserver(entries=>{for(const entry of entries){const id=entry.target.dataset.taskId;if(entry.isIntersecting)inView.add(id);else inView.delete(id);}},{root:pane});
+$('reveal').onclick=async()=>{
+  const context=owner();if(context===null)return;
+  try{await sodeck.request('data',{op:'pluginData',action:'reveal',relative:['evidence']});}
+  catch(error){if(context===owner())notice(error.message || String(error));}
+};
+const motion=matchMedia('(prefers-reduced-motion: reduce)');
+function suspend(){
+  epoch++;queued=manual=false;retries=0;
+  clearTimeout(clock);clearTimeout(retryTimer);reader.suspend();
+  observer?.disconnect();inView.clear();config?.stop();stopAnimations();
+}
+function resume(){
+  if(owner()===null)return;
   for(const row of rows.values())observer.observe(row.li);
-  if(detail.data)render(detail.data);config.settings(detail.settings);sodeck.prepared();void refresh();void config.readSettings();
+  reader.resume();void refresh();
+}
+function release(){
+  mounted=ready=visible=false;suspend();
+  config?.destroy();config=null;observer=null;
+  reset();snapshot=undefined;known=wanted=-1n;
+  motion.removeEventListener('change',stopAnimations);
+}
+addEventListener('sodeck:mount',({detail})=>{
+  if(mounted)release();
+  epoch++;mounted=true;visible=detail.visible!==false;frozen=ready=false;theme(detail.tokens);
+  supported=detail.capabilities?.viewRead===true && detail.capabilities?.viewChanged===true;
+  motion.addEventListener('change',stopAnimations);
+  config=createConfigPopover({request:event,host:(method,params)=>sodeck.request(method,params),owner});
+  observer=new IntersectionObserver(entries=>{
+    if(owner()===null)return;
+    for(const entry of entries){
+      const id=entry.target.dataset.taskId;if(rows.get(id)?.li!==entry.target)continue;
+      if(entry.isIntersecting)inView.add(id);else inView.delete(id);
+    }
+    tick();void loadPreviews();
+  },{root:pane});
+  if(!supported)notice(t("ui.updateCore",{},"请更新 SoDeck 核心后重新打开侧栏。"));
+  config.settings(detail.settings);sodeck.prepared(true);
 });
-addEventListener('sodeck:localeChanged',()=>{stopAnimations();if(snapshot)render(snapshot);config?.localize();reader.localize();});
+addEventListener('sodeck:surfaceReady',()=>{if(mounted && !ready){ready=true;resume();}});
+addEventListener('sodeck:resumed',()=>{if(owner()!==null){retries=0;void refresh();}});
+addEventListener('sodeck:viewChanged',({detail})=>{
+  const revision=BigInt(detail.revision);
+  if(!mounted || revision<=known || revision<=wanted)return;
+  wanted=revision;
+  if(!pending)void refresh();
+});
+addEventListener('sodeck:localeChanged',()=>{
+  stopAnimations();
+  if(mounted && !supported)notice(t("ui.updateCore",{},"请更新 SoDeck 核心后重新打开侧栏。"));
+  if(owner()===null)return;
+  if(snapshot)render(snapshot);config?.localize();reader.localize();
+});
 addEventListener('sodeck:themeChanged',({detail})=>{stopAnimations();config?.finishMotion();theme(detail.tokens);});
 addEventListener('sodeck:settingsChanged',({detail})=>config?.settings(detail.settings));
 addEventListener('sodeck:visibilityChanged',({detail})=>{
-  epoch++;visible=detail.visible;clearTimeout(timer);config?.stop();stopAnimations();
-  if(visible){reader.resume();void refresh(true);void config.readSettings();}else reader.suspend();
+  if(!mounted || visible===detail.visible)return;
+  visible=detail.visible;
+  if(visible)resume();else suspend();
 });
-addEventListener('sodeck:unmount',()=>{
-  epoch++;mounted=visible=false;clearTimeout(timer);config?.destroy();config=null;observer?.disconnect();observer=null;inView.clear();stopAnimations();reader.close();closeDetail();
+addEventListener('sodeck:flush',({detail})=>{
+  if(!mounted)return;
+  if(detail.freeze && !frozen){frozen=true;suspend();}
+  sodeck.flushed(detail.id);
 });
-
+addEventListener('sodeck:transferCancelled',()=>{if(frozen){frozen=false;resume();}});
+addEventListener('sodeck:contextChanged',release);
+addEventListener('sodeck:unmount',release);

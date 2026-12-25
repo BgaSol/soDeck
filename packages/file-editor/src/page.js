@@ -40,39 +40,56 @@ export function mountRemoteFileEditor({root,mount,configureDownloads}) {
   const result=await request('data',{op:'files',id,action,...args});
   return result;
  };
- const event=args=>!activated||readOnly||transferFrozen||connectionEnded?(args.action==='navigation'?Promise.resolve({}):Promise.reject(new Error(t('page.transfer')))):request('event',args);
- function message(text,error=false){statusMessage=undefined;if(status){setMotionText(status,text);status.classList.toggle('error',error);}if(error)void event({action:'error',message:String(text).slice(0,2048)}).catch(()=>{});}
+ const event=args=>disposed||!activated||readOnly||transferFrozen||connectionEnded?(args.action==='navigation'?Promise.resolve({}):Promise.reject(new Error(t('page.transfer')))):request('event',args);
+ function message(text,error=false,report=true){statusMessage=undefined;if(status){setMotionText(status,text);status.classList.toggle('error',error);}if(error&&report)void event({action:'error',message:String(text).slice(0,2048)}).catch(()=>{});}
  function showState(key,args={}){message(t(key,args));statusMessage={key,args};}
  function perform(fn){return Promise.resolve().then(fn).catch(e=>message(e.message,true));}
  const size=n=>n==null?'':Number(n)<1024?`${n} B`:`${(Number(n)/1024).toFixed(1)} KiB`;
  function button(key,fn,cls=''){const b=document.createElement('button');b.dataset.editorAction=key;b.textContent=t(key);b.className='sd-control '+cls;b.addEventListener('click',()=>void perform(fn));return b;}
  async function project(){if(loaded&&!connectionEnded)await event({action:'editorState',editRevision:draft.state().revision});}
  async function watchJob(kind,operation){
+  if(disposed||jobWatches.get(kind)?.requestId===operation.requestId)return;
   clearTimeout(jobWatches.get(kind)?.timer);
-  const watch={};jobWatches.set(kind,watch);if(cancelButton)cancelButton.hidden=false;
+  const watch={requestId:operation.requestId};jobWatches.set(kind,watch);if(cancelButton)cancelButton.hidden=false;
+  const current=()=>!disposed&&jobWatches.get(kind)===watch;
   const poll=async()=>{
-   if(disposed||jobWatches.get(kind)!==watch)return;
+   if(!current())return;
    try{
     const state=await data(kind+'.status',{requestId:operation.requestId});
-    if(disposed||jobWatches.get(kind)!==watch)return;
+    if(!current())return;
     const busy=['running','committing','waitingInput','writing'].includes(state.state);
-    void project().catch(()=>{});
-    if(busy){showState(kind==='export'?'export.pending':state.state==='committing'?'save.confirming':'save.pending');watch.timer=setTimeout(poll,300);return;}
+    const revision=draft.state().revision;
+    const changed=watch.state!==state.state;
+    if(changed||watch.revision!==revision){
+     // The receipt stays authoritative even when its tab update fails.
+     try{await project();watch.revision=revision;}catch{watch.revision=undefined;}
+     if(!current())return;
+    }
+    if(busy&&(changed||watch.lastError!==undefined))showState(kind==='export'?'export.pending':state.state==='committing'?'save.confirming':'save.pending');
+    watch.state=state.state;
+    watch.lastError=undefined;
+    if(busy){watch.timer=setTimeout(poll,300);return;}
     jobWatches.delete(kind);if(cancelButton)cancelButton.hidden=jobWatches.size===0;
     if(['notCommitted','unknown','failed'].includes(state.state)){message(state.error||t('operation.incomplete'),true);return;}
     if(kind==='save')message(state.result?.warning||(state.result?.draftRef?.revision===draft.state().reference.revision&&draft.state().revision===draft.state().committedRevision?t('save.done'):t('save.previous')));
     else message(state.state==='cancelled'?t('export.cancelled'):t('export.done',{path:state.path}));
-   }catch(e){if(disposed||jobWatches.get(kind)!==watch)return;message(t('operation.unknown',{reason:e.message}),true);watch.timer=setTimeout(poll,1000);}
+   }catch(e){
+    if(!current())return;
+    const reason=String(e?.message||e);
+    if(watch.lastError!==reason){watch.lastError=reason;message(t('operation.unknown',{reason}),true);}
+    watch.timer=setTimeout(poll,1000);
+   }
   };await poll();
  }
  async function previous(kind,operation){
   if(!operation)return;
-  const state=await data(kind+'.status',{requestId:operation.requestId}).catch(()=>accept(kind,operation));
+  const state=await data(kind+'.status',{requestId:operation.requestId});
   if(['running','committing','waitingInput','writing'].includes(state.state)){await watchJob(kind,operation);throw new Error(t('operation.pending'));}
   if(state.state==='unknown')throw new Error(state.error||t('save.unknown'));
   await data(kind+'.release',{requestId:operation.requestId});
  }
  async function accept(kind,operation){
+  if(disposed||!activated||readOnly||transferFrozen)throw new Error(t('page.transfer'));
   try{return kind==='save'?await event({action:'save',...operation}):await data('export.start',{path:mountData.data.path,...operation});}
   catch(cause){try{return await data(kind+'.status',{requestId:operation.requestId});}catch{throw cause;}}
  }
@@ -142,30 +159,36 @@ export function mountRemoteFileEditor({root,mount,configureDownloads}) {
  addEventListener('sodeck:textMenuError',e=>message(e.detail,true));
  addEventListener('sodeck:focus',()=>codeEditor?.focus());
  addEventListener('sodeck:visibilityChanged',e=>{transfers?.visibility(e.detail.visible);codeEditor?.visibility(e.detail.visible);});
- addEventListener('sodeck:connectionChanged',e=>{if(e.detail.connectionEnded){connectionEnded=true;codeEditor?.readOnly(true);for(const b of root.querySelectorAll('[data-editor-action="action.save"],[data-editor-action="action.download"]'))b.disabled=true;message(t('connection.changed'));}});
- addEventListener('sodeck:contextChanged',e=>{mountData.context=e.detail.context;transfers?.invalidate();message(t('connection.changed'));});
+ addEventListener('sodeck:connectionChanged',e=>{transfers?.connection?.(e.detail.connected,e.detail.connectionEnded);if(e.detail.connectionEnded){connectionEnded=true;codeEditor?.readOnly(true);for(const b of root.querySelectorAll('[data-editor-action="action.save"],[data-editor-action="action.download"]'))b.disabled=true;message(t('connection.changed'));}});
+ addEventListener('sodeck:contextChanged',e=>{
+  mountData.context=e.detail.context;
+  if(transfers?.connection)transfers.connection(false,true);
+  else transfers?.invalidate?.();
+  message(t('connection.changed'));
+ });
  addEventListener('sodeck:flush',async e=>{
   const ticket=++flushTicket;
   try{
    if(composing||codeEditor?.composing)throw new Error(t('input.composing'));
-   if(e.detail.freeze===true){root.inert=true;codeEditor?.readOnly(true);}
+   if(e.detail.freeze===true){root.inert=true;codeEditor?.readOnly(true);transfers?.freeze?.(true);}
    await draft?.flush();await project();await flushPosition();
    if(disposed||ticket!==flushTicket)return;
    transferFrozen=e.detail.freeze===true;root.inert=readOnly||transferFrozen;codeEditor?.readOnly(connectionEnded||readOnly||transferFrozen);
    sodeck.flushed(e.detail.id);
   }catch(error){
    if(disposed||ticket!==flushTicket)return;
-   transferFrozen=false;root.inert=readOnly;codeEditor?.readOnly(connectionEnded||readOnly);
+   transferFrozen=false;root.inert=readOnly;transfers?.freeze?.(false);codeEditor?.readOnly(connectionEnded||readOnly);
    sodeck.flushed(e.detail.id,error.message);
   }
  });
  addEventListener('sodeck:surfaceReady',()=>{
   activated=true;readOnly=false;transferFrozen=false;root.inert=false;codeEditor?.readOnly(connectionEnded);
+  void transfers?.activate?.();
   if(connectionEnded){for(const b of root.querySelectorAll('[data-editor-action="action.save"],[data-editor-action="action.download"]'))b.disabled=true;message(t('connection.changed'));}
-  if(draft)void data('save.status').then(job=>{saveRequest=job.request||undefined;saveSequence=BigInt(job.draft?.saveSequence||saveSequence);if(saveRequest)return watchJob('save',saveRequest);}).catch(error=>message(error.message,true));
+  if(draft)void data('save.status').then(job=>{if(disposed||saveRequest)return;saveRequest=job.request||undefined;saveSequence=BigInt(job.draft?.saveSequence||saveSequence);if(saveRequest)return watchJob('save',saveRequest);}).catch(error=>message(error.message,true));
  });
- addEventListener('sodeck:transferCancelled',()=>{flushTicket++;transferFrozen=false;root.inert=readOnly;codeEditor?.readOnly(connectionEnded||readOnly);});
- function dispose(){if(disposed)return;disposed=true;flushTicket++;settingsEpoch++;draft?.dispose();for(const watch of jobWatches.values())clearTimeout(watch.timer);clearTimeout(positionTimer);codeEditor?.dispose();transfers?.dispose();for(const [type,fn]of listeners)window.removeEventListener(type,fn);mounted=false;}
+ addEventListener('sodeck:transferCancelled',()=>{flushTicket++;transferFrozen=false;root.inert=readOnly;transfers?.freeze?.(false);codeEditor?.readOnly(connectionEnded||readOnly);});
+ function dispose(){if(disposed)return;disposed=true;flushTicket++;settingsEpoch++;draft?.dispose();for(const watch of jobWatches.values())clearTimeout(watch.timer);jobWatches.clear();clearTimeout(positionTimer);codeEditor?.dispose();transfers?.dispose();for(const [type,fn]of listeners)window.removeEventListener(type,fn);mounted=false;}
  addEventListener('sodeck:unmount',dispose);
  addEventListener('unload',dispose);
  return {dispose};

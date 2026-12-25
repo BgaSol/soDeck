@@ -4,7 +4,9 @@ import fs from 'node:fs';
 import {compatiblePluginApi,currentPluginApi} from './plugin-api-version.mjs';
 
 test('plugin packages use the same canonical major.minor rule as the protocol',()=>{
-  assert.equal(currentPluginApi(),'2.4');
+  assert.equal(currentPluginApi(),'2.5');
+  assert(compatiblePluginApi('2.5','2.4'));
+  assert(!compatiblePluginApi('2.4','2.5'));
   assert(compatiblePluginApi('2.4','2.3'));
   assert(compatiblePluginApi('2.3','2.2'));
   assert(compatiblePluginApi('2.2','2.1'));

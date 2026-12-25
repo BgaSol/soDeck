@@ -14,7 +14,7 @@ use sodeck_plugin_client::Client;
 use std::{
     collections::{BTreeMap, VecDeque},
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{mpsc, Arc, Mutex},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -27,9 +27,10 @@ pub struct App {
     binding_revision: u64,
     pub exec_dispatch: Arc<Mutex<()>>,
     pub directory: PathBuf,
-    pub refresh_seconds: u64,
+    refresh_seconds: u64,
     pub settings_revision: u64,
     jobs: VecDeque<Job>,
+    wake: Option<mpsc::SyncSender<()>>,
 }
 pub struct View {
     pub stream_dispatch: Arc<Mutex<()>>,
@@ -47,6 +48,8 @@ pub struct View {
     pub target: Option<Snapshot>,
     connection_test: Value,
     pub revision: u64,
+    pub observer: sodeck_plugin_client::ViewObserver,
+    reported_busy: bool,
     pub data: Value,
     pub navigation: Value,
     pub busy: bool,
@@ -212,6 +215,13 @@ struct DeleteScan {
     refs: Vec<Value>,
 }
 impl View {
+    pub fn changed(&mut self) {
+        self.progress(Duration::ZERO);
+    }
+    pub fn progress(&mut self, delay: Duration) {
+        self.revision += 1;
+        self.observer.changed(self.revision, delay);
+    }
     fn owns_read(&self, job: &Job) -> bool {
         if let Some(generation) = job.refresh_generation {
             return self.refresh.generation == generation && self.refresh.engine_pending;
@@ -224,12 +234,6 @@ impl View {
         if job.refresh_generation.is_none() {
             self.busy = false;
         }
-    }
-    fn fail_refresh(&mut self) {
-        self.refresh
-            .engine_finished(self.data["error"].as_str().map(str::to_string));
-        self.refresh.settle(now());
-        self.revision += 1;
     }
     pub fn intent_receipt(&self, request: &str) -> Option<&(String, u64, Value)> {
         self.receipts.iter().find(|(r, _, _)| r == request)
@@ -296,6 +300,56 @@ pub(crate) fn now() -> u64 {
         .as_millis() as u64
 }
 impl App {
+    pub fn set_refresh_seconds(&mut self, seconds: u64) {
+        if self.refresh_seconds == seconds {
+            return;
+        }
+        self.refresh_seconds = seconds;
+        let due = Instant::now() + Duration::from_secs(seconds);
+        for view in self.views.values_mut().filter(|v| v.browser.is_some()) {
+            view.due = due;
+        }
+        self.wake();
+    }
+
+    pub fn wake(&self) {
+        if let Some(wake) = &self.wake {
+            let _ = wake.try_send(());
+        }
+    }
+
+    // Called while the projection and the target are locked. Child pages and
+    // candidate mounts must never consume the active surface's registration.
+    pub fn read_result(
+        &mut self,
+        client: &Client,
+        id: &str,
+        mut data: Value,
+        root: bool,
+        observe: bool,
+    ) -> Result<Value, String> {
+        let v = self.views.get_mut(id).ok_or("view closed")?;
+        if root {
+            data["changeRevision"] = json!(v.revision.to_string());
+        }
+        if browser::bytes(&data) > 24 * 1024
+            || data["nextOffset"].is_number() && data["rows"].as_array().is_some_and(Vec::is_empty)
+        {
+            return Err(crate::localization::in_language(
+                self.language,
+                "runtime.display.data.exceeds.the.response.limit",
+                json!({}),
+                "展示数据超过单次大小限制",
+            ));
+        }
+        if root && observe {
+            v.observer
+                .observe(client, id, &v.context, v.revision)
+                .map_err(|e| e.message)?;
+        }
+        Ok(data)
+    }
+
     pub fn new(
         language: sodeck_plugin_client::protocol::localization::Language,
         directory: PathBuf,
@@ -312,6 +366,7 @@ impl App {
             refresh_seconds: 5,
             settings_revision: 0,
             jobs: VecDeque::new(),
+            wake: None,
         })
     }
     pub fn create(&mut self, p: &Value) -> Result<(), String> {
@@ -413,6 +468,8 @@ impl App {
             target,
             connection_test: Value::Null,
             revision: 1,
+            observer: Default::default(),
+            reported_busy: false,
             data: json!({"state":"loading","error":null,"engine":null,"rows":[],"stats":null,"operation":null}),
             navigation: if kind == "browser" {
                 browser::navigation(language, &json!({}), &Value::Null)?
@@ -489,7 +546,7 @@ impl App {
         }
         Ok(data)
     }
-    pub fn response(&self, id: &str, data: Value) -> Result<Value, String> {
+    pub fn response(&mut self, id: &str, data: Value) -> Result<Value, String> {
         let language = self.language;
         let tr = |key: &str, fallback: &str| {
             crate::localization::in_language(language, key, json!({}), fallback)
@@ -504,8 +561,9 @@ impl App {
         }
         let v = self
             .views
-            .get(id)
+            .get_mut(id)
             .ok_or(tr("runtime.view.is.closed", "视图已关闭"))?;
+        v.reported_busy = v.busy;
         let name = v.data["name"].as_str().unwrap_or("Docker");
         Ok(
             json!({"metadata":{"title":match v.kind.as_str() {"browser"=>"Docker".into(),"logs"=>format!("{} · 日志",commands::text(name,100)),_=>commands::text(name,100)},"titleMessage":if v.kind=="logs"{json!({"key":"titles.logs","args":{"name":commands::text(name,100)}})}else{Value::Null},"dirty":false,"busy":v.busy},"data":data}),
@@ -556,7 +614,7 @@ impl App {
         let job_action = JobAction::parse(language, action, v)?;
         v.busy = true;
         v.cancelled = false;
-        v.revision += 1;
+        v.changed();
         v.due = Instant::now()
             + Duration::from_secs(if v.terminal.receipt["status"] == "pending" {
                 1
@@ -610,7 +668,7 @@ impl App {
         }
         if v.refresh.active() && v.refresh.engine_started {
             v.refresh.manual |= manual;
-            v.revision += 1;
+            v.changed();
             return Ok(());
         }
         if self.jobs.len() >= 15 {
@@ -625,7 +683,7 @@ impl App {
         if !v.busy {
             v.cancelled = false;
         }
-        v.revision += 1;
+        v.changed();
         self.jobs.push_back(Job {
             epoch: v.epoch,
             resource: None,
@@ -836,7 +894,7 @@ impl App {
             return Err(tr("runtime.page.is.closing", "页面正在关闭").into());
         }
         v.refresh.track(&work);
-        v.revision += 1;
+        v.progress(Duration::from_millis(150));
         let deadline = v.refresh.deadline();
         self.jobs.push_back(Job {
             epoch: v.epoch,
@@ -942,13 +1000,15 @@ impl App {
         }
         self.repage(id);
     }
-    fn browser_event(&mut self, id: &str, d: &Value) -> Result<Value, String> {
+    pub fn browser_read(&self, id: &str, d: &Value) -> Result<Value, String> {
         let language = self.language;
         let tr = |key: &str, fallback: &str| {
             crate::localization::in_language(language, key, json!({}), fallback)
         };
 
-        let action = d["action"].as_str().unwrap();
+        let action = d["action"]
+            .as_str()
+            .ok_or_else(|| tr("runtime.missing.action", "缺少操作"))?;
         let v = self
             .views
             .get(id)
@@ -969,7 +1029,15 @@ impl App {
             )
             .into());
         }
+        if action == "snapshot" {
+            return self.snapshot(id);
+        }
         if action == "browser.tasks" {
+            if d.get("expectedRevision")
+                .is_some_and(|r| *r != v.revision.to_string())
+            {
+                return Err("revisionExpired".into());
+            }
             return Ok(page(
                 &json!(v.tasks),
                 d["offset"].as_u64().unwrap_or(0) as usize,
@@ -987,7 +1055,7 @@ impl App {
                 .browser
                 .as_ref()
                 .unwrap()
-                .locate(language, &v.data["engine"], &resource));
+                .locate(language, &engine, &resource));
         }
         if action == "browser.object" {
             let resource = ResourceRef::read(language, &d["resource"])?;
@@ -1076,6 +1144,63 @@ impl App {
             result["observationRevision"] = json!(object.revision.to_string());
             return Ok(result);
         }
+        if action == "browser.page" {
+            let state = browser::navigation(language, d, &v.navigation)?;
+            let mut base = self.snapshot(id)?;
+            base.as_object_mut().unwrap().remove("tree");
+            let budget = (24 * 1024usize)
+                .saturating_sub(browser::bytes(&base) + 1024)
+                .min(16 * 1024);
+            let mut engine = v.data["engine"].clone();
+            engine["locationEnvironment"] = v
+                .target
+                .as_ref()
+                .map_or(Value::Null, |t| json!({"kind":t.environment["kind"]}));
+            return Ok(v
+                .browser
+                .as_ref()
+                .unwrap()
+                .read_page(language, &engine, &state, budget));
+        }
+        Err(tr("runtime.unknown.resource.tree.action", "未知资源树动作").into())
+    }
+    fn browser_event(&mut self, id: &str, d: &Value) -> Result<Value, String> {
+        let language = self.language;
+        let tr = |key: &str, fallback: &str| {
+            crate::localization::in_language(language, key, json!({}), fallback)
+        };
+
+        let action = d["action"].as_str().unwrap();
+        let v = self
+            .views
+            .get(id)
+            .ok_or(tr("runtime.view.is.closed", "视图已关闭"))?;
+        if v.browser.is_none() {
+            return Err(tr(
+                "runtime.this.is.not.a.docker.resource.tree.page",
+                "不是 Docker 资源树页面",
+            )
+            .into());
+        }
+        if d.get("scopeEpoch")
+            .is_some_and(|e| *e != v.epoch.to_string())
+        {
+            return Err(tr(
+                "runtime.tree.connection.generation.changed",
+                "树连接代次已改变",
+            )
+            .into());
+        }
+        if matches!(
+            action,
+            "browser.tasks"
+                | "browser.locate"
+                | "browser.collection"
+                | "browser.object"
+                | "browser.page"
+        ) {
+            return self.browser_read(id, d);
+        }
         if action == "browser.stats" {
             self.check_scope(id, d)?;
             let resource = ResourceRef::read(language, &d["resource"])?;
@@ -1091,25 +1216,6 @@ impl App {
             self.target(id, &self.target_input(id, &input)?)?;
             self.enqueue_target(id, "stats", Some(&input))?;
             return self.snapshot(id);
-        }
-        if action == "browser.page" {
-            let state = browser::navigation(language, d, &v.navigation)?;
-            let mut base = self.snapshot(id)?;
-            base.as_object_mut().unwrap().remove("tree");
-            let budget = (24 * 1024usize)
-                .saturating_sub(browser::bytes(&base) + 1024)
-                .min(16 * 1024);
-            let v = self.views.get_mut(id).unwrap();
-            let mut engine = v.data["engine"].clone();
-            engine["locationEnvironment"] = v
-                .target
-                .as_ref()
-                .map_or(Value::Null, |t| json!({"kind":t.environment["kind"]}));
-            return Ok(v
-                .browser
-                .as_mut()
-                .unwrap()
-                .page(language, &engine, &state, budget));
         }
         if v.frozen {
             return Err(tr("runtime.page.is.closing", "页面正在关闭").into());
@@ -1429,7 +1535,7 @@ impl App {
         self.jobs.push_back(job);
         let v = self.views.get_mut(id).unwrap();
         v.data["directoryPublication"] = json!({"publicationId":publication,"project":project,"observationRevision":d["observationRevision"],"state":"pending","message":tr("runtime.publishing.directory.location","正在发布目录位置")});
-        v.revision += 1;
+        v.changed();
         self.snapshot(id)
     }
     pub fn event(&mut self, id: &str, d: &Value) -> Result<Value, String> {
@@ -1550,7 +1656,7 @@ impl App {
             if let Some(b) = &mut v.browser {
                 b.invalidate();
             }
-            v.revision += 1;
+            v.changed();
         } else if action == "pauseRefresh" {
             let v = self
                 .views
@@ -1559,13 +1665,13 @@ impl App {
             v.paused = d["paused"]
                 .as_bool()
                 .ok_or(tr("runtime.missing.pause.state", "缺少暂停状态"))?;
-            v.revision += 1;
+            v.changed();
         } else if action == "resumeInput" {
             let v = self
                 .views
                 .get_mut(id)
                 .ok_or(tr("runtime.view.is.closed", "视图已关闭"))?;
-            let refresh = v.frozen && v.kind == "browser";
+            let refresh = v.frozen && v.browser.as_ref().is_some_and(|b| b.visible);
             v.frozen = false;
             if refresh {
                 self.request_refresh(id, false)?;
@@ -2024,7 +2130,7 @@ fn connection_request(app: &Shared, job: &Job, client: &Client) {
         let v = a.views.get_mut(&job.view).unwrap();
         v.busy = false;
         v.connection_test = json!({"state":"failed","config":job.config,"message":tr("runtime.connection.test.cancelled.original.configuration.kept","连接测试已取消，原配置保留")});
-        v.revision += 1;
+        v.changed();
         return;
     }
     let test = job.action.as_str() == "connection.test";
@@ -2064,11 +2170,13 @@ fn connection_request(app: &Shared, job: &Job, client: &Client) {
                     .map(|t| t.engine_id.clone())
                     .unwrap_or_default();
                 v.clear_terminal();
+                let visible = v.browser.as_ref().is_some_and(|b| b.visible);
                 v.browser = Some(BrowserState::default());
+                v.browser.as_mut().unwrap().visible = visible;
                 v.navigation = browser::navigation(language, &json!({}), &Value::Null)?;
                 v.data = json!({"state":"loading","rows":[]});
                 v.busy = false;
-                v.revision += 1;
+                v.changed();
             }
             a.enqueue(&job.view, "refresh")?;
             return Ok(target);
@@ -2085,7 +2193,7 @@ fn connection_request(app: &Shared, job: &Job, client: &Client) {
             json!({"state":"failed","config":job.config,"message":commands::text(&error,2048)})
         }
     };
-    v.revision += 1;
+    v.changed();
 }
 fn checked(client: &Client, result: Exec) -> Result<Vec<u8>, String> {
     if let Some(message) = cli::startup_error(client.locale().language, &result.response) {
@@ -2557,7 +2665,7 @@ fn collect(app: &Shared, job: &Job, client: &Client) -> Result<Value, String> {
                         "runtime.waiting.for.the.docker.command.result",
                         "等待 Docker 命令结果"
                     ));
-                    v.revision += 1;
+                    v.changed();
                 }
             }
             let r = execute(
@@ -2820,9 +2928,7 @@ fn browser_read(app: &Shared, job: &Job, client: &Client) -> Result<Option<Work>
             }
             if complete || cap {
                 b.commit_index(*kind, now());
-                v.revision += 1;
             } else {
-                v.revision += 1;
                 return Ok(Some(Work::Index {
                     kind: *kind,
                     generation: *generation,
@@ -2930,7 +3036,6 @@ fn browser_read(app: &Shared, job: &Job, client: &Client) -> Result<Option<Work>
                     }
                     b.trim_objects(language, &resource.key())?;
                     b.commit_object(resource, now());
-                    v.revision += 1;
                     return Ok(None);
                 }
                 return Ok(Some(Work::Object {
@@ -2997,7 +3102,6 @@ fn browser_read(app: &Shared, job: &Job, client: &Client) -> Result<Option<Work>
                 .into());
             }
             b.trim_objects(language, &resource.key())?;
-            v.revision += 1;
             if end >= ids.len() {
                 b.commit_object(resource, now());
                 Ok(None)
@@ -3128,7 +3232,7 @@ fn resource_remove(app: &Shared, job: &Job, client: &Client) -> Result<DeleteRes
             "runtime.waiting.for.the.docker.deletion.result",
             "等待 Docker 删除结果"
         ));
-        v.revision += 1;
+        v.changed();
     }
     let output = execute(
         app,
@@ -3209,86 +3313,161 @@ fn publish_directory(app: &Shared, job: &Job, client: &Client, work: &Value) -> 
     }
     unreachable!()
 }
-pub fn start(app: Shared, client: Client) {
+impl App {
+    fn failed_discovery(&mut self, job: &Job, reason: &str) {
+        let Some(v) = self
+            .views
+            .get_mut(&job.view)
+            .filter(|v| v.context == job.context && v.epoch == job.epoch && v.owns_read(job))
+        else {
+            return;
+        };
+        v.finish_job(job);
+        let error = commands::text(reason, 2048);
+        v.data["state"] = json!("stale");
+        v.data["error"] = json!(error);
+        if job.refresh_generation.is_some() {
+            v.refresh.engine_finished(Some(error));
+            v.refresh.settle(now());
+        }
+        v.due = Instant::now() + Duration::from_secs(self.refresh_seconds);
+        v.changed();
+    }
+
+    fn next_job(&mut self, now: Instant, streak: &mut u8) -> (Option<Job>, Option<Instant>) {
+        // Reclaim invalidated work before testing queue capacity. Otherwise
+        // the last expired job can suppress a deadline and leave us asleep.
+        self.jobs.retain(|job| {
+            self.views.get(&job.view).is_some_and(|v| {
+                v.epoch == job.epoch && v.context == job.context && v.owns_read(job)
+            })
+        });
+        let mut deadline = None;
+        let mut due = Vec::new();
+        for (id, v) in &self.views {
+            if v.busy || v.frozen {
+                continue;
+            }
+            let (at, action) = if v.terminal.pending() {
+                (v.receipt_due, "terminalStatus")
+            } else if v.tunnel.pending() {
+                (v.receipt_due, "tunnelStatus")
+            } else if !v.paused
+                && !v.refresh.active()
+                && v.browser
+                    .as_ref()
+                    .is_some_and(|b| b.visible && !b.indexes.values().any(|i| i.phase == "loading"))
+            {
+                (v.due, "refresh")
+            } else {
+                continue;
+            };
+            if at <= now {
+                due.push((id.clone(), action));
+            } else {
+                deadline = Some(deadline.map_or(at, |d: Instant| d.min(at)));
+            }
+        }
+        for (id, action) in due {
+            if self.enqueue(&id, action).is_err() && self.jobs.len() < 15 {
+                // A malformed receipt cannot turn an elapsed deadline into a busy loop.
+                self.views.get_mut(&id).unwrap().receipt_due = now + Duration::from_secs(1);
+                deadline = Some(deadline.map_or(now + Duration::from_secs(1), |d| {
+                    d.min(now + Duration::from_secs(1))
+                }));
+            }
+        }
+        let foreground = |j: &Job| j.action.browser().is_none() && j.refresh_generation.is_none();
+        let index = (*streak < 3)
+            .then(|| self.jobs.iter().position(foreground))
+            .flatten()
+            .or_else(|| {
+                self.jobs
+                    .iter()
+                    .position(|job| foreground(job) || !self.views[&job.view].busy)
+            });
+        let job = index.and_then(|i| self.jobs.remove(i));
+        if let Some(job) = &job {
+            *streak = if foreground(job) {
+                streak.saturating_add(1).min(3)
+            } else {
+                0
+            };
+        }
+        (job, deadline)
+    }
+}
+
+// Only the worker publishes asynchronous transitions. The host already
+// receives busy in UI replies. Never replace its localized title here.
+fn publish_busy(app: &Shared, client: &Client) {
+    let changes = {
+        let mut a = app.lock().unwrap();
+        a.views
+            .iter_mut()
+            .filter_map(|(id, v)| {
+                if v.reported_busy == v.busy {
+                    return None;
+                }
+                v.reported_busy = v.busy;
+                Some((id.clone(), v.context.clone(), v.busy))
+            })
+            .collect::<Vec<_>>()
+    };
+    for (view_id, context, busy) in changes {
+        for attempt in 0..=2 {
+            if client.is_closed()
+                || !app
+                    .lock()
+                    .unwrap()
+                    .views
+                    .get(&view_id)
+                    .is_some_and(|v| v.context == context && v.busy == busy)
+            {
+                break;
+            }
+            let request = api::UpdateView {
+                view_id: view_id.clone(),
+                metadata: api::ViewMetadata {
+                    busy: Some(busy),
+                    ..Default::default()
+                },
+            };
+            match client.request(api::call::UpdateView(request)) {
+                Ok(_) => break,
+                Err(e) if attempt == 2 => {
+                    let _ = client.request(api::call::Log(api::Log {
+                        level: "warn".into(),
+                        message: e.message,
+                        fields: Some(json!({"viewId":view_id,"method":"ui.updateView"})),
+                    }));
+                }
+                Err(_) => {}
+            }
+        }
+    }
+}
+
+pub fn start(app: Shared, client: Client) -> std::thread::JoinHandle<()> {
+    let (wake, rx) = mpsc::sync_channel(1);
+    app.lock().unwrap().wake = Some(wake.clone());
     std::thread::spawn(move || {
+        let _stop = client.on_close(move || {
+            let _ = wake.try_send(());
+        });
         let mut foreground_streak = 0u8;
         while !client.is_closed() {
+            publish_busy(&app, &client);
             let language = client.locale().language;
             let tr = |key: &str, fallback: &str| {
                 crate::localization::in_language(language, key, json!({}), fallback)
             };
-
-            let job = {
+            let (job, due) = {
                 let mut a = app.lock().unwrap();
-                a.language = client.locale().language;
-                let due = a
-                    .views
-                    .iter()
-                    .filter(|(_, v)| {
-                        v.kind == "browser"
-                            && v.browser.as_ref().is_some_and(|b| {
-                                b.visible && !b.indexes.values().any(|i| i.phase == "loading")
-                            })
-                            && !v.terminal.pending()
-                            && !v.tunnel.pending()
-                            && !v.busy
-                            && !v.frozen
-                            && !v.paused
-                            && !v.refresh.active()
-                            && v.due <= Instant::now()
-                    })
-                    .map(|(id, _)| id.clone())
-                    .collect::<Vec<_>>();
-                for id in due {
-                    let _ = a.enqueue(&id, "refresh");
-                }
-                let commands = a
-                    .views
-                    .iter()
-                    .filter(|(_, v)| !v.busy && !v.frozen && v.receipt_due <= Instant::now())
-                    .filter_map(|(id, v)| {
-                        if v.terminal.pending() {
-                            Some((id.clone(), "terminalStatus"))
-                        } else if v.tunnel.pending() {
-                            Some((id.clone(), "tunnelStatus"))
-                        } else {
-                            None
-                        }
-                    })
-                    .collect::<Vec<_>>();
-                for (id, action) in commands {
-                    let _ = a.enqueue(&id, action);
-                }
-                let index = if foreground_streak >= 3 {
-                    0
-                } else {
-                    a.jobs
-                        .iter()
-                        .position(|j| {
-                            j.action.browser().is_none() && j.refresh_generation.is_none()
-                        })
-                        .unwrap_or(0)
-                };
-                let job = a.jobs.remove(index);
-                foreground_streak = if job.as_ref().is_some_and(|j| j.action.browser().is_some()) {
-                    0
-                } else {
-                    foreground_streak.saturating_add(1).min(3)
-                };
-                job
+                a.language = language;
+                a.next_job(Instant::now(), &mut foreground_streak)
             };
             if let Some(mut job) = job {
-                if (job.refresh_generation.is_some() || job.action.browser().is_some())
-                    && app
-                        .lock()
-                        .unwrap()
-                        .views
-                        .get(&job.view)
-                        .is_some_and(|v| v.busy)
-                {
-                    app.lock().unwrap().jobs.push_back(job);
-                    continue;
-                }
                 if !app.lock().unwrap().views.get(&job.view).is_some_and(|v| {
                     v.epoch == job.epoch && v.context == job.context && v.owns_read(&job)
                 }) {
@@ -3315,7 +3494,7 @@ pub fn start(app: Shared, client: Client) {
                                 "已发布目录位置"
                             )
                             .into()));
-                        v.revision += 1;
+                        v.changed();
                     }
                     continue;
                 }
@@ -3337,14 +3516,7 @@ pub fn start(app: Shared, client: Client) {
                             let target = match a.version_target(target) {
                                 Ok(target) => target,
                                 Err(error) => {
-                                    if let Some(v) = a.views.get_mut(&job.view) {
-                                        v.finish_job(&job);
-                                        v.data["error"] = json!(error);
-                                        if job.refresh_generation.is_some() {
-                                            v.fail_refresh();
-                                        }
-                                        v.data["state"] = json!("stale");
-                                    }
+                                    a.failed_discovery(&job, &error);
                                     continue;
                                 }
                             };
@@ -3358,13 +3530,7 @@ pub fn start(app: Shared, client: Client) {
                                 || (!job.endpoint.is_empty()
                                     && job.endpoint != target.endpoint.uri())
                             {
-                                let v = a.views.get_mut(&job.view).unwrap();
-                                v.finish_job(&job);
-                                v.data["state"] = json!("stale");
-                                v.data["error"] = json!(tr("runtime.original.resource.connection.changed.reopen.it.from.the.resource.tree","原资源连接身份已改变，请从资源树重新打开"));
-                                if job.refresh_generation.is_some() {
-                                    v.fail_refresh();
-                                }
+                                a.failed_discovery(&job, &tr("runtime.original.resource.connection.changed.reopen.it.from.the.resource.tree","原资源连接身份已改变，请从资源树重新打开"));
                                 continue;
                             }
                             a.bindings.insert(job.context.to_string(), target.clone());
@@ -3377,26 +3543,14 @@ pub fn start(app: Shared, client: Client) {
                                 v.target = Some(target.clone());
                                 v.endpoint = target.endpoint.uri();
                                 v.expected_engine = target.engine_id.clone();
+                                v.changed();
                             }
                             job.endpoint = target.endpoint.uri();
                             job.engine = target.engine_id.clone();
                             job.target = Some(target);
                         }
                         Err(error) => {
-                            let mut a = app.lock().unwrap();
-                            if let Some(v) = a
-                                .views
-                                .get_mut(&job.view)
-                                .filter(|v| v.epoch == job.epoch && v.context == job.context)
-                            {
-                                v.finish_job(&job);
-                                v.data["state"] = json!("stale");
-                                v.data["error"] = json!(commands::text(&error, 2048));
-                                if job.refresh_generation.is_some() {
-                                    v.fail_refresh();
-                                }
-                                v.revision += 1;
-                            }
+                            app.lock().unwrap().failed_discovery(&job, &error);
                             continue;
                         }
                     }
@@ -3416,13 +3570,13 @@ pub fn start(app: Shared, client: Client) {
                                 if let Err(error) = a.enqueue_browser(&job.view, next.clone()) {
                                     let v = a.views.get_mut(&job.view).unwrap();
                                     v.browser.as_mut().unwrap().fail(&next, error);
-                                    v.revision += 1;
+                                    v.changed();
                                 }
                             }
                             Err(error) => {
                                 let v = a.views.get_mut(&job.view).unwrap();
                                 v.browser.as_mut().unwrap().fail(work, error);
-                                v.revision += 1;
+                                v.changed();
                             }
                             _ => {}
                         }
@@ -3437,6 +3591,11 @@ pub fn start(app: Shared, client: Client) {
                         if !v.browser.as_ref().unwrap().owns(work) {
                             v.refresh.finish(work, read_error);
                             v.refresh.settle(now());
+                            v.progress(if v.refresh.active() {
+                                Duration::from_millis(150)
+                            } else {
+                                Duration::ZERO
+                            });
                         }
                         if v.browser
                             .as_ref()
@@ -3458,7 +3617,7 @@ pub fn start(app: Shared, client: Client) {
                     }) {
                         v.finish_job(&job);
                         v.receipt_due = Instant::now() + Duration::from_secs(1);
-                        v.revision += 1;
+                        v.changed();
                         let intent = v.command_mut(work.kind);
                         let mut receipt = result.unwrap_or_else(
                             |message| json!({"status":"failed","error":{"message":message}}),
@@ -3600,7 +3759,7 @@ pub fn start(app: Shared, client: Client) {
                     && result
                         .as_ref()
                         .is_ok_and(|data| data["operation"]["state"] == "succeeded");
-                let metadata = {
+                {
                     let mut a = app.lock().unwrap();
                     if removed {
                         for view in a.views.values_mut().filter(|v| {
@@ -3617,10 +3776,11 @@ pub fn start(app: Shared, client: Client) {
                                 && !v.busy
                         }) {
                             view.data["state"] = json!("gone");
-                            view.revision += 1;
+                            view.changed();
                         }
                     }
                     let used = a.views.values().map(View::cache_bytes).sum::<usize>();
+                    let interval = a.refresh_seconds;
                     if let Some(v) = a.views.get_mut(&job.view).filter(|v| {
                         v.context == job.context
                             && v.epoch == job.epoch
@@ -3631,8 +3791,7 @@ pub fn start(app: Shared, client: Client) {
                         if job.refresh_generation.is_none() {
                             v.cancelled = false;
                         }
-                        v.due = Instant::now() + Duration::from_secs(5);
-                        v.revision += 1;
+                        v.due = Instant::now() + Duration::from_secs(interval);
                         match result {
                             Ok(mut data)
                                 if used
@@ -3704,48 +3863,96 @@ pub fn start(app: Shared, client: Client) {
                                 v.tasks.pop_back();
                             }
                         }
-                        let name = v.data["name"].as_str().unwrap_or("Docker");
-                        Some(
-                            json!({"viewId":job.view,"metadata":{"title":if v.kind=="browser"{"Docker".into()}else if v.kind=="logs"{format!("{name} · 日志")}else{name.to_string()},"titleMessage":if v.kind=="logs"{json!({"key":"titles.logs","args":{"name":name}})}else{Value::Null},"dirty":false,"busy":v.busy}}),
-                        )
-                    } else {
-                        None
-                    }
-                };
-                if job.action.as_str() != "stats" {
-                    let mut a = app.lock().unwrap();
-                    let current = a.views.get(&job.view).is_some_and(|v| {
-                        v.epoch == job.epoch && v.context == job.context && v.owns_read(&job)
-                    });
-                    if current {
-                        if a.views[&job.view].data["state"] == "ready" {
-                            a.refresh_resources(&job.view, false);
+                        // Readers must see a settled operation and its dependent
+                        // refresh together, never an idle view with the old index.
+                        if job.action.as_str() == "stats" {
+                            v.changed();
+                        } else {
+                            if v.data["state"] == "ready" {
+                                a.refresh_resources(&job.view, false);
+                            }
+                            let v = a.views.get_mut(&job.view).unwrap();
+                            if job.refresh_generation.is_some() {
+                                v.refresh
+                                    .engine_finished(v.data["error"].as_str().map(str::to_string));
+                            }
+                            v.refresh.settle(now());
+                            v.changed();
                         }
-                        let interval = a.refresh_seconds;
-                        let v = a.views.get_mut(&job.view).unwrap();
-                        if job.refresh_generation.is_some() {
-                            v.refresh
-                                .engine_finished(v.data["error"].as_str().map(str::to_string));
-                        }
-                        v.refresh.settle(now());
-                        v.due = Instant::now() + Duration::from_secs(interval);
-                        v.revision += 1;
                     }
                 }
-                if let Some(metadata) = metadata {
-                    let _ = serde_json::from_value::<api::UpdateView>(metadata)
-                        .map_err(|_| {
-                            sodeck_plugin_client::RpcError::invalid(tr(
-                                "runtime.invalid.core.request.parameters",
-                                "核心请求参数无效",
-                            ))
-                        })
-                        .and_then(|params| client.request(api::call::UpdateView(params)))
-                        .map_err(|e| e.message);
-                }
-            } else {
-                std::thread::sleep(Duration::from_millis(100));
+            } else if let Some(deadline) = due {
+                let _ = rx.recv_timeout(deadline.saturating_duration_since(Instant::now()));
+            } else if rx.recv().is_err() {
+                break;
             }
         }
-    });
+    })
+}
+
+#[cfg(test)]
+mod scheduler_tests {
+    use super::*;
+    use sodeck_plugin_client::protocol::localization::Language;
+
+    fn browser() -> App {
+        let mut app = App::new(
+            Language::En,
+            std::env::temp_dir().join(format!("docker-schedule-test-{}", std::process::id())),
+        )
+        .unwrap();
+        app.create(&json!({"viewId":"tree","viewType":"browser","context":{
+            "workspaceId":"w","serverId":"s","connectionId":"c","generation":1
+        }}))
+        .unwrap();
+        app.views.get_mut("tree").unwrap().refresh.cancel();
+        app
+    }
+
+    #[test]
+    fn expired_jobs_cannot_fill_the_queue_before_a_due_refresh() {
+        let mut app = browser();
+        let obsolete = app.jobs.front().unwrap().clone();
+        app.jobs.resize(15, obsolete);
+        let due = app.views["tree"].due;
+        let (job, _) = app.next_job(due, &mut 0);
+        assert_eq!(job.unwrap().action.as_str(), "refresh");
+        assert!(app.jobs.is_empty());
+    }
+
+    #[test]
+    fn failed_discovery_cannot_reuse_the_expired_deadline() {
+        let mut app = browser();
+        let instant = Instant::now();
+        app.views.get_mut("tree").unwrap().due = instant;
+        let job = app.next_job(instant, &mut 0).0.unwrap();
+        app.failed_discovery(&job, "offline");
+        let (job, wait) = app.next_job(instant, &mut 0);
+        assert!(job.is_none());
+        assert!(wait.unwrap() >= instant + Duration::from_secs(app.refresh_seconds));
+    }
+
+    #[test]
+    fn only_visible_executable_views_have_refresh_deadlines() {
+        let mut app = browser();
+        let now = Instant::now();
+        crate::apply_settings(&mut app, &json!({"refreshSeconds":"30"})).unwrap();
+        let due = app.views["tree"].due;
+        assert!(due >= now + Duration::from_secs(30));
+        assert_eq!(app.next_job(now, &mut 0).1, Some(due));
+        for (busy, paused, frozen, visible) in [
+            (true, false, false, true),
+            (false, true, false, true),
+            (false, false, true, true),
+            (false, false, false, false),
+        ] {
+            let v = app.views.get_mut("tree").unwrap();
+            v.busy = busy;
+            v.paused = paused;
+            v.frozen = frozen;
+            v.browser.as_mut().unwrap().visible = visible;
+            let (job, wait) = app.next_job(due, &mut 0);
+            assert!(job.is_none() && wait.is_none());
+        }
+    }
 }

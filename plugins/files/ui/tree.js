@@ -40,7 +40,7 @@
       this.persistQueue = Promise.resolve(); this.pending = new Set(); this.counter = 0; this.restoring = true;
       this.saved = state; this.home = '';
       this.showHidden = true;
-      this.navigationEpoch=0;this.contextEpoch=0;this.mounts=new Map();this.disposed=false;
+      this.navigationEpoch=0;this.mounts=new Map();this.disposed=false;
       host.className = 'file-browser';
       const pathbar = document.createElement('div'); pathbar.className = 'pathbar sd-control';
       this.input = document.createElement('input'); this.input.setAttribute('aria-label', t("browser.path", {}, "远端路径")); this.input.placeholder = t("browser.pathPlaceholder", {}, "输入路径并回车定位"); this.input.disabled = true;
@@ -63,24 +63,26 @@
       this.tree.addEventListener('pointerdown',e=>this.pointerStart(e));
       this.tree.addEventListener('contextmenu',e=>{if(!e.target.closest('.tree-row')){e.preventDefault();this.showMenu(null,e.clientX,e.clientY);}});
       this.tree.addEventListener('click',e=>{if(Date.now()<(this.suppressClick||0)){e.preventDefault();e.stopImmediatePropagation();}},true);
-      document.addEventListener('pointermove',e=>this.pointerMove(e));
-      document.addEventListener('pointerup',e=>this.pointerEnd(e));
-      document.addEventListener('pointercancel',()=>this.pointerEnd(null));
-      new ResizeObserver(() => this.indent()).observe(this.tree);
+      this.listeners = new AbortController();
+      const {signal} = this.listeners;
+      document.addEventListener('pointermove',e=>this.pointerMove(e),{signal});
+      document.addEventListener('pointerup',e=>this.pointerEnd(e),{signal});
+      document.addEventListener('pointercancel',()=>this.pointerEnd(null),{signal});
+      addEventListener('blur',()=>this.pointerEnd(null),{signal});
+      this.resize = new ResizeObserver(() => this.indent());
+      this.resize.observe(this.tree);
       host.append(pathbar, toolbar, columns, this.tree);
-      document.addEventListener('pointerdown', e => { if (!this.menu?.contains(e.target)) this.closeMenu(); });
-      document.addEventListener('keydown', e => { if (e.key === 'Escape') {this.closeMenu(true);this.pointerEnd(null);this.clearDrop();} });
-      globalThis.pluginBind?.(this.input,'browser.path','@aria-label');globalThis.pluginBind?.(this.input,'browser.pathPlaceholder','placeholder');globalThis.pluginBind?.(this.caption,'browser.loadedHint','title');globalThis.pluginBind?.(this.tree,'browser.title','@aria-label');this.localeListener=()=>{for(const node of this.nodes.values())this.sort(node);this.render(false);this.localizeMenu?.();};addEventListener('sodeck:localeChanged',this.localeListener);
-      this.menuRefresh=()=>this.readMenuState?.();
-      addEventListener('focus',this.menuRefresh);
-      addEventListener('sodeck:fileClipboardChanged',this.menuRefresh);
+      document.addEventListener('pointerdown', e => { if (!this.menu?.contains(e.target)) this.closeMenu(); },{signal});
+      document.addEventListener('keydown', e => { if (e.key === 'Escape') {this.closeMenu(!!this.menu);this.pointerEnd(null);} },{signal});
+      globalThis.pluginBind?.(this.input,'browser.path','@aria-label');globalThis.pluginBind?.(this.input,'browser.pathPlaceholder','placeholder');globalThis.pluginBind?.(this.caption,'browser.loadedHint','title');globalThis.pluginBind?.(this.tree,'browser.title','@aria-label');
+      addEventListener('sodeck:localeChanged',()=>{for(const node of this.nodes.values())this.sort(node);this.render(false);this.localizeMenu?.();},{signal});
     }
     tool(name, label, fn) {
       const b = document.createElement('button'); b.className='sd-icon'; b.type = 'button'; globalThis.pluginBind?.(b,label,'title');globalThis.pluginBind?.(b,label,'@aria-label'); b.append(icon(name)); b.addEventListener('click', () => void this.run(fn)); return b;
     }
     async run(fn) { try { await fn(); } catch (error) { if(error.code!=='cancelled')this.message(error.message, true); } }
     cancelNavigation(manual=false){++this.navigationEpoch;if(manual)this.onManualNavigation?.();}
-    navigation(){const navigation=this.navigationEpoch,context=this.contextEpoch;return()=>{if(this.disposed||navigation!==this.navigationEpoch||context!==this.contextEpoch)throw Object.assign(new Error(t("navigation.cancelled", {}, "定位已取消")),{code:'cancelled'});};}
+    navigation(){const navigation=this.navigationEpoch;return()=>{if(this.disposed||navigation!==this.navigationEpoch)throw Object.assign(new Error(t("navigation.cancelled", {}, "定位已取消")),{code:'cancelled'});};}
     node(path, attrs = { kind: 'directory' }, name = path.split('/').pop() || path) {
       let n = this.nodes.get(path);
       if (!n) { n = { path, name, attrs, children: [], pages: 0, loaded: false, more: false, cursor: null, error: '', loading: null, key: 'node-' + ++this.counter }; this.nodes.set(path, n); }
@@ -125,25 +127,55 @@
         const root = this.nodes.get(this.rootPath); root.error = error.message; this.render();
       } finally { this.input.disabled = false; this.restoring = false; this.persist(); }
     }
-    load(n, next = false, motion = false) {
+    retireBranch(path) {
+      const pending = [path];
+      while (pending.length) {
+        const node = this.nodes.get(pending.pop());
+        if (!node) continue;
+        this.nodes.delete(node.path);
+        this.expanded.delete(node.path);
+        for (const child of node.children) pending.push(child);
+        // A pending list owns its cursor until it completes. Its result is
+        // discarded even if a new directory appears at the same path.
+        if (node.cursor && !node.loading) void this.data('closeDirectory', {cursor:node.cursor}).catch(()=>{});
+      }
+    }
+    load(n, next = false, motion = false, current) {
       if (n.loading) return n.loading;
       n.error = '';
-      const context=this.contextEpoch;
+      const valid=()=>!this.disposed && this.nodes.get(n.path)===n && (!current || current());
       const work = (async () => {
+        let cursor = n.cursor;
         try {
-          const result = await this.data('list', { path: n.path,  next, ...(n.cursor ? { cursor: n.cursor } : {}) });
-          if(context!==this.contextEpoch||this.disposed){if(result.cursor)void this.data('closeDirectory',{cursor:result.cursor}).catch(()=>{});return;}
-          if (!next) n.children = [];
-          for (const entry of result.entries) {
-            const path = join(n.path, entry.name); this.node(path, entry.attrs, entry.name);
-            if (!n.children.includes(path)) n.children.push(path);
+          // A background refresh retains the already opened pages. Stage the
+          // replacement so an interrupted read cannot discard rows or focus.
+          const entries = [];
+          let pages = 0, result;
+          do {
+            result = await this.data('list', {path:n.path,next:next || pages > 0,...(cursor ? {cursor} : {})});
+            cursor = result.cursor;
+            if (!valid()) {if(cursor)void this.data('closeDirectory',{cursor}).catch(()=>{});return;}
+            entries.push(...result.entries);
+            pages++;
+          } while (current && result.more && pages < n.pages);
+          const children = new Set(next ? n.children : []);
+          for (const entry of entries) {
+            const path = join(n.path, entry.name);
+            if (this.nodes.get(path)?.attrs.kind === 'directory' && entry.attrs.kind !== 'directory') this.retireBranch(path);
+            this.node(path, entry.attrs, entry.name);
+            children.add(path);
           }
+          for (const path of n.children) if (!children.has(path)) this.retireBranch(path);
+          n.children = [...children];
           this.sort(n);
-          n.loaded = true; n.pages = next ? n.pages + 1 : 1; n.more = result.more; n.cursor = result.cursor;
-        } catch (error) { if(context===this.contextEpoch&&!this.disposed){n.error = error.message; n.cursor = null; this.message(error.message, true);} }
-        finally { n.loading = null; this.pending.delete(work); if(context===this.contextEpoch&&!this.disposed)this.render(motion); }
+          n.loaded = true; n.pages = next ? n.pages + 1 : pages; n.more = result.more; n.cursor = cursor;
+        } catch (error) {
+          if (cursor) void this.data('closeDirectory',{cursor}).catch(()=>{});
+          if (valid()) {n.error = error.message; n.cursor = null; if(!current)this.message(error.message, true);}
+        }
+        finally { n.loading = null; this.pending.delete(work); if(valid())this.render(motion); }
       })();
-      n.loading = work; this.pending.add(work); this.render(); return work;
+      n.loading = work; this.pending.add(work); if(!current)this.render(); return work;
     }
     async toggle(n) {
       const positions=SoDeckMotion.captureMotion(this.tree,'.tree-row');
@@ -229,29 +261,49 @@
       this.showHidden=values.showHidden!==false;
       this.tree.style.setProperty('--file-row-height',values.density==='comfortable'?'28px':'24px');
       this.tree.style.setProperty('--file-name-size',(values.fontSize||12)+'px');
-      this.closeMenu();this.pointerEnd(null);this.render();
+      this.suspendInteractions();this.render();
     }
     ambiguousTarget() {return new Set(this.selectedPaths().map(path=>this.nodes.get(path).attrs.kind==='directory'?path:parentOf(path))).size>1;}
     targetDirectory() {
       const node = this.nodes.get(this.selected) || this.nodes.get(this.rootPath);
       return node?.attrs.kind === 'directory' ? node.path : parentOf(node?.path || this.rootPath);
     }
+    suspendInteractions() {
+      this.closeMenu();
+      this.pointerEnd(null);
+    }
     clearDrop() {
-      clearTimeout(this.dropTimer);clearInterval(this.dropScroll);this.dropScroll=null;this.dropPath='';
+      clearTimeout(this.dropTimer);this.dropTimer=null;
+      clearInterval(this.dropScroll);this.dropScroll=null;this.dropPath='';
       this.tree.querySelectorAll('.drop-target').forEach(row => row.classList.remove('drop-target'));
       this.tree.classList.remove('drop-target');
     }
     markDrop(event) {
+      if (this.disposed || !this.transfers?.active) {this.clearDrop();return null;}
       this.tree.querySelectorAll('.drop-target').forEach(row=>row.classList.remove('drop-target'));this.tree.classList.remove('drop-target');
       const hit = document.elementFromPoint(event.x, event.y), row = hit?.closest('.tree-row');
       const rect = this.tree.getBoundingClientRect();
       if (!hit || !this.tree.contains(hit) || (row && row.dataset.kind !== 'directory')) {this.clearDrop();return null;}
       const path = row?.dataset.path || this.targetDirectory();
       (row||this.tree).classList.add('drop-target');
-      this.dropY=event.y;
-      if(!this.dropScroll)this.dropScroll=setInterval(()=>{const r=this.tree.getBoundingClientRect();if(this.dropY<r.top+25)this.tree.scrollTop-=15;if(this.dropY>r.bottom-25)this.tree.scrollTop+=15;},40);
+      this.dropStep = event.y < rect.top + 25 ? -15 : event.y > rect.bottom - 25 ? 15 : 0;
+      if (!this.dropStep) {
+        clearInterval(this.dropScroll);this.dropScroll=null;
+      } else if (!this.dropScroll) {
+        this.dropScroll=setInterval(()=>{
+          const top=this.tree.scrollTop;
+          this.tree.scrollTop+=this.dropStep;
+          if(this.tree.scrollTop===top){clearInterval(this.dropScroll);this.dropScroll=null;}
+        },40);
+      }
       const node = this.nodes.get(path);
-      if(this.dropPath!==path){clearTimeout(this.dropTimer);if(node&&!this.expanded.has(path))this.dropTimer=setTimeout(()=>void this.run(()=>this.toggle(node)),650);}
+      if(this.dropPath!==path){
+        clearTimeout(this.dropTimer);
+        if(node&&!this.expanded.has(path))this.dropTimer=setTimeout(()=>{
+          this.dropTimer=null;
+          if(this.dropPath===path&&this.nodes.get(path)===node&&!this.expanded.has(path))void this.run(()=>this.toggle(node));
+        },650);
+      }
       this.dropPath=path;return path;
     }
     nativeDrop(event) {
@@ -266,7 +318,7 @@
     }
     pointerStart(e) {
       const row=e.target.closest('.tree-row');
-      if(!this.transfers || e.button!==0 || !row || e.target.closest('button') || row.dataset.path===this.rootPath)return;
+      if(this.disposed || !this.transfers?.active || e.button!==0 || !row || e.target.closest('button') || row.dataset.path===this.rootPath)return;
       this.drag={x:e.clientX,y:e.clientY,path:row.dataset.path,active:false};
     }
     pointerMove(e) {
@@ -285,7 +337,9 @@
     row(path) { return document.getElementById(this.nodes.get(path)?.key); }
     async open(n) {
       if (n.attrs.kind === 'directory') return this.toggle(n);
+      const check=this.navigation();
       const info = await this.data('stat', { path: n.path });
+      check();
       if (info.attrs.kind === 'directory') {
         // Keep a symlink's logical path so its place in the tree stays predictable.
         n.attrs = info.attrs; return this.toggle(n);
@@ -300,6 +354,29 @@
       if (n.attrs.kind !== 'directory') n = this.nodes.get(parentOf(n.path));
       if (!n || n.loading) return;
       this.expand(n.path); await this.load(n); this.persist();
+    }
+    async refreshChanged(paths, current) {
+      // A missing set means the saved watermark predates the retained list.
+      // Recursive deletes invalidate the parent and its former descendants
+      // in arbitrary order. Reconcile parents before looking up children.
+      const directories = [...(paths ?? this.nodes.keys())].filter(path => this.nodes.get(path)?.attrs.kind === 'directory');
+      for (const path of directories.sort((a,b) => a.length - b.length)) {
+        if (!current()) return;
+        const node = this.nodes.get(path);
+        if (node?.attrs.kind !== 'directory') continue;
+        if (node.loading) await node.loading;
+        if (!current()) return;
+        if (this.nodes.get(path) !== node || !node.loaded) continue;
+        // Descendants can still carry an expansion flag under a collapsed
+        // parent. Defer those reads until the branch is explicitly reopened.
+        if (!this.expanded.has(path) || !this.visible.includes(node)) {
+          node.loaded = false;
+          this.expanded.delete(path);
+          continue;
+        }
+        await this.load(node, false, false, current);
+        if (current() && node.error) throw new Error(node.error);
+      }
     }
     collapseAll() {
       this.cancelNavigation(true);
@@ -316,7 +393,7 @@
         const row = rows.get(n.path)||document.createElement('div');
         const directory = n.attrs.kind === 'directory', expanded = this.expanded.has(n.path);
         const shape=JSON.stringify([n.attrs.kind,n.attrs.size,n.name,level,pos,count,expanded,!!n.loading,this.selection.has(n.path)]);
-        if(row.sodeckShape!==shape){
+        if(row.id!==n.key || row.sodeckShape!==shape){
           row.sodeckShape=shape;row.replaceChildren();row.removeAttribute('aria-expanded');row.removeAttribute('aria-busy');row.className='tree-row';row.id=n.key;row.dataset.path=n.path;row.dataset.kind=n.attrs.kind;
           row.setAttribute('role','treeitem');row.setAttribute('aria-level',level);row.setAttribute('aria-posinset',pos);row.setAttribute('aria-setsize',count);row.setAttribute('aria-label',n.name);
           row.setAttribute('aria-selected',String(this.selection.has(n.path)));row.style.setProperty('--depth',level-1);row.title=n.path;
@@ -329,8 +406,8 @@
           row.onclick=e=>{this.tree.focus();this.select(n,false,e);};
           row.ondblclick=e=>{if(!e.target.closest('.tree-arrow'))void this.run(()=>this.open(n));};
           row.oncontextmenu=e=>{e.preventDefault();if(!this.selection.has(n.path))this.select(n,false);this.showMenu(n,e.clientX,e.clientY);};
+          if(this.mounts.has(n.path))this.decorateMount(row);
         }
-        this.decorateMount(row);
         this.visible.push(n); ordered.push(row);
 
         if (!directory || !expanded) return;
@@ -397,9 +474,10 @@
       else return;
       e.preventDefault();
     }
-    closeMenu(focus = false) { clearTimeout(this.menuTimer);this.menuCleanup?.();this.menuCleanup=null;this.readMenuState=null;this.menu?.remove();this.menu = null;this.localizeMenu=null; if (focus) this.tree.focus(); }
+    closeMenu(focus = false) { this.menuCleanup?.();this.menuCleanup=null;this.menu?.remove();this.menu = null;this.localizeMenu=null; if (focus) this.tree.focus(); }
     showMenu(n, x, y, keyboard = false) {
       this.closeMenu();
+      if (this.disposed || this.transfers?.frozen || this.transfers?.visible === false) return;
       const paths=n?[...this.selectedPaths()]:[],multiple=paths.length>1,directory=n?.attrs.kind==='directory';
       const target=!n?this.rootPath:directory&&!multiple?n.path:null;
       const mutable=paths.length>0&&paths.every(path=>path!=='/'&&path!==this.rootPath);
@@ -407,13 +485,13 @@
       const labels=[];const labelText=(node,key)=>{const text=document.createTextNode(t(key));node.append(text);labels.push(()=>{text.textContent=t(key);});};menu.tabIndex=-1;
       if(n)menu.dataset.path=n.path;
       const list=document.createElement('div');list.className='tree-menu-list sd-menu-list';menu.append(list);
-      let submenu,submenuAnchor,subPosition,hoverTimer,paste,pasteState,reading=false,validateTarget=true;
+      let submenu,submenuAnchor,subPosition,hoverTimer,paste,pasteState;
       const cancelHover=()=>clearTimeout(hoverTimer);
       const hideSub=()=>{cancelHover();subPosition?.dispose();subPosition=null;if(submenu){submenu.hidden=true;submenuAnchor.setAttribute('aria-expanded','false');submenu=null;submenuAnchor=null;}};
       const later=action=>{cancelHover();hoverTimer=setTimeout(()=>{if(this.menu===menu)action();},180);};
       const add=(name,label,action,parent=list)=>{
         const b=document.createElement('button');b.type='button';b.setAttribute('role','menuitem');b.append(icon(name));labelText(b,label);
-        b.addEventListener('click',()=>{if(b.disabled)return;this.closeMenu(true);void this.run(action);});
+        b.addEventListener('click',()=>{if(b.disabled||this.menu!==menu)return;this.closeMenu(true);void this.run(action);});
         b.addEventListener('pointerenter',e=>{if(e.pointerType==='mouse'&&parent===list)later(hideSub);});parent.append(b);return b;
       };
       const separator=()=>{if(list.childNodes.length&&list.lastChild.tagName!=='HR')list.append(document.createElement('hr'));};
@@ -458,17 +536,38 @@
       document.body.append(menu); this.menu = menu;
       const rootPath=this.rootPath;
       const position=window.SoDeckMenuPosition.attachMenuPosition(menu,keyboard?this.row(n.path):{x,y,contextElement:this.tree},{isValid:()=>this.menu===menu&&this.rootPath===rootPath,onInvalid:()=>{if(this.menu===menu)this.closeMenu();}});
-      this.menuCleanup=()=>{position.dispose();hideSub();};
+      const listeners = new AbortController();
+      this.menuCleanup=()=>{listeners.abort();position.dispose();hideSub();};
       this.localizeMenu=()=>{menu.setAttribute('aria-label',t('browser.actions'));for(const update of labels)update();if(paste&&!pasteState)paste.title=t('clipboard.reading');void position.update();void subPosition?.update();};
       void position.ready.then(ready=>{if(ready&&this.menu===menu)(keyboard?list.querySelector('button:not(:disabled)'):menu)?.focus({preventScroll:true});});
       if(paste){
+        let reading=false,queued=false,validateTarget=true;
+        const {signal}=listeners;
+        const current=()=>!signal.aborted && !queued;
         const read=async()=>{
-          if(this.menu!==menu||reading)return;reading=true;clearTimeout(this.menuTimer);
-          try{const state=await this.transfers.pasteState(target,validateTarget);if(this.menu!==menu)return;validateTarget=false;pasteState=state;paste.disabled=!state.canPaste;paste.title=state.canPaste?'':state.reason;}
-          catch(error){if(this.menu===menu){paste.disabled=true;paste.title=error.message||t("clipboard.unavailable");}}
-          finally{reading=false;if(this.menu===menu)this.menuTimer=setTimeout(read,1000);}
+          if(signal.aborted)return;
+          if(reading){queued=true;return;}
+          pasteState=null;paste.disabled=true;paste.title=t('clipboard.reading');
+          reading=true;
+          do {
+            queued=false;
+            try{
+              const state=await this.transfers.pasteState(target,validateTarget,current);
+              if(current()){
+                validateTarget=false;pasteState=state;
+                paste.disabled=!state.canPaste;paste.title=state.canPaste?'':state.reason;
+              }
+            }catch(error){
+              if(current())paste.title=error.message||t("clipboard.unavailable");
+            }
+          }while(queued&&!signal.aborted);
+          reading=false;
         };
-        this.readMenuState=read;void read();
+        // Older webviews do not expose clipboardchange. Focus, resume and
+        // in-app copy still refresh the menu. Paste always verifies again.
+        for(const type of ['focus','sodeck:resumed','sodeck:fileClipboardChanged'])addEventListener(type,read,{signal});
+        navigator.clipboard?.addEventListener?.('clipboardchange',read,{signal});
+        void read();
       }
     }
     snapshot() {
@@ -486,16 +585,28 @@
     persist(){if(!this.restoring)this.onNavigationChanged?.();}
     async flush(){await Promise.all([...this.pending]);}
     focus() { this.tree.focus(); }
-    setMounts(mounts){this.mounts=mounts;for(const row of this.tree.querySelectorAll('.tree-row'))this.decorateMount(row);}
-    decorateMount(row){let detail=row.querySelector('.mount-detail');const mount=this.mounts.get(row.dataset.path);if(!mount){detail?.remove();row.classList.remove('mount-row');row.title=row.dataset.path;return;}if(!detail){detail=document.createElement('span');detail.className='mount-detail';row.append(detail);}detail.textContent=mount.label;row.title=row.dataset.path+' · '+mount.detail;row.classList.add('mount-row');}
-    contextChanged() {
-      ++this.contextEpoch;this.cancelNavigation();this.setMounts(new Map());
-      this.closeMenu();
-      this.pointerEnd(null);
-      // Loaded rows are useful while offline; refresh reopens cursors on the new session.
-      for (const n of this.nodes.values()) { n.cursor = null; if (n.more) n.error = t("browser.connectionChanged",{},"连接已更换，请刷新目录"); }
-      this.render();
+    setMounts(mounts){
+      const previous=this.mounts;
+      this.mounts=mounts;
+      for(const path of new Set([...previous.keys(),...mounts.keys()])){
+        const old=previous.get(path), next=mounts.get(path);
+        if(!this.nodes.has(path) || (old?.label===next?.label && old?.detail===next?.detail))continue;
+        const row=this.row(path);
+        if(row && this.tree.contains(row))this.decorateMount(row);
+      }
     }
-    dispose(){removeEventListener('sodeck:localeChanged',this.localeListener);this.disposed=true;++this.contextEpoch;this.cancelNavigation();this.closeMenu();removeEventListener('focus',this.menuRefresh);removeEventListener('sodeck:fileClipboardChanged',this.menuRefresh);}
+    decorateMount(row){
+      let detail=row.querySelector('.mount-detail');
+      const mount=this.mounts.get(row.dataset.path);
+      if(!mount){detail?.remove();row.classList.remove('mount-row');row.title=row.dataset.path;return;}
+      if(!detail){detail=document.createElement('span');detail.className='mount-detail';row.append(detail);row.classList.add('mount-row');}
+      if(detail.textContent!==mount.label)detail.textContent=mount.label;
+      const title=row.dataset.path+' · '+mount.detail;
+      if(row.title!==title)row.title=title;
+    }
+    dispose(){
+      this.disposed=true;this.cancelNavigation();
+      this.suspendInteractions();this.listeners.abort();this.resize.disconnect();
+    }
   };
 })();

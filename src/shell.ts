@@ -4,7 +4,7 @@ import { core, type Snapshot, type UpdateSnapshot } from './core';
 import { button as b, escape as e, icon } from './ui';
 import { tabControls } from './tab-strip';
 import type { Workspaces, Projection, Context } from './workspaces';
-import type { ConnectionsUi } from './connections';
+import type { ConnectionsUi, ConnectionView } from './connections';
 import { enterMotion } from './motion.js';
 import { applyTheme } from './theme';
 import {withLanguageUpdate} from './dom-update';
@@ -18,6 +18,7 @@ export const consolePages = [
 ] as const;
 export type ConsolePage = typeof consolePages[number][0];
 export type ShellRoute = {kind:'console';page:ConsolePage} | {kind:'workbench'};
+export type ReadDomain = 'application' | 'updates' | 'network' | 'unread';
 
 /** Owns navigation and application reads; component surfaces belong to Workspaces. */
 export class Shell {
@@ -25,10 +26,14 @@ export class Shell {
   snapshot?: Snapshot;
   error = '';
   networkStale = true;
-  onRead?: (updates?: UpdateSnapshot) => void;
-  private reads = new Map<string, {busy: boolean; dirty: boolean; completion?: Promise<void>}>();
+  onRead?: (updates?: UpdateSnapshot, domain?: ReadDomain) => void;
+  private reads = new Map<ReadDomain, {busy: boolean; dirty: boolean; completion?: Promise<void>}>();
   private readErrors = new Map<string, string>();
   private network?: Snapshot['network'];
+  private unread?: number;
+  private counts?: Pick<Snapshot,'connectedServers'|'connectingServers'>;
+  private uptimeAt = 0;
+  onNetworkDemand?: (changed: boolean) => void;
   private projection?: Projection;
   private revision = 0;
   private windowVisible = true;
@@ -58,6 +63,9 @@ export class Shell {
     this.page=root.querySelector('#console-page')!;
     this.settingsNavigation=root.querySelector('#console-settings-nav')!;
     this.weather=new WeatherAmbience(root);
+    root.querySelector('#shell-status')!.addEventListener('click',event=>{
+      if(!this.disposed&&(event.target as Element).closest('[data-shell-retry-layout]'))void this.workspaces?.retryLayoutSave();
+    });
     root.querySelector('#catalog-tab')!.addEventListener('click',()=>this.showConsole());
     root.querySelector('#return-workbench')!.addEventListener('click',()=>this.showWorkbench());
     root.querySelector('.console-nav')!.addEventListener('click',event=>{
@@ -72,7 +80,11 @@ export class Shell {
   attach(workspaces: Workspaces, connections: ConnectionsUi) {
     this.workspaces=workspaces;this.connections=connections;
     this.syncVisibility();
-    workspaces.setHostCallbacks(state=>{this.projection=state;if(this.route.kind==='workbench'&&!state.window.activeWorkspace&&this.main)this.navigate('connections');else this.paint();},()=>this.showWorkbench(),blocked=>this.setBlocked(blocked),()=>this.selectionChanged());
+    workspaces.setHostCallbacks(state=>{
+      this.projection=state;
+      if(this.route.kind==='workbench'&&!state.window.activeWorkspace&&this.main)this.navigate('connections');
+      else {this.paint();this.onNetworkDemand?.(false);}
+    },()=>this.showWorkbench(),blocked=>this.setBlocked(blocked),()=>this.selectionChanged());
     connections.setNavigation({begin:()=>++this.revision,accept:async(context,revision)=>{
       if(revision!==this.revision||this.disposed)return;
       await coreFocus(context);
@@ -97,6 +109,21 @@ export class Shell {
   }
   get navigationRevision() { return this.revision; }
   get visibleConsolePage(): ConsolePage | null { return this.windowVisible && this.route.kind === 'console' ? this.route.page : null; }
+  get workbenchServer() {
+    return this.navigationVisible && this.route.kind==='workbench'
+      ? this.projection?.workspaces.find(w=>w.context.workspaceId===this.projection?.window.activeWorkspace)?.context.serverId
+      : undefined;
+  }
+  connectionsChanged(views: ConnectionView[]) {
+    if(this.disposed)return;
+    this.counts={connectedServers:views.filter(v=>v.state==='connected').length,connectingServers:views.filter(v=>v.state==='connecting').length};
+    if(this.snapshot)Object.assign(this.snapshot,this.counts);
+    this.renderStatus();
+    this.onNetworkDemand?.(true);
+  }
+  get uptimeMs() { return this.snapshot ? this.snapshot.uptimeMs + Math.floor(performance.now()-this.uptimeAt) : 0; }
+  isReading(domain: ReadDomain) { return this.reads.get(domain)?.busy === true; }
+  failed(domain: ReadDomain) { return this.readErrors.has(domain); }
   private syncVisibility(){this.weather.configure(this.snapshot?.weather,this.windowVisible);this.workspaces?.setHostVisible(this.windowVisible&&this.route.kind==='workbench');this.onConsoleVisibility?.(this.visibleConsolePage);}
   takeStartupPage(snapshot: Snapshot): ConsolePage | null {
     if (this.startupApplied) return null;
@@ -127,48 +154,84 @@ export class Shell {
   }
   renderStatus() {
     const w=this.projection?.workspaces.find(w=>w.context.workspaceId===this.projection?.window.activeWorkspace);
-    const t=this.snapshot?.network?.servers.find(t=>t.serverId===w?.context.serverId);
+    const total=this.snapshot?.network?.servers.find(t=>t.serverId===w?.context.serverId);
+    const t=total?.ratePending?undefined:total;
     const rate=(n:number)=>n<1024?`${n.toFixed(0)} B/s`:n<1048576?`${(n/1024).toFixed(1)} KiB/s`:`${(n/1048576).toFixed(1)} MiB/s`;
     const connection=this.connections?.views.find(v=>v.serverId===w?.context.serverId);
     const state=connectionPresentation(connection,w);
     const context=w?e(JSON.stringify(w.context)):'';
     updateDOM(this.root.querySelector('#shell-status')!,this.route.kind==='workbench'&&w?`<span class="health-dot ${w.connected?'good':'warning'}"></span><span class="shell-endpoint" title="${e(w.endpoint)}">${e(w.endpoint)}</span><span class="shell-connection-state" role="status" title="${e(state.attemptResult||state.label)}">${e(state.label)}${state.attemptResult?` · ${e(state.attemptResult)}`:''}</span>${state.canReconnect?`<button class="sd-status-action" data-reconnect-context="${context}" data-reconnect-server="${e(w.context.serverId)}">${ht("shell.reconnect",{},"重新连接")}</button>`:''}${state.last?`<button class="sd-status-action" data-connection-reason="${e(JSON.stringify(state.last.context))}">${ht("connection.end.details",{},"查看原因")}</button>`:''}<span class="grow"></span>${this.workspaces?.layoutSaveFailed?`<button class="sd-status-action" data-shell-retry-layout>${ht("shell.retry.saving.layout",{},"重试保存布局")}</button>`:''}<button class="sd-status-action" data-action="status">${this.networkStale?tr("shell.network.measurement.unavailable",{},"网络计量失效"):t?`↓ ${rate(t.receivedPerSecond)} ↑ ${rate(t.sentPerSecond)}`:tr("shell.network.measurement.needs.updating",{},"网络计量待更新")}</button>`:`<button class="sd-status-action" data-action="status"><span class="health-dot ${this.error?'warning':'good'}"></span>${this.error?tr("shell.a.read.needs.attention",{},"读取需关注"):'SoDeck'}</button><span>${ht("shell.connections.2",{count:(this.snapshot?.connectedServers??'—'),value2:(this.snapshot?.connectedServers??'—')},"{value2} 个连接")}</span><span class="grow"></span><span>${this.snapshot?`v${e(this.snapshot.version)}`:tr("shell.starting",{},"正在启动")}</span>`);
-    this.root.querySelector('[data-shell-retry-layout]')?.addEventListener('click',()=>void this.workspaces?.retryLayoutSave());
   }
-  read() {
-    const application = this.readPart(tr("shell.application.state",{},"应用状态"), async () => {
-      const application = await core.snapshot();
-      if(this.disposed)return;
-      if(application.locale)acceptLocale(application.locale);
-      application.network=this.network;this.snapshot=application;applyTheme(application.preferences.theme);
-      this.weather.configure(application.weather,this.windowVisible);
-    });
-    this.readPart(tr("shell.update.state",{},"更新状态"), async () => {
-      const updates = await core.updates();
-      return updates;
-    });
-    this.readPart(tr("shell.network.measurement",{},"网络计量"), async () => {
-      try {
-        const network = await core.network();
+  read(domains: readonly ReadDomain[] = ['application']) {
+    const readers: Record<ReadDomain,()=>Promise<UpdateSnapshot|void>> = {
+      application: async () => {
+        const application = await core.snapshot();
         if(this.disposed)return;
-        this.networkStale=false;this.network=network;if(this.snapshot)this.snapshot.network=network;
-      } catch(error) {this.networkStale=true;throw error;}
-    });
-    return application;
+        if(application.locale)acceptLocale(application.locale);
+        if(this.unread!==undefined)application.unreadCount=this.unread;
+        Object.assign(application,this.counts);
+        application.network=this.network;this.uptimeAt=performance.now();this.snapshot=application;applyTheme(application.preferences.theme);
+        this.weather.configure(application.weather,this.windowVisible);
+      },
+      updates: async () => core.updates(),
+      unread: async () => {
+        const count=await core.unread();
+        if(this.disposed)return;
+        this.unread=count;
+        if(this.snapshot)this.snapshot.unreadCount=count;
+      },
+      network: () => this.readNetwork(false),
+    };
+    return Promise.all([...new Set(domains)].map(domain=>this.readPart(domain,readers[domain]))).then(()=>undefined);
   }
-  private readPart(part: string, read: () => Promise<UpdateSnapshot | void>): Promise<void> {
+  sampleNetwork() {
+    // A missed sampling tick needs no catch-up. An explicit invalidation
+    // during a sample, however, must fetch fresh names and connection details.
+    if(!this.networkStale&&!this.isReading('network'))void this.readPart('network',()=>this.readNetwork(true));
+  }
+  private async readNetwork(sample: boolean) {
+    const previous=this.network;
+    let next: NonNullable<Snapshot['network']>;
+    if(sample && previous) {
+      const counters=await core.sample();
+      const names=new Map(previous.servers.map(row=>[row.serverId,row.name]));
+      next={...previous,...counters,servers:counters.servers.map(row=>({...row,name:names.get(row.serverId)}))};
+    } else next=await core.network();
+    if(this.disposed)return;
+    const live=new Set(next.connections?.filter(v=>v.state==='connecting'||v.state==='connected').map(v=>v.serverId));
+    for(const row of next.servers)if(row.ratePending&&!live.has(row.serverId))delete row.ratePending;
+    this.network=next;
+    if(this.snapshot)this.snapshot.network=next;
+  }
+  cancelNetworkRefresh() {
+    const reading=this.reads.get('network');
+    if(reading)reading.dirty=false;
+  }
+  deferReads() {
+    const queued: ReadDomain[]=[];
+    for(const [domain,state] of this.reads) {
+      if(state.dirty)queued.push(domain);
+      state.dirty=false;
+    }
+    return queued;
+  }
+  private readPart(domain: ReadDomain, read: () => Promise<UpdateSnapshot | void>): Promise<void> {
     if(this.disposed)return Promise.resolve();
-    let state=this.reads.get(part);
-    if(!state){state={busy:false,dirty:false};this.reads.set(part,state);}
+    let state=this.reads.get(domain);
+    if(!state){state={busy:false,dirty:false};this.reads.set(domain,state);}
     if(state.busy){state.dirty=true;return state.completion!;}
     state.busy=true;
     let updates: UpdateSnapshot | undefined;
-    return state.completion=read().then(value=>{updates=value || undefined;this.readErrors.delete(part);},error=>{this.readErrors.set(part,String(error));}).finally(()=>{
+    return state.completion=read().then(value=>{updates=value || undefined;this.readErrors.delete(domain);},error=>{this.readErrors.set(domain,String(error));}).finally(()=>{
       state!.busy=false;
       if(this.disposed)return;
-      this.error=[...this.readErrors].map(([name,error])=>name+tr("shell.read.failed",{},"读取失败：")+error).join('；');
-      this.renderStatus();this.onRead?.(updates);
-      if(state!.dirty){state!.dirty=false;return this.readPart(part,read);}
+      if(domain==='network')this.networkStale=this.failed(domain);
+      const label=(name: string) => name === 'application' ? tr("shell.application.state",{},"应用状态") : name === 'updates' ? tr("shell.update.state",{},"更新状态") : name === 'unread' ? tr("shell.messages",{},"消息") : tr("shell.network.measurement",{},"网络计量");
+      const previousError=this.error;
+      this.error=[...this.readErrors].map(([name,error])=>label(name)+tr("shell.read.failed",{},"读取失败：")+error).join('；');
+      if(domain==='application'||this.route.kind==='workbench'&&domain==='network'||this.error!==previousError)this.renderStatus();
+      this.onRead?.(updates,domain);
+      if(state!.dirty){state!.dirty=false;return this.read([domain]);}
     });
   }
   private refreshLanguage(){

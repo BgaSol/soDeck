@@ -14,8 +14,30 @@ function surface() {
   const send=(message,{source=parent,origin='http://core'}={})=>{
     const event=new Event('message');Object.assign(event,{source,origin,data:{channel:'sodeck-ui-v2',surfaceId:'one',...message}});events.dispatchEvent(event);
   };
-  return {client:runtime.sodeck,sent,timers,send};
+  return {client:runtime.sodeck,sent,timers,send,events};
 }
+
+test('private changes acknowledge every delivery and dispatch only increasing revisions on this mount',()=>{
+  const {events,sent,send}=surface(), applied=[];
+  events.addEventListener('sodeck:viewChanged',e=>applied.push(e.detail.revision));
+  const context={workspaceId:'w',serverId:'s',connectionId:'c',generation:7};
+  const mount={type:'mount',viewId:'v',context,capabilities:{viewRead:true,viewChanged:true}};
+  const changed={type:'viewChanged',viewId:'v',context,revision:'9007199254740992'};
+  send({...mount,capabilities:{viewRead:true}});send(changed);send(mount);
+  send(changed,{source:{}});send(changed,{origin:'http://other'});
+  for(const key of Object.keys(context))send({...changed,context:{...context,[key]:'foreign'}});
+  for(const revision of ['01','-1','1.1','1e2',3,'18446744073709551616'])send({...changed,revision});
+  send({...changed,surfaceId:'two'});send({...changed,viewId:'other'});
+  assert.deepEqual(applied,[]);assert.equal(sent.length,1);
+  const revisions=['9007199254740992','9007199254740993','9007199254740993','9','18446744073709551615'];
+  for(const revision of revisions)send({...changed,revision});
+  assert.deepEqual(applied,[revisions[0],revisions[1],revisions[4]]);
+  assert.deepEqual(sent.slice(1).map(m=>m.revision),revisions);
+  assert(sent.slice(1).every(m=>m.type==='viewChangedAck'&&m.surfaceId==='one'&&m.viewId==='v'&&m.context.generation===7));
+  send({type:'unmount'});send(changed);assert.equal(sent.length,6);
+  send({...mount,surfaceId:'two'});send({...changed,surfaceId:'two',revision:'0'});
+  assert.equal(applied.at(-1),'0');assert.equal(sent.at(-1).surfaceId,'two');
+});
 
 test('page SDK fences replies by parent and Surface, retaining structured errors',async()=>{
   const s=surface();assert.equal(s.sent[0].type,'ready');

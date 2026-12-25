@@ -1,3 +1,4 @@
+import {viewRefresh} from './view-refresh.js';
 import {t,htmlT} from './localization.js';
 import {ResourceTree,icon,escape,presentNode} from './tree.js';
 import {ResourceDetails} from './resource-details.js';
@@ -8,9 +9,11 @@ const operationNames={get start(){return t("ui.start",{},"启动");},get stop(){
 const phases={get checking(){return t("ui.checking",{},"检查中");},get running(){return t("ui.running",{},"执行中");},get opening(){return t("ui.starting",{},"启动中");},get succeeded(){return t("ui.succeeded",{},"成功");},get failed(){return t("ui.failed",{},"失败");},get unknown(){return t("ui.result.unconfirmed",{},"结果未确认");},get skipped(){return t("ui.not.executed",{},"未执行");}};
 const available=(op,status)=>({start:['created','exited','dead'],stop:['running','paused','restarting'],restart:['running'],pause:['running'],unpause:['paused'],remove:['created','exited','dead']}[op]||[]).includes(status);
 export function installBrowserPage(){
-  let active=false,enabled=false,frozen=false,visible=true,snapshot,epoch=0,timer,nav={},navTail=Promise.resolve(),navSequence=0,navPainted=0,composing=false,searchBefore,restoreScroll,selectedNode,formTarget,submitting=false,taskOffset=0,outputId,outputOffset='0',outputRemainder='',outputText='';
-  let inlineController,inlineKey='',mountData,detailNotice='',pollError='',polling;
+  let active=false,enabled=false,frozen=false,visible=true,snapshot,epoch=0,nav={},navTail=Promise.resolve(),navSequence=0,navPainted=0,composing=false,searchBefore,restoreScroll,selectedNode,formTarget,submitting=false,taskOffset=0,outputId,outputOffset='0',outputRemainder='',outputText='';
+  let flushing,inlineController,inlineKey='',mountData,detailNotice='',pollError='';
   const pending=new Set();
+  const showing=()=>active&&enabled&&!frozen&&visible;
+  const localQueries=new Set(['snapshot','browser.tasks','browser.object','browser.collection','browser.locate','browser.page']);
   let outputDecoder=new TextDecoder(),sourceDecoders=new Map();
   const connection=installConnectionForm(send,()=>enabled&&!frozen);
   const menu=new TreeMenu($('tree-menu'),$('browser-panel'));
@@ -19,15 +22,36 @@ export function installBrowserPage(){
   const current=target=>enabled&&!frozen&&!submitting&&snapshot?.state==='ready'&&!snapshot.busy&&target?.engineId===snapshot.engine?.id&&target?.endpoint===snapshot.endpoint&&target?.scopeEpoch===snapshot.scopeEpoch&&JSON.stringify(target?.expectedContext)===JSON.stringify(snapshot.context);
   function message(text){SoDeckMotion.setMotionText($('notice'),text||'');$('notice').hidden=!text;}
   function theme(values){for(const [key,value]of Object.entries(values||{}))key==='color-scheme'?document.documentElement.style.colorScheme=value:document.documentElement.style.setProperty('--'+key,value);}
-  async function request(data){const local=epoch,promise=sodeck.request('event',data);pending.add(promise);try{const result=await promise;if(local!==epoch)return null;return result;}finally{pending.delete(promise);}}
-  async function send(data,motion=false){if(!enabled||frozen)return null;try{const result=await request(data);if(result?.kind&&result?.revision)apply(result,true,motion);if(!['browser.navigation','browser.visibility','resumeInput','snapshot'].includes(data.action))message('');return result;}catch(error){message(error.message||String(error));return null;}}
-  function apply(data,paint=true,motion=false){if(!data)return;if(snapshot&&data.scopeEpoch===snapshot.scopeEpoch&&BigInt(data.revision||0)<BigInt(snapshot.revision||0))return;
-    if(snapshot&&data.scopeEpoch!==snapshot.scopeEpoch){nav.inline=null;closeInline();nav.selected='';nav.expandedKeys=['engine','category:container'];nav.offset=0;menu.close(false);formTarget=null;searchBefore=null;tree.positions.clear();}
-    snapshot=data;const anchor=data.tree?.inlineAnchor?.node;if(anchor?.resource&&nav.inline?.kind==='resource'&&anchor.resource.id===nav.inline.resource?.id&&anchor.resource.kind===nav.inline.resource?.kind){if(nav.selected===nav.inline.nodeKey)nav.selected=anchor.key;nav.inline.nodeKey=anchor.key;}render(paint&&navPainted===navSequence,motion);if(paint&&navPainted===navSequence)void inlineController?.refresh();
+  async function request(data){
+    const local=epoch;
+    if(localQueries.has(data.action)){
+      if(!showing())return null;
+      const value=await sodeck.request('read',data);
+      return local===epoch&&showing()?value:null;
+    }
+    const promise=sodeck.request('event',data);
+    pending.add(promise);
+    try{const result=await promise;return local===epoch?result:null;}
+    finally{pending.delete(promise);}
+  }
+  async function send(data,motion=false){if(!enabled||frozen)return null;const local=epoch;try{const result=await request(data);if(result?.kind&&result?.revision)apply(result,true,motion);if(!['browser.navigation','browser.visibility','resumeInput','snapshot'].includes(data.action))message('');return result;}catch(error){if(local===epoch&&showing())message(error.message||String(error));return null;}}
+  function apply(data,paint=true,motion=false){if(!data)return;
+    if(snapshot&&BigInt(data.scopeEpoch)<BigInt(snapshot.scopeEpoch))return;if(snapshot&&data.scopeEpoch===snapshot.scopeEpoch&&BigInt(data.revision||0)<BigInt(snapshot.revision||0))return;
+    if(snapshot&&data.scopeEpoch!==snapshot.scopeEpoch){resetOutput();nav.inline=null;closeInline();nav.selected='';nav.expandedKeys=['engine','category:container'];nav.offset=0;menu.close(false);formTarget=null;searchBefore=null;tree.positions.clear();}
+    snapshot=data;if(!visible||frozen)return;const anchor=data.tree?.inlineAnchor?.node;if(anchor?.resource&&nav.inline?.kind==='resource'&&anchor.resource.id===nav.inline.resource?.id&&anchor.resource.kind===nav.inline.resource?.kind){if(nav.selected===nav.inline.nodeKey)nav.selected=anchor.key;nav.inline.nodeKey=anchor.key;}render(paint&&navPainted===navSequence,motion);if(paint&&navPainted===navSequence)void inlineController?.refresh();
   }
   function state(){if(nav.inline?.kind==='resource'&&inlineController)Object.assign(nav.inline,inlineController.navigation());return {...nav,schemaVersion:3,query:$('query').value,status:$('status-filter').value,health:$('health-filter').value,group:$('group').checked,scrollTop:$('tree-viewport').scrollTop,anchor:tree.anchor(),engineId:snapshot.engine?.id,endpoint:snapshot.endpoint};}
-  function remember(motion=false){if(!enabled||frozen)return Promise.resolve();const data=state(),local=epoch,serial=++navSequence;
-    navTail=navTail.catch(()=>{}).then(async()=>{if(local!==epoch)return;const result=await request({action:'browser.navigation',scopeEpoch:snapshot.scopeEpoch,state:data});if(local!==epoch||!result)return;if(serial===navSequence){navPainted=serial;apply(result,true,motion);}}).catch(error=>message(error.message));return navTail;
+  function remember(motion=false,flush=false){
+    if(!enabled||frozen)return Promise.resolve();
+    const data=state(),local=epoch,serial=++navSequence;
+    const saved=navTail.then(async()=>{
+      if(local!==epoch)return;
+      const result=await request({action:'browser.navigation',scopeEpoch:snapshot.scopeEpoch,state:data});
+      if(local!==epoch||!result)return;
+      if(serial===navSequence){navPainted=serial;apply(result,true,motion);}
+    });
+    navTail=saved.catch(error=>{if(local===epoch)message(error.message);});
+    return flush?saved:navTail;
   }
   function nodeInCache(key){return tree.node(key)||selectedNode?.key===key&&selectedNode;}
   function render(paint=true,motion=false){if(!active||!snapshot)return;
@@ -66,7 +90,7 @@ export function installBrowserPage(){
   }
   const renderSelection=()=>renderInline();
   function detailNavigation(key,resource,tab){return {...(nav.inline?.nodeKey===key?nav.inline:{kind:'resource',nodeKey:key,resource}),...(tab?{tab}:{})};}
-  async function activate(n,kind='resource',tab){const same=kind==='resource'&&nav.inline?.nodeKey===n.key;menu.close(false);formTarget=null;nav.selected=n.key;nav.inline=kind==='resource'?detailNavigation(n.key,n.resource,tab):{kind};if(same&&tab){inlineController?.selectTab(tab);await navTail;}else await remember(!same);if(kind==='tasks')void tasks();if(kind==='resource'&&!same&&current(identity()))await load(null,n.resource);}
+  async function activate(n,kind='resource',tab){const same=kind==='resource'&&nav.inline?.nodeKey===n.key;menu.close(false);formTarget=null;nav.selected=n.key;nav.inline=kind==='resource'?detailNavigation(n.key,n.resource,tab):{kind};if(same&&tab){inlineController?.selectTab(tab);await navTail;}else await remember(!same);if(kind==='tasks')void sync.refresh();if(kind==='resource'&&!same&&current(identity()))await load(null,n.resource);}
   function select(n,focus){if(!n)return;if(focus&&(n.type==='resource'||n.type==='tool')){void activate(n,n.type==='tool'?n.key.split(':')[1]:'resource').then(()=>tree.focus(n.key));return;}if(formTarget&&n.key!==nav.selected){menu.close(false);formTarget=null;}nav.selected=n.key;selectedNode=n;tree.render(tree.page,nav.selected);renderSelection();if(focus)tree.focus(n.key);void remember();}
   async function toggle(n){if(!n?.expandable)return;if(n.type==='resource'||n.type==='tool'){if(snapshot.tree?.inlineAnchor?.node.key===n.key){nav.inline=null;closeInline();await remember(true);tree.focus(n.key);}else await activate(n,n.type==='tool'?n.key.split(':')[1]:'resource');return;}const keys=new Set(nav.expandedKeys||[]);if(keys.has(n.key)){keys.delete(n.key);nav.inline=null;closeInline();}else{if(keys.size>=64){message(t("ui.up.to.64.expanded.nodes.are.kept.collapse.some",{},"最多保存 64 个展开节点，请先折叠部分分支"));return;}keys.add(n.key);}nav.expandedKeys=[...keys];await remember(true);
     if(keys.has(n.key)&&n.type==='category'&&['unloaded','failed','stale'].includes(snapshot.indexes?.[n.branchKind]?.phase))await load(n.branchKind,undefined,true);
@@ -83,7 +107,16 @@ export function installBrowserPage(){
   }
   function open(n){if(!n)return;if(n.type==='root'){void activate({key:'tool:connection'},'connection');}else if(n.type==='load')void load(n.branchKind,n.resource);else void toggle(n);}
   async function openView(action,n){if(!n?.resource)return;await send({action,resource:n.resource,id:n.resource.id,...identity(),requestId:crypto.randomUUID()});}
-  async function copy(text){if(!text)return;const local=epoch;try{if(await sodeckClipboard.writeText(text,()=>local===epoch&&enabled&&!frozen)===false)return false;message(t("ui.copied",{},"已复制"));return true;}catch(error){message(error.message);return false;}}
+  async function copy(text,current=()=>true){
+    if(!text)return false;
+    const local=epoch;
+    const valid=()=>local===epoch&&enabled&&!frozen&&current();
+    try{
+      if(await sodeckClipboard.writeText(text,valid)===false||!valid())return false;
+      message(t("ui.copied",{},"已复制"));
+      return true;
+    }catch(error){if(valid())message(error.message);return false;}
+  }
   async function openMenu(n,trigger,localizing=false){if(!n||!enabled||frozen)return;nav.selected=n.key;formTarget=null;const items=[];const add=(label,run,disabled=false,reason='',danger=false,action)=>items.push({label,run,disabled,reason,danger,action});
     if(n.resource){add(t("ui.show.information",{},"展开信息"),()=>activate(n));for(const item of actionItems(n))add(item.label,async()=>{await activate(n);void action(item.action,n);},item.disabled,t("ui.resource.or.connection.state.is.unavailable",{},"当前资源或连接状态不可用"),item.danger,item.action);
       if(n.resource.kind==='container'){add(t("ui.port.tunnel.2",{},"端口隧道…"),async()=>{await activate(n,'resource','ports');tree.inline.querySelector('[data-details-tab=ports]')?.focus({preventScroll:true});});add(t("ui.terminal.options",{},"终端选项"),async()=>{await activate(n);shell(n);},n.status!=='running'||!current(identity()));}add(t("ui.read.information.again",{},"重新读取信息"),()=>load(null,n.resource));add(t("ui.copy.full.identifier",{},"复制完整标识"),()=>copy(n.resource.id));
@@ -102,7 +135,7 @@ export function installBrowserPage(){
     if(['start','unpause'].includes(action)){void submit(request);return;}formTarget=target;
     menu.form({get title(){return t("actions.confirm",{action:operationNames[action]},"确认{action}");},text:`${n.label}\n${n.resource.id}\n${snapshot.engine?.name||'Engine'}`,get impact(){return action==='remove'?t("ui.delete.the.container.writable.layer.mounted.volumes.and.bind",{},"删除容器可写层，保留挂载卷和 bind 数据。"):action==='pause'?t("ui.container.processes.will.pause.services.may.stop.responding",{},"容器进程将暂停，服务可能无法响应。"):t("ui.services.may.be.interrupted.cancelling.the.wait.does.not",{},"服务可能中断；取消等待不会回滚 Engine 已接受的操作。");},get submit(){return operationNames[action];},danger:action==='remove',onSubmit:()=>submit(request)});
   }
-  async function submit(request){if(!current(request))return;formTarget=null;submitting=true;render(false);try{await send(request);}finally{submitting=false;await poll();}}
+  async function submit(request){if(!current(request))return;formTarget=null;const local=epoch;submitting=true;render(false);try{await send(request);}finally{if(epoch===local){submitting=false;await sync.refresh();}}}
   async function remove(n,target){const object=await send({action:'browser.object',resource:n.resource,scopeEpoch:target.scopeEpoch});if(!object||!current(target))return;formTarget={...target,resource:n.resource,observationRevision:n.revision};const request={action:'resource.operate',operation:'remove',resource:n.resource,...target,observationRevision:n.revision,requestId:crypto.randomUUID(),intentSequence:snapshot.nextIntent};
     menu.form({get title(){return t("actions.confirmDelete",{kind:({image:t("ui.image",{},"镜像"),network:t("ui.network",{},"网络"),volume:t("ui.volume",{},"卷")}[n.resource.kind])},"确认删除{kind}");},text:`${n.label}\n${n.resource.id}\n${snapshot.engine?.name||'Engine'}${object.aliases?.length?t("ui.affected.tags",{},"\n受影响标签：\n")+object.aliases.join('\n')+(object.aliasesTruncated?t("ui.many.tags",{},"\n标签过多，共 ")+object.aliasesTotal+t("ui.total.check.all.aliases",{}," 个，请核对全部别名。"):''):''}`,get impact(){return n.resource.kind==='volume'?t("ui.permanently.delete.the.volume.data.all.container.references.including",{},"将永久删除卷中的数据。删除前重新检查全部容器引用，包括停止容器；Docker 卷没有唯一 ID，无法完全消除外部同名重建的并发风险。"):n.resource.kind==='image'?t("ui.delete.by.full.image.id.affecting.all.tags.and",{},"按完整镜像 ID 删除对象，影响其全部标签和摘要引用。Docker 可能因多标签或引用保护而拒绝；不会强制删除或逐个解除标签。"):t("ui.only.custom.networks.without.connected.endpoints.are.deleted.force",{},"仅删除无连接端点的自定义网络，不使用强制删除。");},get submit(){return t("ui.delete",{},"删除");},danger:true,onSubmit:()=>submit(request)});menu.valid(current(formTarget)&&object.revision===n.revision);
   }
@@ -112,17 +145,67 @@ export function installBrowserPage(){
     nav.pullDraft=value;const tail=value.trim().split('/').at(-1);const reference=value.includes('@')||tail?.includes(':')?value.trim():value.trim()+':latest';
     formTarget=target;menu.form({get title(){return t("ui.confirm.image.pull",{},"确认拉取镜像");},text:reference,get impact(){return t("ui.only.public.registries.without.login.are.supported.pulling.continues",{},"仅支持无需登录的公开源；拉取会继续运行，隐藏侧栏不会停止任务。");},get submit(){return t("ui.pull",{},"拉取");},onSubmit:()=>submit({action:'pull.start',reference,...target,requestId:crypto.randomUUID(),intentSequence:snapshot.nextIntent})});
   }});}
-  let readingTasks=false;
-  async function tasks(){if(!enabled||frozen||nav.inline?.kind!=='tasks'||readingTasks)return;readingTasks=true;const local=epoch;try{
-    const page=await request({action:'browser.tasks',offset:taskOffset});if(!page||local!==epoch||nav.inline?.kind!=='tasks')return;
+  function renderTasks(page){
     SoDeckDOM.updateDOM($('task-list'),page.rows.map((task,index)=>`<div class="docker-task" data-dom-key="task:${escape(task.requestId||[task.action,task.submittedAt,task.containerId||task.resource?.id,index].join(':'))}"><span>${escape([operationNames[task.action]||t("ui.pull",{},"拉取"),task.name||task.reference,phases[task.state]||task.state].filter(Boolean).join(' · '))}</span><p>${escape(task.message||'')}</p>${task.resource||task.containerId?`<button type="button" data-task-resource="${escape(JSON.stringify(task.resource||{kind:'container',id:task.containerId}))}">${htmlT("ui.locate.resource",{},"定位资源")}</button>`:''}${task.action==='tunnel'&&['checking','unknown'].includes(task.state)?`<button type="button" data-task-query>${htmlT("ui.query.original.request",{},"查询原请求")}</button>`:''}</div>`).join('')||`<p class="muted">${htmlT("ui.no.tasks",{},"暂无任务")}</p>`,false);
-    $('task-page').textContent=page.total?`${taskOffset+1}–${taskOffset+page.rows.length} / ${page.total}`:t("ui.no.tasks",{},"暂无任务");$('task-prev').disabled=!taskOffset;$('task-next').disabled=page.nextOffset==null;$('task-next').onclick=()=>{taskOffset=page.nextOffset;void tasks();};await output();
-  }catch(error){message(error.message);}finally{readingTasks=false;}}
-  async function output(){const pull=snapshot.pull;if(!pull?.processId){$('pull-output').hidden=true;return;}if(outputId!==pull.processId){outputId=pull.processId;outputOffset='0';outputText='';outputRemainder='';outputDecoder=new TextDecoder();sourceDecoders=new Map();}
-    if(!pull.producedBytes||outputOffset===pull.producedBytes)return;
-    try{for(let i=0;i<8&&outputOffset!==pull.producedBytes;i++){const packet=await sodeck.request('data',{op:'processOutput',action:'read',id:outputId,offset:outputOffset,watermark:pull.producedBytes});const bytes=Uint8Array.from(packet.data||[]);if(!bytes.length)break;outputRemainder+=outputDecoder.decode(bytes,{stream:true});const lines=outputRemainder.split('\n');outputRemainder=lines.pop();for(const line of lines){try{const envelope=JSON.parse(line);if(!sourceDecoders.has(envelope.source))sourceDecoders.set(envelope.source,new TextDecoder());outputText+=sourceDecoders.get(envelope.source).decode(Uint8Array.from(atob(envelope.dataBase64),c=>c.charCodeAt(0)),{stream:true});}catch{}}outputText=outputText.slice(-16384);outputOffset=packet.nextOffset;}$('pull-output').textContent=outputText;$('pull-output').hidden=!outputText;}catch(error){$('pull-output').textContent=t("ui.output.released.or.unreadable",{},"输出已释放或不可读取：")+error.message;$('pull-output').hidden=false;}
+    $('task-page').textContent=page.total?`${taskOffset+1}–${taskOffset+page.rows.length} / ${page.total}`:t("ui.no.tasks",{},"暂无任务");$('task-prev').disabled=!taskOffset;$('task-next').disabled=page.nextOffset==null;$('task-next').onclick=()=>{taskOffset=page.nextOffset;void sync.refresh();};
   }
-  async function poll(){if(!active||!enabled||frozen||!visible)return;if(polling)return polling;const local=epoch;clearTimeout(timer);const running=(async()=>{try{const result=await request({action:'snapshot'});if(local===epoch)pollError='';apply(result);if(nav.inline?.kind==='tasks')await tasks();}catch(error){if(local===epoch){pollError=error.message;render(false);}}finally{if(local===epoch&&active&&enabled&&!frozen&&visible)timer=setTimeout(()=>void poll(),1000);}})();polling=running;try{await running;}finally{if(polling===running)polling=null;}}
+  function resetOutput(id){
+    outputId=id;outputOffset='0';outputText='';outputRemainder='';
+    outputDecoder=new TextDecoder();sourceDecoders=new Map();
+    $('pull-output').hidden=true;$('pull-output').textContent='';
+  }
+  async function output(pull,current){
+    const id=pull?.processId;
+    if(!id||id!==outputId)resetOutput(id);
+    if(!id||!pull.producedBytes)return;
+    const watermark=pull.producedBytes;
+    try{
+      let pages=0;
+      while(outputOffset!==watermark&&current()){
+        if(pages++===8){
+          await new Promise(resolve=>setTimeout(resolve,16));
+          if(!current())return;
+          pages=1;
+        }
+        const packet=await sodeck.request('data',{op:'processOutput',action:'read',id,offset:outputOffset,watermark});
+        if(!current())return;
+        const bytes=Uint8Array.from(packet.data||[]);
+        if(!bytes.length||BigInt(packet.nextOffset)!==BigInt(outputOffset)+BigInt(bytes.length)||BigInt(packet.nextOffset)>BigInt(watermark))
+          throw Error(t('ui.log.detail.bytes.are.not.contiguous',{},'日志详情字节不连续'));
+        const lines=(outputRemainder+outputDecoder.decode(bytes,{stream:true})).split('\n');
+        outputRemainder=lines.pop();
+        for(const line of lines){
+          const envelope=JSON.parse(line);
+          if(!sourceDecoders.has(envelope.source))sourceDecoders.set(envelope.source,new TextDecoder());
+          const data=Uint8Array.from(atob(envelope.dataBase64),c=>c.charCodeAt(0));
+          outputText+=sourceDecoders.get(envelope.source).decode(data,{stream:true});
+        }
+        outputText=outputText.slice(-16384);outputOffset=packet.nextOffset;
+      }
+      if(!current())return;
+      if(!['opening','running'].includes(pull.state)){
+        for(const decoder of sourceDecoders.values())outputText+=decoder.decode();
+      }
+      $('pull-output').textContent=outputText;$('pull-output').hidden=!outputText;
+    }catch(error){
+      if(!current())return;
+      $('pull-output').textContent=t("ui.output.released.or.unreadable",{},"输出已释放或不可读取：")+error.message;
+      $('pull-output').hidden=false;
+    }
+  }
+  const sync=viewRefresh(showing,async current=>{
+    const serial=navSequence,offset=taskOffset;
+    const result=await request({action:'snapshot'});
+    if(!current())return;
+    const tasks=nav.inline?.kind==='tasks';
+    const page=tasks?await request({action:'browser.tasks',scopeEpoch:result.scopeEpoch,expectedRevision:result.revision,offset}):null;
+    if(!current())return;
+    pollError='';
+    apply(result,serial===navSequence);
+    const stillHere=()=>current()&&serial===navSequence&&offset===taskOffset&&nav.inline?.kind==='tasks'&&snapshot.scopeEpoch===result.scopeEpoch&&snapshot.pull?.processId===result.pull?.processId;
+    if(page&&stillHere()){renderTasks(page);await output(result.pull,stillHere);}
+    return result.changeRevision;
+  },error=>{pollError=error.message;render(false);});
   function control(id,type,handler){$(id).addEventListener(type,e=>{if(!active)return;handler(e);},true);}
   control('refresh','click',()=>void send({action:'refresh'}));control('cancel','click',()=>void send({action:'cancel'}));
   control('browser-more','click',e=>openMenu({key:'engine',type:'engine',label:'Docker Engine'},e.target));
@@ -137,21 +220,83 @@ export function installBrowserPage(){
   control('status-tabs','click',e=>{const button=e.target.closest('[data-status]');if(button){$('status-filter').value=button.dataset.status;filter();}});
   control('clear-filters','click',()=>{$('query').value='';$('status-filter').value='all';$('health-filter').value='all';filter();});
   control('reveal-condition','click',()=>{nav.revealTarget=null;$('reveal-condition').hidden=true;void remember();});
-  control('browser-tasks','toggle',()=>{if($('browser-tasks').open)void tasks();});control('task-prev','click',()=>{taskOffset=Math.max(0,taskOffset-10);void tasks();});
+  control('task-prev','click',()=>{taskOffset=Math.max(0,taskOffset-10);void sync.refresh();});
   control('task-list','click',e=>{const target=e.target.closest('[data-task-resource]');if(target)void locate(JSON.parse(target.dataset.taskResource));if(e.target.closest('[data-task-query]'))void send({action:'tunnel.status'});});
   control('pull-cancel','click',()=>void send({action:'pull.cancel'}));
   const lifecycle=(name,handler)=>addEventListener('sodeck:'+name,e=>{if(!active)return;Promise.resolve(handler(e.detail)).catch(error=>message(error.message));});
-  addEventListener('sodeck:mount',e=>{closeInline();epoch++;active=true;enabled=false;frozen=!!e.detail.readOnly;visible=e.detail.visible!==false;snapshot=e.detail.data;polling=null;pollError='';mountData=e.detail;navTail=Promise.resolve();navSequence=navPainted=0;nav={schemaVersion:3,expandedKeys:['engine','category:container'],status:'all',health:'all',group:true,offset:0,...snapshot.navigation};if(/^[a-f0-9]{64}$/i.test(nav.selected||''))nav.selected='container:'+nav.selected;selectedNode=null;formTarget=null;searchBefore=null;tree.positions.clear();document.body.classList.add('browser-page');connection.reset();$('query').value=nav.query||'';$('status-filter').value=nav.status||'all';$('health-filter').value=nav.health||'all';$('group').checked=nav.group!==false;$('reveal-condition').hidden=!nav.revealTarget;theme(e.detail.tokens);render();$('tree-viewport').scrollTop=nav.scrollTop||0;sodeck.prepared(true);});
-  lifecycle('surfaceReady',async()=>{enabled=true;frozen=false;await send({action:'resumeInput'});await send({action:'browser.visibility',visible});await remember();void poll();});
-  lifecycle('visibilityChanged',async e=>{visible=e.visible!==false;syncVisibility();if(enabled&&!frozen)await send({action:'browser.visibility',visible});if(visible)void poll();});
+  addEventListener('sodeck:mount',e=>{closeInline();flushing=null;epoch++;active=true;enabled=false;frozen=false;visible=e.detail.visible!==false;snapshot=e.detail.data;sync.reset();resetOutput();taskOffset=0;submitting=false;composing=false;pending.clear();pollError='';mountData=e.detail;navTail=Promise.resolve();navSequence=navPainted=0;nav={schemaVersion:3,expandedKeys:['engine','category:container'],status:'all',health:'all',group:true,offset:0,...snapshot.navigation};if(/^[a-f0-9]{64}$/i.test(nav.selected||''))nav.selected='container:'+nav.selected;selectedNode=null;formTarget=null;searchBefore=null;tree.positions.clear();document.body.classList.add('browser-page');connection.reset();$('query').value=nav.query||'';$('status-filter').value=nav.status||'all';$('health-filter').value=nav.health||'all';$('group').checked=nav.group!==false;$('reveal-condition').hidden=!nav.revealTarget;theme(e.detail.tokens);render();$('tree-viewport').scrollTop=nav.scrollTop||0;sodeck.prepared(true);});
+  lifecycle('viewChanged',sync.changed);
+  lifecycle('resumed',sync.refresh);
+  lifecycle('surfaceReady',async()=>{
+    if(!mountData.capabilities?.viewRead||!mountData.capabilities?.viewChanged){
+      message(t("ui.requiresViewChanges",{},"此 Docker 版本需要支持只读页面查询和变化通知的核心，请升级 SoDeck 后重启"));
+      return;
+    }
+    enabled=true;
+    if(frozen)return;
+    await send({action:'resumeInput'});
+    await send({action:'browser.visibility',visible});
+    await remember();
+    void sync.refresh();
+  });
+  lifecycle('connectionChanged',e=>{mountData.connected=e.connected;sync.invalidate();void sync.refresh();});
+  lifecycle('visibilityChanged',async e=>{visible=e.visible!==false;sync.invalidate();syncVisibility();if(enabled&&!frozen)await send({action:'browser.visibility',visible});if(visible)void sync.refresh();});
   lifecycle('localeChanged',()=>{if(!snapshot)return;render(true,false);inlineController?.localize();menu.localize();});
-  lifecycle('themeChanged',e=>theme(e.tokens));lifecycle('settingsChanged',()=>poll());
-  lifecycle('contextChanged',()=>{epoch++;polling=null;clearTimeout(timer);nav.inline=null;closeInline();connection.reset();formTarget=null;nav.selected='';nav.expandedKeys=['engine','category:container'];nav.offset=0;void poll();});
-  lifecycle('transferCancelled',async()=>{enabled=true;frozen=false;await send({action:'resumeInput'});void poll();});
-  lifecycle('flush',async e=>{if(composing||menu.composing||!!tree.inline.querySelector('[data-composing]')){sodeck.flushed(e.id,t("ui.finish.composing.text.before.moving",{},"请完成输入法组合后移动"));return;}const wasEnabled=enabled&&!frozen;try{if(wasEnabled)await remember();frozen=true;syncVisibility();await Promise.allSettled([...pending]);frozen=!!e.freeze;menu.close(false);formTarget=null;sodeck.flushed(e.id);if(!frozen)void poll();}catch(error){frozen=false;sodeck.flushed(e.id,error.message);}});
+  lifecycle('themeChanged',e=>theme(e.tokens));lifecycle('settingsChanged',()=>sync.refresh());
+  lifecycle('contextChanged',()=>{epoch++;sync.reset();resetOutput();nav.inline=null;closeInline();connection.reset();formTarget=null;nav.selected='';nav.expandedKeys=['engine','category:container'];nav.offset=0;void sync.refresh();});
+  lifecycle('transferCancelled',async()=>{
+    if(flushing?.freeze){
+      sodeck.flushed(flushing.id,t('runtime.request.cancelled.or.context.changed',{},'请求已取消或上下文已改变'));
+      flushing=null;
+    }
+    frozen=false;
+    if(!enabled)return;
+    syncVisibility();
+    await send({action:'resumeInput'});
+    await send({action:'browser.visibility',visible});
+    void sync.refresh();
+  });
+  lifecycle('flush',async e=>{
+    if(composing||menu.composing||tree.inline.querySelector('[data-composing]')){
+      sodeck.flushed(e.id,t('ui.finish.composing.text.before.moving',{},'请完成输入法组合后移动'));
+      return;
+    }
+    flushing=e;
+    const current=()=>active&&flushing===e;
+    try{
+      // Capture navigation while input is still owned, then stop presentation
+      // before waiting for the write. A cancelled write cannot refreeze the tab.
+      const saved=remember(false,true);
+      frozen=true;
+      sync.invalidate();
+      syncVisibility();
+      await saved;
+      if(!current())return;
+      if(e.freeze&&visible)await request({action:'browser.visibility',visible:false});
+      if(!current())return;
+      await Promise.allSettled([...pending]);
+      if(!current())return;
+      frozen=!!e.freeze;
+      if(!frozen)await request({action:'browser.visibility',visible});
+      syncVisibility();
+      menu.close(false);
+      formTarget=null;
+      sodeck.flushed(e.id);
+      if(!frozen)void sync.refresh();
+    }catch(error){
+      if(!current())return;
+      frozen=false;
+      syncVisibility();
+      sodeck.flushed(e.id,error.message);
+      await send({action:'browser.visibility',visible});
+      void sync.refresh();
+    }finally{
+      if(current())flushing=null;
+    }
+  });
   tree.inline.addEventListener('input',e=>{if(nav.inline?.kind==='pull'&&e.target.id==='browser-input')nav.pullDraft=e.target.value;});
   tree.inline.addEventListener('compositionstart',e=>e.target.dataset.composing='true');tree.inline.addEventListener('compositionend',e=>delete e.target.dataset.composing);
-  lifecycle('unmount',()=>{epoch++;active=false;enabled=false;clearTimeout(timer);closeInline();});
+  lifecycle('unmount',()=>{epoch++;active=false;enabled=false;sync.reset();resetOutput();closeInline();});
   addEventListener('keydown',e=>{if(!active)return;if(e.key==='Escape'){menu.close();formTarget=null;}if((e.ctrlKey||e.metaKey)&&e.key==='f'){e.preventDefault();$('query').focus();}});
 }
 

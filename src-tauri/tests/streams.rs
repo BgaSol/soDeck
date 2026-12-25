@@ -23,6 +23,44 @@ fn reader(replay: &Arc<Replay>, token: &str) -> tokio::sync::mpsc::UnboundedRece
 }
 
 #[tokio::test]
+async fn aborted_and_replaced_subscriptions_release_only_their_own_reader() {
+    let replay = Arc::new(Replay::default());
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let sink: Sink = Arc::new(move |f| tx.send(f).map_err(|_| "gone".into()));
+    let first = tokio::spawn(
+        replay
+            .clone()
+            .subscribe("same".into(), sink.clone(), || true),
+    );
+    rx.recv().await.unwrap();
+    first.abort();
+    let _ = first.await;
+    assert!(
+        replay.metadata("same", json!({})).is_err(),
+        "cancelled reader retained"
+    );
+    let second = tokio::spawn(
+        replay
+            .clone()
+            .subscribe("same".into(), sink.clone(), || true),
+    );
+    rx.recv().await.unwrap();
+    replay.detach("same");
+    let third = tokio::spawn(replay.clone().subscribe("same".into(), sink, || true));
+    let reset = tokio::time::timeout(Duration::from_secs(2), rx.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(reset.kind, "reset");
+    tokio::time::timeout(Duration::from_secs(2), second)
+        .await
+        .unwrap()
+        .unwrap();
+    replay.ack("same", reset.packet).unwrap();
+    third.abort();
+}
+
+#[tokio::test]
 async fn bounded_replay_waits_for_checkpoint_and_cancellation_releases_slow_output() {
     let replay = Arc::new(Replay::default());
     let cancel = CancellationToken::new();

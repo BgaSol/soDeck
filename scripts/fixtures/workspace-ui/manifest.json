@@ -1,5 +1,5 @@
 {
-  "apiVersion": "2.4",
+  "apiVersion": "2.5",
   "ui": {
     "entry": "ui/index.html",
     "actions": [

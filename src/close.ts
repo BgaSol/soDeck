@@ -12,6 +12,8 @@ export type ExpectedTab = {kind:'host';target:HostTabTarget} | {kind:'page';targ
 interface Operation {configurationApply?:{saved:boolean;targets:{serverId:string;endpoint:string;state:string;error?:string}[]};updateSummary?:{prepared:string[];interrupted:string[]};id:string;window:string;target:CloseTarget;phase:string;failedStage?:string;revision:number;inputRound:number;decisionRevision:number;decision?:string;workspaces:string[];views:string[];inputs:Record<string,unknown|null>;dirty:CloseDraft[];error?:string;adoptedBy?:string}
 type Call = <T>(command:string,args?:Record<string,unknown>)=>Promise<T>;
 export type HostInputs = (decision:"collect"|"save"|"discard",operationId:string)=>Promise<CloseDraft[]>;
+const ended=(op:Operation)=>["completed","aborted","expired"].includes(op.phase);
+const active=(op:Operation)=>!ended(op)&&!op.adoptedBy;
 
 /** The browser synchronizes inputs and displays decisions. Core owns execution. */
 export class CloseCoordinator {
@@ -21,24 +23,33 @@ export class CloseCoordinator {
   private reports = new Map<string,Record<string,unknown>>();
   private automaticDecisions = new Map<string,number|'failed'>();
   private recovering?: Promise<void>;
-  private listeners:UnlistenFn[]=[];
+  private waiting = new Map<string,{result:Promise<boolean>;resolve:(completed:boolean)=>void}>();
+  private unlisten?:UnlistenFn;
   private dialog?:HTMLDialogElement;
   private dialogOperation?:string;
   private applyProgress?:HTMLElement;
   private disposed=false;
-  private timer?:ReturnType<typeof setInterval>;
+  private recoverVisibility=()=>{if(document.visibilityState!=='hidden')void this.recover().catch(()=>{});};
   hostInputs:HostInputs=async()=>[];
   constructor(private call:Call,private windowId:()=>string,private flush:(ids:string[])=>Promise<unknown>,private block:(ids:string[],blocked:boolean,host:boolean)=>void,private notify:(text:string)=>void) {}
   async start() {
+    const unlisten=await listen<Operation>("core-close-changed",({payload})=>this.acceptSnapshot(payload,true));
+    if(this.disposed){unlisten();return;}
+    this.unlisten=unlisten;
     await this.call("close_register_host");
-    for(const name of ["core-close-inputs","core-close-changed"]) {
-      const unlisten=await listen<Operation>(name,event=>this.receive(event.payload));
-      if(this.disposed)unlisten();else this.listeners.push(unlisten);
-    }
     if(this.disposed)return;
+    document.addEventListener('visibilitychange',this.recoverVisibility);
+    window.addEventListener('focus',this.recoverVisibility);
     await this.recover();
-    if(this.disposed)return;
-    this.timer=setInterval(()=>void this.recover().catch(()=>{}),500);
+  }
+  private acceptSnapshot(op:Operation,notification=false) {
+    const previous=this.operations.get(op.id);
+    this.receive(op);
+    if(this.disposed||this.operations.get(op.id)?.revision!==op.revision)return;
+    // Repeated notifications may mean a lost acknowledgement. Recovery reads
+    // only need a confirmation when they actually restore a missing version.
+    if(notification||previous?.revision!==op.revision)
+      void this.call("close_ack",{operationId:op.id,revision:op.revision}).catch(()=>{});
   }
   private recover() {
     if(this.recovering)return this.recovering;
@@ -46,35 +57,46 @@ export class CloseCoordinator {
       const operations=await this.call<Operation[]>("close_operations");
       if(this.disposed)return;
       const present=new Set(operations.map(o=>o.id));
-      for(const [id,old] of this.operations)if(!present.has(id)&&!["completed","aborted"].includes(old.phase)) {
-        try {
-          const current=await this.call<Operation>("close_status",{operationId:id});this.receive(current);continue;
-        } catch(error) {if(!(error&&typeof error==='object'&&'data'in error&&(error.data as {code?:string})?.code==='closeOperationExpired'))continue;}
-        this.operations.delete(id);
-        if(this.dialogOperation===id)this.dismissDialog();
-      }
-      for(const op of operations)this.receive(op);
-      this.updateBlock();
+      const missing=[...this.operations.values()].filter(op=>!present.has(op.id)&&!ended(op));
+      for(const op of operations)this.acceptSnapshot(op);
+      for(const op of missing)if(!this.disposed)await this.checkStatus(op);
     })().finally(()=>{this.recovering=undefined;});
     return this.recovering;
   }
+  private async checkStatus(op:Operation) {
+    if(this.operations.get(op.id)!==op)return;
+    try {this.acceptSnapshot(await this.call<Operation>("close_status",{operationId:op.id}));}
+    catch(error) {
+      if(this.disposed||this.operations.get(op.id)!==op)return;
+      if((error as {data?:{code?:string}}|null)?.data?.code==='closeOperationExpired') {
+        // Keep a bounded tombstone so a late prepare reply cannot freeze the view again.
+        this.receive({...op,phase:'expired'});
+      } else this.notify(String(error));
+    }
+  }
   private updateBlock() {
-    const active=[...this.operations.values()].filter(o=>!["completed","aborted"].includes(o.phase)&&!o.adoptedBy);
-    this.block([...new Set(active.flatMap(o=>o.views))],active.length>0,active.some(o=>(o.phase!=="preparing"||this.reports.has(`${o.id}/${o.inputRound}`))&&(o.target.kind==="application"||o.target.kind==="window")));
+    const pending=[...this.operations.values()].filter(active);
+    this.block([...new Set(pending.flatMap(o=>o.views))],pending.length>0,pending.some(o=>(o.phase!=="preparing"||this.reports.has(`${o.id}/${o.inputRound}`))&&(o.target.kind==="application"||o.target.kind==="window")));
   }
   private receive(op:Operation) {
     if(this.disposed||(!(this.windowId() in op.inputs)&&op.window!==this.windowId()))return;
-    if((this.operations.get(op.id)?.revision??0)>op.revision)return;
     const previous=this.operations.get(op.id);
+    if(previous&&(ended(previous)||op.revision<previous.revision))return;
+    if(previous?.revision===op.revision&&op.phase!=='expired'){
+      const key=`${op.id}/${op.inputRound}`;
+      if(this.reports.has(key)&&!this.reporting.has(key)&&previous.inputs[this.windowId()]===null)void this.report(previous);
+      return;
+    }
     this.operations.set(op.id,op);
     const reportKey=`${op.id}/${op.inputRound}`;
     for(const key of this.reporting.keys())if(key.startsWith(`${op.id}/`)&&key!==reportKey)this.reporting.delete(key);
     for(const key of this.reports.keys())if(key.startsWith(`${op.id}/`)&&key!==reportKey)this.reports.delete(key);
-    const terminal=["completed","aborted"].includes(op.phase)||Boolean(op.adoptedBy);
     this.updateBlock();
     this.paintApplyProgress();
-    if(terminal) {
-      if(op.configurationApply?.saved&&previous&&!['completed','aborted'].includes(previous.phase)){
+    if(!active(op)) {
+      this.waiting.get(op.id)?.resolve(op.phase==="completed");
+      this.waiting.delete(op.id);
+      if(op.phase==='completed'&&op.configurationApply?.saved&&previous){
         const failed=op.configurationApply.targets.filter(target=>target.state==='failed');
         if(failed.length)this.notify(t('connectionChange.partial',{count:failed.length},'{count} 台服务器重新连接失败；配置已保存，可在连接页重试'));
       }
@@ -82,11 +104,18 @@ export class CloseCoordinator {
       if(this.dialogOperation===op.id)this.dismissDialog();
       for(const key of this.reporting.keys())if(key.startsWith(`${op.id}/`))this.reporting.delete(key);
       for(const key of this.reports.keys())if(key.startsWith(`${op.id}/`))this.reports.delete(key);
-      if(this.operations.size>128)for(const [id,old] of this.operations)if(["completed","aborted"].includes(old.phase)&&id!==op.id){this.operations.delete(id);break;}
+      if(this.operations.size>128)for(const [id,old] of this.operations)if(ended(old)&&id!==op.id){this.operations.delete(id);break;}
+      this.paintPending();
       return;
     }
     if(op.inputs[this.windowId()]===null && (op.phase==="preparing"||op.decision))void this.report(op);
     if(op.window===this.windowId() && op.phase!=="preparing")this.paint(op);
+  }
+  private paintPending() {
+    for(const op of this.operations.values()){
+      if(this.dialog)return;
+      if(active(op)&&op.window===this.windowId()&&op.phase!=="preparing")this.paint(op);
+    }
   }
   private paintApplyProgress(){
     const operations=[...this.operations.values()].filter(op=>op.window===this.windowId()&&op.configurationApply?.saved&&op.phase==='cleaning'&&!op.adoptedBy);
@@ -99,34 +128,52 @@ export class CloseCoordinator {
   private report(op:Operation) {
     const key=`${op.id}/${op.inputRound}`;
     if(this.reporting.has(key))return this.reporting.get(key)!;
+    const pending=()=>{
+      const current=this.operations.get(op.id);
+      return !this.disposed&&current?.inputRound===op.inputRound&&active(current)&&current.inputs[this.windowId()]===null;
+    };
     const job=(async()=>{
       if(!this.reports.has(key)) {
-      let error:string|undefined,drafts:CloseDraft[]=[],surfaces:unknown=[];
-      try {
-        if(!op.decision)surfaces=await this.flush(op.views);
-        if(op.target.kind==="application"||op.target.kind==="window")drafts=await this.hostInputs((op.decision??"collect") as "collect"|"save"|"discard",op.id);
-      } catch(reason){error=String(reason);}
-      const current=this.operations.get(op.id);
-      if(this.disposed || current?.inputRound!==op.inputRound || ["completed","aborted"].includes(current?.phase??"") || current?.adoptedBy)return;
-      this.reports.set(key,{drafts,error,surfaces});
-      this.updateBlock();
+        let error:string|undefined,drafts:CloseDraft[]=[],surfaces:unknown=[];
+        try {
+          if(!op.decision)surfaces=await this.flush(op.views);
+          if(!pending())return;
+          if(op.target.kind==="application"||op.target.kind==="window")drafts=await this.hostInputs((op.decision??"collect") as "collect"|"save"|"discard",op.id);
+        } catch(reason){error=String(reason);}
+        if(!pending())return;
+        this.reports.set(key,{drafts,error,surfaces});
+        this.updateBlock();
       }
-      const latest=await this.call<Operation>("close_report_inputs",{operationId:op.id,inputRound:op.inputRound,report:this.reports.get(key)});
+      const submit=()=>this.call<Operation>("close_report_inputs",{operationId:op.id,inputRound:op.inputRound,report:this.reports.get(key)});
+      let latest:Operation;
+      try {latest=await submit();}
+      catch {
+        // An accepted report can lose its reply. Reconcile the same operation,
+        // then retry the captured report once if this round still needs it.
+        if(!pending())return;
+        await this.checkStatus(this.operations.get(op.id)!);
+        if(!pending())return;
+        latest=await submit();
+      }
       this.receive(latest);
-    })().catch(error=>{this.reporting.delete(key);if(!this.disposed)this.notify(String(error));});
+    })().catch(error=>{this.reporting.delete(key);if(pending())this.notify(String(error));});
     this.reporting.set(key,job);
     return job;
   }
   async request(target:CloseTarget,expectedTab?:ExpectedTab):Promise<boolean> {
-    const op=await this.call<Operation>("close_prepare",{requestId:crypto.randomUUID(),target,...(expectedTab?{expectedTab}:{})});this.receive(op);
-    while(!this.disposed) {
-      const current=await this.call<Operation>("close_status",{operationId:op.id});this.receive(current);
-      if(current.phase==="completed")return true;
-      if(current.phase==="aborted")return false;
-      if(current.adoptedBy)return false;
-      await new Promise(resolve=>setTimeout(resolve,200));
-    }
-    return false;
+    if(this.disposed)return false;
+    const op=await this.call<Operation>("close_prepare",{requestId:crypto.randomUUID(),target,...(expectedTab?{expectedTab}:{})});
+    this.receive(op);
+    // A notification can overtake the prepare reply. Duplicate requests for
+    // the same operation share its result.
+    const current=this.operations.get(op.id);
+    if(!current||!active(current))return current?.phase==="completed";
+    const existing=this.waiting.get(op.id);
+    if(existing)return existing.result;
+    let resolve!:(completed:boolean)=>void;
+    const result=new Promise<boolean>(done=>{resolve=done;});
+    this.waiting.set(op.id,{result,resolve});
+    return result;
   }
   private paint(op:Operation) {
     if(op.configurationApply?.saved&&op.phase==='cleaning'){if(this.dialogOperation===op.id)this.dismissDialog();return;}
@@ -166,11 +213,28 @@ export class CloseCoordinator {
   }
   private async decide(op:Operation,decision:string) {
     try {this.receive(await this.call<Operation>("close_decide",{operationId:op.id,decisionRevision:op.decisionRevision,decision}));}
-    catch(error){if(this.automaticDecisions.get(op.id)===op.decisionRevision){this.automaticDecisions.set(op.id,'failed');this.paint(op);}this.notify(String(error));}
+    catch(error){
+      const current=this.operations.get(op.id);
+      if(this.disposed||!current||!active(current))return;
+      if(this.automaticDecisions.get(op.id)===op.decisionRevision&&current.decisionRevision===op.decisionRevision&&!current.decision){
+        this.automaticDecisions.set(op.id,'failed');
+        this.paint(current);
+      }
+      this.notify(String(error));
+    }
   }
   private dismissDialog() {
     if(this.dialog){exitMotion(this.dialog);this.dialog.close();this.dialog.remove();}
     this.dialog=undefined;this.dialogOperation=undefined;
   }
-  dispose(){this.stopLocale();this.disposed=true;clearInterval(this.timer);this.listeners.forEach(fn=>fn());this.dismissDialog();this.applyProgress?.remove();this.automaticDecisions.clear();this.reporting.clear();this.reports.clear();this.operations.clear();}
+  dispose(){
+    this.disposed=true;this.stopLocale();
+    document.removeEventListener('visibilitychange',this.recoverVisibility);
+    window.removeEventListener('focus',this.recoverVisibility);
+    for(const wait of this.waiting.values())wait.resolve(false);
+    this.waiting.clear();
+    this.unlisten?.();this.unlisten=undefined;
+    this.dismissDialog();this.applyProgress?.remove();
+    this.automaticDecisions.clear();this.reporting.clear();this.reports.clear();this.operations.clear();
+  }
 }

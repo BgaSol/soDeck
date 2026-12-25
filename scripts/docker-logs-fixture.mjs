@@ -7,13 +7,14 @@ export async function createDockerLogFixture(engineNow=Date.now()){
   const id='a'.repeat(64),origin=engineNow-3*86400000;
   let records=Array.from({length:3000},(_,i)=>({source:i%11?'stdout':'stderr',text:`${i===20?'ERROR historic-needle':i===2998?'ERROR latest-needle':'INFO record'} ${i} 中文 ${i%7===0?'wrapped text '.repeat(30):''}`,time:new Date(origin+i*1000).toISOString()}));
   const inspect={Id:id,Name:'/prod-api-中文',Config:{Tty:false},State:{Status:'running',Running:true,StartedAt:new Date(origin).toISOString(),FinishedAt:'0001-01-01T00:00:00Z'}};
-  const tasks=new Map(),processes=new Map(),calls=[];let serial=0,sequence=0,hold=false,fail=false,observe=false,peer;
+  const tasks=new Map(),processes=new Map(),calls=[];let notify,serial=0,sequence=0,hold=false,fail=false,observe=false,peer;
   const envelope=record=>({v:1,sequence:String(++sequence),source:record.source,receivedAt:Date.now(),dataBase64:Buffer.from(record.time+' '+record.text+'\n').toString('base64')});
   const add=(task,record)=>{for(const bytes of split(Buffer.from(record.time+' '+record.text+'\n'),8192)){const chunk={v:1,sequence:String(task.chunks.length+1),source:record.source,receivedAt:Date.now(),dataBase64:bytes.toString('base64')};const length=Buffer.byteLength(JSON.stringify(chunk)+'\n');task.chunks.push({start:task.bytes,end:task.bytes+length,chunk});task.bytes+=length;}};
   const output=argv=>{if(argv.includes('version'))return JSON.stringify({Client:{Os:'linux',Version:'24.0.9'},Server:{Os:'linux',Arch:'amd64',Version:'24.0.9'}});if(argv.includes('info'))return JSON.stringify({ID:'fixture-engine',Name:'fixture-engine',SystemTime:new Date(engineNow).toISOString(),DockerRootDir:'/var/lib/docker'});if(argv.includes('inspect')&&!argv.includes('context'))return JSON.stringify(inspect);if(argv.includes('context')&&argv.includes('show'))return'default';if(argv.includes('context'))return JSON.stringify({Host:'unix:///var/run/docker.sock'});throw Error('Unexpected metadata argv '+JSON.stringify(argv));};
   const facts=task=>processFacts({state:task.done?'completed':'running',finished:task.done,workerFinished:task.done,outputComplete:task.done&&!task.cancelled,exitCode:task.done?task.failed?1:task.cancelled?null:0:null,remoteExitConfirmed:task.done&&!task.cancelled,producedBytes:String(task.bytes),earliestAvailableOffset:'0',error:task.failed?{code:'execFailed',message:'fixture Docker logs failure'}:null});
   peer=pluginPeer(path.join(root,manifest.entry),withProcessFacts(async(method,p)=>{
     calls.push({method,...p});
+    if(method==='ui.changed'){await notify?.(p);return {accepted:true,revision:p.revision};}
     if(method==='settings.get')return{values:{refreshSeconds:'30'}};
     if(method==='session.target.describe')return{state:'connected',context,targetSource:'current',target:{name:'fixture',protocol:'ssh',host:'fixture',port:22,endpoint:'fixture:22',username:'ops'},closing:false,capabilities:['exec']};
     if(method==='session.program.prepare')return{command:JSON.stringify(p.program.argv),length:JSON.stringify(p.program.argv).length,mode:p.mode,programOutput:'startup-v1'};
@@ -33,8 +34,8 @@ export async function createDockerLogFixture(engineNow=Date.now()){
   await peer.initialize({dataDirectory:directory});await peer.request('ui.createView',{viewId:'logs',viewType:'logs',context,resourceKey:JSON.stringify({id,engineId:'fixture-engine',endpoint:'unix:///var/run/docker.sock'})});
   const snapshot=await until(()=>peer.request('ui.getView',{viewId:'logs',context}).then(r=>r.data),s=>s.state==='ready');
   const event=data=>peer.request('ui.event',{viewId:'logs',context,data}).then(r=>r.data);
-  const read=query=>peer.request('ui.getView',{viewId:'logs',context,data:{read:query}}).then(r=>r.data);
-  return{root,peer,calls,snapshot,origin,engineNow,read,event,inspect,get records(){return records;},set records(next){records=next;},set hold(value){hold=value;},set fail(value){fail=value;},set observe(value){observe=value;},
+  const read=(query,observe=false)=>peer.request('ui.getView',{viewId:'logs',context,data:{read:query,observe}}).then(r=>r.data);
+  return{root,peer,calls,snapshot,set notify(callback){notify=callback;},origin,engineNow,read,event,inspect,get records(){return records;},set records(next){records=next;},set hold(value){hold=value;},set fail(value){fail=value;},set observe(value){observe=value;},
     append(text,count=1){for(let i=0;i<count;i++){const row={source:'stdout',text:text+(count>1?' '+i:''),time:new Date(engineNow+1000+i).toISOString()};records.push(row);for(const task of processes.values())if(task.follow&&!task.done)add(task,row);}},
     async close(){await peer.request('ui.disposeView',{viewId:'logs',context});await until(async()=>processes.size,n=>n===0);await peer.close();if(path.dirname(directory)!==os.tmpdir()||!path.basename(directory).startsWith('sodeck-log-fixture-'))throw Error('Unexpected fixture path');fs.rmSync(directory,{recursive:true,force:true});}
   };

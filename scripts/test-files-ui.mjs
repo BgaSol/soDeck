@@ -1,4 +1,5 @@
 import {fixtureBinary} from './cargo-fixture.mjs';
+import {forwardCloseEvent} from './fixtures/events.js';
 import {pluginUiFile,fixtureError} from './plugin-ui-fixture.mjs';
 // Actual file plugin + independent OpenSSH SFTP, exercised through its shipped iframe UI.
 import assert from 'node:assert/strict';
@@ -16,15 +17,29 @@ fs.writeFileSync(path.join(remote,'home','.env'),'TEST=1');
 fs.writeFileSync(path.join(remote,'gone.txt'),'temporary');
 for(const directory of ['many-a','many-b']){fs.mkdirSync(path.join(remote,directory));for(let i=0;i<215;i++)fs.writeFileSync(path.join(remote,directory,`item-${String(i).padStart(3,'0')}.txt`),'test');}
 const upload=path.join(data,'上传 中文'),downloads=path.join(data,'downloads');fs.mkdirSync(upload);fs.mkdirSync(downloads);fs.mkdirSync(path.join(upload,'空目录'));fs.writeFileSync(path.join(upload,'.hidden'),'ui upload');fs.writeFileSync(path.join(upload,'zero.bin'),Buffer.alloc(0));
-const child=spawn(fixtureBinary('catalog-fixture'),[path.join(data,'app')],{stdio:['pipe','pipe','inherit'],windowsHide:true,env:{...process.env,SODECK_TEST_UPLOAD_PATH:upload,SODECK_TEST_DOWNLOAD_PATH:local,SODECK_TEST_DOWNLOAD_DIRECTORY:downloads}});
+const child=spawn(fixtureBinary('catalog-fixture'),[path.join(data,'app')],{stdio:['pipe','pipe','inherit'],windowsHide:true,env:{...process.env,SODECK_TEST_CLOSE_EVENTS:'1',SODECK_TEST_VIEW_EVENTS:'1',SODECK_TEST_UPLOAD_PATH:upload,SODECK_TEST_DOWNLOAD_PATH:local,SODECK_TEST_DOWNLOAD_DIRECTORY:downloads}});
+const windows=new Map();let loss;
 const pending=[],pages=[],errors=[],requests=[],traces=[];child.on('exit',()=>{for(const p of pending.splice(0))p.reject(new Error('Core fixture exited'));});
 let clipboard='',pauseRead=false,readRelease,failDraft,loseDraftReply=false,failMetadata=false,holdNextSave=false,heldSave,saveStatusReads=0;
-readline.createInterface({input:child.stdout}).on('line',line=>{const r=JSON.parse(line);const p=pending.shift();if(!p)throw new Error('Unexpected fixture response');r.error?p.reject(fixtureError(r.error)):p.resolve(r.value);});
+readline.createInterface({input:child.stdout}).on('line',line=>{
+  const r=JSON.parse(line);
+  if(r.event==='component-view-changed'){
+    if(loss && ++loss.deliveries===1)return;
+    const page=windows.get(r.payload.windowId);
+    if(page&&!page.isClosed())void page.evaluate(({event,payload})=>window.emitTestEvent(event,payload),r).catch(e=>{if(!page.isClosed())errors.push(String(e));});
+    return;
+  }
+  if(forwardCloseEvent(r,pages))return;
+  const p=pending.shift();if(!p)throw new Error('Unexpected fixture response');
+  r.error?p.reject(fixtureError(r.error)):p.resolve(r.value);
+});
 const call=(command,args={})=>new Promise((resolve,reject)=>{pending.push({resolve,reject});child.stdin.write(JSON.stringify({command,args})+'\n');});
 const vite=await createServer({server:{host:'127.0.0.1',port:0}});await vite.listen();const url=vite.resolvedUrls.local[0];const browser=await chromium.launch({headless:true});
 async function pageFor(window){
- const page=await browser.newPage({viewport:{width:1180,height:760}});pages.push(page);traces.push(await recordTrace(page.context(),'files-'+window));page.on('pageerror',e=>errors.push(String(e)));
- await page.exposeBinding('testInvoke',async(_,command,args={})=>{requests.push({command,args});if(command==='component_ui'&&args.operation==='event'&&args.args?.event?.action==='save'&&holdNextSave){holdNextSave=false;heldSave=args.args.event.requestId;}if(command==='component_data'&&args.request?.action==='save.status'&&heldSave&&args.request.requestId===heldSave){const result=await call(command,{...args,window});saveStatusReads++;result.state='running';return result;}if(command==='component_ui'&&args.operation==='event'&&args.args?.event?.action==='editorState'&&failMetadata){failMetadata=false;throw new Error('injected metadata failure');}if(command==='component_data'&&args.request?.action===failDraft){failDraft=undefined;throw new Error('injected draft upload failure');}if(command==='component_data'&&args.request?.action==='draft.commit'&&loseDraftReply){loseDraftReply=false;await call(command,{...args,window});throw new Error('injected lost draft commit reply');}if(command==='component_data'&&args.request?.action==='input.revision')return {revision:'file-ui-fixture',hasFiles:false};if(command==='clipboard_text'){if(args.operation==='read')return clipboard;clipboard=args.text;return null;}if(command==='component_data'&&args.request?.action==='draft.chunk'&&pauseRead){pauseRead=false;const result=await call(command,{...args,window});await new Promise(resolve=>readRelease=resolve);return result;}return call(command,{...args,window});});
+ const page=await browser.newPage({viewport:{width:1180,height:760}});pages.push(page);windows.set(window,page);traces.push(await recordTrace(page.context(),'files-'+window));page.on('pageerror',e=>errors.push(String(e)));
+ await page.exposeBinding('testInvoke',async(_,command,args={})=>{requests.push({command,args});
+ if(loss&&command==='component_ui'&&args.operation==='viewChangedAck'&&++loss.acks===1)return;
+ if(command==='component_ui'&&args.operation==='event'&&args.args?.event?.action==='save'&&holdNextSave){holdNextSave=false;heldSave=args.args.event.requestId;}if(command==='component_data'&&args.request?.action==='save.status'&&heldSave&&args.request.requestId===heldSave){const result=await call(command,{...args,window});saveStatusReads++;result.state='running';return result;}if(command==='component_ui'&&args.operation==='event'&&args.args?.event?.action==='editorState'&&failMetadata){failMetadata=false;throw new Error('injected metadata failure');}if(command==='component_data'&&args.request?.action===failDraft){failDraft=undefined;throw new Error('injected draft upload failure');}if(command==='component_data'&&args.request?.action==='draft.commit'&&loseDraftReply){loseDraftReply=false;await call(command,{...args,window});throw new Error('injected lost draft commit reply');}if(command==='component_data'&&args.request?.action==='input.revision')return {revision:'file-ui-fixture',hasFiles:false};if(command==='clipboard_text'){if(args.operation==='read')return clipboard;clipboard=args.text;return null;}if(command==='component_data'&&args.request?.action==='draft.chunk'&&pauseRead){pauseRead=false;const result=await call(command,{...args,window});await new Promise(resolve=>readRelease=resolve);return result;}return call(command,{...args,window});});
  await page.route(url+'__plugin__/**',route=>{const relative=new URL(route.request().url()).pathname.split('/').slice(3).join('/');const filename=pluginUiFile(process.env.SODECK_TEST_FILES_PLUGIN,relative);return route.fulfill({contentType:{'.js':'text/javascript','.css':'text/css','.html':'text/html','.svg':'image/svg+xml'}[path.extname(filename)]||'application/octet-stream',body:fs.readFileSync(filename)});});
  await page.route(url+'__fixture_events.js',route=>route.fulfill({contentType:'text/javascript',body:fs.readFileSync('scripts/fixtures/events.js')}));
 await page.route(url,route=>route.fulfill({contentType:'text/html',body:`<!doctype html><html lang="zh-CN" data-theme="dopamine"><head><meta charset="utf-8"></head><body><header class="topbar"><button id="catalog-tab">服务器管理</button><div id="server-tabs" class="server-tabs"></div></header><main class="workspace"><div id="server-catalog"></div><div id="workspace-content"></div></main><div id="notice"></div><script type="module">import {acceptLocale as fixtureLocale} from '/localization.ts';fixtureLocale({preference:'zh-CN',language:'zh-CN',revision:'1'});import '/style.css';import {Workspaces} from '/workspaces.ts';import {installFixtureEvents} from '/__fixture_events.js';window.__TAURI_INTERNALS__={convertFileSrc:p=>new URL('/__plugin__/'+p,location.href).href,transformCallback:()=>1};window.adapter=(command,args={})=>{if(args.channel){args={...args};delete args.channel;}return window.testInvoke(command,args);};installFixtureEvents();window.manager=new Workspaces(document.querySelector('#server-tabs'),document.querySelector('#workspace-content'),m=>document.querySelector('#notice').textContent=m,window.adapter);await window.manager.start();window.ready=true;</script></body></html>`}));
@@ -49,6 +64,8 @@ try{
  const expanded=async name=>await row(name).getAttribute('aria-expanded')==='true';
  const tasksIdle=async()=>{await wait(()=>sidebar.locator('.transfer-panel > summary').textContent().then(text=>!text.includes('进行中')));await wait(()=>sidebar.locator('.tree-row[aria-busy="true"]').count().then(count=>count===0));};
  const lists=()=>requests.filter(r=>r.command==='component_data'&&r.args.request?.action==='list').length;
+ const taskReads=action=>requests.filter(r=>r.command==='component_ui'&&r.args.operation==='read'&&r.args.args.query.action===action);
+ const snapshots=()=>requests.filter(r=>r.command==='component_ui'&&r.args.operation==='snapshot').length;
  await wait(()=>sidebar.getByRole('textbox',{name:'远端路径'}).isEnabled());await locate(remote);remotePath=await sidebar.getByRole('treeitem',{name:path.basename(remote),exact:true}).getAttribute('data-path');await row('设置 file.txt').waitFor();
  for(const density of ['compact','comfortable'])for(const fontSize of [11,12,18]){
    const preference=await call('settings_page',{pluginId:'sodeck.files',pageId:'browser'});
@@ -101,7 +118,32 @@ try{
  await sidebar.getByRole('status').filter({hasText:'上传完成'}).waitFor();assert.equal(fs.readFileSync(path.join(remote,'上传 中文','.hidden'),'utf8'),'ui upload');
  const completed=sidebar.locator('.transfer-group').filter({has:sidebar.locator('summary')});
  assert.equal(await completed.getAttribute('open'),null,'Successful tasks default to collapsed summary');
- await completed.locator('summary').click();await new Promise(resolve=>setTimeout(resolve,800));assert.equal(await completed.getAttribute('open'),'','Manual task expansion survives polling');
+ await completed.locator('summary').click();
+ await tasksIdle();
+ const count=taskReads('readTasks').length;
+ const stable=snapshots(), stableLists=lists();
+ await new Promise(resolve=>setTimeout(resolve,1100));
+ assert.equal(taskReads('readTasks').length,count,'No reads between changes');
+ assert.equal(await completed.getAttribute('open'),'','Manual task expansion survives idle time');
+ assert.equal(snapshots(),stable,'Stable task reads must not refresh the workbench');
+ assert.equal(lists(),stableLists,'Stable task reads must not refresh directories');
+ await completed.getByRole('button',{name:'查看结果'}).first().click();
+ await sidebar.getByRole('dialog').locator('div > p').first().waitFor();
+ assert(taskReads('readItems').length>0);
+ await sidebar.getByRole('dialog').getByRole('button',{name:'关闭',exact:true}).click();
+ // Clear through another caller. Only the notification can tell the page.
+ const clear=completed.getByRole('button',{name:'清除记录'}).first();
+ const batchId=(await clear.getAttribute('data-control')).split('/')[0];
+ const surfaceId=taskReads('readTasks').at(-1).args.args.surfaceId;
+ const beforeClear=taskReads('readTasks').length, beforeChange=snapshots();
+ loss={deliveries:0,acks:0};
+ await call('component_ui',{window:'main',operation:'event',args:{surfaceId,event:{action:'clearBatch',batchId}}});
+ await wait(()=>loss.acks>=2);
+ await clear.waitFor({state:'detached'});
+ assert.deepEqual(loss,{deliveries:3,acks:2});
+ loss=undefined;
+ assert.equal(taskReads('readTasks').length,beforeClear+1,'Lost notification and ACK must cause just one new read');
+ assert.equal(snapshots(),beforeChange,'Private changes do not refresh the workbench');
  await row('remote 中文').click({button:'right'});await sidebar.getByRole('menuitem',{name:'上传',exact:true}).click();await sidebar.getByRole('menu',{name:'上传',exact:true}).getByRole('menuitem',{name:'文件夹…',exact:true}).click();
  await sidebar.locator('.transfer-item').filter({hasText:'等待处理同名'}).getByRole('button',{name:'跳过',exact:true}).waitFor();
  await sidebar.locator('.transfer-item').filter({hasText:'等待处理同名'}).getByRole('checkbox').check();
@@ -116,11 +158,25 @@ try{
  await row('remote 中文').click({button:'right'});await sidebar.getByRole('menuitem',{name:'新建',exact:true}).click();await sidebar.getByRole('menu',{name:'新建',exact:true}).getByRole('menuitem',{name:'文件夹…',exact:true}).click();
  await sidebar.getByRole('dialog').getByRole('textbox').fill('ui-target');await sidebar.getByRole('dialog').getByRole('button',{name:'确定',exact:true}).click();await wait(()=>fs.existsSync(path.join(remote,'ui-target')));await sidebar.getByRole('status').filter({hasText:'文件任务完成'}).waitFor();
  await locate(path.join(remote,'上传 中文','.hidden'));await sidebar.getByRole('tree').press(process.platform==='darwin'?'Meta+c':'Control+c');await sidebar.getByRole('status').filter({hasText:'已复制'}).waitFor();
- await locate(path.join(remote,'ui-target'));await sidebar.getByRole('tree').focus();await sidebar.getByRole('tree').press(process.platform==='darwin'?'Meta+v':'Control+v');await wait(()=>fs.existsSync(path.join(remote,'ui-target','.hidden')));
+ await locate(path.join(remote,'ui-target'));
+ const menuQueries=()=>taskReads('clipboardStatus');
+ const menuEvents=action=>requests.filter(r=>r.command==='component_ui'&&r.args.operation==='event'&&r.args.args.event.action===action);
+ const beforeMenu=menuQueries().length;
+ await row('ui-target').click({button:'right'});
+ const pasteButton=sidebar.getByRole('menuitem',{name:'粘贴',exact:true});
+ await wait(()=>pasteButton.isEnabled());
+ assert(menuQueries().length>beforeMenu,'A real directory menu must read clipboard status from the plugin');
+ assert.deepEqual(menuQueries().at(-1).args.args.query,{action:'clipboardStatus',revision:'file-ui-fixture',targetPath:remotePath+'/ui-target'});
+ await main.keyboard.press('Escape');await pasteButton.waitFor({state:'detached'});
+ const beforePaste=menuQueries().length;
+ await sidebar.getByRole('tree').focus();await sidebar.getByRole('tree').press(process.platform==='darwin'?'Meta+v':'Control+v');await wait(()=>fs.existsSync(path.join(remote,'ui-target','.hidden')));
+ assert.equal(menuQueries().length,beforePaste+1,'Paste verifies the current source and target again');
+ assert.equal(menuEvents('clipboardStatus').length,0,'Menu checks must not trigger the workbench event path');
+ assert.equal(menuEvents('pasteEntries').length,1,'Only actual paste creates a selection');
+ await sidebar.getByRole('status').filter({hasText:'文件任务完成'}).waitFor();
  await locate(path.join(remote,'ui-target','.hidden'));await sidebar.getByRole('tree').press('F2');
  await sidebar.getByRole('status').filter({hasText:'不支持'}).waitFor();assert(fs.existsSync(path.join(remote,'ui-target','.hidden')));assert.equal(await sidebar.getByRole('dialog').count(),0);
  // Pointer gestures remain inside the file surface; Ctrl/Option requests a copy.
- await sidebar.getByRole('status').filter({hasText:'文件任务完成'}).waitFor();
  await tasksIdle();fs.writeFileSync(path.join(remote,'drag-source.txt'),'pointer transfer');await locate(remote);await sidebar.getByRole('button',{name:'刷新选中目录',exact:true}).click();await row('drag-source.txt').waitFor();await tasksIdle();
  await sidebar.locator('.transfer-panel').evaluate(el=>el.open=false);
  const pointerDrag=async(source,target,copy=false)=>{await tasksIdle();await sidebar.locator('.transfer-panel').evaluate(el=>el.open=false);await source.scrollIntoViewIfNeeded();const a=await source.boundingBox();const modifier=process.platform==='darwin'?'Alt':'Control';if(copy)await main.keyboard.down(modifier);await main.mouse.move(a.x+a.width/2,a.y+a.height/2);await main.mouse.down();await main.mouse.move(a.x+a.width/2+10,a.y+a.height/2,{steps:2});await target.scrollIntoViewIfNeeded();await target.evaluate(el=>{const tree=el.closest('.file-tree');tree.scrollTop=Math.max(0,el.offsetTop-tree.offsetTop-tree.clientHeight/2);});const b=await target.boundingBox();await main.mouse.move(b.x+b.width/2,b.y+b.height/2,{steps:6});await main.mouse.up();if(copy)await main.keyboard.up(modifier);};
@@ -130,15 +186,22 @@ try{
  await wait(()=>fs.existsSync(path.join(remote,'drag-source.txt'))&&fs.existsSync(path.join(remote,'ui-target','drag-source.txt')));
  await sidebar.getByRole('status').filter({hasText:'文件任务完成'}).waitFor();
  await locate(path.join(remote,'ui-target'));await sidebar.getByRole('tree').press('Delete');await sidebar.getByRole('dialog').getByRole('button',{name:'确定',exact:true}).click();await wait(()=>!fs.existsSync(path.join(remote,'ui-target')));
+ await row('ui-target').waitFor({state:'detached'});
+ await tasksIdle();
+ assert.equal(await sidebar.locator('.transfer-panel > .transfer-error').evaluate(el=>el.hidden),true,'Deleted descendants no longer need a directory refresh');
  await locate(filename);
  await row('设置 file.txt').click();assert.equal(await main.locator('iframe[title^="设置 file.txt"]').count(),0);
  pauseRead=true;await row('设置 file.txt').dblclick();
- let editor=main.frameLocator('iframe[title^="设置 file.txt"]');let text=editorDocument(editor);await editor.locator('.code-editor').waitFor({state:'attached'});await wait(()=>typeof readRelease==='function');
- assert.equal(await editor.locator('.code-editor').getAttribute('data-ready'),'false');
- assert.equal(await main.locator('iframe[title^="设置 file.txt"]').evaluate(el=>getComputedStyle(el).visibility),'hidden');
+ // The title is projected at ready. A paused initial draft has no ready event yet.
+ await wait(()=>typeof readRelease==='function');
+ const loadingEditor=main.locator('.component-surface[aria-busy="true"] iframe');
+ assert.equal(await loadingEditor.contentFrame().locator('.code-editor').getAttribute('data-ready'),'false');
+ assert.equal(await loadingEditor.evaluate(el=>getComputedStyle(el).visibility),'hidden');
  const loadingSettings=await call('settings_page',{pluginId:'sodeck.files',pageId:'editor'});
  assert.equal(loadingSettings.applications.filter(a=>a.target==='surface').length,0,'Reading a descriptor must not report an editor with applied preferences');
- readRelease();readRelease=undefined;await wait(()=>text.isEnabled());assert.equal(await text.inputValue(),'before\n中文\n');
+ readRelease();readRelease=undefined;
+ let editor=main.frameLocator('iframe[title^="设置 file.txt"]');let text=editorDocument(editor);
+ await wait(()=>text.isEnabled());assert.equal(await text.inputValue(),'before\n中文\n');
  failDraft='draft.append';failMetadata=true;await text.fill('after\n中文\n');await wait(()=>failDraft===undefined);await wait(()=>failMetadata===false);await editor.getByRole('button',{name:'保存',exact:true}).click();await editor.getByRole('status').filter({hasText:'已保存到服务器'}).waitFor();assert.equal(fs.readFileSync(filename,'utf8'),'\uFEFFafter\r\n中文\r\n');
  // Export completion must not discard an outstanding save observation.
  holdNextSave=true;await text.fill('concurrent save and export\n中文\n');await editor.getByRole('button',{name:'保存',exact:true}).click();await wait(()=>saveStatusReads>0);
@@ -216,11 +279,20 @@ try{
  await row('large.bin').click({button:'right'});await sidebar.getByRole('menuitem',{name:'下载',exact:true}).click();
  const replaceDownload=sidebar.locator('.transfer-item').filter({hasText:'等待处理同名 · 下载 · large.bin'}).getByRole('button',{name:'覆盖',exact:true});
  const downloadId=(await replaceDownload.getAttribute('data-control')).slice(0,-'/覆盖'.length);
- await replaceDownload.click();await wait(()=>fs.existsSync(local)&&fs.statSync(local).size===2*1024*1024);assert.deepEqual(fs.readFileSync(local),Buffer.alloc(2*1024*1024,42));
- // File writes finish before both surfaces receive the task's completion notification.
+ await replaceDownload.click();
+ // Wait for the original batch receipt before opening its destination.
+ // Probing the file during replacement races Windows rename and cannot
+ // distinguish a failed commit from a slow transfer.
+ const resultButton=sidebar.locator(`[data-control="${downloadId}/查看结果"]`);
+ await resultButton.waitFor({state:'attached'});
+ const finished=await resultButton.evaluate(node=>node.closest('.transfer-item').textContent);
+ assert.match(finished,/完成 · 下载 · large\.bin/);
+ assert.deepEqual(fs.readFileSync(local),Buffer.alloc(2*1024*1024,42));
  await tasksIdle();await editor.locator(`[data-control="${downloadId}/查看结果"]`).waitFor({state:'attached'});
  await editor.getByRole('status').filter({hasText:'下载完成'}).waitFor();
  const [v]=await call('connection',{command:{op:'snapshot'}});await call('connection',{command:{op:'disconnect',context:v.context}});await main.evaluate(()=>window.manager.refresh());assert.equal(await text.inputValue(),'draft survives move\n中文');
+ assert(new Set(taskReads('readTasks').map(r=>r.args.args.surfaceId)).size>=2);
+ assert(!requests.some(r=>r.command==='component_ui'&&['readTasks','readItems'].includes(r.args.args?.event?.action)));
  await editor.getByRole('button',{name:'导出草稿',exact:true}).click();await editor.getByRole('status').filter({hasText:'草稿已导出'}).waitFor();assert.equal(fs.readFileSync(local,'utf8'),'\uFEFFdraft survives move\r\n中文');
  assert.deepEqual(errors,[]);fs.mkdirSync('artifacts/files-ui',{recursive:true});await main.screenshot({path:'artifacts/files-ui/real-files.png'});
  console.log('Actual files UI passed: folder upload/download, conflict apply-all, remote clipboard, create/delete, rejected move/rename, pointer copy, multi-branch tree, pagination, themes/narrow layout, cross-window draft, BOM/CRLF save, save-and-close, conflict, streamed download and offline export');

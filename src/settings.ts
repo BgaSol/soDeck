@@ -23,7 +23,8 @@ export class ComponentSettings {
   private loading = new Map<string, Promise<void>>();
   private host?: HTMLElement;
   private active = "";
-  private catalogPending = false;
+  private catalogPending?: Promise<void>;
+  private catalogStale = true;
   private disposed = false;
   private catalogError = "";
   private applications = new Map<string, Map<string, string>>();
@@ -32,7 +33,7 @@ export class ComponentSettings {
     for(const d of this.drafts.values())if(d.snapshot.sourceDeclaration&&d.snapshot.localizations)d.snapshot.declaration=localizeDeclaration(d.snapshot.sourceDeclaration,d.snapshot.localizations,locale().language,d.snapshot.pageId);
     const draft=this.drafts.get(this.selected);if(draft&&this.host)this.paint(draft);this.render();
   }));
-  constructor(private render: () => void) {}
+  constructor(private render: () => void, private catalogVisible=()=>true) {}
   closeDrafts() {return [...this.drafts].filter(([,d])=>d.dirty||d.saving).map(([id,d])=>({id:`settings:${id}`,title:d.snapshot.declaration.title,dirty:d.dirty,busy:d.saving}));}
   async closeInputs(decision:"collect"|"save"|"discard",operationId?:string) {
     if(decision!=="collect"&&[...this.drafts.values()].some(d=>d.saving))throw new Error(t("settings.settings.are.being.saved.wait.for.the.result",{},"设置正在保存，请等待原保存结果后返回处理"));
@@ -43,23 +44,33 @@ export class ComponentSettings {
     if(decision==="discard")for(const d of this.drafts.values())if(d.dirty){d.values=copy(d.snapshot.values);d.dirty=false;d.request=undefined;d.generation++;d.error="";}
     return this.closeDrafts();
   }
-  async catalog() {
-    if (this.catalogPending || this.disposed) return;
-    this.catalogPending = true;
+  invalidateCatalog() { this.catalogStale=true; }
+  catalog(force=true): Promise<void> {
+    if(force||this.catalogError&&!this.catalogPending)this.invalidateCatalog();
+    if(this.catalogPending)return this.catalogPending;
+    if(!this.catalogStale||this.disposed)return Promise.resolve();
+    this.catalogStale=false;
+    return this.catalogPending=this.readCatalog().finally(()=>{
+      this.catalogPending=undefined;
+      if(this.catalogStale && !this.disposed && this.catalogVisible())return this.catalog(false);
+    });
+  }
+  private async readCatalog() {
     try {
       const entries = await invoke<SettingsEntry[]>("settings_catalog");
-      if (this.disposed) return;
-      if (!same(entries, this.entries)) {
+      if (this.disposed || this.catalogStale) return;
+      const recovered=!!this.catalogError;
+      this.catalogError="";
+      if (recovered || !same(entries, this.entries)) {
         const previous=this.entries;this.entries=entries;this.active="";this.render();
         for(const entry of entries){const key=`${entry.pluginId}/${entry.pageId}`;if(entry.available&&this.drafts.has(key)&&previous.find(p=>`${p.pluginId}/${p.pageId}`===key)?.version!==entry.version)void this.read(key);}
       }
-      this.catalogError="";
     }
-    catch (error) { this.catalogError = String(error); }
-    finally { this.catalogPending = false; }
+    catch (error) { if(!this.disposed){this.catalogError = String(error);this.render();} }
   }
   navigation(active = true) {
-    return this.entries.map(p => {
+    const retry=this.catalogError ? `<li>${b("retry-catalog",t("console.read.again",{},"重新读取"),undefined,"console-settings-item",`title="${e(this.catalogError)}"`)}</li>` : "";
+    return retry+this.entries.map(p => {
       const key = `${p.pluginId}/${p.pageId}`, draft = this.drafts.get(key);
       return `<li>${b("component-settings", `<span>${e(p.title)}</span>${draft?.dirty ? ` <span class="settings-draft-dot" title="${ht("settings.unsaved",{},"未保存")}">●</span>` : ""}`, resourceIcon(p.iconUrl,p.icon || "settings"), "console-settings-item", `id="component-nav-${e(key)}" data-id="${e(key)}" title="${e(p.title)}" aria-current="${active && this.selected === key ? "page" : "false"}"`)}</li>`;
     }).join("");

@@ -57,7 +57,7 @@ export interface Snapshot {
   restartRequired: boolean;
   startedWithoutPlugins: boolean;
 }
-export interface NetworkTotal { serverId: string; name?: string; pluginId?: string; sent: string; received: string; sentPerSecond: number; receivedPerSecond: number; quality: string }
+export interface NetworkTotal { serverId: string; name?: string; pluginId?: string; sent: string; received: string; sentPerSecond: number; receivedPerSecond: number; ratePending?: boolean; quality: string }
 export interface NetworkSnapshot { servers: NetworkTotal[]; plugins: NetworkTotal[]; note: string; connections?: import("./connections").ConnectionView[] }
 export interface Update {
   id: string;
@@ -110,6 +110,8 @@ export interface Filter {
 }
 export const core = {
   network: () => invoke<NetworkSnapshot>("network_snapshot"),
+  sample: () => invoke<Pick<NetworkSnapshot,"servers"|"plugins">>("network_sample"),
+  unread: () => invoke<number>("unread_count"),
   snapshot: () => invoke<Snapshot>("snapshot"),
   add: (directory: string) => invoke<string>("add_plugin", { directory }),
   officialPlugins: (refresh = false) => invoke<OfficialCatalog>("official_plugins", { refresh }),

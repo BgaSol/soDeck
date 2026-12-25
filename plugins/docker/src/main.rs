@@ -20,7 +20,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let holder = Arc::new(Mutex::new(None::<runtime::Shared>));
     let log_holder = Arc::new(Mutex::new(None::<Arc<logs::Logs>>));
     let pull_holder = Arc::new(Mutex::new(None::<Arc<pulls::Pulls>>));
-    sodeck_plugin_client::run(move |client, callback| {
+    let threads = Arc::new(Mutex::new(Vec::new()));
+    let workers = threads.clone();
+    let result = sodeck_plugin_client::run(move |client, callback| {
         let (method, p) = callback.into_parts();
         if method == "initialize" {
             let directory = p["dataDirectory"].as_str().ok_or(localization::t(
@@ -35,9 +37,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }))?;
             apply_settings(&mut state, &settings["values"])?;
             let app = Arc::new(Mutex::new(state));
-            runtime::start(app.clone(), client.clone());
-            *pull_holder.lock().unwrap() = Some(pulls::Pulls::new(app.clone(), client.clone()));
-            *log_holder.lock().unwrap() = Some(logs::Logs::new(client.clone(), app.clone()));
+            workers
+                .lock()
+                .unwrap()
+                .push(runtime::start(app.clone(), client.clone()));
+            *pull_holder.lock().unwrap() =
+                Some(pulls::Pulls::new(app.clone(), client.clone(), &workers));
+            *log_holder.lock().unwrap() = Some(logs::Logs::new(
+                client.clone(),
+                app.clone(),
+                workers.clone(),
+            ));
             *holder.lock().unwrap() = Some(app);
             return Ok(json!({}));
         }
@@ -49,7 +59,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ))?;
         if method == "settings.changed" {
             let mut a = app.lock().unwrap();
-            a.language = client.locale().language;
             a.language = client.locale().language;
             if p["pageId"] != "display" {
                 return Err(localization::t(
@@ -72,9 +81,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if revision > a.settings_revision {
                 apply_settings(&mut a, &p["values"])?;
                 a.settings_revision = revision;
-                for v in a.views.values_mut() {
-                    v.revision += 1;
-                }
             }
             return Ok(json!({"accepted":true,"revision":revision.to_string()}));
         }
@@ -85,13 +91,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "缺少 viewId",
         ))?;
         if method == "ui.getView" && p["data"].get("read").is_some() {
+            let query = &p["data"]["read"];
+            let observe = p["data"]["observe"] == true;
+            {
+                let mut a = app.lock().unwrap();
+                let v = a.views.get(id).ok_or("view closed")?;
+                if p["context"] != v.context {
+                    return Err("staleContext".into());
+                }
+                if v.kind == "browser" {
+                    let value = a.browser_read(id, query)?;
+                    let data =
+                        a.read_result(client, id, value, query["action"] == "snapshot", observe)?;
+                    return Ok(json!({"data":data}));
+                }
+            }
             let logs = log_holder.lock().unwrap().clone().ok_or(localization::t(
                 client,
                 "backend.log.service.is.not.ready",
                 json!({}),
                 "日志服务未就绪",
             ))?;
-            let value = logs.read(id, &p["data"]["read"])?;
+            let value = logs.read(id, &p["context"], query, observe)?;
             return Ok(json!({"data":value}));
         }
         if method == "ui.disposeView" || method == "ui.endConnection" {
@@ -208,10 +229,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .map_err(Into::into);
         }
         let mut a = app.lock().unwrap();
+        if method != "ui.getView" {
+            a.wake();
+        }
         if method == "ui.endConnection" {
             if let Some(v) = a.views.get_mut(id) {
                 v.cancelled = true;
                 v.frozen = true;
+                v.observer = Default::default();
                 v.refresh.cancel();
                 v.clear_commands();
                 v.target = None;
@@ -243,6 +268,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         v.endpoint.clear();
                     }
                     v.data["engine"] = Value::Null;
+                    v.observer = Default::default();
                     v.context = p["context"].clone();
                     v.cancelled = true;
                     v.refresh = Default::default();
@@ -267,7 +293,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         v.data["operation"]["message"] =
                             json!(localization::t(client, "backend.connection.context.changed.operations.are.not.replayed.refresh.the.state", json!({}), "连接上下文改变；操作不会自动重发，请刷新状态"));
                     }
-                    v.revision += 1;
+                    v.changed();
+                    a.wake();
                 }
             }
             "ui.beforeClose" => {
@@ -328,8 +355,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         Ok(response)
-    })
+    });
+    // The transport has drained pending RPCs and woken blocked workers.
+    for worker in std::mem::take(&mut *threads.lock().unwrap()) {
+        let _ = worker.join();
+    }
+    result
 }
+type Workers = Arc<Mutex<Vec<std::thread::JoinHandle<()>>>>;
+
 fn apply_settings(a: &mut runtime::App, values: &Value) -> Result<(), String> {
     let read = |key: &str, default: u64| {
         values[key]
@@ -348,6 +382,6 @@ fn apply_settings(a: &mut runtime::App, values: &Value) -> Result<(), String> {
             "Docker 设置值无效",
         ));
     }
-    a.refresh_seconds = refresh;
+    a.set_refresh_seconds(refresh);
     Ok(())
 }

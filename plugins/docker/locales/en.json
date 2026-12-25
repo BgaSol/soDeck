@@ -135,7 +135,7 @@
   "ui.export.incomplete": "Export incomplete",
   "ui.logs.exported": "Logs exported",
   "ui.display.and.enter.time.in": "Display and enter time in ",
-  "ui.these.logs.need.a.core.with.read.only.page": "These logs need a core with read-only page queries. Upgrade SoDeck and restart",
+  "ui.requiresViewChanges": "This Docker version requires read-only view queries and change notifications. Upgrade SoDeck and restart.",
   "ui.connection.changed.old.logs.are.retained.the.original.engine": "Connection changed. Old logs are retained. The original Engine and container are checked before resuming",
   "ui.logs.are.being.exported.finish.or.cancel.before.moving": "Logs are being exported. Finish or cancel before moving",
   "ui.log.range.request.is.being.submitted.move.the.page": "Log range request is being submitted. Move the page after it finishes",

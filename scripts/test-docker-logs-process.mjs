@@ -17,5 +17,17 @@ try{
   fixture.observe=true;await intent('logs.open',{range:{kind:'latest'}});state=await settled();assert.equal(state.error,null,'transient read failure recovers rather than inventing finished');
   fixture.hold=true;await intent('logs.search',{range:{kind:'recent',seconds:3600},conditions:{query:'missing',levels:[],sources:[],only:true}});await until(status,s=>s.active);await fixture.event({action:'logs.stop'});state=await settled();assert.equal(state.coverage.state,'partial');fixture.hold=false;
   const requests=fixture.calls.length;await fixture.read({op:'status'});await fixture.read({op:'status'});assert.equal(fixture.calls.length,requests,'read-only local queries do not start remote work');
+  // Latest on a stopped container has no live reader. Its metadata deadline
+  // must still notice a restart and re-establish a single follow stream.
+  Object.assign(fixture.inspect.State,{Status:'exited',Running:false,FinishedAt:new Date(fixture.engineNow-1000).toISOString()});
+  await intent('logs.open',{range:{kind:'latest'}});
+  state=await settled();assert.equal(state.source.status,'exited');assert.equal(state.receiving,false);
+  const starts=()=>fixture.calls.filter(c=>c.method==='session.process.start'&&JSON.parse(c.command).includes('--follow')).length;
+  const prior=starts(),observed=await fixture.read({op:'status'},true);
+  Object.assign(fixture.inspect.State,{Status:'running',Running:true,StartedAt:new Date(fixture.engineNow).toISOString(),FinishedAt:'0001-01-01T00:00:00Z'});
+  state=await until(status,s=>s.source?.status==='running'&&s.receiving);
+  assert.equal(starts(),prior+1);
+  await until(async()=>fixture.calls,calls=>calls.some(c=>c.method==='ui.changed'&&BigInt(c.revision)>BigInt(observed.changeRevision)));
+  await fixture.event({action:'logs.stop',all:true});await until(status,s=>!s.loading&&!s.receiving);
   console.log('Actual Docker log session: sparse latest, fixed reading/count, boundary backfill, failed replacement, history search/context, frozen export, transient observation and cancel passed.');
 }finally{await fixture.close();}

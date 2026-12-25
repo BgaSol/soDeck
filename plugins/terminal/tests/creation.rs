@@ -40,10 +40,13 @@ impl Plugin {
         plugin.request(
             "init",
             "initialize",
-            json!({"coreApiVersion":"2.4","coreVersion":"2.0.0","dataDirectory":".","settings":[],"locale":{"preference":"zh-CN","language":"zh-CN","revision":"1"}}),
+            json!({"coreApiVersion":sodeck_plugin_client::API_VERSION,"coreVersion":"2.0.0","dataDirectory":".","settings":[],"locale":{"preference":"zh-CN","language":"zh-CN","revision":"1"}}),
         );
         let initialized = plugin.next();
-        assert_eq!(initialized["result"]["apiVersion"], "2.4");
+        assert_eq!(
+            initialized["result"]["apiVersion"],
+            sodeck_plugin_client::API_VERSION
+        );
         assert_eq!(
             initialized["result"]["commandHandlers"],
             json!(["terminal.open.v1"])

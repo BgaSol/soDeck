@@ -6,14 +6,15 @@ use std::{
     collections::HashMap,
     sync::{Arc, Mutex},
 };
+mod busy;
 mod file_clipboard;
 mod tasks;
+type Views = Arc<Mutex<HashMap<String, View>>>;
 struct View {
     id: String,
-    title: String,
     path: String,
-    dirty: bool,
-    busy: bool,
+    ended: bool,
+    busy: busy::Busy,
     navigation: serde_json::Value,
     context: serde_json::Value,
 }
@@ -45,23 +46,38 @@ fn selection_parameters(
     }
     Ok(value)
 }
+fn can_rebind(previous: &serde_json::Value, next: &serde_json::Value) -> bool {
+    previous["workspaceId"] == next["workspaceId"]
+        && previous["serverId"] == next["serverId"]
+        && next["generation"].as_u64() > previous["generation"].as_u64()
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let views = Mutex::new(HashMap::<String, View>::new());
-    let editors = EditorHost::new("editor");
+    let views = Views::default();
+    let editors = Arc::new(EditorHost::new("editor"));
     let settings = sodeck_plugin_client::settings::SettingsCache::default();
     let clipboard = Mutex::new(serde_json::Value::Null);
     let selections = Mutex::new(HashMap::<String, Selection>::new());
-    let task_manager: Arc<Mutex<Option<Arc<tasks::Tasks>>>> = Arc::new(Mutex::new(None));
-    let task_manager_for_handler = task_manager.clone();
-    sodeck_plugin_client::run(move |client, callback| {
+    let task_manager = Mutex::new(None);
+    let workers = Arc::new(Mutex::new(Vec::new()));
+    let handles = workers.clone();
+    let result = sodeck_plugin_client::run(move |client, callback| {
         let (method, p) = callback.into_parts();
         if method == "initialize" {
             let directory = p["dataDirectory"]
                 .as_str()
                 .map(std::path::PathBuf::from)
                 .unwrap_or_else(|| std::env::temp_dir().join("sodeck-files"));
-            let manager = Arc::new(tasks::Tasks::new(client.clone(), directory)?);
-            *task_manager_for_handler.lock().unwrap() = Some(manager);
+            let (views, editors, host) = (views.clone(), editors.clone(), client.clone());
+            let mut handles = handles.lock().unwrap();
+            if client.is_closed() {
+                return Ok(json!({}));
+            }
+            let manager =
+                tasks::Tasks::new(client.clone(), directory, &mut handles, move |id, tasks| {
+                    busy::sync(&host, &views, &editors, tasks, id);
+                })?;
+            *task_manager.lock().unwrap() = Some(Arc::new(manager));
             return Ok(json!({}));
         }
         if method == "settings.changed" {
@@ -69,23 +85,108 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .changed(&p, &["browser", "editor"])
                 .map_err(Into::into);
         }
-        let tasks =
-            task_manager_for_handler
-                .lock()
-                .unwrap()
-                .clone()
-                .ok_or(crate::localization::text(
-                    client.locale().language,
-                    "tasks.uninitialized",
-                    &json!({}),
-                    "文件任务尚未初始化",
-                ))?;
+        let tasks = task_manager
+            .lock()
+            .unwrap()
+            .clone()
+            .ok_or(crate::localization::text(
+                client.locale().language,
+                "tasks.uninitialized",
+                &json!({}),
+                "文件任务尚未初始化",
+            ))?;
         let view = p["viewId"].as_str().ok_or(crate::localization::text(
             client.locale().language,
             "params.view",
             &json!({}),
             "缺少 viewId",
         ))?;
+        let context = &p["context"];
+        let stale = || {
+            sodeck_plugin_client::RpcError::session(
+                "staleContext",
+                localization::text(
+                    client.locale().language,
+                    "tasks.staleContext",
+                    &json!({}),
+                    "视图或连接已更换",
+                ),
+            )
+        };
+        // Local reads must not wait on the views lock held across task admission,
+        // open a resource, refresh editor facts or rebind a view.
+        if method == "ui.getView" && !p["data"].is_null() {
+            let data = &p["data"];
+            let result = if data["read"]["action"] == "clipboardStatus" {
+                let copied = clipboard.lock().unwrap();
+                if p["viewType"] != "files" || !tasks.tree_bound(view, context) {
+                    return Err(stale());
+                }
+                let consumed = copied["batchId"]
+                    .as_str()
+                    .is_some_and(|id| tasks.succeeded(id));
+                file_clipboard::read_status(
+                    client.locale().language,
+                    data,
+                    &copied,
+                    context,
+                    consumed,
+                )?
+            } else {
+                tasks.read(view, context, data)?
+            };
+            return Ok(json!({"data": result}));
+        }
+        let creating = method == "ui.createView";
+        let closing = matches!(method, "ui.beforeClose" | "ui.save");
+        let is_editor = p["viewType"] == "editor";
+        let needs_open = {
+            let all = views.lock().unwrap();
+            match all.get(view) {
+                Some(v) if v.context == *context => {
+                    if v.ended
+                        && (method == "ui.event"
+                            || (!is_editor && (creating || method == "ui.getView")))
+                    {
+                        return Err(stale());
+                    }
+                    false
+                }
+                Some(v) if creating && !is_editor && can_rebind(&v.context, context) => true,
+                None if creating && context.is_object() => true,
+                None if method == "ui.disposeView" => false,
+                _ => return Err(stale()),
+            }
+        };
+        // Keep the logical view and its single publisher across a refresh.
+        // A retained editor still owns its local draft after connection end.
+        let retire = || {
+            let mut all = views.lock().unwrap();
+            tasks.forget_view(view);
+            selections.lock().unwrap().retain(|_, s| s.view != view);
+            if method == "ui.endConnection" {
+                if let Some(v) = all.get_mut(view) {
+                    v.ended = true;
+                }
+                None
+            } else {
+                all.remove(view)
+            }
+        };
+        if matches!(method, "ui.disposeView" | "ui.endConnection")
+            || (method == "ui.beforeClose" && p["data"]["cancelTasks"] == true)
+        {
+            tasks.cancel_view(view);
+        }
+        if method == "ui.save" && tasks.waiting_conflict(view) {
+            return Err(localization::text(
+                client.locale().language,
+                "tasks.conflictPending",
+                &json!({}),
+                "文件任务正在等待同名处理；请取消关闭并处理冲突，或选择放弃并关闭以取消任务",
+            )
+            .into());
+        }
         if method == "ui.event"
             && p["data"]["action"]
                 .as_str()
@@ -106,25 +207,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "error",
             ]
             .contains(&p["data"]["action"].as_str().unwrap_or(""));
-        if (method == "ui.createView" && p["viewType"] == "editor")
+        if (creating && is_editor)
             || (editors.contains(view) && (method != "ui.event" || editor_event))
         {
-            if method == "ui.disposeView"
-                || method == "ui.endConnection"
-                || (method == "ui.beforeClose" && p["data"]["cancelTasks"] == true)
-            {
-                tasks.cancel_view(view);
-            }
-            if method == "ui.save" && tasks.waiting_conflict(view) {
-                return Err(crate::localization::text(
-                    client.locale().language,
-                    "tasks.conflictPending",
-                    &json!({}),
-                    "文件任务正在等待同名处理；请取消关闭并处理冲突，或选择放弃并关闭以取消任务",
-                )
-                .into());
-            }
-            let mut response = editors.handle(client, &method, &p, |context, path| {
+            let response = editors.handle(client, &method, &p, |context, path| {
                 // Serialize this short check with file-batch acceptance; no SDK RPC holds it.
                 let _business = views.lock().unwrap();
                 if tasks.blocks(context, path) {
@@ -138,73 +224,89 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 } else {
                     Ok(())
                 }
-            })?;
-            if response["metadata"].is_object() {
-                response["metadata"]["busy"] =
-                    json!(response["metadata"]["busy"] == true || tasks.busy(view));
+            });
+            if matches!(method, "ui.disposeView" | "ui.endConnection") {
+                let response = response?;
+                retire();
+                return Ok(response);
             }
-            if method == "ui.createView" {
+            if creating && response.is_ok() {
                 let editor = editors.view(view)?;
-                views.lock().unwrap().insert(
-                    view.into(),
-                    View {
-                        id: editor.id,
-                        title: editor.title,
-                        path: editor.path,
-                        dirty: editor.dirty,
-                        busy: editor.busy,
-                        navigation: serde_json::Value::Null,
-                        context: p["context"].clone(),
-                    },
-                );
+                let mut all = views.lock().unwrap();
+                let v = all.entry(view.into()).or_insert_with(|| View {
+                    id: editor.id,
+                    path: editor.path,
+                    ended: false,
+                    busy: busy::Busy::idle(),
+                    navigation: serde_json::Value::Null,
+                    context: context.clone(),
+                });
+                if !v.ended {
+                    tasks.observe_view(view, context, false);
+                }
             }
-            if method == "ui.endConnection" && !editors.contains(view) {
-                tasks.cancel_view(view);
-                views.lock().unwrap().remove(view);
-                return Ok(json!({}));
-            }
-            if method == "ui.disposeView" {
-                views.lock().unwrap().remove(view);
-            }
-            if ["ui.createView", "ui.getView"].contains(&method) {
-                response["data"]["tasks"] = tasks.snapshot(&p["context"]);
+            busy::sync(client, &views, &editors, &tasks, view);
+            let mut response = response?;
+            if let Some(metadata) = response["metadata"].as_object_mut() {
+                if closing {
+                    metadata.insert(
+                        "busy".into(),
+                        json!(metadata["busy"] == true || tasks.busy(view)),
+                    );
+                } else {
+                    metadata.remove("busy");
+                }
             }
             return Ok(response);
         }
         if method == "ui.disposeView" {
-            tasks.cancel_view(view);
             editors.dispose_source(client, view)?;
-            if let Some(v) = views.lock().unwrap().remove(view) {
-                client.request(api::call::FileClose(api::Resource {
-                    id: v.id.to_string(),
-                }))?;
+            if let Some(v) = retire() {
+                client.request(api::call::FileClose(api::Resource { id: v.id }))?;
             }
             return Ok(json!({}));
         }
-        if method == "ui.createView" && !views.lock().unwrap().contains_key(view) {
+        if method == "ui.endConnection" {
+            retire();
+            return Ok(json!({}));
+        }
+        if needs_open {
             let result = client.request(api::call::FileOpen(api::FileOpen {
                 view_id: view.to_string(),
             }))?;
-            let path = p["params"]["path"].as_str().unwrap_or("").to_string();
-            let title = crate::localization::text(
-                client.locale().language,
-                "plugin.name",
-                &json!({}),
-                "文件",
-            );
-            views.lock().unwrap().entry(view.into()).or_insert(View {
-                id: result.id,
-                title,
-                path,
-                dirty: false,
-                busy: false,
-                navigation: serde_json::Value::Null,
-                context: p["context"].clone(),
-            });
+            let mut all = views.lock().unwrap();
+            if let Some(v) = all.get_mut(view) {
+                if !can_rebind(&v.context, context) {
+                    return Err(stale());
+                }
+                selections.lock().unwrap().retain(|_, s| s.view != view);
+                v.context = context.clone();
+                v.id = result.id;
+                v.ended = false;
+                v.busy.rebind();
+            } else {
+                all.insert(
+                    view.into(),
+                    View {
+                        id: result.id,
+                        ended: false,
+                        path: p["params"]["path"].as_str().unwrap_or("").to_string(),
+                        busy: busy::Busy::idle(),
+                        navigation: serde_json::Value::Null,
+                        context: context.clone(),
+                    },
+                );
+            }
+            tasks.observe_view(view, context, p["viewType"] == "files");
         }
-        let title_message =
-            (!editors.contains(view)).then(|| json!({"key":"titles.files","args":{}}));
+        if creating || method == "ui.getView" || closing {
+            busy::sync(client, &views, &editors, &tasks, view);
+        }
         let mut all = views.lock().unwrap();
+        let v = all
+            .get_mut(view)
+            .filter(|v| v.context == *context)
+            .ok_or_else(stale)?;
         if method == "ui.event"
             && p["data"]["action"]
                 .as_str()
@@ -323,16 +425,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
             }
-            let v = all.get(view).ok_or(crate::localization::text(
-                client.locale().language,
-                "view.missing",
-                &json!({}),
-                "文件视图尚未创建",
-            ))?;
             if p["data"]["action"] == "prepareBatch" {
-                return Ok(
-                    json!({"data":{"closeViews":affected},"metadata":{"title":v.title,"titleMessage":title_message,"dirty":v.dirty,"busy":v.busy||tasks.busy(view)}}),
-                );
+                return Ok(json!({"data":{"closeViews":affected}}));
             }
             if !affected.is_empty() {
                 return Err(crate::localization::text(
@@ -344,32 +438,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .into());
             }
         }
-        let v = all.get_mut(view).ok_or(crate::localization::text(
-            client.locale().language,
-            "view.missing",
-            &json!({}),
-            "文件视图尚未创建",
-        ))?;
-        if editors.contains(view) {
-            let editor = editors.view(view)?;
-            v.dirty = editor.dirty;
-            v.busy = editor.busy;
+        if closing {
+            return Ok(json!({"metadata":{"busy":tasks.busy(view)}}));
         }
-        v.context = p["context"].clone();
-        if ["ui.beforeClose", "ui.save"].contains(&method) {
-            if method == "ui.beforeClose" && p["data"]["cancelTasks"] == true {
-                tasks.cancel_view(view);
-            }
-            if method == "ui.save" && tasks.waiting_conflict(view) {
-                return Err(crate::localization::text(
-                    client.locale().language,
-                    "tasks.conflictPending",
-                    &json!({}),
-                    "文件任务正在等待同名处理；请取消关闭并处理冲突，或选择放弃并关闭以取消任务",
-                )
-                .into());
-            }
-        } else if method == "ui.event" {
+        if method == "ui.event" {
             let d = &p["data"];
             let task_result = match d["action"].as_str() {
                 Some("copyEntries") => {
@@ -403,25 +475,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     *clipboard.lock().unwrap() = json!({"id":d["selectionId"],"roots":copied["roots"],"context":p["context"],"revision":d["revision"],"cut":d["cut"]==true});
                     Some(json!({"copied":true}))
-                }
-                Some("clipboardStatus") => {
-                    let copied = clipboard.lock().unwrap();
-                    let consumed = copied["batchId"]
-                        .as_str()
-                        .is_some_and(|id| tasks.succeeded(id));
-                    Some(file_clipboard::status_localized(
-                        client.locale().language,
-                        &copied,
-                        &p["context"],
-                        &d["revision"],
-                        d["targetPath"].as_str().ok_or(crate::localization::text(
-                            client.locale().language,
-                            "params.pasteTarget",
-                            &json!({}),
-                            "缺少粘贴目标",
-                        ))?,
-                        consumed,
-                    ))
                 }
                 Some("pasteEntries") => {
                     let mut copied = clipboard.lock().unwrap();
@@ -486,17 +539,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
                 Some("startBatch") => {
-                    let mut parameters = selection_parameters(
+                    let parameters = selection_parameters(
                         client.locale().language,
                         &selections.lock().unwrap(),
                         view,
                         &p["context"],
                         &d["parameters"],
                     )?;
-                    if let Some(object) = parameters.as_object_mut() {
-                        object.remove("retryJournal");
-                        object.remove("renewInput");
-                    }
                     let cut = parameters["clipboard"] == true && parameters["kind"] == "move";
                     let result = tasks.start(view, &v.id, p["context"].clone(), parameters)?;
                     if cut {
@@ -504,12 +553,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     Some(result)
                 }
-                Some("readTasks") => Some(
-                    tasks.snapshot_page(&p["context"], d["offset"].as_u64().unwrap_or(0) as usize),
-                ),
                 Some(
-                    "confirmBatch" | "cancelBatch" | "resolveConflict" | "readItems"
-                    | "retryFailed" | "clearBatch",
+                    "confirmBatch" | "cancelBatch" | "resolveConflict" | "retryFailed"
+                    | "clearBatch",
                 ) => {
                     let mut command = d.clone();
                     command["context"] = p["context"].clone();
@@ -519,18 +565,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 _ => None,
             };
             if let Some(result) = task_result {
-                return Ok(
-                    json!({"data":result,"metadata":{"title":v.title,"titleMessage":title_message,"dirty":v.dirty,"busy":v.busy||tasks.busy(view)}}),
-                );
+                drop(all);
+                if matches!(d["action"].as_str(), Some("startBatch" | "retryFailed")) {
+                    busy::sync(client, &views, &editors, &tasks, view);
+                }
+                return Ok(json!({"data":result}));
             }
             match d["action"].as_str() {
                 Some("error") => {
+                    drop(all);
                     serde_json::from_value::<api::Log>(json!({
                         "level":"error", "message":d["message"].as_str().unwrap_or(&crate::localization::text(client.locale().language, "operation.failed", &json!({}), "文件操作失败")),
                         "fields":{"viewId":view}
                     }))
                     .map_err(|_| sodeck_plugin_client::RpcError::invalid(crate::localization::text(client.locale().language, "params.core", &json!({}), "核心请求参数无效")))
                     .and_then(|params| client.request(api::call::Log(params)))?;
+                    return Ok(json!({"data":{}}));
                 }
                 Some("directory") => {
                     v.path = d["path"]
@@ -606,9 +656,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             )
             .into());
         }
-        let busy = v.busy || tasks.busy(view);
-        Ok(
-            json!({"data":{"fileId":v.id,"path":v.path,"navigation":v.navigation,"tasks":tasks.snapshot(&p["context"])},"metadata":{"title":v.title,"titleMessage":title_message,"dirty":v.dirty,"busy":busy}}),
-        )
-    })
+        let title = localization::text(client.locale().language, "plugin.name", &json!({}), "文件");
+        Ok(json!({
+            "data":{"fileId":v.id,"path":v.path,"navigation":v.navigation,"directoryRevision":tasks.directory_revision(context)},
+            "metadata":{"title":title,"titleMessage":{"key":"titles.files","args":{}}}
+        }))
+    });
+    // Pending core requests and decision waits have already been unblocked.
+    let handles = std::mem::take(&mut *workers.lock().unwrap());
+    for worker in handles {
+        let _ = worker.join();
+    }
+    result
 }

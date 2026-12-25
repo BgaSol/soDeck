@@ -1,4 +1,8 @@
 {
+  "page.cancelled": "界面交接已取消",
+  "read.invalid": "无效的隧道查询",
+  "read.stale": "视图或连接已更换",
+  "read.expired": "规则页已过期，请重新读取",
   "time.none": "尚无",
   "state.unknown": "状态待确认",
   "state.starting": "正在启动",
