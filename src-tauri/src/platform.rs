@@ -146,11 +146,46 @@ mod native {
                 return Ok(());
             }
             let error = io::Error::last_os_error();
+            // Darwin excludes zombies when signalling a process group. A leader
+            // retained by WNOWAIT can therefore produce EPERM on a clean exit.
+            #[cfg(target_os = "macos")]
+            if error.raw_os_error() == Some(libc::EPERM) && self.only_exited_leader() {
+                return Ok(());
+            }
             if error.raw_os_error() == Some(libc::ESRCH) {
                 Ok(())
             } else {
                 Err(error)
             }
+        }
+
+        #[cfg(target_os = "macos")]
+        fn only_exited_leader(&self) -> bool {
+            let mut info = std::mem::MaybeUninit::<libc::siginfo_t>::zeroed();
+            // SAFETY: observe our own child without consuming its exit status.
+            let result = unsafe {
+                libc::waitid(
+                    libc::P_PID,
+                    self.pid as libc::id_t,
+                    info.as_mut_ptr(),
+                    libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+                )
+            };
+            if result != 0 || unsafe { info.assume_init() }.si_pid != self.pid {
+                return false;
+            }
+            // Two slots distinguish a lone leader from any larger group.
+            // A failed or empty listing is not proof of successful cleanup.
+            let mut members = [0 as libc::pid_t; 2];
+            // SAFETY: the buffer size is in bytes, the result is a PID count.
+            let count = unsafe {
+                libc::proc_listpgrppids(
+                    self.pid,
+                    members.as_mut_ptr().cast(),
+                    std::mem::size_of_val(&members) as libc::c_int,
+                )
+            };
+            count == 1 && members[0] == self.pid
         }
     }
 }

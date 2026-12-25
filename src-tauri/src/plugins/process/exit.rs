@@ -90,6 +90,23 @@ mod tests {
     use super::*;
     use std::process::Command;
 
+    #[cfg(unix)]
+    #[test]
+    fn exited_group_leader_can_be_cleaned_before_reaping() {
+        let (tx, rx) = mpsc::sync_channel(1);
+        let (child, group) = crate::platform::spawn(
+            std::path::Path::new("/usr/bin/true"),
+            std::path::Path::new("/"),
+        )
+        .unwrap();
+        let mut watch = Watch::start(child, tx);
+        rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        watch.poll().unwrap().unwrap();
+        let cleanup = group.terminate();
+        assert!(watch.reap(Duration::ZERO));
+        cleanup.unwrap();
+    }
+
     #[test]
     fn full_output_queue_cannot_block_process_exit() {
         let (tx, rx) = mpsc::sync_channel(1);
