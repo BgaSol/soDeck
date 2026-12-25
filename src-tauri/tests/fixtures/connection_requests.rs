@@ -47,3 +47,63 @@ async fn external_connection_requests_share_transport_and_keep_original_identity
     let mut rename=configuration_draft(&f,&first_id,first.addr.port());rename["draft"]["name"]=json!("edited");f.change(rename);assert_eq!(call("servers.list",json!({"limit":1,"cursor":paged["nextCursor"]}))["rpcError"]["data"]["code"],"catalogChanged");
     f.core.unload("test.terminal").unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn external_cancel_preserves_only_an_explicit_desktop_join_of_the_same_attempt() {
+    let f = Fixture::new();
+    let origin = SshServer::new().await;
+    let origin_id = f.server("127.0.0.1", origin.addr.port(), json!([]));
+    connected(&f, &origin_id).await;
+    let (_, token, _) = terminal_fixture(&f);
+    let call = |method: &str, params: Value| {
+        f.core.ui_event("main", &token, json!({"rpc":method,"params":params})).unwrap()
+    };
+
+    // A changed host key holds each external retry in its original workspace window.
+    let target = SshServer::new().await;
+    let server_id = f.server("127.0.0.1", target.addr.port(), json!([]));
+    f.core.workspace_state().register("secondary").unwrap();
+    let old = connected_in(&f, &server_id, "secondary").await.context.unwrap();
+    f.core.disconnect_connection("secondary", &old).unwrap();
+    let view = || f.core.connection_views().into_iter().find(|v| v.server_id == server_id).unwrap();
+    until(|| view().state == "disconnected").await;
+    *target.configuration.lock().unwrap() = origin.configuration.lock().unwrap().clone();
+    let profile = call("servers.list", json!({"serverId":server_id}))["servers"][0]["profileToken"].clone();
+    let open = |request: &str| {
+        let result = call("connections.open", json!({"requestId":request,"serverId":server_id,"expectedProfileToken":profile}));
+        result["receipt"]["attemptId"].as_str().unwrap().to_owned()
+    };
+    let cancel = |request: &str| {
+        assert_eq!(call("connections.cancel", json!({"requestId":request}))["receipt"]["state"], "cancelled");
+    };
+
+    let stale = open("observe");
+    until(|| view().question.is_some()).await;
+    cancel("observe");
+    until(|| view().state == "cancelled").await;
+    assert!(f.core.join_connection("main", &server_id, &stale).is_err());
+    assert_eq!(view().attempt_id, stale);
+
+    let retry = open("retry");
+    assert_ne!(retry, stale);
+    until(|| view().question.is_some()).await;
+    assert!(f.core.join_connection("main", &server_id, &stale).is_err());
+    cancel("retry");
+    until(|| view().state == "cancelled").await;
+
+    let attempt_id = open("join");
+    until(|| view().question.is_some()).await;
+    let pending = view();
+    assert_eq!(pending.attempt_id, attempt_id);
+    let Some(Question::HostKey { id, previous_fingerprint: Some(_), .. }) = pending.question else {
+        panic!("expected a changed SSH host key");
+    };
+    f.core.join_connection("main", &server_id, &attempt_id).unwrap();
+    cancel("join");
+    assert!(f.core.connection_question_current("secondary", &attempt_id, &id));
+    f.core.answer_connection("secondary", &attempt_id, &id, Answer::HostKey { accept: true }).unwrap();
+    until(|| view().state == "connected").await;
+    assert_eq!(view().context.unwrap().workspace_id, old.workspace_id);
+    assert_eq!(target.state.auth.load(Ordering::Relaxed), 2);
+    f.core.unload("test.terminal").unwrap();
+}

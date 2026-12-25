@@ -125,7 +125,7 @@ impl client::Handler for Client {
                 );
             }
             client::DisconnectReason::Error(error) => {
-                if let Some(failure) = error.end_failure() {
+                if let Some(failure) = error.transport_failure {
                     self.end.observe(failure, Some(self.index));
                 }
             }
@@ -157,21 +157,20 @@ impl client::Handler for Client {
             })?,
             fingerprint: public.fingerprint(HashAlg::Sha256).to_string(),
         };
-        let previous = self.keys.get(&self.trust_scope)?;
-        if previous
-            .as_ref()
-            .is_some_and(|k| k.public_key == key.public_key)
-        {
+        let Some(pending) = self.keys.check(&self.trust_scope, key)? else {
             return Ok(true);
-        }
+        };
         let attempt = self.attempt.upgrade().ok_or_else(Error::cancelled)?;
+        // russh currently checks only the initial exchange. Never prompt inside a live session.
         if attempt.view().state != "connecting" {
-            return Err(Error::source(
+            let mut error = Error::source(
                 "hostChanged",
                 "hostRekeyChanged",
                 serde_json::json!({}),
                 "已连接服务器在密钥重协商时更换身份，连接已停止",
-            ));
+            );
+            error.transport_failure = Some(super::Failure::new("hostIdentityChanged"));
+            return Err(error);
         }
         let reply = attempt
             .ask(|id| Question::HostKey {
@@ -179,9 +178,9 @@ impl client::Handler for Client {
                 node_index: self.index,
                 name: self.name.clone(),
                 endpoint: self.endpoint.clone(),
-                algorithm: key.algorithm.clone(),
-                fingerprint: key.fingerprint.clone(),
-                previous_fingerprint: previous.as_ref().map(|k| k.fingerprint.clone()),
+                algorithm: pending.key.algorithm.clone(),
+                fingerprint: pending.key.fingerprint.clone(),
+                previous_fingerprint: pending.previous.as_ref().map(|k| k.fingerprint.clone()),
             })
             .await?;
         if !matches!(reply, Answer::HostKey { accept: true }) {
@@ -195,11 +194,7 @@ impl client::Handler for Client {
         if attempt.cancel.is_cancelled() {
             return Err(Error::cancelled());
         }
-        self.keys.save(
-            &self.trust_scope,
-            key,
-            previous.as_ref().map(|k| k.public_key.as_str()),
-        )?;
+        pending.confirm()?;
         Ok(true)
     }
 }

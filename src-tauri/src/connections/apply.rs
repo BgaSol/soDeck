@@ -447,7 +447,7 @@ impl AppCore {
                 &window,
                 &target.server_id,
                 None,
-                target.context.as_ref(),
+                target.context.as_ref().map(super::Expected::Workspace),
                 Some(id),
             );
             let attempt = match start {

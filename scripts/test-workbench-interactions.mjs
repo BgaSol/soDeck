@@ -1452,7 +1452,7 @@ test('directory menu remains cancellable after title clicks and all-disabled ref
       assert.equal(await page.evaluate(()=>document.activeElement.outerHTML),expected,key+' follows the source native tab sequence');
     }
     await page.evaluate(async()=>{directoryReadFails=false;await directoryManager.start();});await openDirectoryMenu(page,'A');
-    await page.evaluate(()=>directoryManager.setConnections([{serverId:'A',attemptId:'attempt',state:'connecting',question:null}]));
+    await page.evaluate(()=>directoryManager.setConnections([{serverId:'A',attemptId:'attempt',windowId:'main',state:'connecting',question:null}]));
     await directoryMenu(page).locator('[data-menu-action="cancel-attempt"]').click();assert.deepEqual(await page.evaluate(()=>directoryCalls),[['cancel','attempt']]);
   }finally{await page.close();}
 });

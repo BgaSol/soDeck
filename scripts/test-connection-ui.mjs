@@ -1,5 +1,6 @@
 import {fixtureBinary} from './cargo-fixture.mjs';
 import {testConnectionEndUi} from './test-connection-end-ui.mjs';
+import {testConnectionPromptsUi} from './test-connection-prompts-ui.mjs';
 // Real DOM -> actual core: credential saving choice, progress, cancellation and retry.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
@@ -25,11 +26,11 @@ await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
 const vite = await createServer({ server: { host: "127.0.0.1", port: 0 } }); await vite.listen(); const url = vite.resolvedUrls.local[0];
 const browser = await chromium.launch({ headless: true }); const page = await browser.newPage({ viewport: { width: 1100, height: 720 } });
 const errors = []; page.on("pageerror", error => errors.push(String(error)));
-const credentialAnswers = [], starts = [];let clipboard='';
+const credentialAnswers = [], starts = [], joins = [];
 await page.exposeBinding("testInvoke", (_, command, args) => {
-  if(command==='clipboard_text'){clipboard=args.text;return null;}
   if (command === "connection" && args?.command?.answer?.kind === "credentials") credentialAnswers.push(args.command.answer);
   if (command === "connection" && args?.command?.op === "start") starts.push(args.command.serverId);
+  if (command === "connection" && args?.command?.op === "join") joins.push(args.command);
   return call(command, args);
 });
 await page.addInitScript(() => { window.__TAURI_INTERNALS__ = { invoke: (command, args) => window.testInvoke(command, args) }; });
@@ -67,8 +68,11 @@ try {
   assert(await picker.getByRole('button',{name:/隔离测试服务器/}).isDisabled());
   await page.evaluate(id=>Promise.all([window.connections.connect(id),window.connections.connect(id)]),saved.selectedId);
   assert.equal(starts.length,1);await page.keyboard.press('Escape');
+  const pending = (await call("connection", {command: {op: "snapshot"}}))[0];
+  const beforeJoin = joins.length;
   await serverRow.locator(".node-endpoint").dblclick({ delay: 100 });
   await page.evaluate(() => window.connections.refresh());
+  assert.deepEqual(joins.slice(beforeJoin), [{op: "join", serverId: saved.selectedId, attemptId: pending.attemptId}]);
   assert.equal(starts.length, 1, "Double clicking a connecting server reuses its attempt");
   assert.equal(sockets.size, 1);
   await page.screenshot({ path: "artifacts/connection-ui/progress.png" });
@@ -118,12 +122,8 @@ try {
   assert.equal(starts.length, previousStarts + 1, "An unselected row connects on the first double click at 720px");
   await page.keyboard.press("Escape"); await settle(v => v[0]?.state === "cancelled");
   await dialog.waitFor({ state: "hidden" }); assert.deepEqual(errors, []);
-  await page.evaluate(()=>{const view={attemptId:'fingerprint-review',question:{kind:'hostKey',id:'fingerprint-review',nodeIndex:1,name:'跳板',endpoint:'example:22',algorithm:'ssh-ed25519',fingerprint:'SHA256:new-test-key',previousFingerprint:'SHA256:old-test-key'}};window.connections.views=[view];return window.connections.prompt(view);});
-  const keyDialog=page.getByRole('dialog',{name:'SSH 主机密钥已变化',exact:true});
-  await keyDialog.getByRole('button',{name:'复制原指纹',exact:true}).click();assert.equal(clipboard,'SHA256:old-test-key');
-  await keyDialog.getByRole('button',{name:'复制新指纹',exact:true}).focus();await page.keyboard.press('Enter');assert.equal(clipboard,'SHA256:new-test-key');
-  assert(await keyDialog.getByRole('button',{name:'更新指纹并继续',exact:true}).isEnabled(),'Copying does not submit trust');
-  await page.evaluate(()=>window.connections.closePrompt());
+  const promptsPage = await browser.newPage({ viewport: { width: 720, height: 480 }, reducedMotion: "reduce" });
+  try { await testConnectionPromptsUi(promptsPage, url); } finally { await promptsPage.close(); }
   const endPage=await browser.newPage({viewport:{width:1100,height:720}});
   try{await testConnectionEndUi(endPage,url);}finally{await endPage.close();}
   console.log("Connection UI: catalog single/double click at 1100px and 720px, proxy exclusion, picker, credentials, busy deduplication, progress, cancellation, actual failure, retry, Escape and redaction; no empty workspace or page errors.");

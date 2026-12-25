@@ -1,5 +1,5 @@
 //! Evidence belongs to the original connection, never to a later retry or a plugin resource.
-use super::{localization, Error};
+use super::localization;
 use crate::{
     core::now, localization::Language, servers::connection_profile::Profile, workspaces::Context,
 };
@@ -358,15 +358,6 @@ impl DisconnectionRecord {
         bounded(&format!("SoDeck connection diagnostic v1\nCore: {version}\nTarget: {} ({})\nDetected: {timestamp}\nReason: {} ({})\n{}\n{}\nDetected peer: {}\nContext: {}\nReason details: {}\nEvidence: {}\nOmitted evidence: {}\nOmitted route nodes: {}\nRoute: {path}",
             self.target.name, self.target.endpoint, self.summary, self.reason.code, self.explanation, self.hint,
             serde_json::to_string(&self.detected_node).unwrap(),serde_json::to_string(&self.context).unwrap(),serde_json::to_string(&self.reason).unwrap(), serde_json::to_string(&self.evidence).unwrap(),self.omitted_evidence,self.omitted_nodes), 8 * 1024, true)
-    }
-}
-
-impl Error {
-    pub(super) fn end_failure(&self) -> Option<Failure> {
-        if self.code == "hostChanged" {
-            return Some(Failure::new("hostIdentityChanged"));
-        }
-        self.transport_failure.clone()
     }
 }
 

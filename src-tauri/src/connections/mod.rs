@@ -260,8 +260,19 @@ impl Attempt {
             .clone()
             .filter(|s| !s.is_closed())
     }
+    fn awaiting_reply(&self, state: &State) -> bool {
+        !self.cancel.is_cancelled() && state.view.state == "connecting" && state.reply.is_some()
+    }
     pub(crate) fn view(&self) -> View {
-        let mut v = self.state.lock().unwrap().view.clone();
+        let mut v = {
+            let state = self.state.lock().unwrap();
+            let mut view = state.view.clone();
+            // ask() may still be waiting to resume after the one-shot reply was taken.
+            if !self.awaiting_reply(&state) {
+                view.question = None;
+            }
+            view
+        };
         (v.sent_bytes, v.received_bytes) = self.counters.totals();
         v
     }
@@ -528,6 +539,12 @@ impl Drop for Connections {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Expected<'a> {
+    Workspace(&'a Context),
+    Attempt(&'a str),
+}
+
 impl AppCore {
     pub fn connection_question_current(&self, window: &str, attempt: &str, question: &str) -> bool {
         self.connection_views().iter().any(|v| {
@@ -656,20 +673,36 @@ impl AppCore {
         self.select_connection(window, server, None, None, None)
             .map_err(|e| e.localized(self.locale().language).message)
     }
+    pub fn join_connection(
+        self: &Arc<Self>,
+        window: &str,
+        server: &str,
+        attempt: &str,
+    ) -> Result<(), String> {
+        self.select_connection(window, server, None, Some(Expected::Attempt(attempt)), None)
+            .map(|_| ())
+            .map_err(|e| e.localized(self.locale().language).message)
+    }
     pub fn reconnect_connection(
         self: &Arc<Self>,
         window: &str,
         context: &Context,
     ) -> Result<View, String> {
-        self.select_connection(window, &context.server_id, None, Some(context), None)
-            .map_err(|e| e.localized(self.locale().language).message)
+        self.select_connection(
+            window,
+            &context.server_id,
+            None,
+            Some(Expected::Workspace(context)),
+            None,
+        )
+        .map_err(|e| e.localized(self.locale().language).message)
     }
     fn select_connection(
         self: &Arc<Self>,
         window: &str,
         server: &str,
         external: Option<(RequestKey, OpenInput, Arc<crate::plugins::Instance>)>,
-        expected: Option<&Context>,
+        expected: Option<Expected<'_>>,
         apply_operation: Option<&str>,
     ) -> Result<View, Error> {
         if self.is_closing() {
@@ -706,7 +739,7 @@ impl AppCore {
                 "连接配置正在应用，请等待原操作完成",
             ));
         }
-        if let Some(context) = expected {
+        if let Some(Expected::Workspace(context)) = expected {
             let state = self.workspace_state();
             let valid = if apply_operation.is_some() {
                 state.validate_identity(context)
@@ -780,44 +813,60 @@ impl AppCore {
                 "窗口正在关闭",
             ));
         }
-        if let Some(a) = registry.attempt(server).cloned() {
-            if !a.done.is_cancelled() {
-                if a.cancel.is_cancelled() {
+        let active = registry
+            .attempt(server)
+            .filter(|a| !a.done.is_cancelled())
+            .cloned();
+        // A late desktop join may only retain the exact attempt selected by the user.
+        if let Some(Expected::Attempt(id)) = expected {
+            if active
+                .as_ref()
+                .is_none_or(|a| a.state.lock().unwrap().view.attempt_id != id)
+            {
+                return Err(Error::source(
+                    "attemptExpired",
+                    "attemptExpired",
+                    serde_json::json!({}),
+                    "连接尝试已失效",
+                ));
+            }
+        }
+        if let Some(a) = active {
+            if a.cancel.is_cancelled() {
+                return Err(Error::source(
+                    "resourceBusy",
+                    "resourceBusy",
+                    serde_json::json!({}),
+                    "原连接正在收尾",
+                ));
+            }
+            let view = a.view();
+            if let Some((key, input, _)) = external {
+                if view.state == "connected" && a.route_identity != profile.route_identity() {
                     return Err(Error::source(
-                        "resourceBusy",
-                        "resourceBusy",
+                        "existingSessionMismatch",
+                        "existingSessionMismatch",
                         serde_json::json!({}),
-                        "原连接正在收尾",
+                        "在用会话的地址、账号或路线与保存资料不同",
                     ));
                 }
-                let view = a.view();
-                if let Some((key, input, _)) = external {
-                    if view.state == "connected" && a.route_identity != profile.route_identity() {
-                        return Err(Error::source(
-                            "existingSessionMismatch",
-                            "existingSessionMismatch",
-                            serde_json::json!({}),
-                            "在用会话的地址、账号或路线与保存资料不同",
-                        ));
-                    }
-                    registry.opens.insert(
-                        key,
-                        OpenRequest {
-                            input: Some(input),
-                            binding: if let Some(context) = view.context.clone() {
-                                Binding::Accepted { context }
-                            } else {
-                                Binding::Attached {
-                                    attempt_id: view.attempt_id.clone(),
-                                }
-                            },
+                registry.opens.insert(
+                    key,
+                    OpenRequest {
+                        input: Some(input),
+                        binding: if let Some(context) = view.context.clone() {
+                            Binding::Accepted { context }
+                        } else {
+                            Binding::Attached {
+                                attempt_id: view.attempt_id.clone(),
+                            }
                         },
-                    );
-                } else {
-                    a.state.lock().unwrap().desktop_requested = true;
-                }
-                return Ok(view);
+                    },
+                );
+            } else {
+                a.state.lock().unwrap().desktop_requested = true;
             }
+            return Ok(view);
         }
         if registry
             .attempts()
@@ -849,7 +898,7 @@ impl AppCore {
         let w = &workbench.workspaces;
         // Keep the expected identity check in the same critical section as the retry snapshot.
         // A workspace can close between the earlier duplicate-attempt check and this lock.
-        if let Some(context) = expected {
+        if let Some(Expected::Workspace(context)) = expected {
             let valid = if apply_operation.is_some() {
                 w.validate_identity(context)
             } else {
@@ -977,17 +1026,19 @@ impl AppCore {
                 )
             })?;
         let mut s = a.state.lock().unwrap();
-        if a.cancel.is_cancelled()
-            || s.view.state != "connecting"
-            || a.source_window != window
-            || s.view.question.as_ref().is_none_or(|q| q.id() != question)
-        {
-            return Err(localization::text(
+        let expired = || {
+            localization::text(
                 self.locale().language,
                 "questionExpired",
                 &serde_json::json!({}),
                 "连接问题已失效",
-            ));
+            )
+        };
+        if !a.awaiting_reply(&s)
+            || a.source_window != window
+            || s.view.question.as_ref().is_none_or(|q| q.id() != question)
+        {
+            return Err(expired());
         }
         let matches = matches!(
             (&s.view.question, &answer),
@@ -1025,23 +1076,9 @@ impl AppCore {
         }
         s.reply
             .take()
-            .ok_or_else(|| {
-                localization::text(
-                    self.locale().language,
-                    "questionAnswered",
-                    &serde_json::json!({}),
-                    "该问题已回复",
-                )
-            })?
+            .ok_or_else(expired)?
             .send(answer)
-            .map_err(|_| {
-                localization::text(
-                    self.locale().language,
-                    "questionExpired",
-                    &serde_json::json!({}),
-                    "连接问题已失效",
-                )
-            })
+            .map_err(|_| expired())
     }
     pub fn cancel_connection(&self, window: &str, attempt: &str) -> Result<(), String> {
         let registry = self.connections.registry.lock().unwrap();
@@ -1089,9 +1126,8 @@ impl AppCore {
 #[cfg(test)]
 mod cancellation_tests {
     use super::*;
-    #[tokio::test]
-    async fn cancelled_socket_error_in_same_poll_keeps_cancelled_outcome() {
-        let a = Attempt {
+    fn attempt() -> Attempt {
+        Attempt {
             record_ids: vec![],
             apply_operation: None,
             state: Mutex::new(State {
@@ -1139,7 +1175,36 @@ mod cancellation_tests {
                 nodes: vec![],
                 omitted_nodes: 0,
             },
-        };
+        }
+    }
+
+    #[tokio::test]
+    async fn snapshots_stop_offering_a_question_before_its_waiter_resumes() {
+        for cancel in [false, true] {
+            let a = attempt();
+            let mut waiting = std::pin::pin!(a.ask(|id| Question::TargetChange {
+                id,
+                previous_endpoint: "old".into(),
+                endpoint: "new".into(),
+            }));
+            let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+            assert!(waiting.as_mut().poll(&mut cx).is_pending());
+            assert!(a.view().question.is_some());
+            if cancel {
+                a.request_stop(StopIntent::Attempt);
+            } else {
+                let reply = a.state.lock().unwrap().reply.take().unwrap();
+                assert!(reply.send(Answer::TargetChange { accept: true }).is_ok());
+            }
+            assert!(a.view().question.is_none());
+            assert_eq!(waiting.await.is_err(), cancel);
+            assert!(a.state.lock().unwrap().question_clock.is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn cancelled_socket_error_in_same_poll_keeps_cancelled_outcome() {
+        let a = attempt();
         let result = a
             .wait("sshHandshake", 0, async {
                 // Models the socket waking with ConnectionAborted while its enclosing

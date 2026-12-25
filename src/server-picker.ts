@@ -2,6 +2,7 @@ import {withLanguageUpdate} from './dom-update';
 import {t,ht,subscribeLocale,locale} from './localization.ts';
 import { address, serverApi, type Catalog } from "./server-api";
 import type { ConnectionView } from "./connections";
+import { connectionSummary, questionStatus } from "./connection-presentation";
 import { escape as e } from "./ui";
 import { attachMenuPosition, type MenuPosition } from "./menu-position.js";
 
@@ -17,7 +18,7 @@ export class ServerPicker {
   private error = "";
   private generation = 0;
   private positioner?: MenuPosition;
-  constructor(private anchor: HTMLButtonElement, private connect: (id: string) => Promise<void>, private notify: (text: string) => void) {
+  constructor(private anchor: HTMLButtonElement, private connect: (id: string) => Promise<void>, private notify: (text: string) => void, private windowId = 'main') {
     this.node.className = "server-picker sd-menu";
     this.node.id = "server-picker";
     this.node.popover = "auto";
@@ -70,8 +71,9 @@ export class ServerPicker {
     this.list.innerHTML = this.error ? `<p role="alert">${e(this.error)}</p><button data-picker-retry>${ht("server.picker.read.again",{},"重新读取")}</button>`
       : this.loading && !this.catalog ? `<p role="status">${ht("server.picker.reading.servers",{},"正在读取服务器…")}</p>` : servers.length ? servers.map(s => {
         const v = this.connections.find(v => v.serverId === s.id), busy = v?.state === "connecting";
-        const status = busy ? v.question ? t("server.picker.awaiting.confirmation",{},"等待确认") : t("server.picker.connecting",{},"正在连接") : v?.state === "connected" ? t("server.picker.open",{},"已打开") : v?.state === "disconnected" ? t("server.picker.disconnected",{},"已断线") : "";
-        return `<button data-server-id="${e(s.id)}" ${busy ? "disabled" : ""} title="${e(`${s.username}@${address(s)} · ${tags(s.tagIds)}`)}"><span class="server-picker-record"><strong>${e(s.name)}</strong><span>${e(s.username)}@${e(address(s))} · ${e(tags(s.tagIds))}</span></span><span class="server-picker-state">${status}</span></button>`;
+        const status = busy ? v.question ? questionStatus(v.question) : t("server.picker.connecting",{},"正在连接") : v?.state === "connected" ? t("server.picker.open",{},"已打开") : v?.state === "disconnected" ? t("server.picker.disconnected",{},"已断线") : "";
+        const title = [`${s.username}@${address(s)}`, tags(s.tagIds), busy && v.question && connectionSummary(v, this.windowId)].filter(Boolean).join(' · ');
+        return `<button data-server-id="${e(s.id)}" ${busy ? "disabled" : ""} title="${e(title)}"><span class="server-picker-record"><strong>${e(s.name)}</strong><span>${e(s.username)}@${e(address(s))} · ${e(tags(s.tagIds))}</span></span><span class="server-picker-state">${e(status)}</span></button>`;
       }).join("") : `<p role="status">${this.catalog?.servers.length ? t("server.picker.no.matching.servers",{},"没有匹配的服务器") : t("server.picker.no.servers.add.one.in.server.management.first",{},"暂无服务器，请先在服务器管理中添加")}</p>`;
     if (focused) (this.list.querySelector<HTMLButtonElement>(`[data-server-id="${CSS.escape(focused)}"]:not(:disabled)`) ?? this.search).focus();
     this.position();

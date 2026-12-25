@@ -2,12 +2,28 @@ import {t,ht,locale} from './localization.ts';
 import { address, canCopySecret, referenced, type Catalog, type Draft, type Endpoint, type Server, type Proxy, type RouteStep, type ChangePreview } from "./server-api";
 import { escape as e, icon } from "./ui";
 import { date } from "./datetime";
-import { connectionSummary, type ConnectionView } from "./connections";
+import type {ConnectionView} from "./connections";
+import {connectionNodeIndex, connectionSummary, questionStatus} from "./connection-presentation";
 import {connectionTree, filterTree, visibleNodes, ancestors, pathKey, type ConnectionTree, type ConnectionNode} from './connection-tree';
 
 import {serverActions, type ServerAction} from './server-actions';
 
 export interface PageState {query:string;tags:string[];selected:string;collapsed:Set<string>;detailOpen:boolean}
+
+function nodeStatus(node:ConnectionNode, view:ConnectionView|undefined, catalog:Catalog) {
+  if (node.kind==='socks5') {
+    const count=referenced(catalog,node.recordId).length;
+    return count?t('server.views.referenced.by.servers',{count,value0:count},'{value0} 台服务器引用'):t('server.views.unused',{},'未使用');
+  }
+  if (!node.target) return t('server.views.path.node',{},'路径节点');
+  if (view?.state==='connected') return t('server.views.connected',{},'已连接');
+  if (view?.state==='connecting') return view.question?questionStatus(view.question):t('server.views.connecting',{},'连接中');
+  if (view?.lastDisconnection||view?.state==='disconnected') return t('connections.disconnected',{},'已断开');
+  if (view?.state==='failed') return t('server.views.connection.failed',{},'连接失败');
+  if (view?.state==='cancelled') return t('server.views.cancelled',{},'已取消');
+  return t('server.views.not.connected',{},'未连接');
+}
+
 export function page(c:Catalog,s:PageState,connections:ConnectionView[]=[],full:ConnectionTree=connectionTree(c),importedTargets:string[]=[],copyingAll=false) {
   const filtered=!!s.query.trim()||s.tags.length>0;
   const tree=filterTree(full,c,{query:s.query,tags:s.tags});
@@ -22,7 +38,7 @@ export function page(c:Catalog,s:PageState,connections:ConnectionView[]=[],full:
     ${c.error?`<div class="error-box" role="alert">${e(c.error)} ${action('recover',t("server.views.restore.previous.backup",{},"从上一份备份恢复"),c.canRecover?'':'disabled')}</div>`:''}
     ${importedTargets.length?`<details class="catalog-import-results"><summary>${ht("server.views.imported.servers.view.imported.entries",{count:(importedTargets.length),value0:(importedTargets.length)},"已导入 {value0} 台服务器 · 查看导入结果")}</summary><div>${importedTargets.map(id=>c.servers.find(s=>s.id===id)).filter((s):s is Server=>!!s).map(s=>action('import-results',e(s.name),`data-id="${e(s.id)}"`)).join('')}</div></details>`:''}<div class="catalog-layout ${s.detailOpen&&selected?'has-detail':''} ${firstUse?'first-use':''}"><section class="catalog-directory">${tags.length?`<div class="catalog-tag-filters" role="group" aria-label="${ht("server.views.server.tag.filters.all.selected.tags.must.match",{},"服务器标签筛选，多个标签需同时满足")}"><span>${ht("server.views.tags",{},"标签")}</span>${action('clear-tags',t("server.views.all",{},"全部"),`data-dom-key="filter:all" aria-pressed="${!s.tags.length}"`)}${tags.map(tag=>action('toggle-tag',e(tag.name),`data-id="${e(tag.id)}" data-filter-tag="${e(tag.id)}" data-dom-key="filter:${e(tag.id)}" aria-pressed="${s.tags.includes(tag.id)}"`)).join('')}${s.tags.length>1?`<small>${ht("server.views.match.all",{},"同时匹配")}</small>`:''}</div>`:''}<div class="catalog-count" role="status">${count}</div>
     <div class="catalog-list" data-scroll="catalog-list"><div class="connection-tree" role="tree" aria-label="${ht("server.views.server.access.routes",{},"服务器访问路线")}"><div class="tree-origin" id="tree-origin" tabindex="0" data-text-menu="custom" aria-haspopup="menu" aria-label="${ht("server.views.local.actions",{},"本机操作")}"><span class="tree-origin-symbol">${icon('network')}</span><strong>${ht("server.views.this.device",{},"本机")}</strong><span>SoDeck</span></div><svg class="tree-lines" aria-hidden="true"></svg>${rows.length?rows.map(node=>{
-      const r=node.record,v=connections.find(v=>v.serverId===node.recordId),refs=referenced(c,node.recordId).length,state=node.kind==='socks5'?(refs?t("server.views.referenced.by.servers",{count:(refs),value0:(refs)},"{value0} 台服务器引用"):t("server.views.unused",{},"未使用")):!node.target?t("server.views.path.node",{},"路径节点"):v?.state==='connected'?t("server.views.connected",{},"已连接"):v?.state==='connecting'?t("server.views.connecting",{},"连接中"):v?.lastDisconnection||v?.state==='disconnected'?t("connections.disconnected",{},"已断开"):v?.state==='failed'?t("server.views.connection.failed",{},"连接失败"):v?.state==='cancelled'?t("server.views.cancelled",{},"已取消"):t("server.views.not.connected",{},"未连接");
+      const r=node.record,v=connections.find(v=>v.serverId===node.recordId),state=nodeStatus(node,v,c);
       const recordTags=r&&'tagIds'in r?r.tagIds.map(id=>c.tags.find(t=>t.id===id)?.name??id):[];
       const endpoint=r?('username'in r?`${r.username}@`:'')+address(r):t("server.views.entry.no.longer.exists",{},"资料已不存在");
       const expanded=filtered||!s.collapsed.has(node.key);
@@ -43,17 +59,18 @@ function details(c:Catalog,node:ConnectionNode,tree:ConnectionTree,connection?:C
   const r=node.record!,target=node.target,server="route"in r?r:null;
   const dependencies=referenced(c,r.id);
   const actions=`<div class="catalog-detail-actions">${serverActions(node,tree,connection,unavailable).filter(a=>a.command.kind!=='new-via').map(a=>commandButton(a,true)).join('')}</div>`;
-  const status=server?(target?connection?connectionSummary(connection):t("server.views.not.connected",{},"未连接"):t("server.views.path.node.ssh.hop.on.this.route",{},"路径节点 · 当前路线的 SSH 中转")):t("server.views.socks5.proxy.2",{value0:(dependencies.length?t("server.views.referenced.by.servers",{count:(dependencies.length),value0:(dependencies.length)},"{value0} 台服务器引用"):t("server.views.not.used.by.any.server",{},"尚未被服务器使用"))},"SOCKS5 代理 · {value0}");
+  const status=server?(target?connection?connectionSummary(connection,'main'):t("server.views.not.connected",{},"未连接"):t("server.views.path.node.ssh.hop.on.this.route",{},"路径节点 · 当前路线的 SSH 中转")):t("server.views.socks5.proxy.2",{value0:(dependencies.length?t("server.views.referenced.by.servers",{count:(dependencies.length),value0:(dependencies.length)},"{value0} 台服务器引用"):t("server.views.not.used.by.any.server",{},"尚未被服务器使用"))},"SOCKS5 代理 · {value0}");
   return `${action("back", t("server.views.back.to.catalog",{},"返回目录"), "", "catalog-back quiet")}<div class="detail-title"><span class="endpoint-symbol">${icon(server ? "server" : "network")}</span><div><h2>${e(r.name)}</h2><p class="hint">${server?`${e(server.username)}@`:''}${e(address(r))}</p></div></div><section class="${server&&target?'connection-card':'catalog-object-actions'}" aria-label="${server&&target?t("server.views.server.connections",{},"服务器连接"):t("server.views.entry.actions",{},"资料操作")}"><p role="status">${e(status)}</p>${target&&connection?.lastDisconnection?`<p class="hint">${ht("connection.end.detected",{},"检测到断开")} · ${e(new Date(connection.lastDisconnection.detectedAt).toLocaleString(locale().language,{hour12:false}))}</p>`:''}${actions}</section>${server ? `<section class="detail-route"><h3>${target?t("server.views.access.path",{},"访问路径"):t("server.views.access.path.saved.in.this.entry",{},"此资料保存的访问路径")} <span class="hint">${server.route.length ? server.route.length + t("server.views.hops",{}," 层中转") : t("server.views.direct.connection",{},"直接连接")}</span></h3>${routePreview(c, server.route, server.host, server.port, server.name, target ? connection : undefined)}</section>` : ""}<dl class="endpoint-fields"><dt>${ht("server.views.address",{},"地址")}</dt><dd>${e(address(r))}</dd>${server ? `<dt>${ht("server.views.username",{},"用户名")}</dt><dd>${e(server.username)}</dd><dt>${ht("server.views.tags",{},"标签")}</dt><dd>${e(server.tagIds.map(id=>c.tags.find(t=>t.id===id)?.name??id).join("、") || t("server.views.no.tags",{},"无标签"))}</dd>` : ""}<dt>${ht("server.views.authentication.2",{},"认证方式")}</dt><dd>${({ password: t("server.views.password",{},"密码"), privateKey: t("server.views.private.key",{},"私钥"), none: t("server.views.no.authentication",{},"无认证"), usernamePassword: t("server.views.username.and.password",{},"用户名和密码") })[r.authentication.type]}</dd>${r.authentication.type === "usernamePassword" ? `<dt>${ht("server.views.proxy.account",{},"代理账号")}</dt><dd>${e(r.authentication.username)}</dd>` : ""}${r.authentication.type === "privateKey" ? `<dt>${ht("server.views.private.key.file",{},"私钥文件")}</dt><dd>${e(r.authentication.privateKeyPath || t("server.views.choose.when.connecting",{},"连接时选择"))}</dd>` : ""}${r.authentication.type !== "none" ? `<dt>${ht("server.views.credential.status",{},"凭据状态")}</dt><dd>${secretState(r)}</dd>` : ""}<dt>${ht("server.views.last.modified",{},"最后修改")}</dt><dd>${e(date(r.updatedAt))}</dd></dl><section class="endpoint-dependencies"><h3>${ht("server.views.servers.referencing.this.entry",{},"引用此资料的服务器 ")}<span class="hint">${dependencies.length}</span></h3>${dependencies.length ? dependencies.map(s => action("locate-target", e(s.name), `data-id="${e(s.id)}"`, "dependency-link")).join("") : `<p class="hint">${ht("server.views.no.references",{},"暂无引用")}</p>`}</section>`;
 }
 function stepRecord(c: Catalog, step: RouteStep) { return step.kind === "ssh" ? c.servers.find(s => s.id === step.serverId) : c.proxies.find(p => p.id === step.proxyId); }
 export function routePreview(c: Catalog, route: RouteStep[], host: string, port: number, name = t("server.views.target.server",{},"目标服务器"), connection?: ConnectionView) {
   const nodes = [...route.map((step, index) => ({ record: stepRecord(c, step), kind: step.kind, index })), { record: { name: name || host || t("server.views.target.server",{},"目标服务器"), host: host || t("server.views.not.entered",{},"待填写"), port }, kind: "target", index: route.length }];
-  const view = connection?.nodeCount === nodes.length && Number.isInteger(connection.nodeIndex) && connection.nodeIndex >= 0 && connection.nodeIndex < nodes.length ? connection : undefined;
+  const nodeIndex = connection ? connectionNodeIndex(connection) : -1;
+  const view = connection?.nodeCount === nodes.length && Number.isInteger(nodeIndex) && nodeIndex >= 0 && nodeIndex < nodes.length ? connection : undefined;
   const stage = view?.error?.stage || view?.stage;
   const preparing = stage === 'preparing' || stage === 'credentials';
   // Tunnel/proxy progress belongs to its source node but travels towards the next node.
-  const activeEdge = view ? Math.min(view.nodeIndex + (stage === 'sshTunnel' || stage === 'socks5' ? 1 : 0), nodes.length - 1) : -1;
+  const activeEdge = view ? Math.min(nodeIndex + (stage === 'sshTunnel' || stage === 'socks5' ? 1 : 0), nodes.length - 1) : -1;
   const edge = (index: number) => {
     const complete = view?.state === 'connected' || (!preparing && (view?.state === 'connecting' || view?.state === 'failed') && index < activeEdge);
     const flow = view?.state === 'connected' || (view?.state === 'connecting' && !view.question && !preparing && stage !== 'privateKey' && index === activeEdge);
@@ -63,9 +80,9 @@ export function routePreview(c: Catalog, route: RouteStep[], host: string, port:
     const previous = index ? stepRecord(c, route[index - 1]) : null;
     const source = previous ? previous.name : t("server.views.this.device",{},"本机");
     const key=pathKey(route.slice(0,index+1).map(step=>[step.kind,step.kind==='ssh'?step.serverId:step.proxyId]));
-    const current = view?.nodeIndex === index && (view.state === 'connecting' || view.state === 'failed');
+    const current = view && nodeIndex === index && (view.state === 'connecting' || view.state === 'failed');
     const state = current ? view.state === 'failed' ? 'failed' : view.question ? 'waiting' : 'active' : '';
-    const label = state === 'failed' ? t("server.views.connection.failed",{},"连接失败") : state === 'waiting' ? t("server.views.awaiting.confirmation",{},"等待确认") : state === 'active' ? t("server.views.connecting",{},"连接中") : '';
+    const label = state === 'failed' ? t("server.views.connection.failed",{},"连接失败") : current && view.question ? questionStatus(view.question) : state === 'active' ? t("server.views.connecting",{},"连接中") : '';
     return `<li${state ? ` class="route-${state}"` : ''}><span class="route-symbol">${icon(kind === "socks5" ? "network" : "server")}</span><div><strong>${kind === "target" ? e(r?.name) : r ? action("locate", e(r.name), `data-id="${e((r as Endpoint).id)}" data-path="${e(key)}"`, "text-button") : t("server.views.entry.no.longer.exists",{},"资料已不存在")}</strong><small>${kind === "ssh" ? "SSH" : kind === "socks5" ? "SOCKS5" : t("server.views.ssh.target",{},"SSH 目标")} · ${r ? e(address(r)) : t("server.views.choose.a.node",{},"请选择节点")}</small><small>${ht("server.views.access.from",{value5:(e(source)),value6:(r?.host === "127.0.0.1" || r?.host === "::1" || r?.host === "localhost" ? t("server.views.loopback.address.of",{value0:(e(source))}," · {value0} 的回环地址") : "")},"从 {value5} 的网络访问{value6}")}</small>${index ? `<small>${ht("server.views.the.previous.hop.resolves.and.accesses.the.address",{},"地址原样交给上一站解析并访问")}</small>` : ""}${label ? `<small class="route-state">${label}</small>` : ''}</div>${index < nodes.length - 1 ? edge(index + 1) : ''}</li>`;
   }).join("")}</ol><p class="hint route-explanation">${ht("server.views.each.hop.uses.only.that.entry.s.address",{value3:(route.length ? t("server.views.each.hop.resolves.the.next.hop.s.address",{},"中转节点负责解析下一站地址。") : "")},"每一步只使用该节点的地址与认证资料，不展开它自己的路径。{value3}")}</p>`;
 }

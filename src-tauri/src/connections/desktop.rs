@@ -13,6 +13,11 @@ pub enum Command {
         expected_context: Option<Context>,
     },
     #[serde(rename_all = "camelCase")]
+    Join {
+        server_id: String,
+        attempt_id: String,
+    },
+    #[serde(rename_all = "camelCase")]
     Cancel {
         attempt_id: String,
     },
@@ -51,6 +56,13 @@ pub async fn connection(
             } else {
                 core.start_connection(&label, &server_id)?.context
             }
+        }
+        Command::Join {
+            server_id,
+            attempt_id,
+        } => {
+            core.join_connection(&label, &server_id, &attempt_id)?;
+            None
         }
         Command::Cancel { attempt_id } => {
             core.cancel_connection(&label, &attempt_id)?;

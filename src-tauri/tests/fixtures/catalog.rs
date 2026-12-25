@@ -428,6 +428,11 @@ fn main() {
                                 .map(|_| ())
                         }
                     }
+                    "join" => core.join_connection(
+                        window,
+                        c["serverId"].as_str().unwrap(),
+                        c["attemptId"].as_str().unwrap(),
+                    ),
                     "cancel" => core.cancel_connection(window, c["attemptId"].as_str().unwrap()),
                     "answer" => core.answer_connection(
                         window,

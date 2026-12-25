@@ -1334,6 +1334,26 @@ async fn reconnect_preserves_workspace_moves_and_rejects_changed_host_before_aut
         auth_rejection_time_initial: Some(Duration::ZERO),
         ..Default::default()
     });
+    let trust_path = f.path.join("ssh-hosts.json");
+    let trusted = std::fs::read(&trust_path).unwrap();
+    let attempt = f.core.start_connection("secondary", &id).unwrap();
+    until(|| {
+        matches!(
+            f.core.connection_views()[0].question,
+            Some(Question::HostKey {
+                previous_fingerprint: Some(_),
+                ..
+            })
+        )
+    })
+    .await;
+    f.core
+        .cancel_connection("secondary", &attempt.attempt_id)
+        .unwrap();
+    until(|| f.core.connection_views()[0].state == "cancelled").await;
+    assert_eq!(std::fs::read(&trust_path).unwrap(), trusted);
+    assert_eq!(target.state.auth.load(Ordering::Relaxed), 2);
+
     f.core.start_connection("secondary", &id).unwrap();
     until(|| f.core.connection_views()[0].question.is_some()).await;
     let v = f.core.connection_views().remove(0);
@@ -1357,16 +1377,110 @@ async fn reconnect_preserves_workspace_moves_and_rejects_changed_host_before_aut
         )
         .unwrap();
     until(|| f.core.connection_views()[0].state == "connected").await;
-    assert_eq!(
-        f.core.connection_views()[0]
-            .context
-            .as_ref()
-            .unwrap()
-            .generation,
-        3
-    );
+    let third = f.core.connection_views().remove(0).context.unwrap();
+    assert_eq!(third.generation, 3);
+    f.core.disconnect_connection("secondary", &third).unwrap();
+    until(|| f.core.connection_views()[0].state == "disconnected").await;
+    f.core.start_connection("secondary", &id).unwrap();
+    until(|| {
+        let v = f.core.connection_views().remove(0);
+        assert!(v.question.is_none(), "updated host must be trusted");
+        assert!(v.state != "failed", "{:?}", v.error);
+        v.state == "connected"
+    })
+    .await;
+    assert_eq!(target.state.auth.load(Ordering::Relaxed), 4);
     f.core.cancel_workspace_connection(&second.workspace_id);
     until(|| target.state.live.load(Ordering::Relaxed) == 0).await;
+}
+
+async fn answer_new_host(f: &Fixture, attempt: &View, index: usize, accept: bool) {
+    let view = || {
+        f.core
+            .connection_views()
+            .into_iter()
+            .find(|v| v.attempt_id == attempt.attempt_id)
+            .unwrap()
+    };
+    until(|| {
+        matches!(view().question, Some(Question::HostKey { node_index, .. }) if node_index == index)
+    })
+    .await;
+    let Some(Question::HostKey {
+        id,
+        previous_fingerprint: None,
+        ..
+    }) = view().question
+    else {
+        panic!("expected a first-time host confirmation");
+    };
+    f.core
+        .answer_connection("main", &attempt.attempt_id, &id, Answer::HostKey { accept })
+        .unwrap();
+    if !accept {
+        until(|| view().state == "failed").await;
+        assert_eq!(view().error.unwrap().code, "hostRejected");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn host_write_failure_blocks_authentication_and_keeps_the_prompt_on_retry() {
+    let f = Fixture::new();
+    let target = SshServer::new().await;
+    let id = f.server("127.0.0.1", target.addr.port(), json!([]));
+    let path = f.path.join("ssh-hosts.json");
+    // Block the atomic replacement after opening the empty store, even when run as root.
+    std::fs::create_dir(&path).unwrap();
+    let attempt = f.core.start_connection("main", &id).unwrap();
+    answer_new_host(&f, &attempt, 0, true).await;
+    until(|| f.core.connection_views()[0].state == "failed").await;
+    let error = f.core.connection_views().remove(0).error.unwrap();
+    assert_eq!(error.code, "hostStorage");
+    assert_eq!(error.stage, "sshHandshake");
+    assert_eq!(target.state.auth.load(Ordering::Relaxed), 0);
+    std::fs::remove_dir(&path).unwrap();
+    let retry = f.core.start_connection("main", &id).unwrap();
+    until(|| {
+        matches!(
+            f.core.connection_views()[0].question,
+            Some(Question::HostKey {
+                previous_fingerprint: None,
+                ..
+            })
+        )
+    })
+    .await;
+    f.core.cancel_connection("main", &retry.attempt_id).unwrap();
+    until(|| f.core.connection_views()[0].state == "cancelled").await;
+    assert!(!path.exists());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn host_trust_is_per_route_and_a_confirmed_jump_survives_target_rejection() {
+    let f = Fixture::new();
+    let jump = SshServer::new().await;
+    let target = SshServer::new().await;
+    let direct = f.server("127.0.0.1", target.addr.port(), json!([]));
+    let jump_id = f.server("127.0.0.1", jump.addr.port(), json!([]));
+    let routed = f.server(
+        "127.0.0.1",
+        target.addr.port(),
+        json!([{"kind":"ssh","id":"","serverId":jump_id}]),
+    );
+    let direct_context = connected(&f, &direct).await.context.unwrap();
+    let attempt = f.core.start_connection("main", &routed).unwrap();
+    answer_new_host(&f, &attempt, 0, false).await;
+    assert!(jump.state.hosts.lock().unwrap().is_empty());
+    let attempt = f.core.start_connection("main", &routed).unwrap();
+    answer_new_host(&f, &attempt, 0, true).await;
+    answer_new_host(&f, &attempt, 1, false).await;
+    let retry = f.core.start_connection("main", &routed).unwrap();
+    answer_new_host(&f, &retry, 1, false).await;
+    assert_eq!(jump.state.auth.load(Ordering::Relaxed), 2);
+    assert_eq!(target.state.auth.load(Ordering::Relaxed), 1);
+    f.core
+        .disconnect_connection("main", &direct_context)
+        .unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
