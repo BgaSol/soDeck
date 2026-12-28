@@ -5,7 +5,9 @@ import {ServerDialogs} from './server-dialogs';
 import {ServerSharing} from './server-sharing';
 import {connectionTree, filterTree, routeTo, targetPath, ancestors, visibleNodes, type ConnectionTree} from './connection-tree';
 import {chooseLocalPath} from "./desktop";
-import { commitTagInput, newDraft, newCopyDraft, newViaDraft, referenced, serverApi, toInput, type Catalog, type Change, type Draft, type ServerApi, type ChangePreview } from "./server-api";
+import type { ObserveConfiguration } from './close';
+import { readWithin, ServerSave, type SaveResult } from './server-save';
+import { address, writeRejection, commitTagInput, newDraft, newCopyDraft, newViaDraft, referenced, serverApi, toInput, type Catalog, type Change, type Draft, type ServerApi, type ChangePreview } from "./server-api";
 import { action, editor, page, type PageState } from "./server-views";
 import { escape as e } from "./ui";
 import { updateDOM } from "./dom-update";
@@ -14,22 +16,26 @@ import {type MenuReference} from './menu-position.js';
 import {serverActions,type ServerCommand,type ConnectionActions} from './server-actions';
 import {ServerMenu,type MenuSource} from './server-menu';
 
-type EditorIntent={kind:'new-server';path?:string}|{kind:'new-proxy';parent?:Frame}|{kind:'edit'|'copy';id:string};
+type EditorIntent={kind:'new-server';path?:string}|{kind:'new-proxy';parent?:EditorFrame}|{kind:'edit'|'copy';id:string};
 interface LocalAction {name:string;id:string;path?:string;index?:string}
 
 
-interface Frame {preview?:ChangePreview;previewKey?:string;previewTimer?:ReturnType<typeof setTimeout>;requestId?:string;refresh?:()=>void;
-  dialog: HTMLDialogElement; kind: "editor" | "confirm";
-  draft?: Draft; initial?: string; proxy?: boolean;
-  revision: number; busy: boolean; error: string;
-  returnFocus?: HTMLElement; returnPath?:string; notice?: string; parent?:Frame;
+interface ConfirmFrame {kind:'confirm'; dialog:HTMLDialogElement; refresh?:()=>void; cancel?:()=>void}
+interface EditorFrame {
+  kind:'editor'; dialog:HTMLDialogElement; draft:Draft; initial:string; proxy:boolean;
+  revision:number; error:string; save?:ServerSave; comparing?:boolean; comparison?:string;
+  preview?:ChangePreview; previewKey?:string; previewTimer?:ReturnType<typeof setTimeout>;
+  returnFocus?:HTMLElement; returnPath?:string; notice?:string; parent?:EditorFrame;
 }
+type Frame=EditorFrame|ConfirmFrame;
 export class ServerManager {
   private stopLocale=subscribeLocale(()=>withLanguageUpdate(()=>{if(this.catalog)this.tree=connectionTree(this.catalog);this.render();for(const f of this.frames){if(f.kind==='editor')this.renderEditor(f);else f.refresh?.();}}));
+  observeConfiguration?:ObserveConfiguration;
+  private refreshingSaved=false;
   onSelection?:()=>void;
   onCatalogReady?:()=>void;
   private connections: ConnectionView[] = [];
-  setConnections(views: ConnectionView[]) { this.connections = views; this.render(); for(const f of this.frames)if(f.draft)this.schedulePreview(f); }
+  setConnections(views: ConnectionView[]) { this.connections = views; this.render(); for(const f of this.frames)if(f.kind==="editor")this.schedulePreview(f); }
   private catalog?: Catalog;
   private tree?:ConnectionTree;
   connectionActions?:ConnectionActions;
@@ -84,10 +90,10 @@ export class ServerManager {
       if (input.id === "catalog-query") { this.state.query = input.value; this.render(); }
     },{signal});
   }
-  async start() {
+  async start(bounded=false) {
     const generation = ++this.generation;
     try {
-      const catalog = await this.api.read();
+      const catalog = await (bounded||this.refreshingSaved?readWithin(this.api.read()):this.api.read());
       if (this.disposed || generation !== this.generation) return false;
       this.acceptCatalog(catalog); this.render(); return !catalog.error;
     } catch (error) {
@@ -99,6 +105,7 @@ export class ServerManager {
     if(catalog.error){this.readError=catalog.error;this.catalog=this.catalog?{...this.catalog,error:catalog.error,canRecover:catalog.canRecover}:catalog;return;}
     if(this.catalog&&catalog.revision<this.catalog.revision)return;
     const previous=this.tree?.index.get(this.state.selected);
+    this.refreshingSaved=false;
     this.catalog=catalog;this.tree=connectionTree(catalog);this.readError='';this.sharing.catalogChanged();
     this.onCatalogReady?.();
     const tree=this.tree!,used=new Set(catalog.servers.flatMap(server=>server.tagIds));
@@ -150,7 +157,7 @@ export class ServerManager {
   }
   private render(motion=false) {
     if (this.disposed) return;
-    updateDOM(this.host, this.catalog ? page({...this.catalog,error:this.readError||this.catalog.error}, this.state, this.connections,this.tree,this.importedTargets,this.copyingAll) : this.readError ? `<div class="error-box" role="alert">${e(this.readError)} ${action("reload", t("servers.retry",{},"重试"))}</div>` : "", motion);
+    updateDOM(this.host, this.catalog ? page({...this.catalog,error:this.refreshingSaved&&this.readError?t('connectionChange.refreshFailed'):this.readError||this.catalog.error}, this.state, this.connections,this.tree,this.importedTargets,this.copyingAll) : this.readError ? `<div class="error-box" role="alert">${e(this.readError)} ${action("reload", t("servers.retry",{},"重试"))}</div>` : "", motion);
     const tree=this.host.querySelector<HTMLElement>('.connection-tree')??undefined;
     if(this.linesTree!==tree){if(this.linesTree)this.linesObserver.unobserve(this.linesTree);this.linesTree=tree;if(tree)this.linesObserver.observe(tree);}
     const route = this.host.querySelector('.catalog-detail .route-preview') ?? undefined;
@@ -160,39 +167,47 @@ export class ServerManager {
   }
   dispose() {this.stopLocale(); this.sharing.dispose();this.menu.dispose();this.linesObserver.disconnect();this.routeObserver.disconnect();this.routeEvents.abort();this.host.classList.add('route-motion-paused');if(this.linesFrame!==undefined)cancelAnimationFrame(this.linesFrame);this.disposed = true; this.generation++; clearTimeout(this.selectionTimer); while(this.frames.length)this.dismiss(this.frames[this.frames.length-1]);this.dialogs.dispose(); }
   private top() { return this.frames.at(-1); }
-  private frame(kind: Frame["kind"]): Frame {
+  private frame(kind:'confirm'):ConfirmFrame;
+  private frame(kind:'editor',draft:Draft,proxy:boolean):EditorFrame;
+  private frame(kind: Frame["kind"],draft?:Draft,proxy=false): Frame {
     this.menu.close('immediate');
     const dialog = this.dialogs.create(kind === "editor" ? t("servers.edit.details",{},"编辑资料") : t("servers.confirm.action",{},"确认操作"), kind === "editor" ? "endpoint-dialog" : "small-dialog", () => {void this.cancel(frame);});
-    const frame: Frame = { dialog, kind, revision: this.catalog!.revision, busy: false, error: "" };
+    const frame: Frame = kind==='confirm'?{dialog,kind}:
+      {dialog,kind,draft:draft!,initial:JSON.stringify(draft),proxy,revision:this.catalog!.revision,error:""};
     dialog.addEventListener("click", event => {
       if (frame !== this.top()) return;
       const button = (event.target as Element).closest<HTMLButtonElement>("[data-server-action]");
       if (button && !button.disabled) void this.handleButton(button).catch(error => this.notify(String(error)));
     });
+    this.frames.push(frame);
+    if(frame.kind==='confirm')return frame;
     dialog.addEventListener("input", event => this.editField(frame, event.target as HTMLInputElement));
     dialog.addEventListener("change", event => this.editField(frame, event.target as HTMLInputElement));
     dialog.addEventListener("keydown", event => {
       const input=event.target as HTMLInputElement;
-      if(input.dataset.field==='tagInput'&&event.key==='Enter'&&!event.isComposing){event.preventDefault();if(frame.draft&&!frame.busy){commitTagInput(frame.draft,this.catalog!);this.renderEditor(frame);}}
+      if(input.dataset.field==='tagInput'&&event.key==='Enter'&&!event.isComposing){event.preventDefault();if(!frame.save){commitTagInput(frame.draft,this.catalog!);this.renderEditor(frame);}}
     });
     dialog.addEventListener("submit", event => { event.preventDefault(); void this.save(frame); });
-    this.frames.push(frame);
     return frame;
   }
   private dismiss(f: Frame) {
     if (f !== this.top()) return;
     this.dialogs.dismiss(f.dialog, false);this.frames.pop();
-    if (f.draft) f.draft.password = "";
+    if(f.kind==='confirm')return;
+    f.save?.stop();
+    f.save=undefined;
+    clearTimeout(f.previewTimer);
+    f.draft.password="";
     if(f.returnPath)this.focusPath(f.returnPath);
     else if (f.returnFocus?.isConnected) f.returnFocus.focus({preventScroll:true});
     else if (f.draft?.copySource) this.host.querySelector<HTMLElement>('.catalog-detail [data-server-action="copy"]')?.focus();
   }
-  private renderEditor(f: Frame) {
-    updateDOM(f.dialog, editor(this.catalog!, f.draft!, !!f.proxy, f.error, f.busy, f.dialog.id, f.notice, f.preview));
+  private renderEditor(f: EditorFrame) {
+    updateDOM(f.dialog, editor(this.catalog!, f.draft, f.proxy, f.error, f.save, f.dialog.id, f.notice, f.preview, f.comparison, f.comparing));
     this.schedulePreview(f);
   }
-  private schedulePreview(f:Frame) {
-    if(f.busy||!f.draft||!this.api.preview||f!==this.top())return;
+  private schedulePreview(f:EditorFrame) {
+    if(f.save||!this.api.preview||f!==this.top())return;
     const change:Change={op:f.proxy?'saveProxy':'saveServer',draft:toInput(f.draft,!!f.proxy)};
     const key=JSON.stringify([f.revision,change,this.connections.map(v=>[v.serverId,v.attemptId,v.state,v.context])]);
     if(f.previewKey===key)return; f.previewKey=key; clearTimeout(f.previewTimer);
@@ -207,16 +222,16 @@ export class ServerManager {
     if(proxy&&!record){draft.port='1080';draft.authType='none';}
     if(!proxy&&!record)draft.tagIds=[...this.state.tags];
     const returnFocus=copy&&!returnPath?this.host.querySelector<HTMLElement>('.catalog-detail [data-server-action="copy"]')??undefined:document.activeElement instanceof HTMLElement?document.activeElement:undefined;
-    this.menu.close('immediate');this.onSelection?.();const f=this.frame('editor');
-    f.proxy=proxy;f.draft=draft;f.returnPath=returnPath;f.returnFocus=returnFocus;
+    this.menu.close('immediate');this.onSelection?.();const f=this.frame('editor',draft,proxy);
+    f.returnPath=returnPath;f.returnFocus=returnFocus;
     if(intent.kind==='new-proxy'&&intent.parent){f.parent=intent.parent;f.revision=intent.parent.revision;}
     if(intent.kind==='new-server'&&intent.path)f.notice=t("servers.access.path.through.is.prefilled.and.can.be",{value0:(this.tree!.index.get(intent.path)!.record!.name)},"已带入经「{value0}」的访问路径，可调整。");
     if(copy)f.dialog.setAttribute('aria-label',t("servers.duplicate.server",{},"复制服务器"));
-    f.initial=JSON.stringify(draft);this.renderEditor(f);this.dialogs.show(f.dialog);
+    this.renderEditor(f);this.dialogs.show(f.dialog);
     const host=f.dialog.querySelector<HTMLInputElement>('[data-field="host"]');host?.focus();if(copy)host?.select();
   }
-  private editField(f: Frame, input: HTMLInputElement) {
-    if (!f.draft || f.busy) return;
+  private editField(f: EditorFrame, input: HTMLInputElement) {
+    if (f.save||f!==this.top()) return;
     const key = input.dataset.field;
     const d = f.draft;
     if (key && key in d) {
@@ -238,7 +253,7 @@ export class ServerManager {
     }
   }
   private dirty(f: Frame) {
-    return !!f.draft && f.initial !== JSON.stringify(f.draft);
+    return f.kind==='editor' && (f.save?.phase==='unknown'||f.initial!==JSON.stringify(f.draft));
   }
   private confirm(title: string|(()=>string), text: string|(()=>string), accept: string|(()=>string) = t("servers.confirm",{},"确定")): Promise<boolean> {
     const f = this.frame("confirm");
@@ -247,6 +262,7 @@ export class ServerManager {
     f.refresh();
     return new Promise(resolve => {
       const finish = (value: boolean) => { this.dismiss(f); resolve(value); };
+      f.cancel=()=>finish(false);
       f.dialog.addEventListener("click", event => {
         const name = (event.target as Element).closest<HTMLElement>("[data-server-action]")?.dataset.serverAction;
         if (name === "confirm-yes") finish(true); else if (name === "confirm-no") finish(false);
@@ -256,13 +272,25 @@ export class ServerManager {
     });
   }
   private async cancel(f: Frame) {
-    if (f.busy || f.kind === "confirm") return;
+    if (f.kind==='confirm'||f.save?.busy||f!==this.top()) return;
+    if(f.save?.phase==='checking'){f.save.stop();f.save=undefined;this.renderEditor(f);}
+    if(f.save?.phase==='unknown'){
+      const save=f.save;
+      const discard=await this.confirm(()=>t('connectionChange.closeUnknown'),()=>t('connectionChange.discardWarning'),()=>t('connectionChange.discardInput'));
+      if(discard&&f.save===save&&save.phase==='unknown')this.dismiss(f);
+      return;
+    }
     if (!this.dirty(f) || await this.confirm(()=>(t("servers.discard.unsaved.changes",{},"放弃未保存的修改？")), ()=>(t("servers.changes.in.this.form.are.unsaved.proxies.saved",{},"当前表单的修改尚未保存。已经单独保存的代理会保留；未保存的标签会随表单丢弃。")), ()=>(t("servers.discard.changes",{},"放弃修改")))) this.dismiss(f);
   }
   setCloseBlocked(blocked:boolean) {if(blocked)this.menu.close('immediate');this.dialogs.block(blocked);}
   async closeInputs(decision:"collect"|"save"|"discard") {
-    if(decision!=="collect"&&(this.busy||this.sharing.submitting||this.frames.some(f=>f.busy)))throw new Error(t("servers.server.details.are.saving.wait.for.the.original",{},"服务器资料正在保存，请等待原操作结束"));
-    const drafts=this.frames.filter(f=>this.dirty(f)||f.busy).map((f,index)=>({id:`server:${index}`,title:t("servers.server.details.form",{},"服务器资料表单"),dirty:this.dirty(f),busy:f.busy}));
+    if(decision!=="collect"&&(this.busy||this.sharing.submitting||this.frames.some(f=>f.kind==='editor'&&f.save?.busy)))throw new Error(t("servers.server.details.are.saving.wait.for.the.original",{},"服务器资料正在保存，请等待原操作结束"));
+    const drafts=this.frames.flatMap((f,index)=>{
+      if(f.kind!=='editor')return [];
+      const dirty=this.dirty(f), busy=!!f.save?.busy;
+      const title=f.save?.phase==='unknown'?t('connectionChange.unknownDraft'):t("servers.server.details.form",{},"服务器资料表单");
+      return dirty||busy?[{id:`server:${index}`,title,dirty,busy}]:[];
+    });
     if(this.sharing.submitting)drafts.push({id:"server:import",title:t("servers.import.server.connections",{},"导入服务器连接"),dirty:false,busy:true});
     if(decision==="save"&&drafts.length)throw new Error(t("servers.save.in.the.server.details.form.then.close",{},"请返回服务器资料表单保存，然后重新关闭"));
     if(decision==="discard"){this.sharing.close();while(this.frames.length)this.dismiss(this.frames[this.frames.length-1]);}
@@ -270,58 +298,117 @@ export class ServerManager {
   }
   private async mutate(change: Change, revision = this.catalog!.revision) {
     this.generation++;
-    const result = await this.api.change(revision, change);
+    const result = await this.api.change(revision, change).catch(reason=>{throw new Error(writeRejection(reason)??t('connectionChange.unknown'));});
     if(!this.disposed){this.acceptCatalog(result.catalog);this.render();}return result.selectedId;
   }
-  private async save(f: Frame) {
-    if (f.busy || f !== this.top()) return;
-    f.error = ""; f.busy = true;
-    try {
-      if (f.kind === "editor") {
-        if(this.readError||this.catalog?.error)throw new Error(this.readError||this.catalog!.error!);
-        const d = f.draft!;
-        if(!f.proxy)commitTagInput(d,this.catalog!);
-        if (d.routed && !f.proxy && !d.route.length) throw new Error(t("servers.add.a.hop.or.choose.a.direct.connection",{},"请添加中转节点，或选择直接连接"));
-        if (d.routed && d.route.some(r => r.kind === "ssh" ? !r.serverId : !r.proxyId)) throw new Error(t("servers.choose.a.saved.entry.for.each.hop",{},"请为每一站选择已保存的资料"));
-        if (!/^\d+$/.test(d.port) || +d.port < 1 || +d.port > 65535) throw new Error(t("servers.port.must.be.between.1.and.65535",{},"端口范围为 1–65535"));
-        this.renderEditor(f);
-        const change:Change={op:f.proxy?'saveProxy':'saveServer',draft:toInput(d,!!f.proxy)};
-        const preview=this.api.preview?await this.api.preview(f.revision,change):undefined;
-        let id:string|null;
-        if(preview?.targets.length){
-          if(JSON.stringify(preview.targets)!==JSON.stringify(f.preview?.targets)){f.preview=preview;f.notice=t('connectionChange.review',{},'连接状态已变化，请检查影响范围后再保存');f.busy=false;this.renderEditor(f);return;}
-          f.requestId??=crypto.randomUUID();
-          let result;
-          try{result=await this.api.apply(f.requestId,f.revision,change,preview.targets);}
-          catch(error){
-            while(!this.disposed){
-              try{const operation=await this.api.applyRequest(f.requestId);if(!operation)throw {confirmedAbsent:true};result={state:'accepted' as const,operation};break;}
-              catch(reason){if(reason&&typeof reason==='object'&&'confirmedAbsent'in reason){f.requestId=undefined;throw error;}f.notice=t('connectionChange.confirming',{},'正在确认原保存结果，请勿重复提交');this.renderEditor(f);await new Promise(resolve=>setTimeout(resolve,500));}
-            }
-          }
-          if(!result)return;
-          if(result.state==='requiresReview'){f.preview=result.preview;f.requestId=undefined;f.notice=t('connectionChange.review',{},'连接状态已变化，请检查影响范围后再保存');f.busy=false;this.renderEditor(f);return;}
-          let operation=result.operation!;
-          while(!this.disposed&&!operation.configurationApply?.saved&&!['completed','aborted','failed'].includes(operation.phase)){
-            await new Promise(resolve=>setTimeout(resolve,150));try{operation=await this.api.applyStatus(operation.id);}catch{f.notice=t('connectionChange.confirming',{},'正在确认原保存结果，请勿重复提交');this.renderEditor(f);await new Promise(resolve=>setTimeout(resolve,500));}
-          }
-          if(!operation.configurationApply?.saved){f.requestId=undefined;throw new Error(operation.error||t('connectionChange.cancelled',{},'尚未保存连接配置，原连接保持不变'));}
-          this.acceptCatalog(await this.api.read());id=operation.configurationApply.selectedId;this.render();
-        }else{id=await this.mutate(change,f.revision);}
-
-        if(this.disposed||f!==this.top())return;
-        this.dismiss(f); const parent = f.parent;
-        if (parent===this.top() && parent?.draft) {
-          parent.revision = this.catalog!.revision;
-          parent.draft.routed = true; parent.draft.route.push({ id: crypto.randomUUID(), kind: "socks5", proxyId: id! }); this.renderEditor(parent);
-        } else { const saved=this.catalog!.servers.find(s=>s.id===id);this.selectRecord(id!,d.id&&f.returnPath?f.returnPath:saved?targetPath(saved):undefined); this.render(); }
-        this.notify(preview?.targets.length ? t("connectionChange.saved",{},"配置已保存，正在按新配置重新连接") : f.proxy ? t("servers.proxy.details.saved",{},"代理资料已保存") : !d.id ? t("servers.server.entry.created",{},"服务器资料已创建")+(this.state.query||this.state.tags.length?t("servers.if.hidden.by.filters.click.show.this.entry",{},"；当前筛选未显示时可点击显示此资料"):"") : t("servers.server.details.saved",{},"服务器资料已保存"));
-        if (d.copySource) this.host.querySelector<HTMLElement>('.catalog-detail [data-connect-server]')?.focus();
+  private async save(f: EditorFrame) {
+    if (f.save || f !== this.top() || this.disposed) return;
+    f.error = "";
+    const d=f.draft;
+    const save=new ServerSave(this.api,this.observeConfiguration,()=>{
+      if(f.save!==save)return;
+      if(save.phase==='unknown'&&!f.comparison&&!f.comparing){
+        void this.compareCatalog(f);
+        f.dialog.querySelector('[data-dom-key="save-result"]')?.scrollIntoView({block:'nearest'});
+        return;
       }
+      this.renderEditor(f);
+    },result=>this.finishSave(f,save,result));
+    f.save=save;
+    clearTimeout(f.previewTimer);
+    f.previewKey=undefined;
+    try {
+      if(this.readError||this.catalog?.error)throw new Error(this.readError||this.catalog!.error!);
+      if(!f.proxy)commitTagInput(d,this.catalog!);
+      if (d.routed && !f.proxy && !d.route.length) throw new Error(t("servers.add.a.hop.or.choose.a.direct.connection",{},"请添加中转节点，或选择直接连接"));
+      if (d.routed && d.route.some(r => r.kind === "ssh" ? !r.serverId : !r.proxyId)) throw new Error(t("servers.choose.a.saved.entry.for.each.hop",{},"请为每一站选择已保存的资料"));
+      if (!/^\d+$/.test(d.port) || +d.port < 1 || +d.port > 65535) throw new Error(t("servers.port.must.be.between.1.and.65535",{},"端口范围为 1–65535"));
+      this.renderEditor(f);
+      const change:Change={op:f.proxy?'saveProxy':'saveServer',draft:toInput(d,f.proxy)};
+      const preview=await readWithin(this.api.preview(f.revision,change));
+      if(f.save!==save||f!==this.top())return;
+      if(preview.targets.length&&JSON.stringify(preview.targets)!==JSON.stringify(f.preview?.targets)){
+        this.finishSave(f,save,{kind:'review',preview});
+        return;
+      }
+      save.submit(f.revision,change,preview);
     } catch (error) {
-      f.error = String(error);
-      if (f.kind === "editor") { f.busy = false; this.renderEditor(f); f.dialog.querySelector(".error-box")?.scrollIntoView({ block: "nearest" }); }
-    } finally { f.busy = false; if(!this.disposed&&f===this.top()&&f.kind==='editor')this.renderEditor(f); }
+      this.finishSave(f,save,{kind:'rejected',message:String(error)});
+    }
+  }
+
+  private async compareCatalog(f:EditorFrame) {
+    const save=f.save;
+    if(save?.phase!=='unknown'||f.comparing)return;
+    f.comparing=true;
+    this.renderEditor(f);
+    const loaded=await this.start(true);
+    if(f.save!==save)return;
+    f.comparing=false;
+    if(save.phase!=='unknown')return;
+    const id=f.draft.id;
+    const record=(f.proxy?this.catalog?.proxies:this.catalog?.servers)?.find(r=>r.id===id);
+    if(!loaded)f.comparison=t('connectionChange.readFailed');
+    else if(!id)f.comparison=t('connectionChange.checkCreated');
+    else if(!record)f.comparison=t('connectionChange.recordMissing');
+    else {
+      const username=record.protocol==='ssh'?record.username:record.authentication.username;
+      const route=record.protocol==='ssh'?record.route.map(step=>{
+        const node=step.kind==='ssh'?this.catalog!.servers.find(s=>s.id===step.serverId):this.catalog!.proxies.find(p=>p.id===step.proxyId);
+        return node?address(node):'?';
+      }):[];
+      f.comparison=t('connectionChange.current',{details:[record.name,...route,address(record),username,record.authentication.type].filter(Boolean).join(' · ')});
+    }
+    this.renderEditor(f);
+  }
+
+  private finishSave(f:EditorFrame,save:ServerSave,result:SaveResult){
+    if(f.save!==save||this.disposed)return;
+    save.stop();
+    f.save=undefined;
+    f.comparing=false;
+    f.comparison=undefined;
+    const top=this.top();
+    if(top?.kind==='confirm'&&this.frames.at(-2)===f)top.cancel?.();
+    if(f!==this.top())return;
+    if(result.kind==='saved'){
+      this.saved(f,result.id,result.catalog);
+      return;
+    }
+    if(result.kind==='review'){
+      f.preview=result.preview;
+      f.notice=t('connectionChange.review');
+    } else f.error=result.message;
+    this.renderEditor(f);
+    f.dialog.querySelector('.error-box:not([hidden])')?.scrollIntoView({block:'nearest'});
+  }
+
+  private saved(f:EditorFrame,id:string|null,catalog?:Catalog){
+    const {parent,draft:d}=f;
+    this.dismiss(f);
+    if(!catalog){
+      // The configuration has committed. Reading the directory cannot undo it.
+      this.notify(t('connectionChange.committed'));
+      this.refreshingSaved=true;
+      void this.start();
+      return;
+    }
+    this.generation++;
+    this.acceptCatalog(catalog);
+    if(parent&&parent===this.top()){
+      if(id && catalog.proxies.some(p=>p.id===id) && catalog.revision===this.catalog!.revision){
+        parent.revision=catalog.revision;
+        parent.draft.routed=true;
+        parent.draft.route.push({id:crypto.randomUUID(),kind:'socks5',proxyId:id});
+      } else parent.error=t('connectionChange.parentConflict');
+      this.renderEditor(parent);
+    } else if(id && this.catalog && [...this.catalog.servers,...this.catalog.proxies].some(r=>r.id===id)){
+      const saved=this.catalog.servers.find(s=>s.id===id);
+      this.selectRecord(id,d.id&&f.returnPath?f.returnPath:saved?targetPath(saved):undefined);
+    }
+    this.render();
+    this.notify(f.proxy ? t("servers.proxy.details.saved",{},"代理资料已保存") : !d.id ? t("servers.server.entry.created",{},"服务器资料已创建")+(this.state.query||this.state.tags.length?t("servers.if.hidden.by.filters.click.show.this.entry",{},"；当前筛选未显示时可点击显示此资料"):"") : t("servers.server.details.saved",{},"服务器资料已保存"));
+    if(d.copySource)this.host.querySelector<HTMLElement>('.catalog-detail [data-connect-server]')?.focus();
   }
   private focusPath(path:string){
     if(this.disposed)return;
@@ -380,7 +467,7 @@ export class ServerManager {
     await this.perform({name:name!,id,path,index});
   }
   private async execute(command:ServerCommand,source?:MenuSource){
-    if(this.disposed||this.busy||this.top()?.busy)return;
+    if(this.disposed||this.busy||this.top())return;
     if(source&&!this.menuSourceValid(source))throw new Error(t("servers.menu.source.changed.please.choose.again",{},"菜单来源已变化，请重新选择"));
     const path='path'in command?command.path:undefined;
     if(path&&!this.tree?.index.has(path))throw new Error(t("servers.node.position.changed.reopen.the.menu",{},"节点位置已变化，请重新打开菜单"));
@@ -424,8 +511,9 @@ export class ServerManager {
     }
   }
   private async performEditor(input:LocalAction){
-    const {name,id}=input,f=this.top(),d=f?.draft;
-    if(!f||this.disposed||this.busy||f.busy)return;
+    const {name,id}=input,f=this.top();
+    if(f?.kind!=='editor'||this.disposed||this.busy||f.save)return;
+    const d=f.draft;
     switch(name){
       case "remove-tag":if(d){d.tagIds=d.tagIds.filter(tag=>tag!==id);this.renderEditor(f!);}break;
       case "remove-new-tag":if(d){d.newTagNames.splice(Number(input.index),1);this.renderEditor(f!);}break;
@@ -469,7 +557,13 @@ export class ServerManager {
   private async perform(input:LocalAction) {
     const {name,id}=input;
     const f = this.top();
-    if (this.disposed || this.busy || f?.busy) return;
+    if (this.disposed || this.busy) return;
+    if(f?.kind==='editor'&&f.save){
+      if(name==='cancel')await this.cancel(f);
+      if(name==='check-save')await f.save?.check();
+      if(name==='compare-catalog')await this.compareCatalog(f);
+      return;
+    }
     if (name === "confirm-no" || name === "confirm-yes") return;
     if(name==='new-menu'&&(this.readError||this.catalog?.error))throw new Error(this.readError||this.catalog!.error!);
     if(["remove-tag","remove-new-tag","cancel","reload-editor","inline-proxy","add-ssh","add-socks","step-up","step-down","step-remove","clear-secret","choose-key"].includes(name))return this.performEditor(input);

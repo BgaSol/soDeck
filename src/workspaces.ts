@@ -307,6 +307,7 @@ export class Workspaces {
     this.tabRegion.dispose();this.closer.dispose();this.components.dispose();
   }
   private hostBlock?: (blocked:boolean)=>void;
+  get observeConfiguration(){return this.closer.observeConfiguration;}
   setCloseParticipants(inputs:HostInputs,block:(blocked:boolean)=>void){this.closer.hostInputs=inputs;this.hostBlock=block;}
   exit() { this.finishResize(true); return this.closer.request({kind:"application",action:"exit"}); }
   canBackground(){return !this.drag.busy&&!this.moving.size&&this.components.canBackground()&&!document.querySelector('dialog[open], .workspace[inert]');}

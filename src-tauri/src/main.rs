@@ -586,16 +586,19 @@ async fn import_server_share(
 fn server_catalog(app: State<Application>) -> serde_json::Value {
     app.core.server_catalog()
 }
+// Only a completed core call can reject a write definitively. A failed worker
+// may have committed before its reply was lost.
 #[tauri::command]
 async fn change_catalog(
     app: State<'_, Application>,
     revision: u64,
     change: sodeck::servers::CatalogChange,
-) -> Result<serde_json::Value, String> {
+) -> Result<serde_json::Value, serde_json::Value> {
     let core = app.core.clone();
     tauri::async_runtime::spawn_blocking(move || core.change_catalog(revision, change))
         .await
-        .map_err(|e| e.to_string())?
+        .map_err(|_| serde_json::json!({"kind":"unknown"}))?
+        .map_err(|message| serde_json::json!({"kind":"rejected","message":message}))
 }
 #[tauri::command]
 fn connection_configuration_request(
@@ -625,14 +628,15 @@ async fn apply_connection_configuration(
     revision: u64,
     change: sodeck::servers::CatalogChange,
     targets: Vec<sodeck::connections::apply::AffectedConnection>,
-) -> Result<serde_json::Value, String> {
+) -> Result<serde_json::Value, serde_json::Value> {
     let core = app.core.clone();
     let label = window.label().to_owned();
     tauri::async_runtime::spawn_blocking(move || {
         core.apply_connection_configuration(&label, &request_id, revision, change, targets)
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|_| serde_json::json!({"kind":"unknown"}))?
+    .map_err(|message| serde_json::json!({"kind":"rejected","message":message}))
 }
 #[tauri::command]
 async fn recover_catalog(app: State<'_, Application>) -> Result<serde_json::Value, String> {

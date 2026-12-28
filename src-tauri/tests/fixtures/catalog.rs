@@ -49,6 +49,7 @@ fn main() {
             });
         }
     }
+    let desktop_catalog = std::env::var_os("SODECK_TEST_DESKTOP_CATALOG").is_some();
     let shared_events = std::env::var_os("SODECK_TEST_SHARED_EVENTS").is_some();
     let close_events = std::env::var_os("SODECK_TEST_CLOSE_EVENTS").is_some();
     let view_events = std::env::var_os("SODECK_TEST_VIEW_EVENTS").is_some();
@@ -98,6 +99,19 @@ fn main() {
                     )
                 })
                 .map(|o| json!(o)),
+            "close_status" if desktop_catalog => {
+                let result = core.close_status_result(
+                    args["window"].as_str().unwrap_or("main"),
+                    args["operationId"].as_str().unwrap(),
+                );
+                let response = match result {
+                    Ok(value) => json!({"value":value}),
+                    Err(error) => json!({"error":error}),
+                };
+                println!("{response}");
+                io::stdout().flush().unwrap();
+                continue;
+            }
             "close_status" => core
                 .close_status(
                     args["window"].as_str().unwrap_or("main"),
@@ -635,6 +649,15 @@ fn main() {
         };
         let response = match result {
             Ok(value) => json!({"value":value}),
+            Err(message)
+                if desktop_catalog
+                    && matches!(
+                        request["command"].as_str(),
+                        Some("change_catalog" | "apply_connection_configuration")
+                    ) =>
+            {
+                json!({"error":{"kind":"rejected","message":message}})
+            }
             Err(error) => json!({"error":error}),
         };
         println!("{response}");

@@ -16,11 +16,13 @@ if (build.status !== 0) throw new Error("Catalog test bridge build failed");
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), "sodeck-ui-"));
 const executable = fixtureBinary('catalog-fixture');
 function startBridge() {
-  const child = spawn(executable, [directory], { stdio: ["pipe", "pipe", "inherit"], windowsHide: true });
+  const child = spawn(executable, [directory], { stdio: ["pipe", "pipe", "inherit"], windowsHide: true, env:{...process.env,SODECK_TEST_DESKTOP_CATALOG:'1'} });
   const queue = [];
   readline.createInterface({ input: child.stdout }).on("line", line => {
     const response = JSON.parse(line); const request = queue.shift();
-    if (response.error) request.reject(new Error(response.error)); else request.resolve(response.value);
+    if (response.error?.kind) request.resolve({writeError:response.error});
+    else if (response.error) request.reject(new Error(response.error));
+    else request.resolve(response.value);
   });
   child.on("exit", () => { for (const request of queue) request.reject(new Error("Test bridge exited")); });
   return {
@@ -56,7 +58,11 @@ await page.exposeBinding("catalogInvoke", async (_, command, args) => {
   if (["deleteTag", "deleteServer", "deleteProxy"].includes(args?.change?.op)) await new Promise(resolve => setTimeout(resolve, 150));
   return result;
 });
-await page.addInitScript(() => { window.__TAURI_INTERNALS__ = { invoke: (command, args) => window.catalogInvoke(command, args) }; });
+await page.addInitScript(() => { window.__TAURI_INTERNALS__ = { invoke: async (command, args) => {
+  const result = await window.catalogInvoke(command, args);
+  if (result?.writeError) throw result.writeError;
+  return result;
+} }; });
 await page.route(url, route => route.fulfill({ contentType: "text/html", body: `<html lang="zh-CN"><head><meta charset="UTF-8"></head><body><header class="topbar"><div class="app-tab">SoDeck · 服务器</div></header><main class="workspace" id="test-workspace"></main><div id="test-notice"></div><script type="module">import {acceptLocale as fixtureLocale} from '/localization.ts';fixtureLocale({preference:'zh-CN',language:'zh-CN',revision:'1'});import '/style.css'; import {ServerManager} from '/servers.ts'; window.manager=new ServerManager(document.querySelector('main'),text=>document.querySelector('#test-notice').textContent=text); await window.manager.start(); window.testReady=true;</script></body></html>` }));
 const dialogs = () => page.locator("dialog[open]").last();
 const action = (name, scope = dialogs()) => scope.locator(`[data-server-action="${name}"]`).first();
@@ -311,6 +317,7 @@ try {
   assert.equal(await action('new-server',work()).isDisabled(),true);
   for(const name of ['edit','copy','delete'])assert.equal(await action(name,work()).isDisabled(),true);
   failCatalogRead=false;await action('reload',work()).click();
+  await work().locator('.error-box').waitFor({state:'detached'});
   assert.equal(await work().locator('.error-box').count(),0);assert.equal(await search.inputValue(),'公网');
   await search.fill('没有匹配的资料');
   assert.equal(await work().locator('.catalog-detail h2').innerText(),'生产数据库');

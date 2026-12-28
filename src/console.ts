@@ -37,6 +37,7 @@ async function restart(install: boolean) {
 const pageHost = shell.page;
 const componentSettings = new ComponentSettings(() => { if (shell.visibleConsolePage==='settings') renderPage(); },()=>shell.visibleConsolePage==='settings');
 const generalSettings=new GeneralSettings(()=>{if(shell.visibleConsolePage==='settings'&&settingsSection==='general')renderPage();},refresh);
+if(servers)servers.observeConfiguration=workspaces.observeConfiguration;
 workspaces.setCloseParticipants(async (decision,operationId)=>{await hostDrafts.flushInputs();return [...await (servers?.closeInputs(decision)??Promise.resolve([])),...await componentSettings.closeInputs(decision,operationId),...await hostDrafts.closeInputs(decision)];},blocked=>servers?.setCloseBlocked(blocked));
 let snapshot: Snapshot | undefined;
 let currentPage:ConsolePage = 'connections';
