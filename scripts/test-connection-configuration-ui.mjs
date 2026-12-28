@@ -123,13 +123,17 @@ try{
   await form.getByRole('button',{name:'重新核对',exact:true}).click();
   await save.waitFor();
   assert.equal(applyCalls,0);
-  await page.evaluate(()=>window.newAttempt=true);
+  await page.evaluate(()=>{
+    manager.setVisible(false);
+    window.newAttempt=true;
+  });
   await save.click();
   await form.getByText('连接状态已变化，请检查影响范围后再保存').waitFor();
   assert.equal(applyCalls,0,'A different attempt with the same server count needs review');
   await save.click();
   await save.waitFor();
   assert.equal(applyCalls,0,'Switching back also needs review');
+  await page.evaluate(()=>manager.setVisible(true));
   // With no background reply yet, Enter can review an impact but cannot authorize it.
   await port.fill(String(original));
   await plain.waitFor();

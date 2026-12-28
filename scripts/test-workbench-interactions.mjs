@@ -1426,6 +1426,83 @@ const openDirectoryMenu=async(page,id='P',keyboard=false)=>{
   await directoryMenu(page).waitFor();return row;
 };
 
+test('directory accepts initial data before first display and cancels delayed narrow-screen selection',async()=>{
+  const page=await directoryMenuFixture();
+  try{
+    await page.setViewportSize({width:700,height:720});
+    await page.evaluate(async()=>{
+      const host=document.querySelector('#directory');
+      const Manager=directoryManager.constructor;
+      directoryManager.dispose();
+      host.replaceChildren();
+      window.directoryManager=new Manager(host,console.warn,{read:async()=>structuredClone(directoryCatalog)});
+      directoryManager.setVisible(false);
+      directoryManager.setConnections([{serverId:'A',state:'connected'}]);
+      await directoryManager.start();
+    });
+    assert.equal(await page.locator('#directory > *').count(),0);
+    await page.evaluate(()=>directoryManager.setVisible(true));
+    const row=page.locator('.connection-node[data-id="A"]');
+    assert.equal(await row.locator('.node-state').textContent(),'已连接');
+    await row.click();
+    await page.evaluate(()=>directoryManager.setVisible(false));
+    await page.waitForTimeout(550);
+    await page.evaluate(()=>directoryManager.setVisible(true));
+    assert.equal(await page.locator('.catalog-layout.has-detail').count(),0);
+  }finally{await page.close();}
+});
+
+test('directory suspends drawing while hidden, then restores only current data',async()=>{
+  const page=await directoryMenuFixture();
+  try{
+    await openDirectoryMenu(page,'A');
+    const result=await page.evaluate(async()=>{
+      const host=document.querySelector('#directory'),manager=directoryManager;
+      const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
+      const active=state=>[{serverId:'A',attemptId:'one',state,windowId:'main',nodeCount:2,nodeIndex:0,stage:'dns',question:null}];
+      const read=()=>host.querySelector('.connection-node[data-id="A"] .node-state')?.textContent;
+      const original=read();
+      manager.setVisible(false);
+      const closed=!document.querySelector('.catalog-action-menu');
+      const changes=[];
+      const observer=new MutationObserver(records=>changes.push(...records));
+      observer.observe(host,{subtree:true,childList:true,attributes:true,characterData:true});
+      for(let i=0;i<100;i++)manager.setConnections(active(i%2?'connected':'connecting'));
+      let ready=0;
+      manager.onCatalogReady=()=>ready++;
+      directoryCatalog.servers[0].name='Updated';
+      directoryCatalog.revision++;
+      await manager.start();
+      await frame();await frame();
+      const hidden={count:changes.length,ready,closed,unchanged:read()===original};
+      observer.disconnect();
+      manager.setVisible(true);
+      const restored=read();
+      const heading=host.querySelector('.catalog-detail h2').textContent;
+      changes.length=0;
+      await frame();await frame();
+      observer.observe(host,{subtree:true,childList:true,attributes:true,characterData:true});
+      manager.setVisible(true);
+      await frame();
+      const redundant=changes.length;
+      observer.disconnect();
+      manager.setVisible(false);
+      manager.setConnections(active('failed'));
+      manager.setConnections([]);
+      manager.setVisible(true);
+      const removed=read();
+      manager.setVisible(false);
+      manager.dispose();
+      manager.setVisible(true);
+      manager.setConnections(active('connected'));
+      await frame();
+      return {hidden,restored,heading,redundant,removed,disposed:read()};
+    });
+    assert.deepEqual(result,{hidden:{count:0,ready:1,closed:true,unchanged:true},restored:'已连接',
+      heading:'Updated',redundant:0,removed:'未连接',disposed:'未连接'});
+  }finally{await page.close();}
+});
+
 test('directory actions never transfer a held click or Space to a replacement attempt or question',async()=>{
   const page=await directoryMenuFixture();
   try{

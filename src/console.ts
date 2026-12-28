@@ -171,7 +171,9 @@ async function enterPage(next: ConsolePage) {
 }
 shell.onPage=page=>void action(()=>enterPage(page));
 shell.onNetworkDemand=changed=>updateNetworkSampling(changed);
-shell.onConsoleVisibility=()=>{
+servers?.setVisible(shell.visibleConsolePage==='connections');
+shell.onConsoleVisibility=page=>{
+  servers?.setVisible(page==='connections');
   const visible=shell.navigationVisible;
   const restored=visible&&!wasVisible;
   wasVisible=visible;

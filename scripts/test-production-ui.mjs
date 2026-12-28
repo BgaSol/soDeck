@@ -1334,8 +1334,23 @@ async function waitUpdate(id,phase) {
       const {selectedId}=await call('change_catalog',{revision:(await call('server_catalog')).revision,
         change:{op:'saveServer',draft:{name:'本地切换验证',host:'127.0.0.1',port:original,username:'ops',
           authentication:{type:'password',secret:{action:'replace',value:'loopback-only',remember:false}},route:[]}}});
+      const target=page.locator('.connection-node[data-id="'+selectedId+'"]');
+      await target.waitFor();
+      await page.locator('[data-console-page="status"]').click();
+      await target.waitFor({state:'hidden'});
+      await target.evaluate(row=>{
+        window.catalogWrites=0;
+        window.catalogProbe=new MutationObserver(records=>window.catalogWrites+=records.length);
+        catalogProbe.observe(row.closest('.catalog-page'),{childList:true,subtree:true,attributes:true,characterData:true});
+      });
       await call('connection',{command:{op:'start',serverId:selectedId}});
-      await page.locator('.connection-node[data-id="'+selectedId+'"]').click();
+      await page.locator('.connection-progress').waitFor();
+      assert.equal(await page.evaluate(()=>{catalogProbe.disconnect();return catalogWrites;}),0);
+      assert.equal(await target.locator('.node-state').textContent(),'未连接');
+      await page.locator('[data-console-page="connections"]').click();
+      assert.equal(await target.locator('.node-state').textContent(),'连接中');
+      checks.push('Bundled connection progress stays live while the hidden catalog defers updates until navigation');
+      await target.click();
       await page.locator('.catalog-detail [data-server-action="edit"]').click();
       const form=page.locator('.endpoint-dialog form');
       await form.getByRole('button',{name:'保存服务器',exact:true}).waitFor();

@@ -1,6 +1,7 @@
 import {withLanguageUpdate} from './dom-update';
 import {t,ht,subscribeLocale} from './localization.ts';
 import {enterMotion} from './motion.js';
+import {CatalogDom} from './server-catalog-dom';
 import {ServerDialogs} from './server-dialogs';
 import {ServerSharing} from './server-sharing';
 import {connectionTree, filterTree, routeTo, targetPath, ancestors, visibleNodes, type ConnectionTree} from './connection-tree';
@@ -37,6 +38,7 @@ export class ServerManager {
   onCatalogReady?:()=>void;
   private connections: ConnectionView[] = [];
   setConnections(views:ConnectionView[]){
+    if(this.disposed)return;
     const f=this.top(),before=this.connections;
     this.connections=views;
     this.render();
@@ -57,21 +59,23 @@ export class ServerManager {
   private disposed = false;
   private readError = "";
 
-  private linesFrame?:number;
-  private linesTree?:HTMLElement;
-  private linesObserver = new ResizeObserver(()=>this.scheduleLines());
+  private dom: CatalogDom;
+  private pendingRender=false;
   private selectionTimer?: ReturnType<typeof setTimeout>;
-  private route?: Element;
-  private routeObserver = new IntersectionObserver(entries => {
-    for (const entry of entries) if (entry.target === this.route) this.host.classList.toggle('route-motion-paused', !entry.isIntersecting);
-  });
-  private routeEvents = new AbortController();
+  private events = new AbortController();
+
+  setVisible(visible:boolean) {
+    if(this.disposed||visible===this.dom.visible)return;
+    this.dom.setVisible(visible);
+    if(!visible){
+      clearTimeout(this.selectionTimer);
+      this.menu.close('immediate');
+    }else if(this.pendingRender)this.render();
+  }
+
   constructor(private host: HTMLElement, private notify: (message: string) => void, private api: ServerApi = serverApi) {
-    this.linesObserver.observe(host);
-    const visibility = () => host.classList.toggle('route-background', document.hidden);
-    visibility();
-    document.addEventListener('visibilitychange', visibility, { signal: this.routeEvents.signal });
-    const signal=this.routeEvents.signal;
+    const signal=this.events.signal;
+    this.dom=new CatalogDom(host,signal);
     host.addEventListener('contextmenu',event=>this.contextMenu(event),{signal});
     host.addEventListener('dblclick',event=>{
       const row=(event.target as Element).closest<HTMLElement>('[data-connect-server-on-double-click]');
@@ -145,35 +149,25 @@ export class ServerManager {
     if(event.key==='ArrowLeft'||event.key==='ArrowRight'){event.preventDefault();const toggle=row.querySelector<HTMLButtonElement>('[data-server-action="collapse"]');if(toggle&&!toggle.disabled&&((event.key==='ArrowLeft'&&row.getAttribute('aria-expanded')==='true')||(event.key==='ArrowRight'&&row.getAttribute('aria-expanded')==='false')))toggle.click();else if(event.key==='ArrowLeft'){this.host.querySelector<HTMLElement>(`[data-path="${CSS.escape(row.dataset.parent??'')}"]`)?.focus();}else rows.find(child=>child.dataset.parent===row.dataset.path)?.focus();}
     if(event.key==='Enter'||event.key===' '){event.preventDefault();row.click();}
   }
-  private scheduleLines() {if(this.linesFrame!==undefined)return;this.linesFrame=requestAnimationFrame(()=>{this.linesFrame=undefined;this.drawLines();});}
-  private drawLines() {
-    const tree=this.host.querySelector<HTMLElement>('.connection-tree'),svg=tree?.querySelector<SVGElement>('.tree-lines'),origin=tree?.querySelector<HTMLElement>('.tree-origin');
-    if(!tree||!svg||!origin)return;
-    const bounds=tree.getBoundingClientRect(),rows=[...tree.querySelectorAll<HTMLElement>('.connection-node')];
-    if(!bounds.width||!bounds.height){svg.innerHTML='';return;}
-    const index=new Map(rows.map(row=>[row.dataset.path,row]));
-    const originBox=origin.querySelector('.tree-origin-symbol')!.getBoundingClientRect();
-    svg.setAttribute('viewBox',` 0 0 ${bounds.width} ${bounds.height}`.trim());
-    const lines=rows.map(row=>{
-      const parent=index.get(row.dataset.parent),anchor=parent?.querySelector('.node-card')!.getBoundingClientRect()??originBox;
-      const box=row.querySelector('.node-card')!.getBoundingClientRect();
-      const inset=parent?Math.min(originBox.width/2,box.left-anchor.left-4):originBox.width/2;
-      const x=Math.round(anchor.left-bounds.left+inset)+.5,py=Math.round(anchor.bottom-bounds.top)+.5,y=Math.round(box.top-bounds.top+box.height/2)+.5;
-      return {d:`M ${x} ${py} V ${y-4} Q ${x} ${y} ${x+4} ${y} H ${box.left-bounds.left}`,selected:row.classList.contains('on-route')};
-    });
-    svg.innerHTML=lines.map(line=>`<path d="${line.d}"/>`).join('')+lines.filter(line=>line.selected).map(line=>`<path class="on-route" d="${line.d}"/>`).join('');
-  }
   private render(motion=false) {
     if (this.disposed) return;
-    updateDOM(this.host, this.catalog ? page({...this.catalog,error:this.refreshingSaved&&this.readError?t('connectionChange.refreshFailed'):this.readError||this.catalog.error}, this.state, this.connections,this.tree,this.importedTargets,this.copyingAll) : this.readError ? `<div class="error-box" role="alert">${e(this.readError)} ${action("reload", t("servers.retry",{},"重试"))}</div>` : "", motion);
-    const tree=this.host.querySelector<HTMLElement>('.connection-tree')??undefined;
-    if(this.linesTree!==tree){if(this.linesTree)this.linesObserver.unobserve(this.linesTree);this.linesTree=tree;if(tree)this.linesObserver.observe(tree);}
-    const route = this.host.querySelector('.catalog-detail .route-preview') ?? undefined;
-    if (this.route !== route) { if (this.route) this.routeObserver.unobserve(this.route); this.route = route; if (route) this.routeObserver.observe(route); }
+    if(!this.dom.visible){this.pendingRender=true;return;}
+    this.dom.render(this.catalog ? page({...this.catalog,error:this.refreshingSaved&&this.readError?t('connectionChange.refreshFailed'):this.readError||this.catalog.error}, this.state, this.connections,this.tree,this.importedTargets,this.copyingAll) : this.readError ? `<div class="error-box" role="alert">${e(this.readError)} ${action("reload", t("servers.retry",{},"重试"))}</div>` : "", motion);
+    this.pendingRender=false;
     this.updateMenu();
-    this.scheduleLines();
   }
-  dispose() {this.stopLocale(); this.sharing.dispose();this.menu.dispose();this.linesObserver.disconnect();this.routeObserver.disconnect();this.routeEvents.abort();this.host.classList.add('route-motion-paused');if(this.linesFrame!==undefined)cancelAnimationFrame(this.linesFrame);this.disposed = true; this.generation++; clearTimeout(this.selectionTimer); while(this.frames.length)this.dismiss(this.frames[this.frames.length-1]);this.dialogs.dispose(); }
+  dispose() {
+    this.disposed=true;
+    this.generation++;
+    this.stopLocale();
+    this.sharing.dispose();
+    this.menu.dispose();
+    this.events.abort();
+    this.dom.dispose();
+    clearTimeout(this.selectionTimer);
+    while(this.frames.length)this.dismiss(this.frames[this.frames.length-1]);
+    this.dialogs.dispose();
+  }
   private top() { return this.frames.at(-1); }
   private editorFrame(dialog:HTMLDialogElement,draft:Draft,proxy:boolean):EditorFrame{
     const frame:EditorFrame={
@@ -225,6 +219,7 @@ export class ServerManager {
     f.save=undefined;
     f.preview.pause();
     f.draft.password="";
+    if(this.disposed||!this.dom.visible)return;
     if(f.returnPath)this.focusPath(f.returnPath);
     else if (f.returnFocus?.isConnected) f.returnFocus.focus({preventScroll:true});
     else if (f.draft?.copySource) this.host.querySelector<HTMLElement>('.catalog-detail [data-server-action="copy"]')?.focus();
@@ -476,10 +471,10 @@ export class ServerManager {
     }
     this.render();
     this.notify(f.proxy ? t("servers.proxy.details.saved",{},"代理资料已保存") : !d.id ? t("servers.server.entry.created",{},"服务器资料已创建")+(this.state.query||this.state.tags.length?t("servers.if.hidden.by.filters.click.show.this.entry",{},"；当前筛选未显示时可点击显示此资料"):"") : t("servers.server.details.saved",{},"服务器资料已保存"));
-    if(d.copySource)this.host.querySelector<HTMLElement>('.catalog-detail [data-connect-server]')?.focus();
+    if(d.copySource&&this.dom.visible)this.host.querySelector<HTMLElement>('.catalog-detail [data-connect-server]')?.focus();
   }
   private focusPath(path:string){
-    if(this.disposed)return;
+    if(this.disposed||!this.dom.visible)return;
     const visible=(node:HTMLElement)=>node.isConnected&&!node.matches(':disabled')&&!node.closest('[hidden],[inert]')&&node.getClientRects().length>0&&getComputedStyle(node).visibility!=='hidden';
     const selector=path==='@root'?'#tree-origin':path==='@new'?'#catalog-new-menu':`[data-path="${CSS.escape(path)}"]`;
     const choices=[this.host.querySelector<HTMLElement>(selector),...this.host.querySelectorAll<HTMLElement>('.connection-node[tabindex="0"],.connection-node,#tree-origin,#catalog-query')];
