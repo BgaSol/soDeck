@@ -44,4 +44,6 @@ export function serverActions(node:ConnectionNode|undefined,tree:ConnectionTree,
   if(node.kind==='ssh')actions.splice(actions.length-1,0,{command:{kind:'share',id,path},label:t("server.actions.share.connections",{},"分享连接"),group:'record',disabled:unavailable});
   return actions;
 }
-export const actionKey=(command:ServerCommand)=>command.kind;
+// The menu can follow a kind for keyboard navigation. A press belongs to
+// the exact command issued by serverActions, including its attempt or question.
+export const commandKey=(command:ServerCommand)=>JSON.stringify(command);

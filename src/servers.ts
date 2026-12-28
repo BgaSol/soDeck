@@ -14,7 +14,7 @@ import { escape as e } from "./ui";
 import { updateDOM } from "./dom-update";
 import type { ConnectionView } from "./connections";
 import {type MenuReference} from './menu-position.js';
-import {serverActions,type ServerCommand,type ConnectionActions} from './server-actions';
+import {commandKey,serverActions,type ServerCommand,type ConnectionActions} from './server-actions';
 import {ServerMenu,type MenuSource} from './server-menu';
 
 type EditorIntent={kind:'new-server';path?:string}|{kind:'new-proxy';parent?:EditorFrame}|{kind:'edit'|'copy';id:string};
@@ -45,7 +45,7 @@ export class ServerManager {
   private catalog?: Catalog;
   private tree?:ConnectionTree;
   connectionActions?:ConnectionActions;
-  private menu=new ServerMenu((command,source)=>{void this.execute(command,source).catch(error=>this.notify(String(error)));});
+  private menu=new ServerMenu((command,source)=>{void this.executeAction(commandKey(command),source).catch(error=>this.notify(String(error)));});
   private state: PageState = { query: "", tags: [], selected: "", collapsed: new Set(), detailOpen: false };
   private frames: Frame[] = [];
   private dialogs = new ServerDialogs();
@@ -525,8 +525,13 @@ export class ServerManager {
     if(!this.menuSourceValid(source)){this.menu.close('immediate');if(source.kind==='node')this.notify(t("servers.node.position.changed.reopen.the.menu",{},"节点位置已变化，请重新打开菜单"));return;}
     this.menu.update(this.actions(source.kind==='node'?source.path:undefined).filter(a=>source.kind==='root'?a.command.kind!=='copy-all':source.kind!=='toolbar'||a.group==='create'),this.menuTitle(source));
   }
+  private async executeAction(key:string,source?:MenuSource){
+    const path=source ? (source.kind==='node'?source.path:undefined) : this.state.selected;
+    const item=this.actions(path).find(a=>commandKey(a.command)===key);
+    if(item&&!item.disabled)await this.execute(item.command,source);
+  }
   private async handleButton(button:HTMLElement){
-    if(button.dataset.serverCommand){await this.execute(JSON.parse(button.dataset.serverCommand) as ServerCommand);return;}
+    if(button.dataset.serverCommand)return this.executeAction(button.dataset.serverCommand);
     const {serverAction:name,id='',path,index}=button.dataset;
     if(name==='share'){await this.execute({kind:'share',id,path});return;}
     if(name==='import-results'){this.state.query='';this.state.tags=[];this.selectRecord(id||this.importedTargets[0]);this.render();return;}

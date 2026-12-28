@@ -3,7 +3,7 @@ acceptLocale({preference:'zh-CN',language:'zh-CN',revision:'1'});
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {connectionTree,filterTree,pathKey,routeTo,targetPath} from '../src/connection-tree.ts';
-import {serverActions} from '../src/server-actions.ts';
+import {commandKey,serverActions} from '../src/server-actions.ts';
 import {connectionSummary, questionStatus} from '../src/connection-presentation.ts';
 import {newViaDraft,toInput} from '../src/server-api.ts';
 
@@ -61,4 +61,13 @@ test('actions share role, live attempt identity and directory availability rules
   assert(!serverActions(p,tree,undefined).some(a=>['connect','cancel-attempt','collapse'].includes(a.command.kind)));
   const missing=structuredClone(c);missing.proxies=[];const broken=connectionTree(missing);
   assert.match(serverActions(broken.index.get(middle.key),broken,undefined).find(a=>a.command.kind==='new-via').disabled,/不存在/);
+});
+
+test('command identity includes the original question, path and disconnection generation',()=>{
+  const question={kind:'continue-attempt',attempt:'a',question:'q1'};
+  assert.notEqual(commandKey(question),commandKey({...question,question:'q2'}));
+  const command={kind:'disconnection',id:'A',path:'ssh:A',context:{workspaceId:'w',serverId:'A',connectionId:'c',generation:1}};
+  assert.equal(commandKey(command),commandKey(structuredClone(command)));
+  assert.notEqual(commandKey(command),commandKey({...command,path:'proxy/ssh:A'}));
+  assert.notEqual(commandKey(command),commandKey({...command,context:{...command.context,generation:2}}));
 });

@@ -2,7 +2,7 @@ import {positionMenu,type MenuPosition,type MenuReference} from './menu-position
 import {ServerMenuMotion} from './server-menu-motion';
 import {updateDOM} from './dom-update';
 import {escape as e} from './ui';
-import {actionKey,type ServerAction,type ServerCommand} from './server-actions';
+import {commandKey,type ServerAction,type ServerCommand} from './server-actions';
 
 export type MenuSource=Readonly<{kind:'node';path:string;role:boolean;stamp:string}|{kind:'root'}|{kind:'toolbar'}>;
 type CloseReason='dismiss'|'cancel'|'tab'|'execute'|'replace'|'immediate';
@@ -34,7 +34,7 @@ export class ServerMenu {
     node.addEventListener('click',event=>{
       if(!active())return;
       const button=(event.target as Element).closest<HTMLButtonElement>('[data-menu-action]');
-      const item=session.actions.find(a=>actionKey(a.command)===button?.dataset.menuAction);
+      const item=session.actions.find(a=>button?.dataset.domKey===`menu:${commandKey(a.command)}`);
       if(!item||item.disabled){node.focus({preventScroll:true});return;}
       if(!valid()){this.close('immediate');return;}
       const {command}=item,origin=session.source;
@@ -71,16 +71,16 @@ export class ServerMenu {
     const session=this.current;if(!session)return;
     if(!session.valid()){this.close('immediate');return;}
     const {node}=session,hadFocus=node.contains(document.activeElement),focused=(document.activeElement as HTMLElement)?.dataset.menuAction;
-    const oldIndex=session.actions.findIndex(a=>actionKey(a.command)===focused);
+    const oldIndex=session.actions.findIndex(a=>a.command.kind===focused);
     session.actions=actions;if(title)session.title=title;
     node.setAttribute('aria-label',session.title);let group='';
-    const rows=actions.map(item=>{const separator=group&&group!==item.group?'<hr>':'';group=item.group;const key=actionKey(item.command),description=`catalog-menu-${key}-reason`;
-      return `${separator}<button type="button" role="menuitem" tabindex="-1" data-dom-key="menu:${key}" data-menu-action="${key}" class="${item.danger?'danger':''}" ${item.disabled?`disabled aria-describedby="${description}"`:''}>${e(item.label)}</button>${item.disabled?`<p class="catalog-menu-reason" id="${description}">${e(item.disabled)}</p>`:''}`;
+    const rows=actions.map(item=>{const separator=group&&group!==item.group?'<hr>':'';group=item.group;const key=item.command.kind,description=`catalog-menu-${key}-reason`;
+      return `${separator}<button type="button" role="menuitem" tabindex="-1" data-dom-key="menu:${e(commandKey(item.command))}" data-menu-action="${key}" class="${item.danger?'danger':''}" ${item.disabled?`disabled aria-describedby="${description}"`:''}>${e(item.label)}</button>${item.disabled?`<p class="catalog-menu-reason" id="${description}">${e(item.disabled)}</p>`:''}`;
     }).join('');
     updateDOM(node,`<p class="catalog-menu-title">${e(session.title)}</p><div class="sd-menu-list">${rows}</div>`,false);
     if(hadFocus&&this.current===session){
-      const next=actions.find(a=>actionKey(a.command)===focused&&!a.disabled)??actions.slice(Math.max(0,oldIndex)).find(a=>!a.disabled)??actions.find(a=>!a.disabled);
-      (next?node.querySelector<HTMLElement>(`[data-menu-action="${actionKey(next.command)}"]`):node)?.focus({preventScroll:true});
+      const next=actions.find(a=>a.command.kind===focused&&!a.disabled)??actions.slice(Math.max(0,oldIndex)).find(a=>!a.disabled)??actions.find(a=>!a.disabled);
+      (next?node.querySelector<HTMLElement>(`[data-menu-action="${next.command.kind}"]`):node)?.focus({preventScroll:true});
     }
     void session.position?.update();
   }

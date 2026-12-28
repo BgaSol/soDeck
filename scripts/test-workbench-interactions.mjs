@@ -1426,6 +1426,49 @@ const openDirectoryMenu=async(page,id='P',keyboard=false)=>{
   await directoryMenu(page).waitFor();return row;
 };
 
+test('directory actions never transfer a held click or Space to a replacement attempt or question',async()=>{
+  const page=await directoryMenuFixture();
+  try{
+    await page.emulateMedia({reducedMotion:'reduce'});
+    await page.locator('.connection-node[data-id="A"]').click();
+    const snapshot=patch=>page.evaluate(patch=>{
+      directoryManager.setConnections([{serverId:'A',attemptId:'one',state:'connecting',windowId:'main',
+        nodeCount:2,nodeIndex:0,stage:'dns',question:null,...patch}]);
+    },patch);
+    const question=id=>({kind:'hostKey',id,nodeIndex:0,name:'Gateway',endpoint:'gateway:22'});
+    for(const menu of [false,true])for(const space of [false,true]){
+      for(const [kind,before,after,expected] of [
+        ['cancel-attempt',{},{attemptId:'two'},[]],
+        ['continue-attempt',{question:question('q1')},{question:question('q2')},[]],
+        ['focus',{state:'connected'},{state:'connected',attemptId:'two'},[]],
+        ['cancel-attempt',{},{windowId:'secondary'},[]],
+        ['cancel-attempt',{},{stage:'tcp'},[['cancel','one']]],
+      ]){
+        await page.evaluate(()=>directoryCalls.length=0);
+        await snapshot(before);
+        if(menu)await openDirectoryMenu(page,'A');
+        const button=menu?directoryMenu(page).locator('[data-menu-action="'+kind+'"]'):
+          page.locator('.catalog-detail [data-server-command*="'+kind+'"]');
+        if(space){
+          await button.focus();
+          await page.keyboard.down('Space');
+        }else{
+          await button.hover();
+          await page.mouse.down();
+        }
+        await snapshot(after);
+        if(space)await page.keyboard.up('Space');else await page.mouse.up();
+        assert.deepEqual(await page.evaluate(()=>directoryCalls),expected,JSON.stringify({kind,menu,space,after}));
+        if(after.attemptId==='two'&&kind==='cancel-attempt'){
+          await button.click();
+          assert.deepEqual(await page.evaluate(()=>directoryCalls),[['cancel','two']]);
+        }
+        await page.keyboard.press('Escape');
+      }
+    }
+  }finally{await page.close();}
+});
+
 test('directory context menu closes on its source card, arrow and external input without swallowing their actions',async()=>{
   const page=await directoryMenuFixture();
   try{

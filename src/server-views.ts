@@ -8,7 +8,7 @@ import type {ConnectionView} from "./connections";
 import {connectionNodeIndex, connectionSummary, questionStatus} from "./connection-presentation";
 import {connectionTree, filterTree, visibleNodes, ancestors, pathKey, type ConnectionTree, type ConnectionNode} from './connection-tree';
 
-import {serverActions, type ServerAction} from './server-actions';
+import {commandKey,serverActions, type ServerAction} from './server-actions';
 
 export interface PageState {query:string;tags:string[];selected:string;collapsed:Set<string>;detailOpen:boolean}
 
@@ -52,10 +52,10 @@ export const action = (name: string, label: string, attrs = "", cls = "") => `<b
 const opt = (value: string, text: string, selected: string) => `<option value="${e(value)}" ${value === selected ? "selected" : ""}>${e(text)}</option>`;
 const secretState = (r: Endpoint) => r.authentication.hasSavedSecret ? t("server.views.remembered.on.this.device",{},"已在本机记住") : r.authentication.hasSessionSecret ? t("server.views.available.for.this.session.only",{},"仅本次运行可用") : t("server.views.provide.when.connecting",{},"连接时提供");
 export function commandButton(item:ServerAction,detail=false){
-  const c=item.command,record='id'in c?`data-id="${e(c.id)}"`:'';
+  const c=item.command,key=e(commandKey(c)),record='id'in c?`data-id="${e(c.id)}"`:'';
   const legacy=c.kind==='edit'||c.kind==='copy'||c.kind==='delete'||c.kind==='locate-target'?`data-server-action="${c.kind}"`:c.kind==='connect'||c.kind==='focus'?`data-connect-server="${'id'in c?e(c.id):''}"`:'';
   const label=detail?item.detailLabel??(c.kind==='copy'?t("server.views.copy",{},"复制"):c.kind==='delete'?t("server.views.delete",{},"删除"):item.label):item.label;
-  return `<button type="button" data-dom-key="action:${c.kind}" data-server-command="${e(JSON.stringify(c))}" ${record} ${legacy} class="${item.danger?'quiet danger':item.group==='connection'&&c.kind!=='cancel-attempt'&&c.kind!=='disconnection'?'primary':''}" ${item.disabled?`disabled title="${e(item.disabled)}"`:''}>${e(label)}</button>`;
+  return `<button type="button" data-dom-key="action:${key}" data-server-command="${key}" ${record} ${legacy} class="${item.danger?'quiet danger':item.group==='connection'&&c.kind!=='cancel-attempt'&&c.kind!=='disconnection'?'primary':''}" ${item.disabled?`disabled title="${e(item.disabled)}"`:''}>${e(label)}</button>`;
 }
 function details(c:Catalog,node:ConnectionNode,tree:ConnectionTree,connection?:ConnectionView,unavailable='') {
   const r=node.record!,target=node.target,server="route"in r?r:null;
