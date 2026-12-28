@@ -70,6 +70,11 @@ export class ServerMenu {
   update(actions:ServerAction[],title?:string){
     const session=this.current;if(!session)return;
     if(!session.valid()){this.close('immediate');return;}
+    if(session.node.hasChildNodes()&&title===session.title&&session.actions.length===actions.length&&actions.every((item,i)=>{
+      const previous=session.actions[i];
+      return commandKey(item.command)===commandKey(previous.command)&&item.label===previous.label
+        &&item.disabled===previous.disabled&&item.group===previous.group&&item.danger===previous.danger;
+    }))return;
     const {node}=session,hadFocus=node.contains(document.activeElement),focused=(document.activeElement as HTMLElement)?.dataset.menuAction;
     const oldIndex=session.actions.findIndex(a=>a.command.kind===focused);
     session.actions=actions;if(title)session.title=title;

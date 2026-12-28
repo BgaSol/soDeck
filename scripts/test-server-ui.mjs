@@ -297,7 +297,36 @@ try {
   assert.equal(await routePreview.locator('.route-edge-flow').count(),0,'Changed route lengths do not reuse old connection progress');
   await showRoute({state:'cancelled'});
   assert.equal(await routePreview.locator('.route-edge-flow').count(),0);
-  await page.evaluate(()=>window.manager.setConnections([]));
+  // Compare every dynamic region against a fresh full render of exactly the same state.
+  const context={workspaceId:'local',serverId:target,connectionId:'old',generation:1};
+  const lastDisconnection={context,detectedAt:1700000000000,summary:'连接已中断',eventId:'old',intentional:false};
+  for(const patch of [
+    {question:changedKey},{question:{...changedKey,previousFingerprint:null},windowId:'other'},
+    {state:'connected',stage:'connected',nodeIndex:3},
+    {state:'disconnected',lastDisconnection},
+    {state:'failed',lastDisconnection:{...lastDisconnection,context:{...context,generation:2},detectedAt:1700100000000},
+      error:{stage:'tcp',message:'无法访问',code:'unreachable'}},
+    null,
+  ]){
+    const [local,complete]=await page.evaluate(view=>{
+      const select=selector=>document.querySelector(selector);
+      const capture=()=>{
+        const row=select('.connection-node.selected'),label=row.querySelector('.node-state');
+        return {
+          title:row.title,status:label.textContent,good:label.classList.contains('good'),
+          card:select('.connection-card').textContent,
+          commands:[...document.querySelectorAll('.connection-card button')].map(b=>[b.dataset.serverCommand,b.disabled,b.title]),
+          route:[...document.querySelectorAll('.detail-route li,.detail-route .route-edge')].map(n=>[n.className,n.textContent])
+        };
+      };
+      manager.setConnections(view?[view]:[]);
+      const local=capture();
+      manager.render();
+      return [local,capture()];
+    },patch?{...routeView,...patch}:null);
+    assert.deepEqual(local,complete,'Partial catalog update must match the full render');
+  }
+  checks.push('局部刷新与完整绘制的状态、悬停提示、路线、断开记录、操作对象及禁用原因一致');
   checks.push('图标访问路径、真实阶段方向、凭据/指纹暂停、失败定位、后台/屏外/减少动态及快照连续性');
   await search.fill('公网');
   assert.equal(await work().locator('.connection-node:not(.path-node)').count(),2,'Searching retains its matching target and the canonical ancestor target role');

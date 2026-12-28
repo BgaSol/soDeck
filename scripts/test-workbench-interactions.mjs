@@ -1414,7 +1414,7 @@ const directoryMenuFixture=async()=>{
     const host=document.querySelector('#chrome');host.innerHTML='<button id="directory-before">之前</button><main id="directory"></main><button id="directory-after">之后</button>';
     window.installTextMenu({read:async()=>'',write:async()=>true,notify:text=>directoryNotices.push(text)});
     window.directoryManager=new ServerManager(host.querySelector('main'),text=>directoryNotices.push(text),{read:async()=>{if(directoryReadFails)throw new Error('目录暂不可用');return structuredClone(directoryCatalog);},change:async()=>{throw new Error('只读交互夹具');}});
-    directoryManager.connectionActions={connect:async id=>directoryCalls.push(['connect',id]),cancelAttempt:async id=>directoryCalls.push(['cancel',id]),continueAttempt:async(id,q)=>directoryCalls.push(['continue',id,q]),focusWorkspace:async(id,a)=>directoryCalls.push(['focus',id,a])};
+    directoryManager.connectionActions={showDisconnection:async context=>directoryCalls.push(['cause',context]),connect:async id=>directoryCalls.push(['connect',id]),cancelAttempt:async id=>directoryCalls.push(['cancel',id]),continueAttempt:async(id,q)=>directoryCalls.push(['continue',id,q]),focusWorkspace:async(id,a)=>directoryCalls.push(['focus',id,a])};
     await directoryManager.start();
   });
   return page;
@@ -1425,6 +1425,56 @@ const openDirectoryMenu=async(page,id='P',keyboard=false)=>{
   if(keyboard){await row.focus();await page.keyboard.press('Shift+F10');}else await row.click({button:'right'});
   await directoryMenu(page).waitFor();return row;
 };
+
+test('directory tracks the target separately from an SSH hop and preserves filtered detail and search input',async()=>{
+  const page=await directoryMenuFixture();
+  try{
+    await page.evaluate(async()=>{
+      directoryCatalog.servers.push({...directoryCatalog.servers[0],id:'B',name:'Other',host:'b.invalid',
+        route:[{kind:'ssh',id:'via',serverId:'A'}]});
+      await directoryManager.start();
+    });
+    const hop=page.locator('.path-node[data-id="A"]'),target=page.locator('.connection-node[data-id="A"]:not(.path-node)');
+    const set=state=>page.evaluate(state=>directoryManager.setConnections([{serverId:'A',attemptId:'a1',windowId:'main',
+      state,stage:'dns',nodeCount:2,nodeIndex:0,question:null}]),state);
+    await hop.click({button:'right'});
+    await directoryMenu(page).waitFor();
+    await set('connecting');
+    assert.equal(await hop.locator('.node-state').textContent(),'路径节点');
+    assert.equal(await target.locator('.node-state').textContent(),'连接中');
+    assert.equal(await directoryMenu(page).locator('[data-menu-action="delete"]').isDisabled(),true);
+    assert.equal(await page.locator('.catalog-object-actions [data-server-action="delete"]').isDisabled(),true);
+    assert.equal(await page.locator('.detail-route .route-edge-flow').count(),0);
+    await set('connected');
+    assert.equal(await target.locator('.good').count(),1);
+    assert.equal(await hop.locator('.good').count(),0);
+    assert.equal(await directoryMenu(page).locator('[data-menu-action="delete"]').isDisabled(),false);
+    await page.keyboard.press('Escape');
+    await target.click();
+    const search=page.locator('#catalog-query');
+    await search.fill('Other');
+    assert.equal(await target.count(),0);
+    await search.evaluate(input=>{
+      input.focus();input.setSelectionRange(1,3);
+      input.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));
+    });
+    await set('failed');
+    assert.match(await page.locator('.connection-card').innerText(),/连接失败/);
+    assert.equal(await hop.locator('.node-state').textContent(),'路径节点');
+    assert.deepEqual(await search.evaluate(input=>{
+      input.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true}));
+      return [document.activeElement===input,input.selectionStart,input.selectionEnd,input.value];
+    }),[true,1,3,'Other']);
+    await search.fill('');
+    assert.equal(await target.locator('.node-state').textContent(),'连接失败');
+    await page.locator('.connection-node[data-id="P"] .tree-toggle').click();
+    assert.equal(await target.count(),0);
+    await set('connected');
+    assert.match(await page.locator('.connection-card').innerText(),/前往工作台/);
+    await page.locator('.connection-node[data-id="P"] .tree-toggle').click();
+    assert.equal(await target.locator('.node-state').textContent(),'已连接');
+  }finally{await page.close();}
+});
 
 test('directory accepts initial data before first display and cancels delayed narrow-screen selection',async()=>{
   const page=await directoryMenuFixture();
@@ -1449,6 +1499,67 @@ test('directory accepts initial data before first display and cancels delayed na
     await page.waitForTimeout(550);
     await page.evaluate(()=>directoryManager.setVisible(true));
     assert.equal(await page.locator('.catalog-layout.has-detail').count(),0);
+  }finally{await page.close();}
+});
+
+test('directory snapshots leave tree geometry, unrelated controls and unchanged menu actions intact',async()=>{
+  const page=await directoryMenuFixture();
+  try{
+    await openDirectoryMenu(page,'A');
+    const results=await page.evaluate(async()=>{
+      const host=document.querySelector('#directory'),manager=directoryManager;
+      const settle=async()=>{await new Promise(requestAnimationFrame);await new Promise(requestAnimationFrame);};
+      await settle();
+      const path=host.querySelector('.tree-lines path');
+      const menu=document.querySelector('.catalog-action-menu');
+      const row=host.querySelector('.connection-node[data-id="A"]');
+      const changed=[];
+      const observer=new MutationObserver(records=>changed.push(...records));
+      const observe=node=>observer.observe(node,{subtree:true,childList:true,attributes:true,characterData:true});
+      for(const node of host.querySelectorAll('.catalog-toolbar,.path-node,.endpoint-fields,.endpoint-dependencies,.tree-lines'))observe(node);
+      let pages=0,lines=0;
+      const dom=manager.dom,draw=dom.drawLines.bind(dom),render=dom.render.bind(dom);
+      dom.drawLines=()=>{lines++;draw();};
+      dom.render=(...args)=>{pages++;render(...args);};
+      const view={attemptId:'a1',serverId:'A',windowId:'main',state:'connecting',stage:'dns',nodeIndex:0,nodeCount:2,question:null};
+      const other={...view,attemptId:'b1',serverId:'B'};
+      manager.setConnections([view,other]);
+      await settle();
+      const first={text:row.querySelector('.node-state').textContent,title:row.title.endsWith('连接中'),
+        menu:!!menu.querySelector('[data-menu-action="cancel-attempt"]'),same:path.isConnected,writes:changed.length};
+      observer.disconnect();
+      observe(host);observe(menu);
+      changed.length=0;
+      manager.setConnections([other,{...view,sentBytes:'555'}]);
+      manager.setConnections([structuredClone(view)]);
+      await settle();
+      const redundant=changed.length;
+      observer.disconnect();
+      observe(menu);
+      changed.length=0;
+      manager.setConnections([{...view,stage:'sshTunnel'}]);
+      await settle();
+      const menuWrites=changed.length;
+      observer.disconnect();
+      manager.setConnections([]);
+      const cleared=row.querySelector('.node-state').textContent;
+      const counts={pages,lines};
+      manager.setVisible(false);
+      host.hidden=true;
+      manager.setConnections([view]);
+      manager.setConnections([]);
+      await settle();
+      host.hidden=false;
+      manager.setVisible(true);
+      await settle();
+      const keptLayout=path.isConnected;
+      row.remove();
+      manager.setConnections([{...view,state:'connected'}]);
+      const fallback=host.querySelector('.connection-node[data-id="A"] .node-state.good')?.textContent;
+      return {first,redundant,menuWrites,cleared,counts,keptLayout,fallback};
+    });
+    assert.deepEqual(results,{first:{text:'连接中',title:true,menu:true,same:true,writes:0},
+      redundant:0,menuWrites:0,cleared:'未连接',counts:{pages:0,lines:0},keptLayout:true,fallback:'已连接'});
   }finally{await page.close();}
 });
 
@@ -1513,12 +1624,16 @@ test('directory actions never transfer a held click or Space to a replacement at
         nodeCount:2,nodeIndex:0,stage:'dns',question:null,...patch}]);
     },patch);
     const question=id=>({kind:'hostKey',id,nodeIndex:0,name:'Gateway',endpoint:'gateway:22'});
+    const ended=generation=>({state:'disconnected',lastDisconnection:{summary:'断开',detectedAt:123456,
+      context:{workspaceId:'w',serverId:'A',connectionId:'c',generation}}});
     for(const menu of [false,true])for(const space of [false,true]){
       for(const [kind,before,after,expected] of [
         ['cancel-attempt',{},{attemptId:'two'},[]],
         ['continue-attempt',{question:question('q1')},{question:question('q2')},[]],
         ['focus',{state:'connected'},{state:'connected',attemptId:'two'},[]],
         ['cancel-attempt',{},{windowId:'secondary'},[]],
+        ['disconnection',ended(1),ended(2),[]],
+        ['disconnection',ended(1),{state:'disconnected'},[]],
         ['cancel-attempt',{},{stage:'tcp'},[['cancel','one']]],
       ]){
         await page.evaluate(()=>directoryCalls.length=0);

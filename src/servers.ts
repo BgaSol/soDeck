@@ -41,8 +41,8 @@ export class ServerManager {
     if(this.disposed)return;
     const f=this.top(),before=this.connections;
     this.connections=views;
-    this.render();
     if(f?.kind==='editor'&&f.draft.id&&connectionsChanged(before,views))this.impactChanged(f);
+    this.syncConnections();
   }
   private catalog?: Catalog;
   private tree?:ConnectionTree;
@@ -71,6 +71,7 @@ export class ServerManager {
       clearTimeout(this.selectionTimer);
       this.menu.close('immediate');
     }else if(this.pendingRender)this.render();
+    else this.syncConnections();
   }
 
   constructor(private host: HTMLElement, private notify: (message: string) => void, private api: ServerApi = serverApi) {
@@ -149,10 +150,28 @@ export class ServerManager {
     if(event.key==='ArrowLeft'||event.key==='ArrowRight'){event.preventDefault();const toggle=row.querySelector<HTMLButtonElement>('[data-server-action="collapse"]');if(toggle&&!toggle.disabled&&((event.key==='ArrowLeft'&&row.getAttribute('aria-expanded')==='true')||(event.key==='ArrowRight'&&row.getAttribute('aria-expanded')==='false')))toggle.click();else if(event.key==='ArrowLeft'){this.host.querySelector<HTMLElement>(`[data-path="${CSS.escape(row.dataset.parent??'')}"]`)?.focus();}else rows.find(child=>child.dataset.parent===row.dataset.path)?.focus();}
     if(event.key==='Enter'||event.key===' '){event.preventDefault();row.click();}
   }
+  private catalogError() {
+    return this.refreshingSaved&&this.readError?t('connectionChange.refreshFailed'):this.readError||this.catalog?.error||'';
+  }
+
+  private syncConnections() {
+    if(!this.dom.visible||!this.catalog||!this.tree)return;
+    const views=new Map(this.connections.map(view=>[view.serverId,view]));
+    if(!this.dom.sync(this.catalog,this.tree,this.state.selected,views,this.catalogError())){
+      this.render();
+      return;
+    }
+    if(this.menu.source?.kind==='node')this.updateMenu();
+  }
+
   private render(motion=false) {
-    if (this.disposed) return;
+    if(this.disposed)return;
     if(!this.dom.visible){this.pendingRender=true;return;}
-    this.dom.render(this.catalog ? page({...this.catalog,error:this.refreshingSaved&&this.readError?t('connectionChange.refreshFailed'):this.readError||this.catalog.error}, this.state, this.connections,this.tree,this.importedTargets,this.copyingAll) : this.readError ? `<div class="error-box" role="alert">${e(this.readError)} ${action("reload", t("servers.retry",{},"重试"))}</div>` : "", motion);
+    const views=new Map(this.connections.map(view=>[view.serverId,view]));
+    const html=this.catalog
+      ? page({...this.catalog,error:this.catalogError()},this.state,views,this.tree,this.importedTargets,this.copyingAll)
+      : this.readError?`<div class="error-box" role="alert">${e(this.readError)} ${action("reload", t("servers.retry",{},"重试"))}</div>`:'';
+    this.dom.render(html,motion,this.tree,views);
     this.pendingRender=false;
     this.updateMenu();
   }
