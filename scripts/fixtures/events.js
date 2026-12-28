@@ -18,6 +18,16 @@ export function forwardCloseEvent(item, pages) {
   return true;
 }
 
+export function forwardConnectionEvent(item,page) {
+  if (item.event !== 'connections-changed' && item.event !== 'server-catalog-changed') return false;
+  if (page && !page.isClosed()) {
+    void page.evaluate(({event,payload})=>window.emitTestEvent?.(event,payload),item).catch(error=>{
+      if (!page.isClosed() && !/Execution context was destroyed/.test(error.message)) throw error;
+    });
+  }
+  return true;
+}
+
 // Keep the terminal fixture's channel callbacks and its serial allocation.
 export function installFixtureEvents() {
   const listeners = new Map();

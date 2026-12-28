@@ -1,6 +1,7 @@
+import type { Impact } from './server-preview';
 import type { ServerSave } from './server-save';
 import {t,ht,locale} from './localization.ts';
-import { address, canCopySecret, referenced, type Catalog, type Draft, type Endpoint, type Server, type Proxy, type RouteStep, type ChangePreview } from "./server-api";
+import { address, canCopySecret, referenced, type Catalog, type Draft, type Endpoint, type Server, type Proxy, type RouteStep } from "./server-api";
 import { escape as e, icon } from "./ui";
 import { date } from "./datetime";
 import type {ConnectionView} from "./connections";
@@ -87,7 +88,15 @@ export function routePreview(c: Catalog, route: RouteStep[], host: string, port:
     return `<li${state ? ` class="route-${state}"` : ''}><span class="route-symbol">${icon(kind === "socks5" ? "network" : "server")}</span><div><strong>${kind === "target" ? e(r?.name) : r ? action("locate", e(r.name), `data-id="${e((r as Endpoint).id)}" data-path="${e(key)}"`, "text-button") : t("server.views.entry.no.longer.exists",{},"资料已不存在")}</strong><small>${kind === "ssh" ? "SSH" : kind === "socks5" ? "SOCKS5" : t("server.views.ssh.target",{},"SSH 目标")} · ${r ? e(address(r)) : t("server.views.choose.a.node",{},"请选择节点")}</small><small>${ht("server.views.access.from",{value5:(e(source)),value6:(r?.host === "127.0.0.1" || r?.host === "::1" || r?.host === "localhost" ? t("server.views.loopback.address.of",{value0:(e(source))}," · {value0} 的回环地址") : "")},"从 {value5} 的网络访问{value6}")}</small>${index ? `<small>${ht("server.views.the.previous.hop.resolves.and.accesses.the.address",{},"地址原样交给上一站解析并访问")}</small>` : ""}${label ? `<small class="route-state">${label}</small>` : ''}</div>${index < nodes.length - 1 ? edge(index + 1) : ''}</li>`;
   }).join("")}</ol><p class="hint route-explanation">${ht("server.views.each.hop.uses.only.that.entry.s.address",{value3:(route.length ? t("server.views.each.hop.resolves.the.next.hop.s.address",{},"中转节点负责解析下一站地址。") : "")},"每一步只使用该节点的地址与认证资料，不展开它自己的路径。{value3}")}</p>`;
 }
-export function editor(c: Catalog, d: Draft, proxy: boolean, error: string, save: ServerSave|undefined, prefix: string, notice = "", preview?: ChangePreview, comparison?:string, comparing=false) {
+export function editor(c: Catalog, d: Draft, proxy: boolean, error: string, save: ServerSave|undefined, prefix: string, notice = "", impact?: Impact, comparison?:string, comparing=false) {
+  const preview=impact?.state==='ready'?impact:undefined;
+  const pending=impact?.state==='pending';
+  const failed=impact?.state==='failed';
+  const hint=failed?impact.message||t('connectionChange.previewFailed'):pending?t('connectionChange.previewing'):
+    impact?.state==='incomplete'?t('connectionChange.incomplete'):
+    preview?.targets.length?t('connectionChange.impact',{count:preview.targets.length}):t('server.views.save.details.without.connecting');
+  const submit=failed?t('connectionChange.retryPreview'):pending?t('connectionChange.checkSave'):
+    preview?.targets.length?t('connectionChange.save'):proxy?t('server.views.save.proxy'):t('server.views.save.server');
   const busy=!!save;
   const unknown=save?.phase==='unknown';
   const recovery=unknown?`<div class="catalog-warning" data-dom-key="save-result" role="alert">
@@ -119,5 +128,5 @@ export function editor(c: Catalog, d: Draft, proxy: boolean, error: string, save
       return `<div class="route-editor-step" data-dom-key="route:${e(r.id)}"><span class="route-symbol">${icon(r.kind === "socks5" ? "network" : "server")}</span><label>${r.kind === "ssh" ? "SSH" : "SOCKS5"}<select id="${prefix}-step-${i}" data-step="${i}" aria-label="${ht("server.views.hop",{value6:(i + 1)},"第 {value6} 站")}">${opt("", t("server.views.choose.a.saved.entry",{},"选择已保存的资料"), selected)}${selected && !choices.some(p => p.id === selected) ? opt(selected, t("server.views.entry.no.longer.exists.remove.it.or.choose",{},"资料已不存在，请移除或重选"), selected) : ""}${choices.map(p => opt(p.id, `${p.name} · ${address(p)}`, selected)).join("")}</select></label><div class="route-step-actions">${action("step-up", "↑", `data-index="${i}" aria-label="${ht("server.views.move.hop.up",{value1:(i + 1)},"第 {value1} 站上移")}" ${i ? "" : "disabled"}`)}${action("step-down", "↓", `data-index="${i}" aria-label="${ht("server.views.move.hop.down",{value1:(i + 1)},"第 {value1} 站下移")}" ${i < d.route.length - 1 ? "" : "disabled"}`)}${action("step-remove", t("server.views.remove",{},"移除"), `data-index="${i}"`)}</div></div>`;
     }).join("")}<div class="route-add-actions">${action("add-ssh", t("server.views.ssh.jump.host",{},"+ SSH 跳板"), `id="${prefix}-add-ssh"`)}${action("add-socks", t("server.views.socks5.proxy",{},"+ SOCKS5 代理"), `id="${prefix}-add-socks"`)}${action("inline-proxy", t("server.views.create.and.use.a.new.proxy",{},"新建代理并选用"), "", "text-button")}</div>${routePreview(c, d.route, d.host, Number(d.port), d.name)}</div>` : `<p class="hint">${ht("server.views.access.the.target.server.directly.from.this.device",{},"从本机直接访问目标服务器。")}</p>`}</section>` : ""}
 
-    </fieldset></div><footer class="catalog-dialog-footer">${save?`<span class="hint" role="status">${unknown?'':e(status)}</span>${check}${cancel}`:`<span class="hint">${preview?.targets.length?ht("connectionChange.impact",{count:preview.targets.length},"将重新连接 {count} 台服务器；终端、传输和代理会中断"):ht("server.views.save.details.without.connecting",{},"保存资料，不建立连接")}</span>${cancel}<button type="submit" class="primary">${preview?.targets.length ? t("connectionChange.save",{},"保存并重新连接") : proxy ? t("server.views.save.proxy",{},"保存代理") : t("server.views.save.server",{},"保存服务器")}</button>`}</footer></form>`;
+    </fieldset></div><footer class="catalog-dialog-footer">${save?`<span class="hint" role="status">${unknown?'':e(status)}</span>${check}${cancel}`:`<span class="hint" role="status">${e(hint)}</span>${cancel}<button type="submit" class="primary">${e(submit)}</button>`}</footer></form>`;
 }

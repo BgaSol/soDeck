@@ -8,16 +8,16 @@ import {spawn,spawnSync} from 'node:child_process';
 import {createServer} from 'vite';
 import {chromium} from 'playwright';
 import {fixtureBinary} from './cargo-fixture.mjs';
-import {forwardCloseEvent} from './fixtures/events.js';
+import {forwardCloseEvent,forwardConnectionEvent} from './fixtures/events.js';
 
 const build=spawnSync('cargo',['build','--manifest-path','src-tauri/Cargo.toml','--features','test-fixtures','--bin','catalog-fixture','--locked'],{stdio:'inherit',windowsHide:true});
 assert.equal(build.status,0);
 const directory=fs.mkdtempSync(path.join(os.tmpdir(),'sodeck-config-ui-'));
-const child=spawn(fixtureBinary('catalog-fixture'),[directory],{stdio:['pipe','pipe','inherit'],windowsHide:true,env:{...process.env,SODECK_TEST_CLOSE_EVENTS:'1',SODECK_TEST_DESKTOP_CATALOG:'1'}}),queue=[];
+const child=spawn(fixtureBinary('catalog-fixture'),[directory],{stdio:['pipe','pipe','inherit'],windowsHide:true,env:{...process.env,SODECK_TEST_CLOSE_EVENTS:'1',SODECK_TEST_CONNECTION_EVENTS:'1',SODECK_TEST_DESKTOP_CATALOG:'1'}}),queue=[];
 let page;
 readline.createInterface({input:child.stdout}).on('line',line=>{
   const response=JSON.parse(line);
-  if(forwardCloseEvent(response,page?[page]:[]))return;
+  if(forwardCloseEvent(response,page?[page]:[])||forwardConnectionEvent(response,page)||response.event==='console-changed')return;
   const request=queue.shift();
   if(typeof response.error==='object')request.resolve({desktopError:response.error});
   else if(response.error)request.reject(new Error(response.error));
@@ -30,9 +30,11 @@ async function endpoint(){const listener=net.createServer(socket=>{sockets.add(s
 const original=await endpoint(),replacement=await endpoint();
 const vite=await createServer({server:{host:'127.0.0.1',port:0}});await vite.listen();const url=vite.resolvedUrls.local[0];
 const browser=await chromium.launch({headless:true});page=await browser.newPage({viewport:{width:1100,height:720}});const errors=[];
-page.on('pageerror',error=>errors.push(String(error)));
+page.setDefaultTimeout(8000);page.on('pageerror',error=>errors.push(String(error)));
+let previews=0;
 let lostReply=true,applyCalls=0,requestReads=0,failRead=true;
 await page.exposeBinding('testInvoke',async(_,command,args)=>{
+  if(command==='preview_catalog_change'){const result=await call(command,args);previews++;return result;}
   if(command==='server_catalog'&&applyCalls&&failRead)throw new Error('simulated catalog read failure');
   if(command==='apply_connection_configuration'){applyCalls++;const result=await call(command,args);if(lostReply){lostReply=false;throw new Error('simulated lost accepted response');}return result;}
   if(command==='connection_configuration_request')requestReads++;
@@ -45,7 +47,11 @@ import {installFixtureEvents} from '/__fixture_events.js';
 window.__TAURI_INTERNALS__={};window.adapter=async(cmd,args)=>{const result=await window.testInvoke(cmd,args);if(result?.desktopError)throw result.desktopError;return result;};installFixtureEvents();
 acceptLocale({preference:'zh-CN',language:'zh-CN',revision:'1'});window.notices=[];const notify=text=>notices.push(text);
 window.manager=new ServerManager(document.querySelector('main'),notify);window.connections=new ConnectionsUi('main',views=>manager.setConnections(views),notify);manager.connectionActions=connections;
-window.closer=new CloseCoordinator(window.adapter,()=> 'main',async()=>[],()=>{},notify);manager.observeConfiguration=closer.observeConfiguration;await closer.start();await manager.start();window.refreshConnections=setInterval(()=>void connections.refresh(),100);window.testReady=true;
+window.closer=new CloseCoordinator(window.adapter,()=> 'main',async()=>[],()=>{},notify);manager.observeConfiguration=closer.observeConfiguration;closer.hostInputs=decision=>manager.closeInputs(decision);
+const listen=(event,listener)=>window.__TAURI_INTERNALS__.invoke('plugin:event|listen',{event,handler:window.__TAURI_INTERNALS__.transformCallback(listener)});
+await listen('server-catalog-changed',()=>manager.start());
+await listen('connections-changed',()=>connections.refresh());
+await closer.start();await manager.start();await connections.refresh();window.testReady=true;
 </script></body></html>`}));
 try{
   const saved=await call('change_catalog',{revision:0,change:{op:'saveServer',draft:{name:'配置切换测试',host:'127.0.0.1',port:original,username:'ops',authentication:{type:'password',secret:{action:'replace',value:'private-ui-marker',remember:true}},route:[]}}});
@@ -54,8 +60,86 @@ try{
   await page.goto(url);await page.waitForFunction(()=>window.testReady);
   await page.locator(`.connection-node[data-id="${server}"]`).click();
   await page.locator('.catalog-detail [data-server-action="edit"]').click();
-  const form=page.locator('dialog form');await form.locator('[data-field="port"]').fill(String(replacement));
-  const save=form.getByRole('button',{name:'保存并重新连接',exact:true});await save.waitFor();
+  const form=page.locator('dialog form');
+  const field=name=>form.locator('[data-field="'+name+'"]');
+  const port=field('port');
+  const save=form.getByRole('button',{name:'保存并重新连接',exact:true});
+  const plain=form.getByRole('button',{name:'保存服务器',exact:true});
+  await plain.waitFor();
+  assert.equal(previews,1);
+  await field('name').fill('仅修改名称');
+  await field('tagInput').fill('本地');
+  await field('tagInput').press('Enter');
+  await page.evaluate(()=>connections.refresh());
+  await plain.waitFor();
+  await field('remember').uncheck();
+  await plain.waitFor();
+  assert.equal(previews,2,'Name, tags and identical connection snapshots do not schedule previews');
+  await field('remember').check();
+  await plain.waitFor();
+  for(const [key,value,originalValue] of [['host','127.0.0.2','127.0.0.1'],['username','different','ops'],['password','changed-secret','']]){
+    await field(key).fill(value);
+    await save.waitFor({timeout:3000});
+    await field(key).fill(originalValue);
+    await plain.waitFor({timeout:3000});
+  }
+  await form.locator('[data-server-action="clear-secret"]').click();
+  await save.waitFor();
+  await form.locator('[data-server-action="clear-secret"]').click();
+  await plain.waitFor();
+
+  // Hold a real preview while the user changes back. No obsolete impact may flash.
+  await page.evaluate(()=>{
+    const delegate=window.adapter;
+    window.adapter=async(command,args)=>{
+      const result=await delegate(command,args);
+      if(command!=='preview_catalog_change')return result;
+      if(window.pauseNext){
+        window.pauseNext=false;
+        await new Promise(resolve=>window.resumePreview=resolve);
+      }
+      if(window.breakNext){window.breakNext=false;throw new Error('preview unavailable');}
+      if(window.newAttempt){
+        window.newAttempt=false;
+        result.targets[0].attemptId='replacement-attempt';
+      }
+      return result;
+    };
+    window.pauseNext=true;
+  });
+  await port.fill(String(replacement));
+  await page.waitForFunction(()=>!!window.resumePreview);
+  await port.fill(String(original));
+  await page.evaluate(()=>{
+    window.staleImpact=false;
+    window.guard=new MutationObserver(()=>{if(document.querySelector('[data-dom-key="configuration-impact"]'))window.staleImpact=true;});
+    guard.observe(document.body,{subtree:true,childList:true});
+    resumePreview();
+  });
+  await plain.waitFor();
+  assert.equal(await page.evaluate(()=>{guard.disconnect();return staleImpact;}),false);
+  await page.evaluate(()=>window.breakNext=true);
+  await port.fill(String(replacement));
+  await form.getByRole('button',{name:'重新核对',exact:true}).click();
+  await save.waitFor();
+  assert.equal(applyCalls,0);
+  await page.evaluate(()=>window.newAttempt=true);
+  await save.click();
+  await form.getByText('连接状态已变化，请检查影响范围后再保存').waitFor();
+  assert.equal(applyCalls,0,'A different attempt with the same server count needs review');
+  await save.click();
+  await save.waitFor();
+  assert.equal(applyCalls,0,'Switching back also needs review');
+  // With no background reply yet, Enter can review an impact but cannot authorize it.
+  await port.fill(String(original));
+  await plain.waitFor();
+  await port.evaluate((input,value)=>{
+    input.value=value;
+    input.dispatchEvent(new Event('input',{bubbles:true}));
+    input.form.requestSubmit();
+  },String(replacement));
+  await save.waitFor();
+  assert.equal(applyCalls,0);
   await save.click();await form.waitFor({state:'hidden',timeout:5000});
   await page.locator('.catalog-page > .error-box').filter({hasText:/配置已保存/}).waitFor({timeout:5000});
   assert.deepEqual(await page.evaluate(()=>manager.closeInputs('collect')),[]);
@@ -148,11 +232,39 @@ try{
   await page.locator('[data-server-action="confirm-yes"]').click();
   await form.waitFor({state:'hidden'});
   assert.equal((await call('server_catalog')).servers[0].port,replacement);
+  // A stale final check must not write after its editor has been discarded.
+  await edit.click();
+  await plain.waitFor();
+  await page.evaluate(()=>{window.pauseNext=true;window.resumePreview=undefined;});
+  await port.evaluate((input,value)=>{
+    input.value=value;
+    input.dispatchEvent(new Event('input',{bubbles:true}));
+    input.form.requestSubmit();
+  },String(original));
+  await page.waitForFunction(()=>!!window.resumePreview);
+  await page.evaluate(()=>manager.closeInputs('discard'));
+  await edit.click();
+  await page.evaluate(()=>resumePreview());
+  await plain.waitFor();
+  assert.equal(await port.inputValue(),String(replacement));
+  assert.equal(await page.evaluate(()=>attempts.length),3);
+  assert.equal(await page.evaluate(()=>plainWrites),1);
+  // A delayed debounce must not start a read after teardown.
+  const beforeDismiss=previews;
+  await port.evaluate(async (input,value)=>{
+    input.value=value;
+    input.dispatchEvent(new Event('input',{bubbles:true}));
+    await window.manager.closeInputs('discard');
+  },String(original));
+  await edit.click();
+  await plain.waitFor();
+  assert.equal(previews,beforeDismiss+1,'Only the new editor requests an initial preview');
+  await page.evaluate(()=>manager.closeInputs('discard'));
   assert.deepEqual(errors,[]);
   assert(!(await page.locator('body').innerText()).includes('private-ui-marker'));
   console.log('Connection configuration UI: core impact preview, explicit save/reconnect, old attempt replacement, lost-response recovery without resubmission, nonmodal progress, cancellation without rollback, unknown and expired receipts, explicit rejection, catalog read failure, and secret redaction passed.');
 }finally{
-  await page.evaluate(()=>{clearInterval(window.refreshConnections);window.closer?.dispose();window.connections?.dispose();window.manager?.dispose();}).catch(()=>{});
+  await page.evaluate(()=>{window.closer?.dispose();window.connections?.dispose();window.manager?.dispose();}).catch(()=>{});
   await browser.close();await vite.close();for(const socket of sockets)socket.destroy();for(const listener of listeners)await new Promise(resolve=>listener.close(resolve));
   if(child.exitCode===null){const exited=new Promise(resolve=>child.once('exit',resolve));child.stdin.end();await exited;}
   assert.equal(path.dirname(directory),os.tmpdir());assert(path.basename(directory).startsWith('sodeck-config-ui-'));fs.rmSync(directory,{recursive:true,force:true});

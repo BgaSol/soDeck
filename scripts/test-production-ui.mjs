@@ -1,5 +1,6 @@
 import {fixtureBinary} from './cargo-fixture.mjs';
-import {forwardCloseEvent} from './fixtures/events.js';
+import net from 'node:net';
+import {forwardCloseEvent,forwardConnectionEvent} from './fixtures/events.js';
 // Use the actual bundled HTML/JS/CSS and an isolated catalog core; only native window/event APIs are replaced.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
@@ -115,11 +116,11 @@ let page;
 let deliveryProbe;
 const matchingDelivery = ({ registration, sequence }) =>
   deliveryProbe?.registration === registration && deliveryProbe?.sequence === sequence;
-function launchCore(dataDirectory, automatic = false) {
-const child = spawn(fixtureBinary('catalog-fixture'), [dataDirectory], { windowsHide: true, stdio: ["pipe", "pipe", "inherit"], env: { ...process.env, SODECK_TEST_CLOSE_EVENTS:'1', SODECK_TEST_PLUGIN_API: `http://127.0.0.1:${downloads.address().port}`, ...(automatic ? {SODECK_TEST_PREPARE_OFFICIAL:'1'} : {}) } });
+function launchCore(dataDirectory, automatic = false, connectionEvents = false) {
+const child = spawn(fixtureBinary('catalog-fixture'), [dataDirectory], { windowsHide: true, stdio: ["pipe", "pipe", "inherit"], env: { ...process.env, SODECK_TEST_CLOSE_EVENTS:'1', ...(connectionEvents?{SODECK_TEST_CONNECTION_EVENTS:'1'}:{}), SODECK_TEST_PLUGIN_API: `http://127.0.0.1:${downloads.address().port}`, ...(automatic ? {SODECK_TEST_PREPARE_OFFICIAL:'1'} : {}) } });
 readline.createInterface({ input: child.stdout }).on("line", line => {
   const item = JSON.parse(line);
-  if (forwardCloseEvent(item, page ? [page] : [])) return;
+  if (forwardCloseEvent(item, page ? [page] : [])||forwardConnectionEvent(item,page)) return;
   if (item.event === 'console-changed') {
     if (deliveryProbe && item.payload.domains.includes('application')) {
       const {registration,sequence} = item.payload;
@@ -1310,12 +1311,47 @@ async function waitUpdate(id,phase) {
   }
   await page.goto('about:blank');
   await new Promise(resolve=>{child.once('exit',resolve);child.stdin.end();});
-  child=launchCore(automaticDirectory,true);
+  child=launchCore(automaticDirectory,true,true);
   await page.goto(server.resolvedUrls.local[0]);
   await page.locator('.catalog-empty').waitFor();
   const reopened=await call('snapshot');assert(!reopened.startedWithoutPlugins);assert(reopened.plugins.every(p=>p.status==='running'));
   assert.equal((await call('update_snapshot')).officialPreparation,null,'A partial successful batch is not automatically resumed after restart');
   checks.push('Empty startup: automatic fixed catalog, sequential two-package install with independent failures, navigation/reload retention, no premature restart, three themes/two widths, and actual plugin startup after reopening without auto-refill');
+  if(!updatesOnly){
+    // Keep two local SSH handshakes open. No external host or real credentials.
+    const sockets=new Set(),listeners=[];
+    async function loopback(){
+      const listener=net.createServer(socket=>{
+        sockets.add(socket);
+        socket.on('error',()=>{}).on('close',()=>sockets.delete(socket)).resume();
+      });
+      await new Promise(resolve=>listener.listen(0,'127.0.0.1',resolve));
+      listeners.push(listener);
+      return listener.address().port;
+    }
+    try {
+      const original=await loopback(),replacement=await loopback();
+      const {selectedId}=await call('change_catalog',{revision:(await call('server_catalog')).revision,
+        change:{op:'saveServer',draft:{name:'本地切换验证',host:'127.0.0.1',port:original,username:'ops',
+          authentication:{type:'password',secret:{action:'replace',value:'loopback-only',remember:false}},route:[]}}});
+      await call('connection',{command:{op:'start',serverId:selectedId}});
+      await page.locator('.connection-node[data-id="'+selectedId+'"]').click();
+      await page.locator('.catalog-detail [data-server-action="edit"]').click();
+      const form=page.locator('.endpoint-dialog form');
+      await form.getByRole('button',{name:'保存服务器',exact:true}).waitFor();
+      await form.locator('[data-field="port"]').fill(String(replacement));
+      await form.getByRole('button',{name:'保存并重新连接',exact:true}).click();
+      await form.waitFor({state:'hidden'});
+      const progress=page.getByLabel('连接配置生效进度',{exact:true});
+      await progress.getByRole('button',{name:'取消未完成重连',exact:true}).click();
+      await progress.waitFor({state:'hidden'});
+      assert.equal((await call('server_catalog')).servers.find(s=>s.id===selectedId).port,replacement);
+      checks.push('Bundled main window previews a changed port and releases the editor before cancelling reconnection');
+    } finally {
+      for(const socket of sockets)socket.destroy();
+      await Promise.all(listeners.map(listener=>new Promise(resolve=>listener.close(resolve))));
+    }
+  }
   assert.deepEqual(errors, []);
   console.log(JSON.stringify({ passed: checks.length, checks, pageErrors: errors }, null, 2));
 } catch (error) {

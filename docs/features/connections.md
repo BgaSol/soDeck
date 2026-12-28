@@ -125,6 +125,8 @@ SSH 保活间隔 30 秒，连续 3 次未响应后断开。SOCKS5 上游支持�
 
 地址、端口、账号、认证方式、私钥路径、有效密码／口令及实际中转引用变化，会将保存按钮改为“保存并重新连接”。表单显示受影响数量，可展开查看原地址与窗口。只改名称、标签，或记住位置变化但有效凭据不变，直接保存，不中断连接；无有效修改不推进目录修订，旧 v1 目录首次写入迁移仍执行。
 
+编辑已有资料时，输入变化直接触发影响核对。核对中选择“核对并保存”会先检查当前输入，新出现的重连范围需要再次确认。核对失败时选择“重新核对”只读取影响，不会保存。提交前会复核实际范围，目标增减、同一服务器换了连接尝试或换了窗口，都需要检查新提示再操作。
+
 范围按真实有序路线计算，共享节点变化只处理实际使用它的活跃目标，引用节点自身的路线不递归展开。多窗口共用连接只切换一次。未连接、已断开或上次失败的目标只保存，下次连接使用新资料；提交前连接状态变化须重新检查影响范围。
 
 草稿和任务汇总在现有生命周期保护界面。用户可取消、明确放弃并停止任务，或保存适用草稿后继续；文件保存作用于原服务器。需要导出或等待任务时，先取消本轮并返回原页处理。窗口／插件无响应、最后输入未同步或任务结果无法确认时不能直接切换。用户明确执行的文件保存等独立动作保留，配置保存明确失败不会主动结束旧会话。
@@ -181,6 +183,7 @@ API 2.4 插件可声明连接切换处理；缺少声明的旧插件照常运行
 - 界面：[servers.ts](../../src/servers.ts)、[连接树](../../src/connection-tree.ts)、[connections.ts](../../src/connections.ts)、[server-picker.ts](../../src/server-picker.ts)。
 - 回归：[资料与原子标签保存](../../src-tauri/tests/servers.rs)、[连接服务](../../src-tauri/tests/connections.rs)、[树模型](../../scripts/connection-tree.test.mjs)、[标签草稿](../../scripts/server-tags.test.mjs)、[目录 UI](../../scripts/test-server-ui.mjs)、[连接 UI](../../scripts/test-connection-ui.mjs)、[正式前端](../../scripts/test-production-ui.mjs)、[真实 OpenSSH](../../scripts/test-openssh.mjs)。覆盖混合链、直接筛选、状态保留、原子保存、远端 DNS、凭据提交、指纹、取消、代次隔离及真实会话。
 - 断开原因：[结束事实单元测试](../../src-tauri/src/connections/termination.rs)覆盖停止顺序、未知降级、迟到回调及诊断预算；[传输与生命周期集成](../../src-tauri/tests/fixtures/connection_termination.rs)覆盖真实 EOF/重置/保活超时、SSH 中转、双 SOCKS 路线、失败重连、过期动作、写盘失败和记录回收。[详情 UI](../../scripts/test-connection-end-ui.mjs)由连接 UI 入口执行，覆盖键盘、语言、三主题、窄窗口、复制重试及原阅读 DOM；实际包 OpenSSH 入口同时验证[原生详情](../../src-tauri/src/validation/connection_end.rs)。UI 边界故障使用受控输入，真实传输传播由核心集成验证。
+- [保存结果处理](../../src/server-save.ts)与[影响预览](../../src/server-preview.ts)共用资料表单。[配置切换 UI](../../scripts/test-connection-configuration-ui.mjs)使用隔离的核心进程和本机回环连接，覆盖预览过期、提交前范围变化、回执丢失、目录读回失败、关窗和取消重连。
 - [连接提示 UI](../../scripts/test-connection-prompts-ui.mjs)由连接 UI 入口执行，使用受控回执覆盖并发提示、过期回答、恢复、复制和小窗口布局。[信任存储测试](../../src-tauri/src/connections/host_keys.rs)覆盖并发写入和不可用文件。实际包 OpenSSH 烟测自动应答测试主机，不验证原生弹窗点击。
 - 运行方法和原生包验证边界见[开发指南](../development.md)。生产服务器、各类外部 SSH 实现和所有认证配置不因夹具通过而视为已验证。
 

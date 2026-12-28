@@ -50,15 +50,17 @@ fn main() {
         }
     }
     let desktop_catalog = std::env::var_os("SODECK_TEST_DESKTOP_CATALOG").is_some();
+    let connection_events = std::env::var_os("SODECK_TEST_CONNECTION_EVENTS").is_some();
     let shared_events = std::env::var_os("SODECK_TEST_SHARED_EVENTS").is_some();
     let close_events = std::env::var_os("SODECK_TEST_CLOSE_EVENTS").is_some();
     let view_events = std::env::var_os("SODECK_TEST_VIEW_EVENTS").is_some();
-    if shared_events || close_events || view_events {
+    if shared_events || close_events || view_events || connection_events {
         core.set_listener(std::sync::Arc::new(move |name, payload| {
             let event = match name {
                 "component-state-changed" if shared_events => "state",
                 "component-view-changed" if view_events => name,
                 "core-close-changed" | "core-close-redelivery" if close_events => name,
+                "connections-changed" | "server-catalog-changed" if connection_events => name,
                 "console-changed" => name,
                 _ => return,
             };
