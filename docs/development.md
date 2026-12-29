@@ -102,7 +102,7 @@ cargo test --manifest-path src-tauri/Cargo.toml --features test-fixtures --lib -
 | --- | --- |
 | `npm run ssh:test` | SSH 连接与认证 |
 | `npm run terminal:test` | 真实 PTY 与终端业务 |
-| `npm run files:test` | SFTP 与文件业务 |
+| `npm run files:test` | SFTP 与文件业务，含隔离 OpenSSH 的[提交边界回归](../src-tauri/tests/fixtures/file_commits.rs)，仅测试构建在通道内控制指定目标的校验与提交回包 |
 | `npm run network:test` | TCP 转发、实际插件、独立 SOCKS 服务端、curl 互操作及资源限额 |
 | `npm run network:netem` | Linux 私有 network namespace 内的真实延迟、丢包及资源清理 |
 | `npm run system-status:test` | 独立测试目录、真实 OpenSSH 采集/隐藏/暂停/关闭和三主题侧栏 |

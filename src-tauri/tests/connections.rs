@@ -505,6 +505,7 @@ impl Drop for Socks {
 static SEQUENCE: AtomicUsize = AtomicUsize::new(0);
 include!("fixtures/terminal_flow.rs");
 include!("fixtures/files_flow.rs");
+include!("fixtures/file_commits.rs");
 include!("fixtures/network_flow.rs");
 include!("fixtures/system_status_flow.rs");
 include!("fixtures/mcp_flow.rs");

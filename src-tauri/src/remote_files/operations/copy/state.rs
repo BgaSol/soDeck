@@ -38,12 +38,30 @@ impl CopyProgress {
         s["received"] = json!(offset.to_string());
         s["total"] = total;
     }
-    pub fn committing(&mut self) {
+    // The final cancellation check is the commit decision. From here on the
+    // worker must await the actual outcome, even if its parent is cancelled.
+    pub fn begin_commit(
+        &mut self,
+        language: crate::localization::Language,
+    ) -> Result<(), OperationError> {
+        let mut state = self.operation.state.lock().unwrap();
+        if self.operation.cancel.is_cancelled() {
+            return Err(failure(
+                "cancelled",
+                localization::text(
+                    language,
+                    "copy.cancelled",
+                    &json!({}),
+                    "传输已取消，原目标保留",
+                ),
+            ));
+        }
         self.facts.phase = CopyPhase::Committing;
         self.facts.stage = "commit".into();
         self.facts.commit_attempted = true;
-        self.publish();
-        self.operation.state.lock().unwrap()["state"] = json!("committing");
+        state["transfer"] = json!(self.facts);
+        state["state"] = json!("committing");
+        Ok(())
     }
     pub fn committed(&mut self) {
         self.facts.commit_state = CommitState::Committed;

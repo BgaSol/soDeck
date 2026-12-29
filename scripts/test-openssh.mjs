@@ -129,6 +129,15 @@ try {
     }); test.on("error", reject); test.on("exit", resolve);
   });
   if (result !== 0) throw new Error(`OpenSSH interoperability failed (${result}): ${diagnostic}`);
+  if(files && !uiOnly){
+    const result=await new Promise((resolve,reject)=>{
+      const test=spawn('cargo',['test','--manifest-path','src-tauri/Cargo.toml','--features','test-fixtures','--locked','--test','connections','openssh_file_commit_boundaries','--','--ignored','--exact','--nocapture'],{
+        stdio:'inherit',windowsHide:true,env:{...env,SODECK_COMMIT_FIXTURE:fs.realpathSync(directory)},
+      });
+      test.on('error',reject);test.on('exit',resolve);
+    });
+    if(result!==0)throw Error("OpenSSH commit boundary tests failed");
+  }
   if(network&&!uiOnly){const result=await new Promise((resolve,reject)=>{const test=spawn('cargo',['test','--manifest-path','src-tauri/Cargo.toml','--features','test-fixtures','--locked','--test','connections','openssh_network_plugin','--','--ignored','--exact','--nocapture'],{stdio:'inherit',windowsHide:true,env});test.on('error',reject);test.on('exit',resolve);});if(result!==0)throw new Error('OpenSSH network plugin failed: '+diagnostic);}
   if(network&&!uiOnly){for(const name of ['network_dns_isolation','network_dns_limits_and_cleanup','network_dns_late_channel','network_socks_protocol','network_socks_lifecycle','network_forwarding_denied','openssh_network_forwarding_denied']){const result=await new Promise((resolve,reject)=>{const test=spawn('cargo',['test','--manifest-path','src-tauri/Cargo.toml','--features','test-fixtures','--locked','--test','connections',name,'--','--ignored','--exact','--nocapture'],{stdio:'inherit',windowsHide:true,env});test.on('error',reject);test.on('exit',resolve);});if(result!==0)throw new Error(name+' failed');}}
   if(network){const result=await new Promise((resolve,reject)=>{const test=spawn(process.execPath,['scripts/test-network-ui.mjs'],{stdio:'inherit',windowsHide:true,env});test.on('error',reject);test.on('exit',resolve);});if(result!==0)throw new Error('Network UI failed');}

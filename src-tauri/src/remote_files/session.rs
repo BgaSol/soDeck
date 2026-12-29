@@ -1,5 +1,9 @@
 use super::*;
 
+#[cfg(feature = "test-fixtures")]
+#[path = "../../tests/fixtures/sftp_commit.rs"]
+mod sftp_commit;
+
 pub(super) struct Sftp {
     pub(super) raw: RawSftpSession,
     pub(super) context: Context,
@@ -20,11 +24,14 @@ impl Sftp {
         let session = core.connection_session(context)?;
         let channel = session.open_channel().await?;
         channel.request_subsystem(true, "sftp").await.map_err(err)?;
+        let stream = crate::resource_tasks::TrackedStream {
+            stream: channel.into_stream(),
+            _task: transports.enter_localized(core.locale().language)?,
+        };
+        #[cfg(feature = "test-fixtures")]
+        let stream = sftp_commit::observe(stream);
         let raw = RawSftpSession::new_with_config(
-            crate::resource_tasks::TrackedStream {
-                stream: channel.into_stream(),
-                _task: transports.enter_localized(core.locale().language)?,
-            },
+            stream,
             russh_sftp::client::Config {
                 max_packet_len: 256 * 1024,
                 max_concurrent_reads: 1,

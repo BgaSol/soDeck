@@ -525,10 +525,8 @@ async fn openssh_files_plugin() {
     assert_eq!(std::fs::read_dir(ops.join("many")).unwrap().count(),215);
     let moved=ops.join("many");
     let batch=f.core.ui_event("main",token,json!({"action":"startBatch","parameters":{"kind":"delete","roots":[moved.to_str().unwrap().replace('\\',"/")]}})).unwrap();
-    assert_eq!(
-        wait_file_batch(&f.core, token, batch["batchId"].as_str().unwrap()).await["state"],
-        "completed"
-    );
+    let deleted=wait_file_batch(&f.core, token, batch["batchId"].as_str().unwrap()).await;
+    assert_eq!(deleted["state"],"completed","{deleted}");
     assert!(!moved.exists());
     // Failed-only retry leaves previously successful files alone.
     let missing = f.path.join("missing-local.txt");
@@ -871,7 +869,7 @@ async fn openssh_files_plugin() {
     configuration_file_pages_keep_original_document().await;
 }
 
-async fn configuration_file_pages_keep_original_document() {
+async fn file_connection() -> (Fixture, String, u16, sodeck::workspaces::Context) {
     let f=Fixture::new();
     let port=std::env::var("SODECK_TEST_SSH_PORT").unwrap().parse().unwrap();
     let server=f.server("127.0.0.1",port,json!([]));
@@ -881,6 +879,10 @@ async fn configuration_file_pages_keep_original_document() {
     f.change(change);
     let old=connected(&f,&server).await.context.unwrap();
     f.core.load(std::path::Path::new(&std::env::var("SODECK_TEST_FILES_PLUGIN").unwrap())).unwrap();
+    (f,server,port,old)
+}
+async fn configuration_file_pages_keep_original_document() {
+    let (f,server,port,old)=file_connection().await;
     let remote=f.path.join("connection-original.txt");std::fs::write(&remote,b"original-file-content\n").unwrap();let path=remote.to_str().unwrap().replace('\\',"/");
     let (token,id)=file_editor(&f,&old,&path);
     let document=fd(&f.core,&token,&id,json!({"action":"document.load","path":path})).await.unwrap();

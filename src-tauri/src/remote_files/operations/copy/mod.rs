@@ -365,13 +365,10 @@ impl Io {
             if self.inspect(&source).await?.as_ref().map(|a| &a["stamp"]) != Some(&before["stamp"]) {
                 return Err(failure("sourceChanged", localization::text(self.core.locale().language, "copy.sourceChangedUncommitted", &json!({}), "传输期间源文件发生变化，未提交")));
             }
-            if self.operation.cancel.is_cancelled() {
-                return Err(failure("cancelled", localization::text(self.core.locale().language, "copy.cancelled", &json!({}), "传输已取消，原目标保留")));
-            }
             progress.stage("verifyTarget");
             self.check_guard(&destination, &guard).await?;
             self.core.connection_session(&self.owner.context)?;
-            progress.committing();
+            progress.begin_commit(self.core.locale().language)?;
             match (&temporary, &destination) {
                 (Endpoint::Local(temp), Endpoint::Local(target)) => {
                     crate::local_files::commit_temporary(temp.clone(), target.clone(), guard["kind"] != "absent")
