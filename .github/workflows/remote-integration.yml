@@ -221,6 +221,8 @@ jobs:
         id: file_editor_test
         if: runner.os == 'Windows' && inputs.file_editor
         shell: pwsh
+        env:
+          SODECK_EDITOR_STANDARD_USER: 'true'
         run: |
           if (-not ((Test-Path "$env:SODECK_TEST_FILES_PLUGIN/ui/vendor/editor.js") -or (Test-Path "$env:SODECK_TEST_FILES_PLUGIN/ui/file-editor/editor.js"))) { throw 'Select files 0.9.0 or later for editor UI automation' }
           npm ci

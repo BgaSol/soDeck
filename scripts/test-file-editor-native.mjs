@@ -1,18 +1,46 @@
 // Windows WebView2 with an actual file plugin archive and isolated SSH/app data.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';import os from 'node:os';import path from 'node:path';import net from 'node:net';import http from 'node:http';
-import {spawn} from 'node:child_process';import {setTimeout as delay} from 'node:timers/promises';import {chromium} from 'playwright';
+import {spawn,spawnSync} from 'node:child_process';import {setTimeout as delay} from 'node:timers/promises';import {chromium} from 'playwright';
 import {fileDocument} from './file-editor-fixture.mjs';
 assert.equal(process.platform,'win32','Native editor harness requires WebView2');
+const reportDir='artifacts/files-ui';
+const failureFile=path.join(reportDir,'native-editor-failure.json');
+const standardUser=process.argv[3]==='--standard-user';
+if(!standardUser){
+ fs.mkdirSync(reportDir,{recursive:true});
+ for(const file of ['native-editor.json','native-editor-failure.json','editor-native.png'])fs.rmSync(path.join(reportDir,file),{force:true});
+}
+// WebView2 150+ ignores debugger switches from the environment of an
+// elevated host. Only lower the test driver and its app, not the SSH daemon.
+if(process.env.SODECK_EDITOR_STANDARD_USER==='true'){
+ const result=path.join(path.dirname(process.env.SODECK_TEST_SSH_CONFIG),'editor-exit');
+ if(standardUser){
+  process.on('exit',code=>fs.writeFileSync(result,String(code),{flag:'wx'}));
+ }else{
+  assert(!fs.existsSync(result));
+  const command=process.argv.map(arg=>`"${arg}"`).join(' ')+' --standard-user';
+  const started=spawnSync('runas.exe',['/trustlevel:0x20000',command],{windowsHide:true,timeout:10000});
+  assert.equal(started.status,0,'Could not launch standard-user editor verification');
+  // runas returns before its child. Keep the isolated SSH fixture alive.
+  const deadline=Date.now()+180000;
+  let code='';
+  while(!code){
+   assert(Date.now()<deadline,'Editor driver did not report its exit');
+   if(fs.existsSync(result))code=fs.readFileSync(result,'utf8');
+   if(!code)await delay(100);
+  }
+  if(code!=='0'&&fs.existsSync(failureFile))console.error(fs.readFileSync(failureFile,'utf8'));
+  assert.equal(code,'0','Standard-user editor verification failed');
+  process.exit(0);
+ }
+}
 const executable=process.argv[2],plugin=process.env.SODECK_TEST_FILES_PLUGIN;
 assert(executable&&fs.existsSync(executable));assert(plugin&&fs.existsSync(path.join(plugin,'plugin.json')));
 const ssh=JSON.parse(fs.readFileSync(process.env.SODECK_TEST_SSH_CONFIG,'utf8'));
 const directory=fs.mkdtempSync(path.join(os.tmpdir(),'sodeck-file-editor-native-'));
 fs.writeFileSync(path.join(directory,'plugins.json'),JSON.stringify([{directory:path.resolve(plugin),manifest:JSON.parse(fs.readFileSync(path.join(plugin,'plugin.json'),'utf8')),enabled:true}]));
 fs.writeFileSync(path.join(directory,'preferences.json'),JSON.stringify({theme:'system',language:'zh-CN',closeBehavior:'exit',backgroundCloseExplained:true}));
-const reportDir='artifacts/files-ui';
-fs.mkdirSync(reportDir,{recursive:true});
-for(const file of ['native-editor.json','native-editor-failure.json','editor-native.png'])fs.rmSync(path.join(reportDir,file),{force:true});
 const started=Date.now();
 let stage='launch',child,browser,page,spawnError;const errors=[];let probeError='';
 const until=async(fn,message='Native editor condition timed out')=>{const deadline=Date.now()+25000;while(!await fn()){assert(Date.now()<deadline,typeof message==='function'?message():message);await delay(50);}};
@@ -94,9 +122,9 @@ try{
  },null,2)+'\n');
  console.log('Native WebView2 editor passed: Worker ping, editing, SSH save, release, reopen and exit');
 }catch(error){
- const diagnostic={stage,elapsedMs:Date.now()-started,platform:process.platform,arch:process.arch,
+ const diagnostic={stage,standardUser,elapsedMs:Date.now()-started,platform:process.platform,arch:process.arch,
   exitCode:child?.exitCode,spawnError:spawnError?.code,probe:stage==='webview2'?probeError:undefined,
   error:error.name,code:error.code,pageErrors:errors.length};
- fs.writeFileSync(path.join(reportDir,'native-editor-failure.json'),JSON.stringify(diagnostic,null,2)+'\n');
+ fs.writeFileSync(failureFile,JSON.stringify(diagnostic,null,2)+'\n');
  console.error(JSON.stringify(diagnostic));process.exitCode=1;
 }finally{if(child?.exitCode===null){child.kill();await new Promise(resolve=>child.once('exit',resolve));}await browser?.close().catch(()=>{});assert.equal(path.dirname(path.resolve(directory)),path.resolve(os.tmpdir()));assert(path.basename(directory).startsWith('sodeck-file-editor-native-'));fs.rmSync(directory,{recursive:true,force:true,maxRetries:8,retryDelay:250});}
