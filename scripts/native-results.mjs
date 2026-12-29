@@ -12,7 +12,7 @@ export function recordResult(snapshot, target, prepared, steps, report, networkR
   const desktop = desktopReport?.completed === true && desktopReport.desktopFilesNative === true && desktopReport.independentProvider === true && desktopReport.version === snapshot?.components.core.version && desktopReport.target === target;
   const requested = requireEditor && platforms[target].startsWith("windows-");
   const editor = requested && steps.file_editor_test?.outcome === "success" && editorReport?.completed === true &&
-    editorReport.worker === true && editorReport.reopened === true && editorReport.exited === true &&
+    editorReport.mediumIntegrityChecked === true && editorReport.worker === true && editorReport.reopened === true && editorReport.exited === true &&
     editorReport.target === target && editorReport.version === snapshot?.components.core.version &&
     editorReport.plugin === snapshot?.components.files?.version && editorReport.testCommit === testCommit &&
     prepared?.testCommit === testCommit && ["core","files"].every(key => {

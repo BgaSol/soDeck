@@ -4,7 +4,8 @@ import fs from 'node:fs';import os from 'node:os';import path from 'node:path';i
 import {spawn,spawnSync} from 'node:child_process';import {setTimeout as delay} from 'node:timers/promises';import {chromium} from 'playwright';
 import {fileDocument} from './file-editor-fixture.mjs';
 assert.equal(process.platform,'win32','Native editor harness requires WebView2');
-if(process.env.SODECK_EDITOR_STANDARD_USER==='true'){
+const mediumIntegrityChecked=process.env.SODECK_EDITOR_STANDARD_USER==='true';
+if(mediumIntegrityChecked){
  const groups=spawnSync('whoami.exe',['/groups','/fo','csv','/nh'],{encoding:'utf8',windowsHide:true});
  if(groups.status!==0||!groups.stdout.includes('"S-1-16-8192"')){
   console.error('Editor test requires medium integrity');
@@ -96,7 +97,7 @@ try{
  await until(()=>child.exitCode!==null);assert.equal(child.exitCode,0);await until(()=>pids.every(pid=>{try{process.kill(pid,0);return false;}catch{return true;}}));
  assert.deepEqual(errors,[]);
  fs.writeFileSync(path.join(reportDir,'native-editor.json'),JSON.stringify({
-  completed:true,worker:true,reopened:true,exited:true,version:snapshot.version,target:snapshot.target,
+  completed:true,mediumIntegrityChecked,worker:true,reopened:true,exited:true,version:snapshot.version,target:snapshot.target,
   plugin:files.version,testCommit:process.env.GITHUB_SHA,elapsedMs:Date.now()-started,
   checks:['local Worker ping under native CSP','syntax and minimap','search','byte limit','SSH save and reopen','selection','worker and plugin exit'],
  },null,2)+'\n');

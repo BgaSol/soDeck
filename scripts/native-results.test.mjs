@@ -14,12 +14,12 @@ test("Windows editor verification requires a fresh report and the selected nativ
   const inputs = {components}, ready = {status:"prepared",target:windows,components,testCommit:commit};
   const smoke = {...report,target:windows,version:components.core.version};
   const valid = {completed:true,target:windows,version:smoke.version,plugin:components.files.version,
-    testCommit:commit,worker:true,reopened:true,exited:true};
+    testCommit:commit,mediumIntegrityChecked:true,worker:true,reopened:true,exited:true};
   const check = (editor, outcome="success", require=true, job="success", prep=ready) =>
     recordResult(inputs,windows,prep,{windows_test:{outcome:"success"},file_editor_test:{outcome}},smoke,null,job,commit,null,false,editor,require);
   assert.equal(check(valid).status,"success");
   assert.equal(check(null,"skipped",false).status,"success");
-  for(const editor of [null,{},...["version","target","plugin","testCommit","worker","reopened","exited","completed"].map(key=>({...valid,[key]:null}))]){
+  for(const editor of [null,{},...["version","target","plugin","testCommit","mediumIntegrityChecked","worker","reopened","exited","completed"].map(key=>({...valid,[key]:null}))]){
     assert.equal(check(editor).status,"failure");
   }
   for(const outcome of ["skipped","failure",null])assert.equal(check(valid,outcome).status,"failure");
