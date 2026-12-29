@@ -100,7 +100,13 @@ try {
     const tick=()=>{probe.frames++;const actual=measure();if(!buttons.every(button=>button.isConnected)||buttons.some((button,index)=>button.disabled!==disabled[index])||actual.some((value,index)=>Math.abs(value-base[index])>1)||!element.querySelector('[data-collection=mounts] .details-item')){if(probe.failures.length<10)probe.failures.push({actual,disabled:buttons.map(button=>button.disabled)});}probe.raf=requestAnimationFrame(tick);};probe.raf=requestAnimationFrame(tick);
   });
   const refreshTimes=new Set();
-  await until(async()=>{const snapshot=await browserFrame.locator('body').evaluate(()=>sodeck.request('event',{action:'snapshot'}));if(snapshot.refresh?.observedAt)refreshTimes.add(snapshot.refresh.observedAt);return refreshTimes.size>=11;},'Ten native automatic refreshes did not complete',150000);
+  // Observe the collection times rendered by the page, without driving a
+  // separate stream of component calls that could mask a missed change.
+  await until(async()=>{
+    const text=await browserFrame.locator('#freshness').textContent();
+    if(text.startsWith('采集于 '))refreshTimes.add(text);
+    return refreshTimes.size>=11;
+  },'Ten native automatic refreshes did not complete',150000);
   const refreshProbe=await browserFrame.locator('body').evaluate(()=>{const probe=window.__refreshProbe;cancelAnimationFrame(probe.raf);return {frames:probe.frames,failures:probe.failures};});
   assert(refreshProbe.frames>30);assert.deepEqual(refreshProbe.failures,[],'native refresh must preserve action availability, content and geometry');
   report.refresh={completedUpdates:refreshTimes.size-1,...refreshProbe};
@@ -157,6 +163,7 @@ try {
     await closeLog(cycle+1,current.budgetBytes);
   }
   report.checks.push(`${reopenCycles} native open/hold/close cycles complete with bounded session data`);
+  assert.deepEqual(report.errors,[]);
   const pids=(await invoke('snapshot')).plugins.map(p=>p.pid);await invoke('plugin:window|close',{label:'main'});await until(()=>child.exitCode!==null,'Core did not exit');assert.equal(child.exitCode,0);
   await until(()=>pids.every(pid=>{try{process.kill(pid,0);return false;}catch{return true;}}),'Plugin leaked after exit');report.checks.push('native core/plugin exit');
   report.finished=new Date().toISOString();report.result='passed';save();console.log('Native log validation passed:',reportRoot);
