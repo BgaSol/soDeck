@@ -199,10 +199,12 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $installed = Start-Process -FilePath $env:SODECK_CORE_PACKAGE -ArgumentList '/S', '/CurrentUser' -WindowStyle Hidden -Wait -PassThru
+          # The editor runs under its own standard account on this disposable VM.
+          $scope, $hive = if ('${{ inputs.file_editor }}' -eq 'true') { 'AllUsers', 'HKLM' } else { 'CurrentUser', 'HKCU' }
+          $installed = Start-Process -FilePath $env:SODECK_CORE_PACKAGE -ArgumentList '/S', "/$scope" -WindowStyle Hidden -Wait -PassThru
           if ($installed.ExitCode -ne 0) { throw 'Install failed' }
           # Tauri's multi-user installer uses the selected scope's registered directory.
-          $entry = Get-ItemProperty -LiteralPath 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\SoDeck' -ErrorAction Stop
+          $entry = Get-ItemProperty -LiteralPath ("${hive}:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\SoDeck") -ErrorAction Stop
           $installDir = $entry.InstallLocation.Trim('"')
           "SODECK_NATIVE_CORE_EXE=$installDir/sodeck.exe" >> $env:GITHUB_ENV
           node scripts/verify-binary.mjs "$installDir/sodeck.exe" '${{ matrix.target }}'

@@ -69,7 +69,7 @@ Docker 的日志范围表单是插件私有模块，直接使用根锁文件已�
 
 `Verify native remote plugins` 的 `file_editor` 是 Windows 深度界面专项的显式入口，默认关闭。需要运行环境允许 WebView2 调试端口。选中后，对应 Windows 作业必须实际执行成功，并生成与测试提交、已准备的核心和文件插件版本及目标平台相符的报告。检查包括本地 Monaco Worker 应答、编辑与选择、超限拒绝、SFTP 保存、关页释放 Worker、重开和进程退出。失败报告记录阶段与退出情况。五平台常规实际包验收仍独立执行。
 
-[WebView2 150 起](https://github.com/MicrosoftEdge/WebView2Feedback/issues/5640)，高权限进程会忽略环境变量提供的调试参数。Windows 托管任务设置 `SODECK_EDITOR_STANDARD_USER=true`，使用系统 `runas /trustlevel:0x20000` 以普通用户权限启动编辑器测试和实际程序。外层继续维护隔离 SSH 服务，等子进程报告退出码后才清理。无需修改系统策略或正式包调试设置。本机直接在普通用户终端运行即可。
+[WebView2 150 起](https://github.com/MicrosoftEdge/WebView2Feedback/issues/5640)，高权限进程会忽略环境变量提供的调试参数。启用编辑器专项的 Windows 托管任务按所有用户范围安装核心，设置 `SODECK_EDITOR_STANDARD_USER=true`，仅在 GitHub 一次性托管机上创建临时普通账户运行编辑器测试和已安装程序。驱动先检查进程为中等完整性级别。外层继续维护隔离 SSH 服务，等子进程退出后删除临时账户。无需修改系统策略或正式包调试设置。本机直接在普通用户终端运行即可。
 
 
 `npm run ui:production:test -- --updates-only` 验证正式前端的官方插件发现、安装和统一更新：仓库列表延迟加载、失败重试、运行中新插件出现与移除、离线缓存、连续安装、更新说明 Markdown、链接分发、检查后自动准备、整体暂停/恢复、部分失败重试、稳定顺序与准备包保留，以及下载网络设置的草稿、地址排序/停用、保存冲突、单地址诊断和三主题小窗口布局，不运行后续工作区菜单与拆窗专项。列表、安装和诊断回归使用真实核心及隔离回环 HTTP，不依赖公网。

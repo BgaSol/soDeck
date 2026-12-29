@@ -97,7 +97,10 @@ try {
     const remoteFile=path.join(directory,'native-file.txt');fs.writeFileSync(remoteFile,'sodeck-native-original\n');
     fs.writeFileSync(config,JSON.stringify({port,username,privateKeyPath:path.join(directory,"user"),remoteFile:remoteFile.replaceAll('\\','/')}));
     const result=await new Promise((resolve,reject)=>{
-      const smoke=spawn(process.execPath,[flags['file-editor-native']?"scripts/test-file-editor-native.mjs":flags['close-native']?"scripts/test-close-native.mjs":"scripts/smoke.mjs",...launcher],{windowsHide:true,stdio:"inherit",env:{...process.env,SODECK_TEST_SSH_CONFIG:config}});
+      const hostedEditor=flags['file-editor-native']&&process.platform==='win32'&&process.env.SODECK_EDITOR_STANDARD_USER==='true';
+      const driver=flags['file-editor-native']?'scripts/test-file-editor-native.mjs':flags['close-native']?'scripts/test-close-native.mjs':'scripts/smoke.mjs';
+      const args=hostedEditor?['-NoProfile','-NonInteractive','-File','scripts/test-file-editor-windows.ps1',...launcher]:[driver,...launcher];
+      const smoke=spawn(hostedEditor?'pwsh.exe':process.execPath,args,{windowsHide:true,stdio:"inherit",env:{...process.env,SODECK_TEST_SSH_CONFIG:config}});
       smoke.on("error",reject);smoke.on("exit",resolve);
     });
     if (result!==0) throw new Error(`Packaged OpenSSH validation failed (${result}): ${diagnostic}`);
