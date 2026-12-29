@@ -128,7 +128,7 @@ async fn relay(
                 committed = Some(path.to_owned());
                 match mode {
                     "lost" => return Ok(()),
-                    "cancel" | "switch" | "close" | "disconnect" => hold(path).await?,
+                    "cancel" | "stop" | "switch" | "close" | "disconnect" => hold(path).await?,
                     _ => {}
                 }
             } else if matches!(mode, "guard" | "batch") && writing {

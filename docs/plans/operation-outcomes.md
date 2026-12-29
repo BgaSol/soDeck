@@ -18,7 +18,6 @@
 | --- | --- | --- |
 | 文件接纳 | 核心 128 槽位/单资源 16 项满额、Tasks 封闭与并发重复请求的受控交错 | 无幽灵任务，不提前推进序号；相同请求最多一个 worker，活跃回执不被回收 |
 | 文件结果记录 | 在真实插件进程中注入 journal 部分写入、sync 失败与恢复 | 落盘前不释放回执；恢复只记一次，不重发变更；取消不虚报已持久化 |
-| 保存、复制与关闭 | 完整核心/插件链路中，在提交已发送处设屏障，期间取消、断线、关闭或切换 Context；复制提交回包丢失 | 等待原提交结果；unknown 阻止保存并关闭；不清理未决提交的临时文件，旧结果不清除新输入或更新新连接基线 |
 | 草稿与交接 | 系统 IME、必要位置通知失败、取消交接后迟到 flush，以及旧 Surface 分片迟到的组合 | 失败恢复源输入；候选只读；旧身份不能完成新交接或覆盖新正文 |
 | 网络核心 | 真实 create 先取消后到达、活跃超过旧 60 秒期限、并发重复请求和旧 Context 迟到响应 | 只有一个监听；旧意图不能重建；清理证据归原 Run，不漏 socket/子任务 |
 | 原生导出 | 实际系统保存对话框超过 45 秒、重复请求、取消与关闭组合 | 不重复弹框；迟到路径不写；对话框未退出时不宣布清理完成 |
@@ -32,7 +31,7 @@
 - [正文同步](../../scripts/file-draft-sync.test.mjs)和[文件 UI](../../scripts/test-files-ui.mjs)：分片失败重试、提交回包丢失、元数据故障、保存/导出并行观察、关闭保存、跨窗正文、BOM/CRLF、离线导出。
 - [文件真实进程](../../scripts/test-files-process.mjs)：丢失变更/释放回执、原身份确认、禁止移动回退。
 - [文件 OpenSSH](../../src-tauri/tests/fixtures/files_flow.rs)：保存 R 时输入 R+1、重复保存、导出固定 R、取消后迟到路径、旧写入口拒绝、外部变化拒绝。
-- [受控 SFTP 提交](../../src-tauri/src/remote_files/save_tests.rs)：真实 RawSftpSession 收到成功 ACK 后 stat 失败、提交回包丢失、明确拒绝；核对协议后续请求，不依赖随机 sleep。它只覆盖提交边界，不替代上表完整关闭/切换链路。
+- [受控 SFTP 提交](../../src-tauri/src/remote_files/save_tests.rs)与[真实插件和 OpenSSH](../../src-tauri/tests/fixtures/file_commits.rs)覆盖最后校验时取消、明确拒绝、成功后属性读取失败、应答丢失，以及等待提交结果时取消、断线、关闭或切换连接。核对实际字节和请求次数、后续项停止、新草稿保留与结果未知时拒绝保存并关闭。
 - [网络真实进程](../../scripts/test-network-process.mjs)、[网络夹具](../../src-tauri/tests/fixtures/network_flow.rs)和[网络 UI](../../scripts/test-network-ui.mjs)：创建/查询/释放回包失败、RPC 不占 App 锁、延迟清理、端口重绑、删除写盘失败、TCP/SOCKS5。
 - 核心 editor/network 模块状态测试、[关闭](../../src-tauri/tests/close_lifecycle.rs)和[组件交接](../../src-tauri/tests/component_ui.rs)继续保留，不能以其一般状态测试代替上表缺失场景。
 

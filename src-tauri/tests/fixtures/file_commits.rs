@@ -18,6 +18,119 @@ async fn openssh_file_commit_boundaries() {
     ] {
         save_commit_case(&root, mode).await;
     }
+    for mode in ["stop", "disconnect", "close", "switch"] {
+        copy_batch_interrupted(&root, mode).await;
+    }
+}
+
+fn file_host_change(f: &Fixture, server: &str, port: u16) -> Value {
+    let mut change = configuration_draft(f, server, port);
+    change["draft"]["host"] = json!("localhost");
+    change["draft"]["authentication"] = json!({"type":"privateKey","privateKeyPath":std::env::var("SODECK_TEST_SSH_KEY").unwrap(),"secret":{"action":"keep","remember":true}});
+    change
+}
+
+async fn decide_file_close(f: &Fixture, workspace: &str, token: &str, choice: &str) -> String {
+    use sodeck::lifecycle::{Phase, Target};
+    let op = f
+        .core
+        .close_prepare(
+            "main",
+            "close-files",
+            Target::Workspace {
+                id: workspace.to_owned(),
+            },
+        )
+        .unwrap();
+    f.core
+        .close_report_inputs("main", &op.id, op.input_round, json!({"surfaces":[token]}))
+        .unwrap();
+    let status = || f.core.close_status("main", &op.id).unwrap();
+    until(|| status().phase == Phase::Deciding).await;
+    let decision = f
+        .core
+        .close_decide("main", &op.id, status().decision_revision, choice)
+        .unwrap();
+    for window in decision.inputs.keys() {
+        f.core
+            .close_report_inputs(window, &op.id, decision.input_round, json!({}))
+            .unwrap();
+    }
+    op.id
+}
+
+async fn copy_batch_interrupted(root: &std::path::Path, mode: &str) {
+    use sodeck::lifecycle::Phase;
+    let (f, server, port, context) = file_connection().await;
+    let name = format!("copy-{mode}");
+    let source = root.join("sources");
+    std::fs::create_dir_all(&source).unwrap();
+    let target = root.join(&name);
+    let later = format!("later-{mode}");
+    std::fs::write(source.join(&name), b"committed").unwrap();
+    std::fs::write(source.join(&later), b"must not run").unwrap();
+    std::fs::write(&target, b"original").unwrap();
+    f.core
+        .ui_action(
+            "main",
+            &context,
+            json!({"op":"open","key":"sodeck.files:files","requestId":"copy-test"}),
+        )
+        .unwrap();
+    let snapshot = f.core.ui_snapshot("main").unwrap();
+    let browser = snapshot["workspaces"][&context.workspace_id]["host"]["sidebars"]["left"]["top"]
+        ["activeViewId"]
+        .as_str()
+        .unwrap();
+    let mounted = f.core.ui_attach("main", browser).unwrap();
+    let token = mounted["surfaceId"].as_str().unwrap();
+    f.core.ui_surface_ready("main", token).unwrap();
+    let path = |p: &std::path::Path| p.to_str().unwrap().replace('\\', "/");
+    let batch = f.core.ui_event("main",token,json!({"action":"startBatch","parameters":{
+        "kind":"copy","roots":[path(&source.join(&name)),path(&source.join(&later))],"targetPath":path(root)
+    }})).unwrap();
+    let id = batch["batchId"].as_str().unwrap();
+    conflict_choice(&f.core, token, id, "replace").await;
+    until(|| target.with_extension("ready").exists()).await;
+    let release = || std::fs::write(target.with_extension("resume"), []).unwrap();
+    assert_eq!(std::fs::read(&target).unwrap(), b"committed");
+    match mode {
+        "close" => {
+            let op = decide_file_close(&f, &context.workspace_id, token, "discard").await;
+            let phase = || f.core.close_status("main", &op).unwrap().phase;
+            until(|| phase() == Phase::Cleaning).await;
+            release();
+            until(|| phase() == Phase::Completed).await;
+        }
+        "switch" => {
+            let change = file_host_change(&f, &server, port);
+            let revision = f.core.server_catalog()["revision"].clone();
+            let (op, ()) = tokio::join!(apply_configuration(&f, change, "discard"), async {
+                until(|| f.core.server_catalog()["revision"] != revision).await;
+                release();
+            });
+            assert_eq!(op.phase, Phase::Completed, "{:?}", op.error);
+            assert_ne!(
+                f.core.connection_views()[0].context.as_ref(),
+                Some(&context)
+            );
+        }
+        _ => {
+            if mode == "stop" {
+                f.core
+                    .ui_event("main", token, json!({"action":"cancelBatch","batchId":id}))
+                    .unwrap();
+            } else {
+                f.core.disconnect_connection("main", &context).unwrap();
+            }
+            release();
+            let outcome = wait_file_batch(&f.core, token, id).await;
+            assert_eq!(outcome["completedBytes"], "9", "{outcome}");
+            assert_ne!(outcome["state"], "completed", "{outcome}");
+        }
+    }
+    assert_commit_files(&target, mode);
+    assert!(!root.join(later).exists());
 }
 
 async fn file_commit_cases(
@@ -159,7 +272,7 @@ async fn file_commit_cases(
 }
 
 async fn save_commit_case(root: &std::path::Path, mode: &str) {
-    use sodeck::lifecycle::{Phase, Target};
+    use sodeck::lifecycle::Phase;
     let (f, server, port, context) = file_connection().await;
     let name = format!("save-{mode}");
     let target = root.join(&name);
@@ -186,9 +299,7 @@ async fn save_commit_case(root: &std::path::Path, mode: &str) {
     };
     let release = || std::fs::write(target.with_extension("resume"), []).unwrap();
     if mode == "switch" {
-        let mut change = configuration_draft(&f, &server, port);
-        change["draft"]["host"] = json!("localhost");
-        change["draft"]["authentication"] = json!({"type":"privateKey","privateKeyPath":std::env::var("SODECK_TEST_SSH_KEY").unwrap(),"secret":{"action":"keep","remember":true}});
+        let change = file_host_change(&f, &server, port);
         let (op, ()) = tokio::join!(apply_configuration(&f, change, "save"), async {
             held().await;
             assert_eq!(
@@ -204,33 +315,11 @@ async fn save_commit_case(root: &std::path::Path, mode: &str) {
         let (_, next_id) = file_editor(&f, &next, &path);
         assert_ne!(id, next_id);
     } else if mode == "close" {
-        let op = f
-            .core
-            .close_prepare(
-                "main",
-                "save-and-close",
-                Target::Workspace {
-                    id: context.workspace_id.clone(),
-                },
-            )
-            .unwrap();
-        f.core
-            .close_report_inputs("main", &op.id, op.input_round, json!({"surfaces":[token]}))
-            .unwrap();
-        let status = || f.core.close_status("main", &op.id).unwrap();
-        until(|| status().phase == Phase::Deciding).await;
-        let decision = f
-            .core
-            .close_decide("main", &op.id, status().decision_revision, "save")
-            .unwrap();
-        for window in decision.inputs.keys() {
-            f.core
-                .close_report_inputs(window, &op.id, decision.input_round, json!({}))
-                .unwrap();
-        }
+        let op = decide_file_close(&f, &context.workspace_id, &token, "save").await;
+        let status = || f.core.close_status("main", &op).unwrap();
         held().await;
         assert_eq!(status().phase, Phase::Deciding);
-        assert!(f.core.close_retry("main", &op.id).is_err());
+        assert!(f.core.close_retry("main", &op).is_err());
         release();
         until(|| status().phase == Phase::Completed).await;
         assert!(data(json!({"action":"save.status"})).await.is_err());
@@ -268,6 +357,21 @@ async fn save_commit_case(root: &std::path::Path, mode: &str) {
                 .await
                 .unwrap();
             assert!(data(json!({"action":"save.start","requestId":"replay","sequence":"2","expectedDraftRef":draft,"expectedContext":context})).await.is_err());
+        }
+        if mode == "lost" {
+            // Even after release the document remains blocked. Closing cannot
+            // turn an unknown write into an implicit retry.
+            let op = decide_file_close(&f, &context.workspace_id, &token, "save").await;
+            let status = || f.core.close_status("main", &op).unwrap();
+            until(|| status().error.is_some()).await;
+            assert_eq!(status().phase, Phase::Deciding);
+            f.core
+                .close_decide("main", &op, status().decision_revision, "cancel")
+                .unwrap();
+            until(|| status().phase == Phase::Aborted).await;
+            let current = data(json!({"action":"draft.describe"})).await.unwrap();
+            assert_eq!(current["draftRef"], draft);
+            assert!(current["writeBlock"].is_string());
         }
         if matches!(mode, "cancel" | "disconnect") {
             assert_eq!(result["draft"]["draftRef"]["revision"], "2");
