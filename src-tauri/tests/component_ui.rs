@@ -373,7 +373,7 @@ fn wait_close(
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
 }
-fn dispose_fixture(f: &Fixture, text: &str) -> (String, String) {
+fn dispose_fixture(f: &Fixture, text: &str) -> (String, String, String) {
     f.load().unwrap();
     let w = f.open("dispose");
     let opened=f.core.ui_action("main",&w.context,json!({"op":"open","key":"test.ui:editor","resourceKey":"/dispose","requestId":"dispose"})).unwrap();
@@ -405,14 +405,26 @@ fn dispose_fixture(f: &Fixture, text: &str) -> (String, String) {
     f.core
         .close_report_inputs("main", &op.id, decision.input_round, json!({}))
         .unwrap();
-    (id, op.id)
+    (id, op.id, token.to_owned())
 }
 #[test]
 fn confirmed_dispose_failure_retries_once_on_the_next_user_retry() {
     use sodeck::lifecycle::Phase;
     let f = Fixture::new();
-    let (view, op) = dispose_fixture(&f, "dispose-fail-once");
-    wait_close(&f.core, &op, Phase::Failed);
+    f.core.set_language("en").unwrap();
+    let (view, op, token) = dispose_fixture(&f, "dispose-fail-once");
+    let failed = wait_close(&f.core, &op, Phase::Failed);
+    assert!(
+        f.core
+            .ui_read("main", &token, json!({"op":"window"}))
+            .is_err(),
+        "a discarded page accepted a new read during cleanup"
+    );
+    let error = failed.error.unwrap();
+    assert!(
+        error.contains("Could not release the page") && error.contains("dispose failed once"),
+        "{error}"
+    );
     let count = f
         .root
         .join(format!("data/plugin-data/test.ui/dispose-count-{view}"));
@@ -425,8 +437,16 @@ fn confirmed_dispose_failure_retries_once_on_the_next_user_retry() {
 fn unknown_dispose_result_is_not_resent_and_late_success_finishes_the_original_request() {
     use sodeck::lifecycle::Phase;
     let f = Fixture::new();
-    let (view, op) = dispose_fixture(&f, "dispose-late");
-    wait_close(&f.core, &op, Phase::Failed);
+    let (view, op, _) = dispose_fixture(&f, "dispose-late");
+    let failed = wait_close(&f.core, &op, Phase::Failed);
+    assert!(
+        failed
+            .error
+            .as_deref()
+            .is_some_and(|s| s.contains("正在等待页面释放结果")),
+        "{:?}",
+        failed.error
+    );
     let count = f
         .root
         .join(format!("data/plugin-data/test.ui/dispose-count-{view}"));

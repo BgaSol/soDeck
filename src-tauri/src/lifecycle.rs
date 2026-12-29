@@ -427,6 +427,15 @@ impl Lifecycle {
                 o.phase == Phase::Preparing && o.inputs.get(window).is_some_and(Option::is_none)
             })
     }
+    pub(crate) fn view_disposing(&self, view: &str) -> bool {
+        self.operations.values().any(|o| {
+            o.adopted_by.is_none()
+                && matches!(o.phase, Phase::Cleaning | Phase::Failed | Phase::Finalizing)
+                && o.configuration_apply.is_none()
+                && o.views.iter().any(|id| id == view)
+                && !o.returning_tools.iter().any(|id| id == view)
+        })
+    }
     pub(crate) fn view_input_work_allowed(&self, view: &str) -> bool {
         self.operations
             .values()

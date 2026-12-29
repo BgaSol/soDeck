@@ -343,6 +343,26 @@ impl AppCore {
         receipt: Option<crate::plugins::Receipt>,
         timeout: std::time::Duration,
     ) -> Result<Value, sodeck_plugin_protocol::ApiError> {
+        let (instance, task) = self.admit_plugin_call(view, method).inspect_err(|error| {
+            // No Observation exists before admission. Once handed off, only
+            // the plugin transport owns the actual completion, even on timeout.
+            if let Some(receipt) = &receipt {
+                *receipt.lock().unwrap() = Some(Err(error.clone()));
+            }
+        })?;
+        instance.request_observed(method, json!({"viewId":view.id,"viewType":view.definition_key.split(':').nth(1),"context":view.context,"resourceKey":view.resource_key,"params":view.params,"data":data}),Some(task),receipt, timeout)
+    }
+    fn admit_plugin_call(
+        &self,
+        view: &View,
+        method: &str,
+    ) -> Result<
+        (
+            std::sync::Arc<crate::plugins::Instance>,
+            crate::resource_tasks::Task,
+        ),
+        sodeck_plugin_protocol::ApiError,
+    > {
         let instance = self
             .instances
             .lock()
@@ -409,7 +429,7 @@ impl AppCore {
             }
             view.calls.enter_localized(self.locale().language)?
         };
-        instance.request_observed(method, json!({"viewId":view.id,"viewType":view.definition_key.split(':').nth(1),"context":view.context,"resourceKey":view.resource_key,"params":view.params,"data":data}),Some(task),receipt, timeout)
+        Ok((instance, task))
     }
     pub fn ui_attach(
         &self,
@@ -548,6 +568,17 @@ impl AppCore {
                     )
                 })?;
             let view = ui.resource_view(&surface.view)?.clone();
+            // Preparation still permits non-observing reads, including
+            // handoff candidates. Do not admit new reads after drain starts.
+            if ui.lifecycle.view_disposing(&view.id) {
+                return Err(self
+                    .text(
+                        "component.feedback.the.component.is.closing",
+                        &json!({}),
+                        "组件正在关闭",
+                    )
+                    .into());
+            }
             if view.calls.active() >= 16 {
                 return Err(self.text("component.feedback.the.limit.for.concurrent.read.only.page.queries.has.been.reached",&json!({}),"只读页面查询达到在途上限").into());
             }

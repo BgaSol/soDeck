@@ -181,6 +181,31 @@ test('close requests stay idle and share a result even when the terminal event p
   } finally {await page.close();}
 });
 
+test('cleanup failures keep external details literal and localize only live controls',async()=>{
+  const page=await closeFixture();
+  try {
+    const detail='Page <b>1</b> · Could not release the page · <img src=x> & 远端';
+    await page.evaluate(async error=>{
+      const {acceptLocale}=await import('/localization.ts');
+      window.switchCloseLanguage=acceptLocale;
+      acceptLocale({preference:'en',language:'en',revision:'17'});
+      const op={id:'failed',window:'main',target:{kind:'views',ids:['a']},phase:'failed',failedStage:'cleaning',error,revision:3,inputRound:2,decisionRevision:1,workspaces:[],views:['a'],inputs:{main:{}},dirty:[]};
+      window.closer=new CloseCoordinator(async command=>{
+        if(command==='close_operations')return [op];
+        if(command==='close_status')return op;
+      },()=> 'main',async()=>[],()=>{},()=>{});
+      await closer.start();
+    },detail);
+    const dialog=page.locator('dialog[open]');
+    await dialog.getByRole('button',{name:'Continue closing'}).waitFor();
+    assert.equal(await dialog.locator('[data-decision=cancel], [data-decision=discard], img, b').count(),0);
+    await page.evaluate(()=>switchCloseLanguage({preference:'zh-CN',language:'zh-CN',revision:'18'}));
+    await dialog.getByRole('button',{name:'继续完成关闭'}).waitFor();
+    assert.equal(await dialog.getByRole('alert').textContent(),detail);
+    await page.evaluate(()=>closer.dispose());
+  } finally {await page.close();}
+});
+
 test('native close events cross the fixture bridge and reuse one input report per round',async()=>{
   const page=await closeFixture();
   try {

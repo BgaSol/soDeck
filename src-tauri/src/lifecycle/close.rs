@@ -1,6 +1,61 @@
 use super::*;
 use std::time::{Duration, Instant};
 
+#[derive(Debug, PartialEq)]
+enum Disposal {
+    Done,
+    Failed(String),
+    Pending,
+    Busy,
+    Deferred,
+    Send,
+}
+
+fn disposal(
+    stopped: bool,
+    receipt: Option<&crate::plugins::Receipt>,
+    active: usize,
+    remaining: Duration,
+) -> Disposal {
+    if stopped {
+        return Disposal::Done;
+    }
+    if let Some(receipt) = receipt {
+        return match receipt.lock().unwrap().as_ref() {
+            Some(Ok(_)) => Disposal::Done,
+            Some(Err(error)) => Disposal::Failed(error.to_string()),
+            None => Disposal::Pending,
+        };
+    }
+    if active > 0 {
+        Disposal::Busy
+    } else if remaining.is_zero() {
+        Disposal::Deferred
+    } else {
+        Disposal::Send
+    }
+}
+#[cfg(test)]
+#[test]
+fn release_decision_respects_the_shared_deadline_and_original_receipt() {
+    use Disposal::*;
+    let first = Duration::from_secs(5);
+    let exhausted = first.saturating_sub(first);
+    assert_eq!(disposal(false, None, 0, first), Send);
+    assert_eq!(disposal(false, None, 0, exhausted), Deferred);
+    assert_eq!(disposal(false, None, 1, exhausted), Busy);
+    let receipt = Arc::new(std::sync::Mutex::new(None));
+    assert_eq!(disposal(false, Some(&receipt), 1, exhausted), Pending);
+    assert_eq!(disposal(true, Some(&receipt), 1, exhausted), Done);
+    *receipt.lock().unwrap() = Some(Err("external".into()));
+    assert_eq!(
+        disposal(false, Some(&receipt), 0, first),
+        Failed("external".into())
+    );
+    *receipt.lock().unwrap() = Some(Ok(Value::Null));
+    assert_eq!(disposal(false, Some(&receipt), 1, exhausted), Done);
+}
+
 impl AppCore {
     fn close_handed_off(&self, id: &str) -> bool {
         let op = self.operation(id);
@@ -111,8 +166,11 @@ impl AppCore {
                         o.working = false;
                         o.cancel = false;
                         o.decision = None;
-                        o.error =
-                            Some("已接受的保存仍未确认；页面保留，请核对原任务或明确放弃".into());
+                        o.error = Some(self.text(
+                            "close.saveUnconfirmed",
+                            &json!({}),
+                            "已接受的保存尚未确认，页面已保留。请核对原任务或明确放弃。",
+                        ));
                         o.decision_revision += 1;
                     });
                     return;
@@ -171,7 +229,31 @@ impl AppCore {
                 .any(|t| t.active() > 0)
         {
             if Instant::now() >= deadline {
-                return Err("组件调用的真实结果尚未确认；可以返回处理，或明确放弃后关闭".into());
+                let op = self.operation(id);
+                let mut reasons = Vec::new();
+                for view in views.iter().filter(|v| v.calls.active() > 0) {
+                    let reason = if op
+                        .dispose_requests
+                        .get(&view.id)
+                        .is_some_and(|r| r.lock().unwrap().is_none())
+                    {
+                        self.text("close.releaseUnknown", &json!({}), "正在等待页面释放结果")
+                    } else {
+                        self.text("close.callPending", &json!({}), "仍有组件调用未结束")
+                    };
+                    reasons.push(format!("{} · {reason}", view.title));
+                }
+                if op.command_tasks.iter().any(|task| task.active() > 0) {
+                    reasons.push(self.text(
+                        "close.commandsPending",
+                        &json!({}),
+                        "仍有组件命令未结束",
+                    ));
+                }
+                if reasons.is_empty() {
+                    break;
+                }
+                return Err(reasons.join("\n"));
             }
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -199,7 +281,11 @@ impl AppCore {
                     return;
                 }
                 if Instant::now() >= deadline {
-                    errors.push("组件状态检查尚未完成，请返回处理或明确放弃".into());
+                    errors.push(self.text(
+                        "close.checkIncomplete",
+                        &json!({}),
+                        "组件状态检查尚未完成，请返回处理或明确放弃",
+                    ));
                     break;
                 }
                 if let Err(e) = self.ui_close_call(
@@ -275,6 +361,92 @@ impl AppCore {
             self.close_abort(id);
         }
     }
+    fn dispose_view(&self, id: &str, view: &View, deadline: Instant) -> Result<(), String> {
+        let op = self.operation(id);
+        if op.disposed.contains(&view.id) {
+            return Ok(());
+        }
+        let stopped = self
+            .instances
+            .lock()
+            .unwrap()
+            .get(&view.plugin_id)
+            .is_none_or(|i| {
+                let plugin = i.view();
+                plugin.cleanup_complete
+                    || plugin.instance_id.as_ref() != Some(&view.plugin_instance_id)
+            });
+        let receipt = op.dispose_requests.get(&view.id);
+        let mut action = disposal(
+            stopped,
+            receipt,
+            view.calls.active(),
+            deadline.saturating_duration_since(Instant::now()),
+        );
+        if action == Disposal::Send {
+            let receipt = Arc::new(std::sync::Mutex::new(None));
+            self.close_mutate(id, |o| {
+                o.dispose_requests.insert(view.id.clone(), receipt.clone());
+            });
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                self.close_mutate(id, |o| {
+                    o.dispose_requests.remove(&view.id);
+                });
+                action = Disposal::Deferred;
+            } else {
+                let _ = self.ui_plugin_call_observed(
+                    view,
+                    "ui.disposeView",
+                    Value::Null,
+                    Some(receipt.clone()),
+                    Duration::from_secs(5).min(remaining),
+                );
+                action = disposal(
+                    false,
+                    Some(&receipt),
+                    view.calls.active(),
+                    deadline.saturating_duration_since(Instant::now()),
+                );
+            }
+        }
+        let reason = match &action {
+            Disposal::Done => {
+                self.close_mutate(id, |o| o.disposed.push(view.id.clone()));
+                return Ok(());
+            }
+            Disposal::Failed(_) => self.text("close.releaseFailed", &json!({}), "页面释放失败"),
+            Disposal::Pending => {
+                self.text("close.releaseUnknown", &json!({}), "正在等待页面释放结果")
+            }
+            Disposal::Busy => self.text("close.callPending", &json!({}), "仍有组件调用未结束"),
+            Disposal::Deferred => self.text(
+                "close.releaseDeferred",
+                &json!({}),
+                "关闭等待时间已用完，尚未请求释放此页",
+            ),
+            Disposal::Send => unreachable!(),
+        };
+        self.log(
+            None,
+            "warn",
+            &reason,
+            Some(json!({
+                "operationId":id, "viewId":view.id, "phase":"cleaning",
+                "activeGuards":view.calls.active(),
+                "remainingMs":deadline.saturating_duration_since(Instant::now()).as_millis(),
+                "disposeReceipt":match action {
+                    Disposal::Failed(_) => "failed",
+                    Disposal::Pending => "pending",
+                    _ => "none",
+                }
+            })),
+        );
+        if let Disposal::Failed(detail) = action {
+            return Err(format!("{} · {reason} · {detail}", view.title));
+        }
+        Err(format!("{} · {reason}", view.title))
+    }
     pub(crate) fn close_execute(&self, id: &str, decision: &str) {
         if self
             .operation(id)
@@ -339,7 +511,11 @@ impl AppCore {
                             break;
                         }
                         if self.operation(id).cancel {
-                            return Err("关闭已取消；已接受的保存结果保留".into());
+                            return Err(self.text(
+                                "close.cancelledAfterSave",
+                                &json!({}),
+                                "关闭已取消，已接受的保存结果保留",
+                            ));
                         }
                         if !view.dirty && !view.busy || self.operation(id).saved.contains(&view.id)
                         {
@@ -348,7 +524,11 @@ impl AppCore {
                         // Record acceptance before the RPC, including a possible unknown result.
                         let started = self.operation(id).save_started.contains(&view.id);
                         if Instant::now() >= deadline {
-                            return Err("保存结果尚未全部确认，请核对原任务结果".into());
+                            return Err(self.text(
+                                "close.saveIncomplete",
+                                &json!({}),
+                                "保存结果尚未全部确认，请核对原任务结果",
+                            ));
                         }
                         if !started {
                             self.close_mutate(id, |o| o.save_started.push(view.id.clone()));
@@ -368,7 +548,11 @@ impl AppCore {
                                 break;
                             }
                             if Instant::now() >= deadline {
-                                return Err("保存仍在进行，请核对原任务结果".into());
+                                return Err(self.text(
+                                    "close.saving",
+                                    &json!({}),
+                                    "保存仍在进行，请核对原任务结果",
+                                ));
                             }
                             std::thread::sleep(Duration::from_millis(100));
                             reply = self.ui_close_call(
@@ -380,7 +564,11 @@ impl AppCore {
                             )?;
                         }
                         if self.ui_state().resource_view(&view.id)?.dirty {
-                            return Err("组件仍有未保存修改，请返回原页面处理".into());
+                            return Err(self.text(
+                                "close.stillDirty",
+                                &json!({}),
+                                "组件仍有未保存修改，请返回原页面处理",
+                            ));
                         }
                         self.close_mutate(id, |o| {
                             o.saved.push(view.id.clone());
@@ -389,7 +577,7 @@ impl AppCore {
                     }
                 }
                 if self.operation(id).cancel {
-                    return Err("关闭已取消".into());
+                    return Err(self.text("close.cancelled", &json!({}), "关闭已取消"));
                 }
                 if self.operation(id).configuration_apply.is_some() {
                     self.commit_connection_configuration(id)?;
@@ -409,20 +597,22 @@ impl AppCore {
                 let op = self.operation(id);
                 if let Target::Group { workspace_id, .. } = &op.target {
                     let mut ui = self.ui_state();
-                    let w = ui.workspaces.get_mut(workspace_id).ok_or("工作台已关闭")?;
+                    let w = ui.workspaces.get_mut(workspace_id).ok_or_else(|| {
+                        self.text("close.workspaceGone", &json!({}), "工作台已关闭")
+                    })?;
                     for view in &op.returning_tools {
                         let key = w
                             .views
                             .iter()
                             .find(|v| v.id == *view)
-                            .ok_or("工具已关闭")?
+                            .ok_or_else(|| self.text("close.toolGone", &json!({}), "工具已关闭"))?
                             .definition_key
                             .clone();
                         let side = w.preferences[&w
                             .views
                             .iter()
                             .find(|v| v.id == *view)
-                            .ok_or("工具已关闭")?
+                            .ok_or_else(|| self.text("close.toolGone", &json!({}), "工具已关闭"))?
                             .definition_key]
                             .side
                             .clone();
@@ -458,7 +648,11 @@ impl AppCore {
                     .any(|child| self.operation(child).working)
                 {
                     if Instant::now() >= deadline {
-                        return Err("已接管的关闭调用仍在收尾".into());
+                        return Err(self.text(
+                            "close.adoptedPending",
+                            &json!({}),
+                            "已接管的关闭调用仍在收尾",
+                        ));
                     }
                     std::thread::sleep(Duration::from_millis(10));
                 }
@@ -479,58 +673,8 @@ impl AppCore {
                 }
                 let mut disposal_errors = Vec::new();
                 for view in &views {
-                    if !self.operation(id).disposed.contains(&view.id) {
-                        let stopped = self
-                            .instances
-                            .lock()
-                            .unwrap()
-                            .get(&view.plugin_id)
-                            .is_none_or(|i| {
-                                i.view().cleanup_complete
-                                    || i.view().instance_id.as_ref()
-                                        != Some(&view.plugin_instance_id)
-                            });
-                        let receipt = self.operation(id).dispose_requests.get(&view.id).cloned();
-                        let outcome = receipt.as_ref().and_then(|r| r.lock().unwrap().clone());
-                        if stopped || matches!(outcome, Some(Ok(_))) {
-                            self.close_mutate(id, |o| o.disposed.push(view.id.clone()));
-                        } else if receipt.is_some() {
-                            if let Some(Err(error)) = outcome {
-                                self.close_mutate(id, |o| {
-                                    o.dispose_requests.remove(&view.id);
-                                });
-                                disposal_errors.push(format!("{}：{error}", view.title));
-                            } else {
-                                disposal_errors.push(format!("{}：释放结果尚未确认", view.title));
-                            }
-                        } else if view.calls.active() == 0 && Instant::now() < deadline {
-                            let receipt = Arc::new(std::sync::Mutex::new(None));
-                            self.close_mutate(id, |o| {
-                                o.dispose_requests.insert(view.id.clone(), receipt.clone());
-                            });
-                            let result = self.ui_plugin_call_observed(
-                                view,
-                                "ui.disposeView",
-                                Value::Null,
-                                Some(receipt.clone()),
-                                Duration::from_secs(5)
-                                    .min(deadline.saturating_duration_since(Instant::now())),
-                            );
-                            if result.is_ok() {
-                                self.close_mutate(id, |o| o.disposed.push(view.id.clone()));
-                            } else {
-                                if view.calls.active() == 0 && receipt.lock().unwrap().is_none() {
-                                    *receipt.lock().unwrap() = Some(result.clone());
-                                }
-                                disposal_errors.push(format!(
-                                    "{}：{}",
-                                    view.title,
-                                    result.unwrap_err()
-                                ));
-                            }
-                        } else {
-                            disposal_errors.push(format!("{}：仍有调用未结束", view.title));
-                        }
+                    if let Err(reason) = self.dispose_view(id, view, deadline) {
+                        disposal_errors.push(reason);
                     }
                     self.terminals.cancel(|o| o.view == view.id);
                     self.executions.cancel(|o| o.view == view.id);
@@ -554,15 +698,17 @@ impl AppCore {
                             self.connections.cancel_window(id);
                         }
                     }
-                    self.wait_resources(
+                    if let Err(error) = self.wait_resources(
                         |owner| {
                             op.views.contains(&owner.view)
                                 && !op.returning_tools.contains(&owner.view)
                         },
                         deadline.saturating_duration_since(Instant::now()),
-                    )?;
+                    ) {
+                        disposal_errors.push(error);
+                    }
                     if !disposal_errors.is_empty() {
-                        return Err(disposal_errors.join("；"));
+                        return Err(disposal_errors.join("\n"));
                     }
                     let window = if let Target::Window { id } = &op.target {
                         Some(id.as_str())
@@ -577,7 +723,11 @@ impl AppCore {
                             > 0
                     {
                         if Instant::now() >= deadline {
-                            return Err("连接资源仍在收尾，请继续完成关闭".into());
+                            return Err(self.text(
+                                "close.connectionsPending",
+                                &json!({}),
+                                "连接资源仍在收尾，请继续完成关闭",
+                            ));
                         }
                         std::thread::sleep(Duration::from_millis(10));
                     }
