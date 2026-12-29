@@ -20,6 +20,7 @@ const upload=path.join(data,'上传 中文'),downloads=path.join(data,'downloads
 const child=spawn(fixtureBinary('catalog-fixture'),[path.join(data,'app')],{stdio:['pipe','pipe','inherit'],windowsHide:true,env:{...process.env,SODECK_TEST_CLOSE_EVENTS:'1',SODECK_TEST_VIEW_EVENTS:'1',SODECK_TEST_UPLOAD_PATH:upload,SODECK_TEST_DOWNLOAD_PATH:local,SODECK_TEST_DOWNLOAD_DIRECTORY:downloads}});
 const windows=new Map();let loss;
 const pending=[],pages=[],errors=[],requests=[],traces=[];child.on('exit',()=>{for(const p of pending.splice(0))p.reject(new Error('Core fixture exited'));});
+let rejectSave=false, lostSave=false;
 let clipboard='',pauseRead=false,readRelease,failDraft,loseDraftReply=false,failMetadata=false,holdNextSave=false,heldSave,saveStatusReads=0;
 readline.createInterface({input:child.stdout}).on('line',line=>{
   const r=JSON.parse(line);
@@ -38,6 +39,10 @@ const vite=await createServer({server:{host:'127.0.0.1',port:0}});await vite.lis
 async function pageFor(window){
  const page=await browser.newPage({viewport:{width:1180,height:760}});pages.push(page);windows.set(window,page);traces.push(await recordTrace(page.context(),'files-'+window));page.on('pageerror',e=>errors.push(String(e)));
  await page.exposeBinding('testInvoke',async(_,command,args={})=>{requests.push({command,args});
+ if(command==='component_ui'&&args.operation==='event'&&args.args?.event?.action==='save'){
+   if(rejectSave){rejectSave=false;throw new Error('fixture path is busy');}
+   if(lostSave){lostSave=false;await call(command,{...args,window});throw new Error('lost acceptance');}
+ }
  if(loss&&command==='component_ui'&&args.operation==='viewChangedAck'&&++loss.acks===1)return;
  if(command==='component_ui'&&args.operation==='event'&&args.args?.event?.action==='save'&&holdNextSave){holdNextSave=false;heldSave=args.args.event.requestId;}if(command==='component_data'&&args.request?.action==='save.status'&&heldSave&&args.request.requestId===heldSave){const result=await call(command,{...args,window});saveStatusReads++;result.state='running';return result;}if(command==='component_ui'&&args.operation==='event'&&args.args?.event?.action==='editorState'&&failMetadata){failMetadata=false;throw new Error('injected metadata failure');}if(command==='component_data'&&args.request?.action===failDraft){failDraft=undefined;throw new Error('injected draft upload failure');}if(command==='component_data'&&args.request?.action==='draft.commit'&&loseDraftReply){loseDraftReply=false;await call(command,{...args,window});throw new Error('injected lost draft commit reply');}if(command==='component_data'&&args.request?.action==='input.revision')return {revision:'file-ui-fixture',hasFiles:false};if(command==='clipboard_text'){if(args.operation==='read')return clipboard;clipboard=args.text;return null;}if(command==='component_data'&&args.request?.action==='draft.chunk'&&pauseRead){pauseRead=false;const result=await call(command,{...args,window});await new Promise(resolve=>readRelease=resolve);return result;}return call(command,{...args,window});});
  await page.route(url+'__plugin__/**',route=>{const relative=new URL(route.request().url()).pathname.split('/').slice(3).join('/');const filename=pluginUiFile(process.env.SODECK_TEST_FILES_PLUGIN,relative);return route.fulfill({contentType:{'.js':'text/javascript','.css':'text/css','.html':'text/html','.svg':'image/svg+xml'}[path.extname(filename)]||'application/octet-stream',body:fs.readFileSync(filename)});});
@@ -202,6 +207,13 @@ try{
  readRelease();readRelease=undefined;
  let editor=main.frameLocator('iframe[title^="设置 file.txt"]');let text=editorDocument(editor);
  await wait(()=>text.isEnabled());assert.equal(await text.inputValue(),'before\n中文\n');
+ // A rejection before save.start creates no receipt. The next deliberate save must still work.
+ rejectSave=true;await text.fill('rejected draft');await editor.getByRole('button',{name:'保存',exact:true}).click();
+ await wait(()=>!rejectSave);
+ await editor.getByRole('status').filter({hasText:'fixture path is busy'}).waitFor({timeout:4000});
+ await editor.getByRole('button',{name:'取消当前操作',exact:true}).waitFor({state:'hidden',timeout:4000});
+ assert.equal(await text.inputValue(),'rejected draft');assert.equal(fs.readFileSync(filename,'utf8'),'\uFEFFbefore\r\n中文\r\n');
+ lostSave=true;
  failDraft='draft.append';failMetadata=true;await text.fill('after\n中文\n');await wait(()=>failDraft===undefined);await wait(()=>failMetadata===false);await editor.getByRole('button',{name:'保存',exact:true}).click();await editor.getByRole('status').filter({hasText:'已保存到服务器'}).waitFor();assert.equal(fs.readFileSync(filename,'utf8'),'\uFEFFafter\r\n中文\r\n');
  // Export completion must not discard an outstanding save observation.
  holdNextSave=true;await text.fill('concurrent save and export\n中文\n');await editor.getByRole('button',{name:'保存',exact:true}).click();await wait(()=>saveStatusReads>0);

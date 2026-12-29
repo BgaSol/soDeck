@@ -736,6 +736,12 @@ async fn openssh_files_plugin() {
     let reference=editor_draft(&f.core,token,id,&read["draftRef"],1,replacement).await;
     let save=json!({"action":"save.start","requestId":"save-1","sequence":"1","expectedContext":context,"expectedDraftRef":reference});
     let accepted=fd(&f.core,token,id,save.clone()).await.unwrap();assert_eq!(accepted["request"]["requestId"],"save-1");
+    let mut reconcile=save.clone();
+    reconcile["action"]=json!("save.reconcile");
+    let observed=fd(&f.core,token,id,reconcile.clone()).await.unwrap();
+    assert_eq!(observed["id"],accepted["id"]);
+    reconcile["sequence"]=json!("2");
+    assert!(fd(&f.core,token,id,reconcile).await.is_err());
     let newer=editor_draft(&f.core,token,id,&reference,2,b"newer draft").await;
     assert!(fd(&f.core,token,id,json!({"action":"stage","data":[120]})).await.is_err());
     assert!(fd(&f.core,token,id,json!({"action":"save"})).await.is_err());

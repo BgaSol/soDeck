@@ -274,7 +274,7 @@ impl AppCore {
                 editor_status(self.locale().language, &r, p)
             }
             "save.status" => editor_status(self.locale().language, &r, p),
-            "save.cancel" => {
+            "save.cancel" | "save.reconcile" => {
                 let context = self
                     .ui_state()
                     .resource_view(&r.owner.view)?
@@ -292,7 +292,11 @@ impl AppCore {
                     e.save_result = json!({"state":"notCommitted","error":localization::text(self.locale().language, "save.cancelledBeforeAccept", &json!({}), "保存已取消；请求未被接纳")});
                 }
                 verify_receipt(self.locale().language, &e.save_request, p)?;
-                if pending(&e.save_result) {
+                // A lost start reply can race acceptance. A recovery probe
+                // fences an unused sequence but never cancels accepted work.
+                if p["action"] == "save.reconcile" {
+                    same_request(&e.save_request, p)?;
+                } else if pending(&e.save_result) {
                     r.job_cancel.lock().unwrap().cancel();
                 }
                 editor_status_locked(&e)

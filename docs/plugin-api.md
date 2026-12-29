@@ -365,6 +365,8 @@ renameNoReplace 当前适配器返回 unsupported，不发送复制或删除作�
 
 DraftRef 为 `{documentId,revision}`。revision、sequence 和 editRevision 用十进制字符串。草稿上限 1 MiB；每个 Surface 一个上传和最后提交身份，每个文件资源各保留一个保存及导出回执，下一任务前先确认并 release。上传序号在 Surface 内单调，保存/导出序号在文件资源内单调，不随移窗重置。
 
+标准编辑页在开始回包异常且保存槽为空时，可经桌面数据通道使用内部动作 `save.reconcile`。它按原 start 身份在同一把编辑器锁内核对，未接纳时封住序号并生成 notCommitted 回执，若原请求已接纳则只返回原结果。此动作不增加插件进程 RPC。旧核心拒绝未知动作时继续核对，不能用自动 cancel 代替。
+
 候选 Surface 只能读草稿和状态；提交在最终输入归属锁下复核。保存与导出固定接受时的 DraftRef，后续输入不能更改已固定的字节。保存提交发出后继续等待协议结果，取消不抹去真实提交；成功 ACK 后 stat 失败仍为 committed，并以 baselineUnavailable/writeBlock 阻止继续原位保存。unknown 禁止新保存，release 不解除 writeBlock。导出不访问 SSH，选路径后复核原 Surface 和取消状态再写固定快照；本地覆盖不保证防住外部并发写入。
 
 同一文件只维护一份草稿。首次正文由非候选 Surface 的 document.load({path}) 读入；它允许在 prepared 前执行，避免正文与准备互相等待。候选和重挂载仅用 draft.describe/draft.chunk；每次读取固定 DraftRef，发生 revisionConflict 后重新读取描述，不拼接不同修订。

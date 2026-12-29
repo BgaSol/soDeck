@@ -36,10 +36,7 @@ export function mountRemoteFileEditor({root,mount,configureDownloads}) {
   if(disposed||ticket!==settingsEpoch)return;
   if(snapshot.revision)await request('settings',{op:'applied',pageId:snapshot.pageId,definitionToken:snapshot.definitionToken,revision:snapshot.revision,...(error?{error}:{})}).catch(()=>{});
  }
- const data=async(action,args={})=>{
-  const result=await request('data',{op:'files',id,action,...args});
-  return result;
- };
+ const data=(action,args={})=>request('data',{...args,op:'files',id,action});
  const event=args=>disposed||!activated||readOnly||transferFrozen||connectionEnded?(args.action==='navigation'?Promise.resolve({}):Promise.reject(new Error(t('page.transfer')))):request('event',args);
  function message(text,error=false,report=true){statusMessage=undefined;if(status){setMotionText(status,text);status.classList.toggle('error',error);}if(error&&report)void event({action:'error',message:String(text).slice(0,2048)}).catch(()=>{});}
  function showState(key,args={}){message(t(key,args));statusMessage={key,args};}
@@ -47,7 +44,7 @@ export function mountRemoteFileEditor({root,mount,configureDownloads}) {
  const size=n=>n==null?'':Number(n)<1024?`${n} B`:`${(Number(n)/1024).toFixed(1)} KiB`;
  function button(key,fn,cls=''){const b=document.createElement('button');b.dataset.editorAction=key;b.textContent=t(key);b.className='sd-control '+cls;b.addEventListener('click',()=>void perform(fn));return b;}
  async function project(){if(loaded&&!connectionEnded)await event({action:'editorState',editRevision:draft.state().revision});}
- async function watchJob(kind,operation){
+ async function watchJob(kind,operation,startError){
   if(disposed||jobWatches.get(kind)?.requestId===operation.requestId)return;
   clearTimeout(jobWatches.get(kind)?.timer);
   const watch={requestId:operation.requestId};jobWatches.set(kind,watch);if(cancelButton)cancelButton.hidden=false;
@@ -55,7 +52,17 @@ export function mountRemoteFileEditor({root,mount,configureDownloads}) {
   const poll=async()=>{
    if(!current())return;
    try{
-    const state=await data(kind+'.status',{requestId:operation.requestId});
+    let state;
+    if(kind==='save'&&startError&&!watch.state){
+     // An event can fail before save.start or lose its reply after acceptance.
+     // Only fence a still-unused sequence. Never cancel a known running job.
+     const latest=await data('save.status');
+     if(!current())return;
+     if(latest.state==='idle'&&BigInt(latest.draft.saveSequence)<BigInt(operation.sequence)){
+      state=await data('save.reconcile',operation);
+     }else if(latest.request?.requestId===operation.requestId)state=latest;
+    }
+    state??=await data(kind+'.status',{requestId:operation.requestId});
     if(!current())return;
     const busy=['running','committing','waitingInput','writing'].includes(state.state);
     const revision=draft.state().revision;
@@ -70,7 +77,10 @@ export function mountRemoteFileEditor({root,mount,configureDownloads}) {
     watch.lastError=undefined;
     if(busy){watch.timer=setTimeout(poll,300);return;}
     jobWatches.delete(kind);if(cancelButton)cancelButton.hidden=jobWatches.size===0;
-    if(['notCommitted','unknown','failed'].includes(state.state)){message(state.error||t('operation.incomplete'),true);return;}
+    if(['notCommitted','unknown','failed'].includes(state.state)){
+     const rejected=startError&&state.state==='notCommitted'&&!state.id;
+     message(rejected?String(startError.message||startError):state.error||t('operation.incomplete'),true);return;
+    }
     if(kind==='save')message(state.result?.warning||(state.result?.draftRef?.revision===draft.state().reference.revision&&draft.state().revision===draft.state().committedRevision?t('save.done'):t('save.previous')));
     else message(state.state==='cancelled'?t('export.cancelled'):t('export.done',{path:state.path}));
    }catch(e){
@@ -88,15 +98,25 @@ export function mountRemoteFileEditor({root,mount,configureDownloads}) {
   if(state.state==='unknown')throw new Error(state.error||t('save.unknown'));
   await data(kind+'.release',{requestId:operation.requestId});
  }
- async function accept(kind,operation){
+ async function startJob(kind,ref){
   if(disposed||!activated||readOnly||transferFrozen)throw new Error(t('page.transfer'));
-  try{return kind==='save'?await event({action:'save',...operation}):await data('export.start',{path:mountData.data.path,...operation});}
-  catch(cause){try{return await data(kind+'.status',{requestId:operation.requestId});}catch{throw cause;}}
+  const operation={requestId:crypto.randomUUID(),expectedDraftRef:ref};
+  let startError;
+  try{
+   if(kind==='save'){
+    saveRequest=Object.assign(operation,{sequence:String(++saveSequence),expectedContext:mountData.context});
+    await event({action:'save',...operation});
+   }else{
+    exportRequest=Object.assign(operation,{sequence:String(++exportSequence)});
+    await data('export.start',{path:mountData.data.path,...operation});
+   }
+  }catch(cause){startError=cause;}
+  void watchJob(kind,operation,startError);
  }
  async function exportDraft(){
   if(!loaded||codeEditor?.composing)throw new Error(t('input.finish'));
   await previous('export',exportRequest);exportRequest=undefined;
-  await draft.action(async ref=>{exportRequest={requestId:crypto.randomUUID(),sequence:String(++exportSequence),expectedDraftRef:ref};try{await accept('export',exportRequest);}finally{void watchJob('export',exportRequest);}});
+  await draft.action(ref=>startJob('export',ref));
  }
  async function download(target){await transfers.download([target]);}
  function encoded(){return codeEditor.bytes();}
@@ -107,7 +127,7 @@ export function mountRemoteFileEditor({root,mount,configureDownloads}) {
   if(!loaded)throw new Error(t('file.notReady'));
   if(codeEditor?.composing)throw new Error(t('input.composing'));
   await previous('save',saveRequest);saveRequest=undefined;
-  await draft.action(async ref=>{saveRequest={requestId:crypto.randomUUID(),sequence:String(++saveSequence),expectedDraftRef:ref,expectedContext:mountData.context};try{await accept('save',saveRequest);}finally{void watchJob('save',saveRequest);}});
+  await draft.action(ref=>startJob('save',ref));
  }
  function theme(tokens){for(const [name,value]of Object.entries(tokens||{}))document.documentElement.style.setProperty('--'+name,value);codeEditor?.theme(tokens||{});}
  async function init(m){
