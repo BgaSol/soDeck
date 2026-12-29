@@ -67,7 +67,7 @@ Docker 的日志范围表单是插件私有模块，直接使用根锁文件已�
 
 文件 UI 可用 `node scripts/test-openssh.mjs --files --files-ui-only` 使用已准备的测试目录复验真实 SFTP 界面。文件编辑 UI SDK 使用 packages/file-editor 的独立 npm 锁文件，声明 build.fileEditor 的插件打包时自动构建并携带它；类型检查运行 `npm run check --prefix packages/file-editor`，单独构建运行 `npm run build --prefix packages/file-editor`（首次先 `npm ci --prefix packages/file-editor`）。核心构建不依赖 SDK UI。Windows 原生编辑器专项：先独立打包文件插件，将 `SODECK_TEST_FILES_PLUGIN` 指向完整包目录，再运行 `node scripts/test-openssh.mjs --file-editor-native --packaged <本次核心可执行文件>`。该专项使用隔离应用数据和 SSH，验证 WebView2/CSP/worker、编辑功能、保存与退出，不操作日常桌面剪贴板。传入构建目录程序只能证明本机原生运行，发行前仍需实际安装包与五平台验收。
 
-`Verify native remote plugins` 的 `file_editor` 是 Windows 深度界面专项的显式入口，默认关闭，需要运行环境允许 WebView2 调试端口。环境未应用调试参数时会在连接渲染器之前失败，此时不能声称编辑器专项通过；五平台常规实际包验收仍独立执行。具体执行结果写入文件插件 CHANGELOG。显式选中后失败仍使工作流失败，不计为通过。
+`Verify native remote plugins` 的 `file_editor` 是 Windows 深度界面专项的显式入口，默认关闭。需要运行环境允许 WebView2 调试端口。选中后，对应 Windows 作业必须实际执行成功，并生成与测试提交、已准备的核心和文件插件版本及目标平台相符的报告。检查包括本地 Monaco Worker 应答、编辑与选择、超限拒绝、SFTP 保存、关页释放 Worker、重开和进程退出。失败报告记录阶段与退出情况。五平台常规实际包验收仍独立执行。
 
 
 `npm run ui:production:test -- --updates-only` 验证正式前端的官方插件发现、安装和统一更新：仓库列表延迟加载、失败重试、运行中新插件出现与移除、离线缓存、连续安装、更新说明 Markdown、链接分发、检查后自动准备、整体暂停/恢复、部分失败重试、稳定顺序与准备包保留，以及下载网络设置的草稿、地址排序/停用、保存冲突、单地址诊断和三主题小窗口布局，不运行后续工作区菜单与拆窗专项。列表、安装和诊断回归使用真实核心及隔离回环 HTTP，不依赖公网。

@@ -8,6 +8,26 @@ const commit = "c".repeat(40), target = targets[0];
 const snapshot = { components: { core: { version: "0.9.1" }, network: {} } };
 const report = { completed: true, workspaceNative: true, sshNative: true, version: "0.9.1", target };
 const prepared = { status: "prepared", target, components: {} };
+test("Windows editor verification requires a fresh report and the selected native packages", () => {
+  const windows = verificationMatrix("windows-aarch64").include[0].target;
+  const components = { core:{version:"2.20.1", commit}, files:{version:"0.17.0",commit} };
+  const inputs = {components}, ready = {status:"prepared",target:windows,components,testCommit:commit};
+  const smoke = {...report,target:windows,version:components.core.version};
+  const valid = {completed:true,target:windows,version:smoke.version,plugin:components.files.version,
+    testCommit:commit,worker:true,reopened:true,exited:true};
+  const check = (editor, outcome="success", require=true, job="success", prep=ready) =>
+    recordResult(inputs,windows,prep,{windows_test:{outcome:"success"},file_editor_test:{outcome}},smoke,null,job,commit,null,false,editor,require);
+  assert.equal(check(valid).status,"success");
+  assert.equal(check(null,"skipped",false).status,"success");
+  for(const editor of [null,{},...["version","target","plugin","testCommit","worker","reopened","exited","completed"].map(key=>({...valid,[key]:null}))]){
+    assert.equal(check(editor).status,"failure");
+  }
+  for(const outcome of ["skipped","failure",null])assert.equal(check(valid,outcome).status,"failure");
+  assert.equal(check(valid,"success",true,"cancelled").status,"cancelled");
+  assert.equal(check(valid,"success",true,"success",{...ready,components:{...components,files:{...components.files,commit:"wrong"}}}).status,"failure");
+  const linux=verificationMatrix("linux-x86_64").include[0].target;
+  assert.equal(recordResult(inputs,linux,{...ready,target:linux},{linux_test:{outcome:"success"}},{...smoke,target:linux},null,"success",commit,null,false,null,true).status,"success");
+});
 test("a platform retry keeps the default five-target matrix and reports only its selected scope", () => {
   assert.deepEqual(verificationMatrix().include.map(item => item.target), targets);
   const selected = verificationMatrix("windows-aarch64").include;

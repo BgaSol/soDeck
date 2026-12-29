@@ -5,17 +5,27 @@ import { nativeGithub } from "./native-github.mjs";
 import { platforms, inputSummary, verificationMatrix } from "./resolve-native-inputs.mjs";
 import { targets } from "./core-artifacts.mjs";
 
-export function recordResult(snapshot, target, prepared, steps, report, networkReport, jobStatus, testCommit, desktopReport = null, requireDesktop = false) {
+export function recordResult(snapshot, target, prepared, steps, report, networkReport, jobStatus, testCommit, desktopReport = null, requireDesktop = false, editorReport = null, requireEditor = false) {
   if (!targets.includes(target)) throw new Error("Invalid result platform");
   const executed = ["windows_test", "linux_test", "macos_test"].some(id => steps[id]?.outcome === "success");
   const identity = report?.completed === true && report.workspaceNative === true && report.sshNative === true && report.version === snapshot?.components.core.version && report.target === target;
   const desktop = desktopReport?.completed === true && desktopReport.desktopFilesNative === true && desktopReport.independentProvider === true && desktopReport.version === snapshot?.components.core.version && desktopReport.target === target;
-  const complete = prepared?.status === "prepared" && prepared.target === target && executed && identity && (!snapshot.components.network || networkReport?.completed === true) && (!requireDesktop || desktop);
+  const requested = requireEditor && platforms[target].startsWith("windows-");
+  const editor = requested && steps.file_editor_test?.outcome === "success" && editorReport?.completed === true &&
+    editorReport.worker === true && editorReport.reopened === true && editorReport.exited === true &&
+    editorReport.target === target && editorReport.version === snapshot?.components.core.version &&
+    editorReport.plugin === snapshot?.components.files?.version && editorReport.testCommit === testCommit &&
+    prepared?.testCommit === testCommit && ["core","files"].every(key => {
+      const source = snapshot?.components[key], selected = prepared?.components?.[key];
+      return source?.commit && source.commit === selected?.commit && source.version === selected.version;
+    });
+  const complete = prepared?.status === "prepared" && prepared.target === target && executed && identity && (!snapshot.components.network || networkReport?.completed === true) && (!requireDesktop || desktop) && (!requested || editor);
   const failed = Object.entries(steps).find(([, item]) => item.outcome === "failure" || item.outcome === "cancelled");
   return {
     schemaVersion: 1, target, platform: platforms[target], testCommit,
     status: jobStatus === "cancelled" ? "cancelled" : jobStatus === "success" && complete ? "success" : "failure",
-    stage: failed?.[0] ?? (complete ? "complete" : executed ? "runtime-report" : "not-executed"),
+    stage: failed?.[0] ?? (complete ? "complete" : !executed ? "not-executed" : requested && !editor ? "file-editor-report" : "runtime-report"),
+    fileEditor: requested ? {completed:editor === true} : null,
     components: prepared?.components ?? snapshot?.components ?? null,
     runtime: report ? { version: report.version, target: report.target, completed: report.completed, workspaceNative: report.workspaceNative, sshNative: report.sshNative, networkNative: networkReport?.completed === true, desktopFilesNative: desktop } : null,
   };
@@ -41,7 +51,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const snapshot = read("native-inputs.json"), testCommit = process.env.GITHUB_SHA;
   if (mode === "record") {
     const data = process.env.SODECK_TEST_DATA_DIR;
-    const result = recordResult(snapshot, target, read("native-prepared.json"), JSON.parse(process.env.NATIVE_STEPS ?? "{}"), data ? read(path.join(data, "smoke-result.json")) : null, data ? read(path.join(data, "network-smoke-result.json")) : null, process.env.NATIVE_JOB_STATUS, testCommit, read(`artifacts/native-desktop-files/${target}.json`), process.env.NATIVE_DESKTOP_FILES === "true");
+    const result = recordResult(snapshot, target, read("native-prepared.json"), JSON.parse(process.env.NATIVE_STEPS ?? "{}"), data ? read(path.join(data, "smoke-result.json")) : null, data ? read(path.join(data, "network-smoke-result.json")) : null, process.env.NATIVE_JOB_STATUS, testCommit, read(`artifacts/native-desktop-files/${target}.json`), process.env.NATIVE_DESKTOP_FILES === "true", read("artifacts/files-ui/native-editor.json"), process.env.NATIVE_FILE_EDITOR === "true");
     fs.writeFileSync(`native-result-${platforms[target]}.json`, JSON.stringify(result, null, 2) + "\n");
     console.log(`${result.platform}: ${result.status} (${result.stage})`);
   } else if (mode === "summary") {

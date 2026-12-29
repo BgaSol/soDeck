@@ -266,6 +266,7 @@ jobs:
           NATIVE_JOB_STATUS: ${{ job.status }}
           NATIVE_STEPS: ${{ toJSON(steps) }}
           NATIVE_DESKTOP_FILES: ${{ inputs.desktop_files }}
+          NATIVE_FILE_EDITOR: ${{ inputs.file_editor }}
         run: node scripts/native-results.mjs record '${{ matrix.target }}'
       - uses: actions/upload-artifact@v7
         if: always()
