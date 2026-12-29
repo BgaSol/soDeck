@@ -12,7 +12,9 @@
 
 2026-12-14 已正式发行 [files 0.16.0](https://github.com/BgaSol/soDeck/releases/tag/plugin-files-v0.16.0)，显式使用 `--latest=false`，仓库 Latest 保持核心 2.18.0。包来源 [dbacdd3](https://github.com/BgaSol/soDeck/commit/dbacdd364dfc1ffc4228fb92f3d8f5cd82ca52a2)；[原始独立打包与实际包验收](https://github.com/BgaSol/soDeck/actions/runs/49232248727)的 Windows x86_64/ARM64、Linux x86_64/ARM64、macOS ARM64 原生构建及包内架构、资源、生命周期、启动/退出全部首次通过。
 
-直接发布同一份草稿归档，仅同步说明和清单 notes；六个公开附件均匿名完整下载，大小/SHA-256、五平台清单与原包一致。[永久附件及原生报告](release-evidence/v0.16.0-assets.json)。[同源源码与业务 Check](https://github.com/BgaSol/soDeck/actions/runs/49232134629)通过所选检查；本次未重跑升版后实际包的远程组合、正式旧版升级或实体设备专项。未新增生产依赖；Check 实际选择、实现阶段候选及 Windows 深度编辑器剩余专项见[核心版本记录](../../docs/releases/v2.18.0.md)。
+直接发布同一份草稿归档，仅同步说明和清单 notes；六个公开附件均匿名完整下载，大小/SHA-256、五平台清单与原包一致。[永久附件及原生报告](release-evidence/v0.16.0-assets.json)。[同源源码与业务 Check](https://github.com/BgaSol/soDeck/actions/runs/49232134629)通过所选检查；本次未重跑升版后实际包的远程组合、正式旧版升级或实体设备专项。未新增生产依赖。Check 实际选择、实现阶段候选及 Windows 编辑器失败记录见[核心版本记录](../../docs/releases/v2.18.0.md)。
+
+2026-12-29 另用 `f9eb961` 的文件 0.17.0 与核心 2.20.1 候选包通过 Windows x86_64 本机编辑器专项。原始运行、归档摘要、实际范围和未验项见[本机补验](../../docs/releases/v2.18.0.md#windows-编辑器本机补验)。此结果不追溯到已发布的附件。
 
 # 0.15.1
 
