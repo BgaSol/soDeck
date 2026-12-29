@@ -16,12 +16,46 @@ const reportRoot=path.resolve('artifacts/log-validation/native-'+new Date().toIS
 const directory=path.join(reportRoot,'app-data');fs.mkdirSync(directory,{recursive:true});
 const manifest=JSON.parse(fs.readFileSync(path.join(plugin,'plugin.json'),'utf8'));
 fs.writeFileSync(path.join(directory,'plugins.json'),JSON.stringify([{directory:plugin,manifest,enabled:true}]));
-const report={platform:process.platform,arch:process.arch,executable,executableSha256:createHash('sha256').update(fs.readFileSync(executable)).digest('hex'),pluginVersion:manifest.version,plugin,started:new Date().toISOString(),fixture:{engine:'24.0.9',historyLines:1000001,targetLinesPerSecond:1000,typicalBodyBytes:128,engineDiskLimitBytes:30*1024*1024},checks:[],samples:[],errors:[],manual:'not executed'};
+fs.writeFileSync(path.join(directory,'preferences.json'),JSON.stringify({theme:'system',language:'zh-CN',closeBehavior:'exit',backgroundCloseExplained:true}));
+const report={pluginSha256:createHash('sha256').update(fs.readFileSync(path.join(plugin,manifest.entry))).digest('hex'),platform:process.platform,arch:process.arch,executable,executableSha256:createHash('sha256').update(fs.readFileSync(executable)).digest('hex'),pluginVersion:manifest.version,plugin,started:new Date().toISOString(),fixture:{engine:'24.0.9',historyLines:1000001,targetLinesPerSecond:1000,typicalBodyBytes:128,engineDiskLimitBytes:30*1024*1024},checks:[],samples:[],errors:[],manual:'not executed'};
 let child,browser,page,frame,logView,browserView,context,runtime='';
 const until=async(fn,message,timeout=30000)=>{const end=Date.now()+timeout;while(!await fn()){assert(Date.now()<end,message+'\n'+runtime);await delay(100);}};
 const save=()=>fs.writeFileSync(path.join(reportRoot,'result.json'),JSON.stringify(report,null,2)+'\n');
 const invoke=(command,args={})=>page.evaluate(({command,args})=>window.__TAURI_INTERNALS__.invoke(command,args),{command,args});
 const views=async()=>{const s=await invoke('component_ui',{operation:'snapshot',args:{}});return s.workspaces[context.workspaceId].views;};
+// Do not send a status query or event into a closing view for diagnostics.
+function closeHistory(id){
+  const file=path.join(directory,'logs/current.jsonl');
+  if(!fs.existsSync(file))return [];
+  return fs.readFileSync(file,'utf8').split('\n').flatMap(line=>{
+    let row;
+    try{row=JSON.parse(line);}catch{return [];}
+    const f=row.fields;
+    if(!f?.operationId||!(f.views?.includes(id)||f.viewId===id))return [];
+    return [{at:row.receivedAt,operationId:f.operationId,phase:f.phase,error:f.error,
+      activeGuards:f.activeGuards,remainingMs:f.remainingMs,disposeReceipt:f.disposeReceipt}];
+  });
+}
+async function closeLog(cycle,budgetBytes){
+  const id=logView,started=Date.now();
+  const attempt={cycle,viewId:id,generation:context.generation,budgetBytes};
+  report.closing=attempt;
+  await page.locator(`[data-component-action="close"][data-key="${id}"]`).click();
+  await until(async()=>{
+    if(!(await views()).some(view=>view.id===id))return true;
+    const alert=page.locator('dialog[open] [role=alert]');
+    if(await alert.count())throw Error('Log close failed: '+await alert.first().textContent());
+    return false;
+  },'Log view did not close');
+  await until(()=>closeHistory(id).some(row=>row.phase==='completed'),'Missing completed close operation');
+  attempt.elapsedMs=Date.now()-started;
+  attempt.history=closeHistory(id);
+  assert(!attempt.history.some(row=>row.error||row.phase==='failed'));
+  if(cycle)report.reopen.push(attempt);
+  else report.initialClose=attempt;
+  delete report.closing;
+  save();
+}
 const metrics=()=>frame.locator('body').evaluate(()=>globalThis.__logProbe);
 const processes=()=>{const r=spawnSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',`$all=Get-CimInstance Win32_Process; $ids=[System.Collections.Generic.HashSet[int]]::new(); [void]$ids.Add(${child.pid}); do { $added=$false; foreach($p in $all) { if($ids.Contains([int]$p.ParentProcessId) -and $ids.Add([int]$p.ProcessId)) { $added=$true } } } while($added); @(Get-Process -Id @($ids) -ErrorAction SilentlyContinue | Select-Object Id,ProcessName,WorkingSet64,PrivateMemorySize64) | ConvertTo-Json -Compress`],{encoding:'utf8',windowsHide:true,timeout:10000});assert.equal(r.status,0,r.stderr);return JSON.parse(r.stdout||'[]');};
 try {
@@ -34,6 +68,11 @@ try {
   page.on('pageerror',e=>report.errors.push(String(e)));
   await browser.contexts()[0].addInitScript(()=>{globalThis.__logProbe={reads:[],actions:[],longTasks:[],firstBodyAt:null,firstPaintAt:null};try{new PerformanceObserver(list=>{for(const e of list.getEntries())if(__logProbe.longTasks.length<1000)__logProbe.longTasks.push(e.duration);}).observe({type:'longtask',buffered:true});}catch{}addEventListener('sodeck:mount',()=>{const original=sodeck.request.bind(sodeck);sodeck.request=async(method,query)=>{const at=performance.now();if(method==='event')__logProbe.actions.push(query);const result=await original(method,query);if(method==='read'){if(__logProbe.reads.length<1000)__logProbe.reads.push({op:query.op,ms:performance.now()-at});if(query.op==='window'&&result.rows?.length&&__logProbe.firstBodyAt===null)__logProbe.firstBodyAt=performance.now();}return result;};});new MutationObserver(()=>{if(__logProbe.firstBodyAt!==null&&__logProbe.firstPaintAt===null&&document.querySelector('.log-text'))__logProbe.firstPaintAt=performance.now();}).observe(document,{childList:true,subtree:true});});
   await until(async()=>(await invoke('snapshot')).plugins.some(p=>p.manifest.id==='sodeck.docker'&&p.status==='running'),'Docker plugin did not start');
+  const snapshot=await invoke('snapshot');
+  assert.equal(snapshot.preferences.closeBehavior,'exit');
+  assert.equal(path.resolve(snapshot.dataDirectory).toLowerCase(),directory.toLowerCase());
+  assert.equal(snapshot.plugins.find(p=>p.manifest.id==='sodeck.docker').manifest.version,manifest.version);
+  report.coreVersion=snapshot.version;report.target=snapshot.target;
   const catalog=await invoke('server_catalog'),changed=await invoke('change_catalog',{revision:catalog.revision,change:{op:'saveServer',draft:{name:'Docker日志隔离验收',host:'127.0.0.1',port:ssh.port,username:ssh.username,authentication:{type:'privateKey',privateKeyPath:ssh.privateKeyPath,secret:{action:'clear'}},route:[]}}});
   await invoke('connection',{command:{op:'start',serverId:changed.selectedId}});
   await until(async()=>{const [v]=await invoke('connection',{command:{op:'snapshot'}});assert.notEqual(v.state,'failed',JSON.stringify(v.error));if(v.question)await invoke('connection',{command:{op:'answer',attemptId:v.attemptId,questionId:v.question.id,answer:{kind:'hostKey',accept:true}}});return v.state==='connected';},'SSH connection failed');
@@ -73,25 +112,59 @@ try {
   frame=page.frameLocator(`.component-surface[data-view-id="${logView}"] iframe`);
   await frame.locator('.log-text').first().waitFor({timeout:45000});
   const logRead=query=>frame.locator('body').evaluate((_,query)=>sodeck.request('read',query),query);
-  const logEvent=data=>frame.locator('body').evaluate((_,data)=>sodeck.request('event',data),data);
+  const holdReading=async()=>{
+    await frame.locator('#log-status').filter({hasText:'正在跟随'}).waitFor();
+    await frame.locator('#log-viewport').evaluate(v=>{
+      v.dispatchEvent(new WheelEvent('wheel',{deltaY:-100}));
+      v.scrollTop=100;
+    });
+    await frame.locator('#log-status').filter({hasText:'阅读位置已固定'}).waitFor();
+  };
+  const visibleAnchor=()=>frame.locator('#log-viewport').evaluate(v=>{
+    const bounds=v.getBoundingClientRect();
+    const line=[...v.querySelectorAll('.log-line')].find(n=>{
+      const row=n.getBoundingClientRect();
+      return row.bottom>bounds.top&&row.top<bounds.bottom;
+    });
+    return line?{id:line.dataset.id,pixel:bounds.top-line.getBoundingClientRect().top}:
+      {scrollTop:v.scrollTop,height:v.clientHeight,lines:v.querySelectorAll('.log-line').length};
+  });
   await until(async()=>(await logRead({op:'status'})).receiving,'Native follow did not start');report.checks.push('actual WebView2/CSP/read bridge/plugin/SSH/Engine body receipt');
   const initial=await logRead({op:'status'});report.initialView=initial;
-  await logEvent({action:'logs.hold',revision:initial.revision});await delay(300);
-  const anchor=await frame.locator('#log-lines').evaluate(root=>{const top=root.parentElement.getBoundingClientRect().top,n=[...root.querySelectorAll('.log-line')].find(n=>n.getBoundingClientRect().bottom>top);return{id:n.dataset.id,pixel:top-n.getBoundingClientRect().top};});report.anchor=anchor;
-  const end=Date.now()+duration;while(Date.now()<end){await delay(Math.min(5000,end-Date.now()));const state=await logRead({op:'status'});const actual=await frame.locator('#log-lines').evaluate(root=>{const top=root.parentElement.getBoundingClientRect().top,n=[...root.querySelectorAll('.log-line')].find(n=>n.getBoundingClientRect().bottom>top);return{id:n.dataset.id,pixel:top-n.getBoundingClientRect().top};});assert.equal(actual.id,anchor.id);assert(Math.abs(actual.pixel-anchor.pixel)<2);report.samples.push({at:new Date().toISOString(),newCount:state.newCount,budgetBytes:state.budgetBytes,processes:processes()});save();}
+  await holdReading();
+  let anchor;
+  await until(async()=>{anchor=await visibleAnchor();return !!anchor.id;},'No visible log line after scrolling');
+  report.anchor=anchor;
+  const end=Date.now()+duration;
+  while(Date.now()<end){
+    await delay(Math.min(5000,end-Date.now()));
+    const state=await logRead({op:'status'}),actual=await visibleAnchor();
+    assert.equal(actual.id,anchor.id,JSON.stringify({anchor,actual}));
+    assert(Math.abs(actual.pixel-anchor.pixel)<2);
+    assert(!state.following&&state.receiving);
+    report.samples.push({at:new Date().toISOString(),newCount:state.newCount,budgetBytes:state.budgetBytes,processes:processes()});
+    save();
+  }
   report.checks.push('native held reading survives ongoing input with bounded session data');
   await frame.locator('#log-query').fill('INFO');await frame.locator('#log-matches').filter({hasText:/[1-9].*条匹配/}).waitFor();await frame.locator('#log-query').fill('不存在的关键词');await frame.locator('#log-matches').filter({hasText:'0 条匹配'}).waitFor();await frame.locator('#log-query').fill('');await frame.locator('#log-latest').click();await until(async()=>(await logRead({op:'status'})).following,'Native return to latest failed');
   report.performance=await metrics();report.checks.push('native literal query, zero-result scope and actual latest follow');await page.screenshot({path:path.join(reportRoot,'native-logs.png')});
   report.reopen=[];const baseline=(await logRead({op:'status'})).budgetBytes;
-  await page.locator(`[data-component-action="close"][data-key="${logView}"]`).click();await until(async()=>!(await views()).some(v=>v.id===logView),'Initial log view did not close');
+  await closeLog(0,baseline);
   for(let cycle=0;cycle<reopenCycles;cycle++){
     await browserFrame.getByRole('button',{name:'日志',exact:true}).click();let next;await until(async()=>{next=(await views()).find(v=>v.definitionKey==='sodeck.docker:logs')?.id;return!!next;},'Repeated log view did not open');
-    logView=next;frame=page.frameLocator(`.component-surface[data-view-id="${next}"] iframe`);await frame.locator('.log-text').first().waitFor({timeout:45000});const current=await logRead({op:'status'});assert(current.budgetBytes<=baseline+8*1024*1024,'Old session records survived closing');await logEvent({action:'logs.hold',revision:current.revision});
-    await page.locator(`[data-component-action="close"][data-key="${next}"]`).click();await until(async()=>!(await views()).some(v=>v.id===next),'Closed View survived');report.reopen.push({cycle:cycle+1,budgetBytes:current.budgetBytes});save();
+    logView=next;frame=page.frameLocator(`.component-surface[data-view-id="${next}"] iframe`);await frame.locator('.log-text').first().waitFor({timeout:45000});const current=await logRead({op:'status'});assert(current.budgetBytes<=baseline+8*1024*1024,'Old session records survived closing');await holdReading();
+    assert(!report.reopen.some(attempt=>attempt.viewId===next)&&next!==report.initialClose.viewId);
+    await closeLog(cycle+1,current.budgetBytes);
   }
-  report.checks.push(`${reopenCycles} native open/hold/close cycles release View session data`);
+  report.checks.push(`${reopenCycles} native open/hold/close cycles complete with bounded session data`);
   const pids=(await invoke('snapshot')).plugins.map(p=>p.pid);await invoke('plugin:window|close',{label:'main'});await until(()=>child.exitCode!==null,'Core did not exit');assert.equal(child.exitCode,0);
   await until(()=>pids.every(pid=>{try{process.kill(pid,0);return false;}catch{return true;}}),'Plugin leaked after exit');report.checks.push('native core/plugin exit');
   report.finished=new Date().toISOString();report.result='passed';save();console.log('Native log validation passed:',reportRoot);
-}catch(e){report.result='failed';report.error=String(e);report.runtime=runtime;if(frame){report.failureView=await metrics().catch(()=>null);report.failureCapture=await frame.locator('body').evaluate(()=>sodeck.request('read',{op:'status'})).catch(()=>null);report.failureSnapshot=await frame.locator('body').evaluate(()=>sodeck.request('event',{action:'snapshot'})).catch(()=>null);report.failureRows=await frame.locator('#log-lines').evaluate(el=>({rows:[...el.querySelectorAll('.log-line')].map(r=>({id:r.dataset.id,text:r.textContent.slice(0,100),top:r.getBoundingClientRect().top})),scroll:el.parentElement.scrollTop})).catch(()=>null);}await page?.screenshot({path:path.join(reportRoot,'failure.png')}).catch(()=>{});save();console.error('Native log validation failed:',reportRoot);throw e;}
+}catch(e){
+  report.result='failed';report.error=String(e);
+  if(report.closing)report.closing.history=closeHistory(report.closing.viewId);
+  save();
+  await page?.screenshot({path:path.join(reportRoot,'failure.png')}).catch(()=>{});
+  console.error('Native log validation failed:',reportRoot);throw e;
+}
 finally{if(child?.exitCode===null){child.kill();await new Promise(r=>child.once('exit',r));}await browser?.close().catch(()=>{});}

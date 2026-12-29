@@ -8,6 +8,33 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+test('log reads drain on freeze without replaying queued pages or interrupting a frozen export',async()=>{
+  const calls=[],started=Promise.withResolvers(),pending=Promise.withResolvers();
+  let showing=true;
+  globalThis.sodeck={request:async(_,query)=>{
+    calls.push(query.op);
+    if(query.op==='window'){started.resolve();return pending.promise;}
+    return query.op;
+  }};
+  try {
+    const client=createLogClient(()=>true,()=>showing);
+    const first=client.read({op:'window'});
+    await started.promise;
+    const skipped=assert.rejects(client.read({op:'status'}));
+    const exporting=client.read({op:'export'});
+    showing=false;
+    pending.resolve('drained');
+    assert.equal(await first,'drained');
+    await skipped;
+    assert.equal(await exporting,'export');
+    showing=true;
+    assert.equal(await client.read({op:'status'}),'status');
+    client.dispose();
+    await assert.rejects(client.read({op:'window'}));
+    assert.deepEqual(calls,['window','export','status']);
+  }finally{delete globalThis.sodeck;}
+});
+
 function formFixture(create = createLogRangeForm) {
   const nodes = Object.fromEntries(['log-range','log-from','log-to','log-at','log-custom','log-at-range'].map(id => [id,{value:'',hidden:false,validity:{valid:true},listeners:{},addEventListener(name,handler){this.listeners[name]=handler;}}]));
   const form = create({querySelector:selector=>nodes[selector.slice(1)]});

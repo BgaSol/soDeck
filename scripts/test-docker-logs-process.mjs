@@ -29,5 +29,9 @@ try{
   assert.equal(starts(),prior+1);
   await until(async()=>fixture.calls,calls=>calls.some(c=>c.method==='ui.changed'&&BigInt(c.revision)>BigInt(observed.changeRevision)));
   await fixture.event({action:'logs.stop',all:true});await until(status,s=>!s.loading&&!s.receiving);
+  // Dispose with an active follow stream. Fixture.close waits for the actual
+  // process release before shutting down the plugin.
+  await intent('logs.open',{range:{kind:'latest'}});
+  await until(status,s=>s.receiving);
   console.log('Actual Docker log session: sparse latest, fixed reading/count, boundary backfill, failed replacement, history search/context, frozen export, transient observation and cancel passed.');
 }finally{await fixture.close();}
