@@ -16,6 +16,11 @@ export const fullScope = {
   communication: true, plugins: pluginNames,
 };
 
+const engineeringTests = new Set([
+  'cli-arguments', 'verified-download', 'core-release', 'release-metadata', 'collect-core', 'cargo-package',
+  'resolve-native-inputs', 'prepare-native-packages', 'run-ci-suite', 'build-boundary', 'configure-ubuntu-mirror',
+  'desktop-open-targets', 'native-results', 'ui-trace', 'verification-report',
+]);
 const frontendTests = new Set([
   'connection-tree', 'server-actions', 'server-copy', 'server-tags', 'component-data',
   'datetime', 'panel-layout', 'plugin-icons', 'tab-navigation', 'update-notes',
@@ -41,15 +46,16 @@ function scriptScope(file) {
   if (/^(winget-release(?:\.test)?\.mjs|winget-(tools|local-installer)\.ps1|test-winget-package\.mjs)$/.test(file)) return scripts;
   if (/^(smoke(?:\.test)?|core-artifacts|core-release|release-metadata|collect-core|resolve-native-inputs|prepare-native-packages|verification-report|test-core-package|test-rpm-package|test-macos-login-package)\.mjs$/.test(file)) return scripts;
   if (/^(upgrade-inputs|select-checks|check-scopes|check-docs)(?:\.test)?\.mjs$/.test(file)) return scripts;
-  if (/^(cli-arguments|verified-download|core-release|release-metadata|collect-core|cargo-package|resolve-native-inputs|prepare-native-packages|run-ci-suite)\.test\.mjs$/.test(file)) return scripts;
   if (file.endsWith('.test.mjs')) {
     const name = file.slice(0, -'.test.mjs'.length);
+    if (engineeringTests.has(name)) return scripts;
     if (frontendTests.has(name)) return ui;
     if (dockerTests.has(name)) return docker;
     if (fileTests.has(name)) return files;
     if (name === 'mcp-task-presentation') return mcp;
   }
   if (browserEntries.has(file)) return ui;
+  if (file === 'benchmark-connection-catalog.mjs' || file === 'benchmark-core-logs.mjs') return ui;
 
   if (['component-workbench-fixture.mjs', 'directory-follow.test.mjs', 'test-directory-follow-integration.mjs'].includes(file)) return communication;
   if (file === 'fixtures/events.js') return { ...scripts, integration: ['terminal', 'files', 'network-proxy'] };

@@ -485,6 +485,29 @@ function coverage(files) {
   return checks;
 }
 
+test('engineering unit tests use the complete script suite and shared consumers retain full coverage', () => {
+  const scripts = JSON.parse(fs.readFileSync('package.json', 'utf8')).scripts;
+  assert(scripts['scripts:test'].includes('node --test scripts/*.test.mjs'));
+  const expected = coverage(['scripts/select-checks.mjs']);
+  assert(expected.scripts && !expected.browser && !expected.native.length && !expected.integration.length);
+  assert.deepEqual(coverage(['scripts/check-scopes.mjs']), expected);
+  for (const name of ['build-boundary', 'configure-ubuntu-mirror', 'desktop-open-targets', 'native-results', 'ui-trace', 'verification-report']) {
+    assert.deepEqual(coverage(['scripts/' + name + '.test.mjs']), expected, name);
+  }
+  for (const name of ['clipboard-sdk', 'clipboard', 'localization', 'plugin-api-version', 'plugin-icon-assets',
+    'plugin-menu-assets', 'plugin-peer', 'plugin-sdk', 'plugin-settings-assets', 'scroll-rail', 'theme-contract']) {
+    assert.deepEqual(coverage(['scripts/' + name + '.test.mjs']), coverage(['package-lock.json']), name);
+  }
+});
+
+test('manual catalog and log benchmarks parse and retain their frontend regression', () => {
+  for (const file of ['scripts/benchmark-connection-catalog.mjs', 'scripts/benchmark-core-logs.mjs']) {
+    execFileSync(process.execPath, ['--check', file], { windowsHide: true });
+    assert.deepEqual(coverage([file]), coverage(['src/shell.css']), file);
+  }
+  assert.deepEqual(coverage(['scripts/benchmark-boundaries.mjs']), coverage(['package-lock.json']));
+});
+
 test('plugin unit tests and process entries keep the business suite of their direct consumer', () => {
   const scripts = JSON.parse(fs.readFileSync('package.json', 'utf8')).scripts;
   assert(scripts['files:test'].includes('test-openssh.mjs --files'));
