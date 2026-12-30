@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { fullScope, pluginNames, scopeForPath } from './check-scopes.mjs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -10,7 +11,6 @@ export const targets = [
   { name: 'linux-aarch64', runner: 'ubuntu-22.04-arm', target: 'aarch64-unknown-linux-gnu' },
   { name: 'macos-aarch64', runner: 'macos-15', target: 'aarch64-apple-darwin' },
 ];
-const pluginNames = ['terminal', 'files', 'network-proxy', 'system-status', 'docker', 'mcp'];
 const git = (cwd, args) => execFileSync('git', args, { cwd, encoding: 'utf8', windowsHide: true,
   stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 16 * 1024 * 1024 });
 
@@ -39,169 +39,93 @@ export function changedFiles(eventName, event, cwd = process.cwd()) {
   }
 }
 
-export function selectChecks(files, { suite, fallback } = {}) {
-  const plan = { web: false, scripts: false, terminalInput: false, browser: false, desktop: false, windowsUi: false, workflow: false, ssh: false,
-    sharedClient: false, communication:false, netem: false, plugins: [], native: [], integration: [], reasons: [] };
-  const coreTargets = new Set(), scriptTargets = new Set(), plugins = new Set(), integration = new Set();
-  const pluginTargets = Object.fromEntries(pluginNames.map(name => [name, new Set()]));
-  const allTargets = targets.map(t => t.name);
-  const core = (names = allTargets) => names.forEach(name => coreTargets.add(name));
-  const plugin = name => { plugins.add(name); allTargets.forEach(t => pluginTargets[name].add(t)); };
-  const ui = () => { plan.web = plan.scripts = plan.browser = true; };
-  const sharedUi = () => { ui(); plan.terminalInput = true; pluginNames.forEach(name => integration.add(name)); };
-  const communication=()=>{plan.communication=true;ui();['terminal','files','system-status','docker'].forEach(name=>integration.add(name));};
-  const full = () => {
-    sharedUi(); communication(); core(); plan.desktop = plan.ssh = plan.sharedClient = true;
-    pluginNames.forEach(plugin);
-    ['windows-x86_64', 'linux-x86_64', 'macos-aarch64'].forEach(t => scriptTargets.add(t));
-  };
-  const standard = () => {
-    sharedUi(); core(['linux-x86_64']); plan.sharedClient = true;
-    for (const name of pluginNames) { plugins.add(name); pluginTargets[name].add('linux-x86_64'); }
-  };
+const targetNames = targets.map(t => t.name);
+const scriptHosts = ['windows-x86_64', 'linux-x86_64', 'macos-aarch64'];
+const linux = targets.find(t => t.name === 'linux-x86_64');
+const pluginField = name => ({ 'network-proxy': 'network', 'system-status': 'status' })[name] ?? name;
 
+function manualScope(suite) {
+  switch (suite) {
+    case 'all': return { ...fullScope, workflow: true };
+    case 'standard': return {
+      web: true, scripts: true, terminalInput: true, core: [linux.name], sharedClient: true,
+      plugins: pluginNames, integration: ['network-proxy', 'system-status', 'docker', 'mcp'],
+    };
+    case 'desktop': return { ssh: true, windowsUi: true };
+    case 'native-core': return { core: true, hostScripts: true };
+    case 'network-plugin': return { plugins: ['network-proxy'] };
+    case 'netem': return { netem: true };
+    default: throw new Error(`Unknown check suite: ${suite}`);
+  }
+}
+
+function nativeRows(core, plugins, plan, linuxOnly, hostScripts) {
+  const rows = [];
+  for (const target of targets) {
+    const active = !linuxOnly || target === linux;
+    const row = { ...target, core: core.has(target.name), client: active && plan.sharedClient,
+      scripts: hostScripts && scriptHosts.includes(target.name) };
+    for (const name of pluginNames) row[pluginField(name)] = active && plugins.has(name);
+    if (!row.core && !row.client && !row.scripts && !(active && plugins.size)) continue;
+    // Core scopes share the existing full-core key; plugin-only jobs keep their small cache.
+    row.workspaces = [row.core && 'src-tauri -> target', (row.core || row.client) && 'crates/plugin-client -> target',
+      ...pluginNames.filter(p => row.core || row[pluginField(p)]).map(p => `plugins/${p} -> target`)].filter(Boolean).join('\n');
+    rows.push(row);
+  }
+  return rows;
+}
+
+function integrationRows(integration, communication) {
+  const rows = [];
+  if (integration.has('network-proxy')) {
+    for (const target of targets.filter(t => t.name.startsWith('linux-'))) {
+      rows.push({ ...target, name: 'network-' + target.name, network: true, docker: false, mcp: false,
+        communication: false, terminal: false, files: false, status: false });
+    }
+  }
+  const business = { network: false, docker: integration.has('docker'), mcp: integration.has('mcp'), communication,
+    terminal: integration.has('terminal'), files: integration.has('files'), status: integration.has('system-status') };
+  if (Object.values(business).some(Boolean)) rows.push({ ...linux, name: 'business-' + linux.name, ...business });
+  return rows;
+}
+
+const flags = ['web', 'scripts', 'terminalInput', 'windowsUi', 'workflow', 'ssh', 'sharedClient', 'communication', 'netem'];
+
+export function selectChecks(files, { suite, fallback } = {}) {
+  const plan = Object.fromEntries(flags.map(flag => [flag, false]));
+  const core = new Set(), plugins = new Set(), integration = new Set();
+  let hostScripts = false;
+  function include(scope) {
+    for (const flag of flags) plan[flag] ||= Boolean(scope[flag]);
+    for (const name of scope.core === true ? targetNames : scope.core ?? []) core.add(name);
+    for (const name of scope.plugins ?? []) plugins.add(name);
+    for (const name of scope.integration ?? []) integration.add(name);
+    hostScripts ||= Boolean(scope.hostScripts);
+  }
+
+  plan.reasons = [];
   if (suite) {
     plan.reasons.push(`Manual suite: ${suite}`);
-    if (suite === 'all') full();
-    else if (suite === 'standard') {
-      standard();
-      // Browser regressions run on Linux; desktop is a Windows-only diagnostic override.
-      plan.desktop = false;
-      integration.delete('terminal'); integration.delete('files');
-    } else if (suite === 'desktop') plan.desktop = plan.ssh = plan.windowsUi = true;
-    else if (suite === 'native-core') {
-      core(); ['windows-x86_64', 'linux-x86_64', 'macos-aarch64'].forEach(t => scriptTargets.add(t));
-    } else if (suite === 'network-plugin') plugin('network-proxy');
-    else if (suite === 'netem') plan.netem = true;
-    else throw new Error(`Unknown check suite: ${suite}`);
+    include(manualScope(suite));
   } else if (fallback || !files.length) {
-    plan.reasons.push(fallback || 'No changed files; use conservative coverage'); full();
+    plan.reasons.push(fallback || 'No changed files; use conservative coverage');
+    include(fullScope);
   } else {
     for (const file of files) {
-      if (file.endsWith('.md') || file.startsWith('docs/')) continue;
-      if (/^src\/motion\.(js|d\.ts)$/.test(file)) {sharedUi();pluginNames.forEach(plugin);continue;}
-      if (file === 'src/dom-update.ts' || file === 'scripts/plugin-dom-assets.mjs') { ui(); for(const name of ['network-proxy','docker']){plugin(name);integration.add(name);} continue; }
-      if (file === 'src-tauri/tests/server_sharing.rs') { core(); ui(); plan.ssh=true; continue; }
-      if (file.startsWith('src-tauri/src/platform/')) { core(); ui(); continue; }
-      if (file.startsWith('src-tauri/src/validation/') || file === 'src-tauri/src/validation.rs') { core(); ui(); continue; }
-      if (file === 'scripts/test-cli-arguments.mjs') { full(); continue; }
-      if (file === 'scripts/test-theme-tokens.mjs') { ui(); integration.add('system-status'); integration.add('docker'); continue; }
-      if (file.startsWith('.github/workflows/') || file.startsWith('.github/actions/')) plan.workflow = true;
-      if (file === '.github/workflows/winget.yml' || /^scripts\/(winget-release(?:\.test)?\.mjs|winget-(tools|local-installer)\.ps1|test-winget-package\.mjs)$/.test(file)) { plan.scripts = true; continue; }
-      if (file === '.github/workflows/build.yml' || /^scripts\/(smoke(?:\.test)?|core-artifacts|core-release|release-metadata|collect-core|resolve-native-inputs|prepare-native-packages|verification-report|test-core-package|test-rpm-package|test-macos-login-package)\.mjs$/.test(file)) {
-        plan.scripts = true;
-        continue;
-      }
-      if (['src-tauri/tests/fixtures/release_upgrade.rs', 'scripts/test-release-upgrade.mjs', '.github/workflows/release-upgrade.yml'].includes(file)) { core(); plan.scripts = true; continue; }
-      if (/^scripts\/upgrade-inputs(?:\.test)?\.mjs$/.test(file)) { plan.scripts = true; continue; }
-      if (/^(src\/component-state\.ts|src-tauri\/src\/shared_state(\/|\.)|packages\/plugin-sdk\/src\/state\.js|scripts\/(test-component-communication\.mjs|component-state\.test\.mjs|fixtures\/shared-state\.json))$/.test(file)||file==='src-tauri/src/shared_state.rs'||file.startsWith('src-tauri/src/shared_state/')){communication();core();plan.sharedClient=true;['terminal','files','system-status'].forEach(plugin);continue;}
-      if (/^src-tauri\/(src|tests)\/commands(\/|\.)/.test(file)) {communication();core();plan.sharedClient=true;plugin('terminal');plugin('docker');continue;}
-      if (file.startsWith('crates/plugin-protocol/') || file.startsWith('packages/plugin-sdk/') || file === 'scripts/plugin-sdk-assets.mjs') { full(); continue; }
-      if (file.startsWith('src/')) {
-        if (/^src\/(ui\.css|themes\.css|text-menu\.|menu-position\.|font-loader\.)/.test(file)) sharedUi();
-        else ui();
-        if (file === 'src/clipboard.ts') { sharedUi(); core(); }
-        continue;
-      }
-      if(file.startsWith('packages/file-editor/')){plan.scripts=true;for(const name of pluginNames){const meta=JSON.parse(fs.readFileSync(new URL('../plugins/'+name+'/release.json',import.meta.url),'utf8'));if(meta.build?.fileEditor){plugin(name);integration.add(name);}}continue;}
-      if (file.startsWith('plugins/shared/')) { sharedUi(); continue; }
-      if (file === 'src-tauri/installer-hooks.nsh' || /^src-tauri\/(tauri(?:\.[a-z-]+)?\.conf\.json|capabilities\/.+\.json)$/.test(file)) {
-        core(); ui();
-        continue;
-      }
-      const match = file.match(/^plugins\/(terminal|files|network-proxy|system-status|docker|mcp)\/(.+)$/);
-      if (match) {
-        const [, name, relative] = match;
-        if(['terminal','files','system-status'].includes(name))plan.communication=true;
-        plan.scripts = true;
-        integration.add(name);
-        if (name === 'terminal') plan.terminalInput = true;
-        if (!/^(ui\/|ui-src\/|release\.json$)/.test(relative)) plugin(name);
-        continue;
-      }
-      const platform = file.match(/^src-tauri\/src\/desktop_files\/(windows|linux|macos)\.rs$/);
-      if (platform) {
-        core(allTargets.filter(t => t.startsWith(`${platform[1]}-`)));
-        integration.add('files');
-        continue;
-      }
-      if (file === 'src-tauri/src/desktop_open.rs') { core(); ui(); integration.add('files'); continue; }
-      if (file === 'scripts/test-desktop-shell-ui.mjs') { ui(); continue; }
-      if (file === 'src-tauri/tests/fixtures/native_pointer.rs') { core(['windows-x86_64', 'windows-aarch64']); ui(); plan.ssh = true; continue; }
-      if (['src-tauri/src/network_metrics.rs', 'src-tauri/src/settings/declaration.rs'].includes(file)) {
-        core(['linux-x86_64']); plan.scripts = true;
-        if (file.includes('settings')) ui();
-        continue;
-      }
-      if (/^src-tauri\/(src|tests)\/(connections|streams|plugins|session_exec|session_target|session_process|remote_execution|execution_output|content_export|core|lib|main|model|lifecycle|close_lifecycle|resource_tasks|resource_owner|platform|servers|workbench)(\/|\.|_)/.test(file)) {
-        core(); ui();
-        plan.ssh = plan.sharedClient = true;
-        pluginNames.forEach(name => integration.add(name));
-        continue;
-      }
-      if(file==='src-tauri/src/local_files.rs' || file.startsWith('src-tauri/src/remote_files/operations')) {core();ui();integration.add('files');integration.add('mcp');continue;}
-      const service = file.match(/^src-tauri\/(src|tests)\/(network|terminal|remote_files|desktop_files)(\/|\.|_)/);
-      if (service) {
-        core(); ui();
-        integration.add(service[2] === 'network' ? 'network-proxy' : service[2] === 'terminal' ? 'terminal' : 'files');
-        continue;
-      }
-      if (/^src-tauri\/(src|tests)\/(weather|updates|update_network|desktop_updates|desktop_behavior|desktop_shell|desktop_startup|app_data|login_startup|settings|storage|windows|window_config|workspaces|component_ui|official_plugins)(\/|\.)/.test(file)) {
-        core(); ui();
-        continue;
-      }
-      if (/^scripts\/(select-checks|check-docs|cli-arguments|verified-download|core-release|release-metadata|collect-core|cargo-package|resolve-native-inputs|prepare-native-packages|run-ci-suite)\.test\.mjs$/.test(file) || /^scripts\/(select-checks|check-docs)\.mjs$/.test(file)) { plan.scripts = true; continue; }
-      if (/^scripts\/(connection-tree|server-actions|server-copy|server-tags)\.test\.mjs$/.test(file)) { ui(); continue; }
-      if(['scripts/component-workbench-fixture.mjs','scripts/directory-follow.test.mjs','scripts/test-directory-follow-integration.mjs'].includes(file)){communication();plan.scripts=true;integration.add('docker');continue;}
-      if (file === 'scripts/fixtures/events.js') { plan.scripts = true; ['terminal', 'files', 'network-proxy'].forEach(name => integration.add(name)); continue; }
-      if(file==='scripts/workbench-transfer-fixture.mjs'){ui();plan.communication=true;['terminal','files','system-status'].forEach(name=>integration.add(name));continue;}
-      if (file === 'scripts/test-close-native.mjs' || file === 'scripts/native-pointer.ps1') { core(); ui(); plan.ssh = true; continue; }
-      if (/^scripts\/test-network-netem\.mjs$/.test(file)) { plan.scripts = true; integration.add('network-proxy'); continue; }
-      if (/^scripts\/(network-tools|network-presentation\.test|test-network-(ui|process|commands))\.mjs$/.test(file)) { plan.scripts = true; integration.add('network-proxy'); continue; }
-      if (/^scripts\/test-system-status-(ui|package)\.mjs$/.test(file)) { plan.scripts = true; integration.add('system-status'); continue; }
-      if (file==='scripts/fixtures/docker-tunnel-candidates.json'){plan.scripts=true;plugin('docker');plugin('network-proxy');integration.add('docker');integration.add('network-proxy');continue;}
-      if (/^scripts\/docker-(presentation|port-presentation|logs|tree-layout)\.test\.mjs$/.test(file)) { plan.scripts = true; integration.add('docker'); continue; }
-      if (/^scripts\/(docker-process|docker-logs-fixture|test-docker(?:-(ui|process|logs-process|package|ports-ui|tree-ui|native))?)\.mjs$/.test(file)) { plan.scripts = true; integration.add('docker'); continue; }
-      if (/^scripts\/test-mcp(?:-(ui|process))?\.mjs$/.test(file) || file === 'src-tauri/tests/fixtures/mcp_flow.rs') { plan.scripts = true; core(['linux-x86_64']); integration.add('mcp'); continue; }
-      if (file === 'src-tauri/tests/fixtures/docker_flow.rs') { core(['linux-x86_64']); integration.add('docker'); continue; }
-      if (file === 'src-tauri/tests/fixtures/process_output_flow.rs') { core(); integration.add('docker'); integration.add('terminal'); continue; }
-      const pluginUiTest = file.match(/^scripts\/test-(terminal|files)-ui\.mjs$/);
-      if (/^scripts\/(test-file-editor-ui|file-editor-fixture)\.mjs$/.test(file)) { plan.scripts = true; integration.add('files'); continue; }
-      if (pluginUiTest) { plan.scripts = true; integration.add(pluginUiTest[1]); continue; }
-      if (file === 'scripts/test-terminal-shell.py') { plan.scripts = true; integration.add('terminal'); continue; }
-      if (['scripts/test-terminal-input.mjs','scripts/test-terminal-startup-ui.mjs'].includes(file)) { plan.scripts = plan.terminalInput = true; continue; }
-      if (/^scripts\/(terminal-reading\.test|test-terminal-reading-ui)\.mjs$/.test(file)) { plan.scripts = plan.terminalInput = true; continue; }
-      if (/^scripts\/test-terminal-powershell(?:-pty)?\.mjs$/.test(file)) { plan.scripts = true; plugin('terminal');plan.desktop=plan.ssh=true;continue; }
-      if (/^scripts\/(test-terminal-(history|search-ui)|benchmark-terminal-history|terminal-history\.test)\.mjs$/.test(file)) { plan.scripts = plan.terminalInput = true; continue; }
-      if (/^scripts\/test-(logs-messages-ui|plugin-icons-ui|theme-ui|connection-ui|connection-end-ui|desktop-ui|desktop-shell-ui|application-settings-ui|production-ui|server-ui|settings-ui|workspace-ui|workbench-interactions|workbench-layout)\.mjs$/.test(file)) { ui(); continue; }
-      plan.reasons.push(`Shared build input or unmapped path: ${file.replace(/[\r\n|`]/g, ' ')}`);
-      full();
+      plan.workflow ||= /^\.github\/(workflows|actions)\//.test(file) && !file.endsWith('.md');
+      const scope = scopeForPath(file, targetNames);
+      if (!scope) plan.reasons.push(`Shared build input or unmapped path: ${file.replace(/[\r\n|`]/g, ' ')}`);
+      include(scope ?? fullScope);
     }
     if (!plan.reasons.length) plan.reasons.push('Selected from changed components and native adapters');
   }
 
-  const clientTarget = t => plan.sharedClient && (suite !== 'standard' || t.name === 'linux-x86_64');
-  plan.plugins = [...plugins];
-  plan.native = targets.filter(t => clientTarget(t) || coreTargets.has(t.name) || scriptTargets.has(t.name) || pluginNames.some(p => pluginTargets[p].has(t.name)))
-    .map(t => {
-      const row = { ...t, core: coreTargets.has(t.name), client: clientTarget(t), scripts: scriptTargets.has(t.name) };
-      for (const name of pluginNames) row[name === 'network-proxy' ? 'network' : name === 'system-status' ? 'status' : name] = pluginTargets[name].has(t.name);
-      // Core scopes share the existing full-core key; plugin-only jobs keep their small cache.
-      row.workspaces = [row.core ? 'src-tauri -> target' : null, (row.core || row.client) ? 'crates/plugin-client -> target' : null,
-        ...pluginNames.filter(p => row.core || pluginTargets[p].has(t.name)).map(p => `plugins/${p} -> target`)].filter(Boolean).join('\n');
-      return row;
-    });
-  const business = { network: false, docker: integration.has('docker'), mcp: integration.has('mcp'), communication: plan.communication,
-    terminal: integration.has('terminal'), files: integration.has('files'), status: integration.has('system-status') };
-  plan.integration = [
-    ...targets.filter(t => t.name.startsWith('linux-') && integration.has('network-proxy'))
-      .map(t => ({ ...t, name: `network-${t.name}`, network: true, docker: false, mcp: false, communication: false, terminal: false, files: false, status: false })),
-    ...(Object.values(business).some(Boolean) ? [{ ...targets[2], name: 'business-linux-x86_64', ...business }] : []),
-  ];
-  plan.browser ||= plan.terminalInput;
-  plan.desktop ||= plan.ssh;
-  if (suite === 'all') plan.workflow = true;
-  plan.core = coreTargets.size > 0;
+  plan.plugins = pluginNames.filter(name => plugins.has(name));
+  plan.native = nativeRows(core, plugins, plan, suite === 'standard', hostScripts);
+  plan.integration = integrationRows(integration, plan.communication);
+  plan.browser = plan.web || plan.terminalInput;
+  plan.desktop = plan.ssh || plan.windowsUi;
+  plan.core = core.size > 0;
   plan.checks = plan.web || plan.scripts || plan.terminalInput || plan.sharedClient || plan.plugins.length > 0 || plan.core;
   return plan;
 }
