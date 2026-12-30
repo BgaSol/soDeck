@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { changedFiles, selectChecks, checkResults, targets, selectionSummary } from './select-checks.mjs';
+import { parseTestPrepareArgs } from './prepare-test-plugins.mjs';
 
 test('Check isolates each main push, supersedes the same PR and scopes manual runs by ref and suite', () => {
   const workflow = fs.readFileSync('.github/workflows/check.yml', 'utf8');
@@ -284,10 +285,79 @@ test('PR merge-base excludes upstream-only changes; pushes include deletion and 
     assert.deepEqual(new Set(result.files), new Set(['src/shell.css', 'docs/moved.md', 'docs/中文 file.md', addedPath]));
     assert.equal(selectChecks(result.files).web, true);
     assert.deepEqual(changedFiles('push', { before, after: head }, root).files, result.files);
+    git(['merge', '--no-edit', 'feature']);
+    const merge = git(['rev-parse', 'HEAD']).trim();
+    assert.deepEqual(changedFiles('push', { before: base, after: merge }, root).files, result.files);
+    assert(changedFiles('push', { before: merge, after: merge }, root).fallback);
     for (const invalidBase of ['0'.repeat(40), 'a'.repeat(40), '--help']) {
       assert(changedFiles('push', { before: invalidBase, after: head }, root).fallback);
     }
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('successive pushes keep their own delta even when the last one is documentation only', t => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'sodeck-push-'));
+  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8', windowsHide: true }).trim();
+  git('init', '-b', 'main');
+  git('config', 'user.email', 'test@invalid.test');
+  git('config', 'user.name', 'test');
+  function push(file, before) {
+    fs.mkdirSync(path.join(cwd, path.dirname(file)), { recursive: true });
+    fs.writeFileSync(path.join(cwd, file), 'test');
+    git('add', file);
+    git('commit', '-m', file);
+    const after = git('rev-parse', 'HEAD');
+    if (before) assert.deepEqual(changedFiles('push', { before, after }, cwd).files, [file]);
+    return after;
+  }
+  const start = push('README.md');
+  const plugin = push('plugins/docker/src/runtime.rs', start);
+  const core = push('src-tauri/src/storage.rs', plugin);
+  const docs = push('docs/usage.md', core);
+  const plans = [[start, plugin], [plugin, core], [core, docs]].map(([before, after]) =>
+    selectChecks(changedFiles('push', { before, after }, cwd).files));
+  assert.equal(plans[0].native.filter(row => row.docker && !row.core).length, 5);
+  assert.equal(plans[1].native.filter(row => row.core && !row.docker).length, 5);
+  assert(!plans[2].checks && !plans[2].native.length && !plans[2].integration.length);
+});
+
+test('mixed scopes retain every consumer regardless of order, duplicates or added docs', () => {
+  const files = ['plugins/files/src/lib.rs', 'plugins/docker/src/runtime.rs', 'src/shell.css',
+    'scripts/test-network-ui.mjs', '.github/workflows/winget.yml'];
+  const comparable = input => {
+    const { reasons, plugins, ...plan } = selectChecks(input);
+    return { ...plan, plugins: plugins.sort() };
+  };
+  const plan = comparable(files);
+  assert.deepEqual(comparable(['README.md', ...files.toReversed(), ...files]), plan);
+  assert(plan.workflow && plan.web && plan.browser && plan.scripts);
+  assert.equal(plan.native.filter(row => row.docker && row.files && !row.core).length, 5);
+  assert.equal(plan.integration.filter(row => row.network).length, 2);
+  assert(plan.integration.some(row => row.files && row.docker && row.communication));
+  assert.deepEqual(comparable([...files, 'unmapped-input']), comparable(['.github/workflows/check.yml']));
+});
+
+test('integration flags run the matching commands and prepare only their required fixtures', () => {
+  const workflow = fs.readFileSync('.github/workflows/check.yml', 'utf8').replaceAll('\r\n', '\n');
+  const integration = workflow.split('\n  network:\n')[1].split('\n  desktop:\n')[0];
+  const scripts = JSON.parse(fs.readFileSync('package.json', 'utf8')).scripts;
+  assert(integration.includes('npm run test:prepare -- --matrix'));
+  for (const [field, suites] of Object.entries({
+    network: ['network'], files: ['files', 'files:editor'], terminal: ['terminal'], status: ['system-status'],
+    docker: ['docker', 'docker:ui', 'docker:process'], mcp: ['mcp', 'mcp:process', 'mcp:ui'], communication: ['communication'],
+  })) {
+    const steps = integration.split('\n      - ').filter(step => step.includes(`if: matrix.${field}\n`));
+    for (const suite of suites) {
+      assert(scripts[suite + ':test'] && steps.some(step => step.includes('npm run ci:test -- ' + suite + ':test')), suite);
+    }
+  }
+  const fixtures = row => parseTestPrepareArgs(['--matrix', JSON.stringify(row)]).plugins;
+  const docker = selectChecks(['scripts/test-docker-ui.mjs']).integration[0];
+  assert(docker.docker && !docker.terminal && !docker.status && !docker.files && !docker.network);
+  assert.deepEqual(fixtures(docker), ['terminal', 'network-proxy', 'docker', 'files', 'system-status']);
+  assert.deepEqual(fixtures({ communication: true }), ['terminal', 'files', 'system-status']);
+  assert.deepEqual(fixtures({ network: true, status: true }), ['network-proxy', 'system-status']);
 });
 
 test('summary rejects failed, cancelled or skipped selected jobs rather than reporting a false pass', () => {
