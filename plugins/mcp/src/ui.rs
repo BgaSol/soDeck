@@ -1,5 +1,6 @@
 //! The sidebar observes one local target. It never owns a task or its collector.
 mod pages;
+mod usage;
 
 use crate::{
     app::App,
@@ -179,6 +180,12 @@ pub fn read(app: &App, target: &Target, data: &Value) -> Result<Value, Value> {
     let value = match p["action"].as_str() {
         Some("snapshot") if items.len() == 1 => {
             snapshot(app, target, data["observe"] == true, false)?
+        }
+        Some("evidenceUsage") if items.len() == 1 => {
+            current(app, target)?;
+            let result = usage::read(app, target);
+            current(app, target)?;
+            return result;
         }
         Some("task") => {
             let task = app.resolve(p, Some(&target.id))?;

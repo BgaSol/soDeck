@@ -21,6 +21,7 @@ const server=createServer((req,res)=>{
 });
 await new Promise(r=>server.listen(0,'127.0.0.1',r));
 const browser=await chromium.launch({headless:true}),themes=await readTestThemeTokens(browser),page=await browser.newPage({viewport:{width:1040,height:850},recordVideo:{dir:'artifacts/mcp-ui/motion',size:{width:1040,height:850}}});
+let usage={bytes:'0',files:0,measuredAt:Date.now(),partial:false},holdUsage;
 let longOutput=false,bodyFail=false,holdConfig,holdClipboard,clipboardFail=false,clipboardWrites=0;
 const longLines=Array.from({length:24000},(_,i)=>'log-'+i+' nginx request status=200').join('\n').split('\n');
 let snapshots=0,configs=0,clipboard='',actions=[],fail=false,targetFail=false,invalidIdentity=false,detailFail=false,hold,holdDetail,holdSettings,taskReads=[];
@@ -54,6 +55,15 @@ function summary(task){const {input,directory,...row}=structuredClone(task);cons
 const records=new Map(data.tasks.map(task=>[task.taskId,task]));
 await page.exposeFunction('mcpRequest',async(method,p)=>{
   methods.push([method,p.action]);
+  if(p.action==='evidenceUsage'){
+    assert.deepEqual(p,{action:'evidenceUsage'});
+    const answer=usage;
+    if(holdUsage)await new Promise(resolve=>{holdUsage=resolve;});
+    // Preserve the structured RPC error across Playwright's exposed binding.
+    if(answer==='busy')return {rpcError:{code:-32000,message:'busy',data:{code:'busy'}}};
+    if(!answer)throw new Error('private directory');
+    return answer;
+  }
   if(p.action==='part')return part(p.id,p.offset);
   if(method==='openView'){actions.push(p);throw new Error('MCP must not open a central page');}
   if(method==='settings'){
@@ -84,7 +94,7 @@ await page.exposeFunction('mcpRequest',async(method,p)=>{
 });
 await page.addInitScript(context=>{
   if(window!==top)return;
-  window.peak=window.active=0;
+  window.reveals=window.peak=window.active=0;
   addEventListener('message',async e=>{const m=e.data;if(m?.channel!=='sodeck-ui-v2')return;
     if(m.type==='ready')e.source.postMessage({channel:m.channel,type:'mount',locale:{preference:'zh-CN',language:'zh-CN',revision:'1'},surfaceId:'test',viewId:'view',viewType:'status',context,readOnly:true,visible:true,capabilities:{clipboard:1,settings:1,viewRead:true,viewChanged:true},tokens:{}},'*');
     if(m.type==='prepared')window.prepared=m.flush;
@@ -92,7 +102,12 @@ await page.addInitScript(context=>{
     if(m.type==='request'){
       const read=m.method==='read';
       if(read)window.peak=Math.max(window.peak,++window.active);
-      try{const data=await window.mcpRequest(m.method,m.params);e.source.postMessage({channel:m.channel,type:'response',surfaceId:'test',id:m.id,data},'*');}
+      try{
+        const data=await window.mcpRequest(m.method,m.params);
+        if(m.method==='data' && m.params.action==='reveal')window.reveals++;
+        const result=data?.rpcError?{error:data.rpcError}:{data};
+        e.source.postMessage({channel:m.channel,type:'response',surfaceId:'test',id:m.id,...result},'*');
+      }
       catch(error){e.source.postMessage({channel:m.channel,type:'response',surfaceId:'test',id:m.id,error:{code:-32000,message:error.message,data:error.data}},'*');}
       finally{if(read)window.active--;}
     }
@@ -335,6 +350,55 @@ try {
   const uploadReads=taskReads.length;await page.waitForTimeout(1700);assert(taskReads.slice(uploadReads).every(p=>p.outputMode==='none'),'uploads never read command output');
   upload.done=true;upload.native.state='completed';upload.native.transfer.commitState='committed';upload.file.commitState='committed';upload.evidence={state:'failed',complete:false,error:{message:'record disk failed'}};upload.revision='2';await frame.locator('#refresh').click();await frame.locator('#file-summary').filter({hasText:'已上传'}).waitFor();assert((await frame.locator('#file-summary').textContent()).includes('证据保存失败'));await capture({path:'artifacts/mcp-ui/upload-committed-record-failed.png',fullPage:true});
   upload.native.state='unknown';upload.native.transfer.commitState='unknown';upload.file.commitState='unknown';upload.revision='3';await frame.locator('#refresh').click();await frame.locator('#file-summary').filter({hasText:'结果待核对'}).waitFor();
+  await overview();
+  const toggle=frame.locator('#directory-details>summary'),measure=frame.locator('#measure'),size=frame.locator('#usage-status');
+  const scans=()=>methods.filter(([,action])=>action==='evidenceUsage').length;
+  await toggle.click();
+  assert.equal(scans(),0,'opening, task activity and target changes never scan the evidence directory');
+  await measure.press('Enter');
+  await size.filter({hasText:'共 0 B'}).waitFor();
+  usage={...usage,partial:true};
+  await measure.click();await size.filter({hasText:'无法确定大小'}).waitFor();
+  assert.doesNotMatch(await size.innerText(),/0 B/);
+  usage={...usage,files:1,bytes:'18446744073709551615'};
+  await measure.click();await size.filter({hasText:'部分项目未计入'}).waitFor();
+  assert.match(await size.innerText(),/16 EiB/);
+  await message('localeChanged',{locale:{preference:'en',language:'en',revision:'2'}});
+  await size.filter({hasText:'1 file counted'}).waitFor();
+  assert.equal(await measure.innerText(),'Measure again');
+  assert(await frame.locator('#directory-details>div').evaluate(node=>node.scrollWidth<=node.clientWidth+1));
+  await message('localeChanged',{locale:{preference:'zh-CN',language:'zh-CN',revision:'3'}});
+  await size.filter({hasText:'部分项目未计入'}).waitFor();
+  await changed();await page.waitForTimeout(100);assert.equal(scans(),3);
+  usage='busy';await measure.click();await size.filter({hasText:'请稍后重试'}).waitFor();
+  usage=null;await measure.click();await size.filter({hasText:'未能统计'}).waitFor();
+  assert.equal(await measure.innerText(),'重试统计');
+  assert(!((await frame.locator('body').textContent()).includes('private directory')));
+  usage={bytes:'1536',files:2,partial:false,measuredAt:Date.now()};
+  await measure.click();await size.filter({hasText:'共 1.5 KiB'}).waitFor();
+  await capture({path:'artifacts/mcp-ui/evidence-short.png',fullPage:true});
+  for(const reason of ['collapse','hidden','freeze','detail','target']){
+    holdUsage=true;
+    await measure.click();await size.filter({hasText:'正在统计'}).waitFor();
+    assert(await measure.isDisabled());
+    const beforeReveal=await page.evaluate(()=>window.reveals);
+    await frame.locator('#reveal').click();
+    await page.waitForFunction(n=>window.reveals===n+1,beforeReveal);
+    assert.deepEqual(actions.findLast(p=>p?.action==='reveal'),{op:'pluginData',action:'reveal',relative:['evidence']});
+    assert.equal(typeof holdUsage,'function');
+    if(reason==='collapse')await toggle.click();
+    if(reason==='hidden'){await message('visibilityChanged',{visible:false});await message('visibilityChanged',{visible:true});}
+    if(reason==='freeze'){await message('flush',{id:'usage',freeze:true});await message('transferCancelled');}
+    if(reason==='detail'){await frame.locator('#tasks button').first().evaluate(el=>el.click());await frame.locator('#detail').waitFor();await overview();}
+    if(reason==='target'){data.targetId='target-c';await changed();}
+    await measure.waitFor({state:'hidden'});
+    await toggle.click();
+    const finish=holdUsage;holdUsage=null;finish();
+    await page.waitForFunction(()=>!window.active);
+    assert.equal(await size.textContent(),'');assert(await measure.isEnabled());
+  }
+  assert.equal(scans(),11,'reopening does not restart a discarded measurement');
+  await toggle.click();
   await page.clock.install();
   const quiet=methods.length;
   await page.clock.runFor(300000);
@@ -343,7 +407,7 @@ try {
   await message('unmount');const unmounted=snapshots;await page.waitForTimeout(1700);assert.equal(snapshots,unmounted);
   assert.equal(await page.locator('#terminal').inputValue(),'primary workspace draft');
   assert(!actions.some(p=>p?.viewType));assert.deepEqual(errors,[]);
-  assert(methods.every(([m,a])=>!['snapshot','task','part'].includes(a)||m==='read'),'display reads never use the input chain');
+  assert(methods.every(([m,a])=>!['snapshot','task','part','evidenceUsage'].includes(a)||m==='read'),'display reads never use the input chain');
   console.log('MCP task conversation: identity, bounded previews, frozen pages, retry, late replies, configuration, port conflicts, three themes, narrow layouts and lifecycle passed');
 } finally {
   await browser.close();await new Promise(r=>server.close(r));assert.equal(path.dirname(assets),os.tmpdir());fs.rmSync(assets,{recursive:true,force:true});

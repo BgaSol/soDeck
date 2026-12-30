@@ -508,7 +508,7 @@ Rust [插件客户端](../crates/plugin-client/src/lib.rs)提供 `Client::on_clo
 | 网络隧道 | `{action:"snapshot",knownRevision?}` | `changeRevision` 等于 `revision`。大页按 `cursor` 读取同一份快照，实时流量变化留到下一轮处理 |
 | Docker 资源树 | `{action:"snapshot"}` | `changeRevision` 等于 `revision`。`browser.tasks` 可传 `expectedRevision` 核对任务版本 |
 | Docker 日志 | `{op:"status"}` | `changeRevision` 覆盖目标和日志状态。`targetBusy` 表示目标请求在途，`targetState` 和 `targetError` 在此期间可能属于上次观测。正文分页单独使用 `revision` |
-| MCP 侧栏 | `{action:"snapshot"}` | `changeRevision` 覆盖本地目标和任务变化，`task` 取详情或输出，过长的回复用 `part` 按原编号和偏移继续读取 |
+| MCP 侧栏 | `{action:"snapshot"}` | `changeRevision` 覆盖本地目标和任务变化，`task` 取详情或输出，过长的回复用 `part` 按原编号和偏移继续读取。非根查询 `{action:"evidenceUsage"}` 不接收其他字段、不登记观察或修改修订，返回 `{bytes,files,measuredAt,partial}`（十进制字节字符串、文件数、Unix 毫秒、是否不完整）。[本地统计范围与限制](features/mcp.md) |
 
 ### 文件任务与系统状态的本地查询
 

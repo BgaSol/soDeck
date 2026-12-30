@@ -3,6 +3,7 @@ import {t} from './localization.js';
 import {createRow,updateRow,paintDetail} from './task-view.js';
 import {presentTask,preview} from './task-presentation.js';
 import {createOutputReader} from './output-reader.js';
+import {createEvidenceUsage} from './evidence-usage.js';
 import {createConfigPopover} from './config-popover.js';
 const $=id=>document.getElementById(id), pane=$('content');
 const event=data=>sodeck.request('event',data);
@@ -12,6 +13,7 @@ let snapshot,selected,returnPosition,config,observer,selection=0,previewing=fals
 const rows=new Map(),previews=new Map(),inView=new Set(),animations=new Set();
 const owner=()=>mounted && supported && visible && ready && !frozen?epoch:null;
 const read=createSidebarReads(owner);
+const usage=createEvidenceUsage({owner,read});
 function setText(el,value){value=String(value ?? '');if(el.textContent!==value)el.textContent=value;}
 function mergeTask(previous,next){
   if(!previous || previous.taskId!==next.taskId)return next;
@@ -48,7 +50,7 @@ function closeDetail(restore=false) {
 }
 function reset() {
   config?.close(false,false);closeDetail();previews.clear();inView.clear();observer?.disconnect();
-  for(const row of rows.values())row.li.remove();rows.clear();initial=true;$('new-tasks').hidden=true;$('directory-details').open=false;
+  for(const row of rows.values())row.li.remove();rows.clear();initial=true;$('new-tasks').hidden=true;usage.close();
 }
 function anchor() {
   const top=pane.getBoundingClientRect().top;
@@ -96,7 +98,7 @@ function selectTask(id,button) {
   const task=snapshot?.tasks.find(value=>value.taskId===id);if(!task)return;
   if(owner()===null)return;
   notice('');
-  config.close(false,false);$('server-info').open=false;$('directory-details').open=false;
+  config.close(false,false);$('server-info').open=false;usage.close();
   returnPosition={taskId:id,scrollTop:pane.scrollTop,top:button.getBoundingClientRect().top};
   selection++;reader.close();selected=task;$('overview').hidden=true;$('detail').hidden=false;$('new-tasks').hidden=true;
   paintDetail(presentTask(task,Date.now()));pane.scrollTop=0;$('detail-close').focus({preventScroll:true});reader.open(task);animate($('detail'),4);
@@ -263,7 +265,7 @@ $('reveal').onclick=async()=>{
 const motion=matchMedia('(prefers-reduced-motion: reduce)');
 function suspend(){
   epoch++;queued=manual=false;retries=0;
-  clearTimeout(clock);clearTimeout(retryTimer);reader.suspend();
+  clearTimeout(clock);clearTimeout(retryTimer);reader.suspend();usage.close();
   observer?.disconnect();inView.clear();config?.stop();stopAnimations();
 }
 function resume(){
@@ -292,7 +294,7 @@ addEventListener('sodeck:mount',({detail})=>{
     tick();void loadPreviews();
   },{root:pane});
   if(!supported)notice(t("ui.updateCore",{},"请更新 SoDeck 核心后重新打开侧栏。"));
-  config.settings(detail.settings);sodeck.prepared(true);
+  usage.render();config.settings(detail.settings);sodeck.prepared(true);
 });
 addEventListener('sodeck:surfaceReady',()=>{if(mounted && !ready){ready=true;resume();}});
 addEventListener('sodeck:resumed',()=>{if(owner()!==null){retries=0;void refresh();}});
@@ -303,7 +305,7 @@ addEventListener('sodeck:viewChanged',({detail})=>{
   if(!pending)void refresh();
 });
 addEventListener('sodeck:localeChanged',()=>{
-  stopAnimations();
+  stopAnimations();usage.render();
   if(mounted && !supported)notice(t("ui.updateCore",{},"请更新 SoDeck 核心后重新打开侧栏。"));
   if(owner()===null)return;
   if(snapshot)render(snapshot);config?.localize();reader.localize();

@@ -43,6 +43,17 @@
   </div>
   <button id="new-tasks" class="new-tasks" type="button" hidden><span data-i18n="ui.new.operations">有新操作</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14m-6-6 6 6 6-6"/></svg></button>
   <p id="notice" class="notice" role="status" hidden></p>
-  <footer class="heading caption"><span id="task-count"><span data-i18n="ui.waiting.for.operations">等待操作</span></span><details id="directory-details"><summary><span data-i18n="ui.local.evidence">本地证据</span></summary><div><p id="directory" class="path"></p><p><span data-i18n="ui.up.to.50.recent.records.with.active.operations.first">最近最多 50 条，活动优先；重启后列表不恢复，证据保留。</span></p><button id="reveal" class="text-button" type="button"><span data-i18n="ui.open.evidence.directory">打开证据目录</span></button></div></details></footer>
+  <footer class="heading caption"><span id="task-count"><span data-i18n="ui.waiting.for.operations">等待操作</span></span><details id="directory-details"><summary><span data-i18n="ui.local.evidence">本地证据</span></summary>
+    <div>
+      <p id="directory" class="path"></p>
+      <p data-i18n="ui.evidenceScope">列表最多显示 50 条，活动任务优先。证据包含所有服务器和历次运行。重启后列表清空，文件保留，需自行管理。</p>
+      <p data-i18n="ui.evidenceEstimate">按文件长度估算，写入中的文件大小可能变化。</p>
+      <p id="usage-status" role="status" aria-atomic="true"></p>
+      <div class="heading">
+        <button id="measure" class="text-button" type="button" aria-controls="usage-status">统计大小</button>
+        <button id="reveal" class="text-button" type="button"><span data-i18n="ui.open.evidence.directory">打开证据目录</span></button>
+      </div>
+    </div>
+  </details></footer>
 </main><script src="sdk/index.js"></script><script src="locales.js"></script><script src="text-menu.js"></script><script src="sdk/clipboard.js"></script><script type="module" src="view.js"></script></body>
 </html>

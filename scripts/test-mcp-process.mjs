@@ -46,7 +46,7 @@ async function sidebarRead(viewId,read={action:'snapshot'},observe=true){
 function targetReply(view){const state=targetStates.get(view)??'connected',target=descriptions[view];return {context:contexts[view],state,closing:false,capabilities:state==='connected'?['exec','files']:[],targetSource:state==='connected'?'current':'lastConnected',target:{...target,endpoint:`${target.host.includes(':')?'['+target.host+']':target.host}:${target.port}`}};}
 const streams=new Map(),requests=[],releases=[],files=new Map(),batches=new Set(),failedBatches=new Set();let number=0,lost=true,peer,confirmUnknown=false,releaseGate;
 const bytes=Buffer.from('Architecture: x86_64\nCPU(s): 56\nThread(s) per core: 2\nCore(s) per socket: 14\nSocket(s): 2\nModel name: Intel(R) Xeon(R) Gold 5117 CPU @ 2.00GHz\nL3 cache: 38.5 MiB\nVirtualization: VT-x\n'),chunk={v:1,sequence:'1',source:'stdout',receivedAt:Date.now(),dataBase64:bytes.toString('base64')};
-peer=pluginPeer(path.join(root,manifest.entry),withProcessFacts((method,p)=>{
+const startPeer=()=>pluginPeer(path.join(root,manifest.entry),withProcessFacts((method,p)=>{
   if(method==='ui.changed'){viewChanges.push(p);return {accepted:true,revision:p.revision};}
   if(method==='settings.get')return {values:{port:String(port)}};
   if(['logging.write','messages.publish'].includes(method))return {};
@@ -120,6 +120,7 @@ peer=pluginPeer(path.join(root,manifest.entry),withProcessFacts((method,p)=>{
   }
   throw new Error('Unexpected RPC: '+method);
 }));
+peer=startPeer();
 const samples=[],shortRuns=[],targetSamples=[];let token,sequence=0;
 async function call(method,params,headers={},signal){
   const started=performance.now();
@@ -173,6 +174,41 @@ async function discoveryChecks(){
   for(const view of extra){await peer.request('ui.disposeView',{viewId:view,context:contexts[view]});delete contexts[view];delete descriptions[view];}
   assert.equal(requests.length,0,'discovery never starts native operations');assert.equal((await tool('sodeck_tasks_list')).value.tasks.length,0);assert.deepEqual(fs.readdirSync(path.join(directory,'evidence')),[]);
 }
+const usageQuery={action:'evidenceUsage'};
+async function checkUsage(){
+  const evidence=path.join(directory,'evidence');
+  const begin=Date.now();
+  const empty=await sidebarRead('b',usageQuery);
+  assert(empty.measuredAt>=begin && empty.measuredAt<=Date.now());
+  assert.deepEqual(empty,{bytes:'0',files:0,measuredAt:empty.measuredAt,partial:false});
+  for(const extra of [{path:directory},{targetId:'a'},{limit:2}])
+    await assert.rejects(sidebarRead('a',{...usageQuery,...extra}),{data:{code:'invalidParams'}});
+  await assert.rejects(peer.request('ui.getView',{viewId:'a',context:contexts.b,data:{read:usageQuery}}),{data:{code:'staleContext'}});
+  fs.rmdirSync(evidence);
+  await assert.rejects(sidebarRead('a',usageQuery),e=>e.data?.code==='unavailable'&&!e.message.includes(directory));
+  const retained=path.join(evidence,'old-run','task');
+  fs.mkdirSync(retained,{recursive:true});
+  fs.writeFileSync(path.join(retained,'metadata.json'),'metadata');
+  const link=path.join(evidence,'linked');
+  fs.symlinkSync(directory,link,process.platform==='win32'?'junction':'dir');
+  const result=await sidebarRead('b',usageQuery);
+  assert.deepEqual(result,{bytes:'8',files:1,measuredAt:result.measuredAt,partial:true});
+  fs.unlinkSync(link);
+  const retainedResult=await sidebarRead('a',usageQuery);
+  assert.deepEqual(retainedResult,{bytes:'8',files:1,measuredAt:retainedResult.measuredAt,partial:false});
+  assert.equal(fs.readFileSync(path.join(retained,'metadata.json'),'utf8'),'metadata');
+  // Concurrent reads can run one after another on a busy worker pool.
+  // Any overlap must report busy, and must leave another slot for snapshots.
+  const history=path.join(evidence,'old-run');
+  for(let i=0;i<300;i++)fs.mkdirSync(path.join(history,'test-'+i));
+  const compete=view=>sidebarRead(view,usageQuery).catch(e=>{assert.equal(e.data?.code,'busy');return null;});
+  const [a,b,snapshot]=await Promise.all([compete('a'),compete('b'),sidebarRead('a')]);
+  assert(a||b);assert.equal(snapshot.recordCount,0);
+  for(const item of [a,b])if(item&&!item.partial)assert.equal(item.bytes,'8');
+  for(let i=0;i<300;i++)fs.rmdirSync(path.join(history,'test-'+i));
+  assert.equal((await sidebarRead('b',usageQuery)).bytes,'8');
+  console.log('Concurrent evidence measurements, busy replies:',[a,b].filter(item=>!item).length);
+}
 try{
   await assert.rejects(peer.initialize({dataDirectory:directory,coreApiVersion:"1.0"}),/API/);
   await peer.initialize({dataDirectory:directory});token=fs.readFileSync(path.join(directory,'access-token'),'utf8');
@@ -185,6 +221,9 @@ try{
   const targets=(await tool('sodeck_targets_list')).value.targets;assert.equal(targets.length,3);
   const sidebar={viewId:'a',viewType:'status',context:contexts.a};
   const baseline=targetCalls.length,firstRead=await sidebarRead('a');
+  await checkUsage();
+  assert.equal((await sidebarRead('a')).changeRevision,firstRead.changeRevision);
+  assert.equal(targetCalls.length,baseline);
   await assert.rejects(sidebarRead('a',{action:'config'}),{data:{code:'invalidParams'}});
   await assert.rejects(peer.request('ui.getView',{viewId:'a',context:contexts.b,data:{read:{action:'snapshot'}}}),{data:{code:'staleContext'}});
   await peer.request('connections.changed',{serverId:'server-b'});
@@ -397,6 +436,19 @@ try{
   const countBefore=requests.length;await until(async()=>(await peer.request('ui.getView',{viewId:'a'})).data,s=>s.tasks.some(t=>t.requestId==='stale'&&t.done));assert.equal(requests.length,countBefore,'stale target must not execute');
   for(const viewId of Object.keys(contexts))await peer.request('ui.disposeView',{viewId,context:contexts[viewId]});
   await peer.close();peer=null;await assert.rejects(fetch(`http://127.0.0.1:${port}/mcp`));
+  peer=startPeer();
+  await peer.initialize({dataDirectory:directory});
+  await peer.request('ui.createView',{viewId:'a',viewType:'status',context:contexts.a});
+  const restarted=await sidebarRead('a');
+  assert.equal(restarted.recordCount,0);assert.notEqual(restarted.runId,firstRead.runId);
+  await assert.rejects(sidebarRead('a',{action:'task',taskId:start.taskId}),{data:{code:'taskNotFound'}});
+  const retained=await sidebarRead('a',usageQuery);
+  const evidence=path.join(directory,'evidence');
+  const saved=fs.readdirSync(evidence,{recursive:true}).map(name=>fs.lstatSync(path.join(evidence,name))).filter(m=>m.isFile());
+  assert.equal(retained.files,saved.length);
+  assert.equal(retained.bytes,saved.reduce((n,m)=>n+BigInt(m.size),0n).toString());
+  assert.equal(retained.partial,false);
+  await peer.close();peer=null;
   if(process.env.SODECK_TEST_MCP_REPORT)fs.writeFileSync(process.env.SODECK_TEST_MCP_REPORT,JSON.stringify({version:manifest.version,fixture:'representative lscpu output and controlled core v2 facts, not a live server',stdout:bytes.toString(),samples,shortRuns,targetSamples},null,2)+'\n');
   console.log('MCP: fifteen tools, upload recovery, scopes, stable finalization, text/none, keyset paging, wait timeout/wake/disconnect quotas, unknown admission, cleanup failures and exit passed');
 }finally{if(peer)await peer.kill();assert.equal(path.dirname(directory),os.tmpdir());fs.rmSync(directory,{recursive:true,force:true});}

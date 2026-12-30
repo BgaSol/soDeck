@@ -96,7 +96,8 @@ dt{color:var(--muted)}dd{margin:0;min-width:0;overflow-wrap:anywhere;white-space
 
 /* Local feedback and evidence entry */
 footer{flex:none;padding:8px 12px;border-top:1px solid var(--border);font-size:11px;gap:4px 8px;position:relative}#task-count{flex:1;min-width:0}
-#directory-details>div{position:absolute;right:12px;bottom:calc(100% + 5px);width:min(330px,calc(100% - 24px));max-height:50dvh;overflow:auto;background:var(--canvas);border:1px solid var(--border);border-radius:10px;padding:12px;z-index:2}
+#directory-details>div{position:absolute;right:12px;bottom:calc(100% + 5px);width:min(330px,calc(100% - 24px));max-height:50dvh;overflow:auto;background:var(--canvas);border:1px solid var(--border);border-radius:10px;padding:12px;z-index:2;overflow-wrap:anywhere}
+#usage-status:not(:empty){color:var(--text);font-weight:500}
 .notice{flex:none;font-size:11px;margin:0;padding:5px 12px;max-height:90px;overflow:auto;overflow-wrap:anywhere;background:var(--panel)}
 .new-tasks{position:absolute;bottom:60px;align-self:center;z-index:2;border:1px solid var(--border);border-radius:18px;padding:5px 12px;background:var(--canvas);color:var(--sd-link,var(--accent));font-size:11px;display:flex;align-items:center;gap:4px}
 ::selection{background:var(--sd-selection,var(--accent-bg))}button,input{transition:background-color 100ms ease-out}input{caret-color:var(--accent)}
