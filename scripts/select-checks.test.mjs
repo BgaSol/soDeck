@@ -69,8 +69,28 @@ test('shared DOM runtime checks its independently packaged network consumer',()=
 test('motion runtime checks all independently packaged consumers',()=>{
   for(const file of ['src/motion.js','src/motion.d.ts']){const result=selectChecks([file]);assert.equal(result.plugins.length,6);assert(result.browser&&result.terminalInput);assert(result.integration.some(row=>row.network));assert(result.integration.some(row=>row.files&&row.terminal&&row.status&&row.docker&&row.mcp));}
 });
-test('file editor SDK selects its real consumers and file integration',()=>{
- const p=selectChecks(['packages/file-editor/src/page.js']);assert(p.plugins.includes('files'));assert(p.integration.some(v=>v.files));assert(p.scripts);
+test('editor source, manifest and lock select all native consumers and the editor integration', () => {
+  for (const file of ['src/page.js', 'package.json', 'package-lock.json']) {
+    const plan = selectChecks(['packages/file-editor/' + file]);
+    assert.deepEqual(plan.plugins, ['files']);
+    assert(plan.scripts && !plan.web && !plan.ssh);
+    assert.equal(plan.native.filter(row => row.files && !row.core).length, 5);
+    assert.equal(plan.integration.length, 1);
+    assert(plan.integration[0].files);
+  }
+  const mixed = selectChecks(['packages/file-editor/package-lock.json', 'plugins/terminal/package-lock.json']);
+  assert(mixed.terminalInput && mixed.native.every(row => row.files && row.terminal));
+  assert(mixed.integration.some(row => row.files && row.terminal));
+  const workflow = fs.readFileSync('.github/workflows/check.yml', 'utf8');
+  assert.match(workflow, /if: matrix\.files\s+run: npm run check --prefix packages\/file-editor/);
+});
+
+test('invalid file editor consumer flags cannot silently remove coverage', t => {
+  const read = fs.readFileSync;
+  t.mock.method(fs, 'readFileSync', (file, ...args) =>
+    file instanceof URL && file.pathname.endsWith('/plugins/files/release.json')
+      ? JSON.stringify({ build: { fileEditor: 0 } }) : read(file, ...args));
+  assert.throws(() => selectChecks(['packages/file-editor/package-lock.json']), /files.*build.fileEditor/);
 });
 
 test('shared client runs its own native tests and known script-only regressions stay narrow', () => {

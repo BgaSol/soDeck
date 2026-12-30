@@ -140,8 +140,15 @@ export function scopeForPath(file, targetNames) {
   if (file.startsWith('packages/file-editor/')) {
     const consumers = pluginNames.filter(name => {
       const manifest = new URL('../plugins/' + name + '/release.json', import.meta.url);
-      return JSON.parse(fs.readFileSync(manifest, 'utf8')).build?.fileEditor;
+      const { build } = JSON.parse(fs.readFileSync(manifest, 'utf8'));
+      if (build === undefined) return false;
+      if (!build || typeof build !== 'object' || Array.isArray(build) ||
+          (build.fileEditor !== undefined && typeof build.fileEditor !== 'boolean')) {
+        throw new Error('Invalid plugins/' + name + '/release.json build.fileEditor flag');
+      }
+      return build.fileEditor === true;
     });
+    if (!consumers.length) throw new Error('No build.fileEditor consumer for editor changes');
     return { ...scripts, plugins: consumers, integration: consumers };
   }
   const plugin = file.match(/^plugins\/([^/]+)\/(.+)$/);

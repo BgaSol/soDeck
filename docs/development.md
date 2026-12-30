@@ -249,6 +249,7 @@ Check 始终响应 main push 和 PR，不使用工作流级 `paths` 跳过。每
 | Tauri 版本/核心配置、capabilities、NSIS 安装 hook | 核心格式/脚本、Linux 完整 UI 与五平台原生核心；不追加插件源码和普通网络/文件/终端业务 |
 | 单插件 UI/发行元数据 | 脚本和该插件普通业务验收；终端额外验证输入，网络使用 Linux 两架构，文件/终端使用 Linux x86_64 |
 | 单插件 Rust/清单/锁文件/构建输入 | 该插件格式与五平台原生 Rust 测试、该插件普通业务验收；其他插件不跟随 |
+| 文件编辑器源码、清单或锁文件 | 由插件发行配置的 `build.fileEditor` 选择消费者，当前为文件插件。运行脚本、消费者五平台原生 Rust 及相应业务回归。标记类型错误或没有消费者时选择失败 |
 | desktop_files 的 windows/linux/macos.rs | 对应系统两架构/一个 macOS 架构的核心测试、文件业务；Windows 保留系统专项，普通 UI 不跟随 |
 | network_metrics.rs、settings/declaration.rs | 一次 Linux x86_64 完整核心套件；声明变化另走前端相关回归 |
 | session_process（含 output）、remote_execution、execution_output、content_export | 五平台原生核心、Linux UI、Windows SSH、六插件普通业务验收，与连接/流生命周期相同 |
