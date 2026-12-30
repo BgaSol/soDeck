@@ -8,13 +8,13 @@
     "build": "node build.mjs"
   },
   "dependencies": {
-    "monaco-editor": "0.57.0"
+    "monaco-editor": "0.58.0"
   },
   "overrides": {
     "dompurify": "3.4.17"
   },
   "devDependencies": {
-    "typescript": "7.0.2",
-    "vite": "8.3.7"
+    "typescript": "7.1.2",
+    "vite": "8.4.6"
   }
 }
