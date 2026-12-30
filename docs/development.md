@@ -236,7 +236,9 @@ Check 始终响应 main push 和 PR，不使用工作流级 `paths` 跳过。每
 
 `select` 对删除和重命名同时计入原路径。取不到完整差异、新分支零 before、未知路径、共享客户端、工具链和构建输入按扩大范围验证。[check-scopes.mjs](../scripts/check-scopes.mjs) 定义单文件需要的检查，[select-checks.mjs](../scripts/select-checks.mjs) 对所有文件取并集，生成原生和业务矩阵。新增入口时核对实际执行命令、夹具和所有消费者，在[选择器回归](../scripts/select-checks.test.mjs)中同时断言必跑与应跳过的范围。选择阶段早于安装依赖，仅使用 Node 内置模块与仓库文件。
 
-文档检查使用 Node 和根 `package-lock.json` 锁定的现有运行时依赖；`select` 先运行 `npm ci --ignore-scripts --omit=dev`，再运行 `node scripts/check-docs.mjs` 校验全部已提交 Markdown 的结尾换行、冲突标记和本地文件链接（含图片和引用式链接）。此检查不安装 Rust 或插件依赖，不执行产品构建，也不访问外部网址或校验标题锚点。删除/重命名文档也会检查其他文档留下的链接。`format` 保留为最终汇总状态：选中的任务失败、取消或缺失会失败；未选中的任务显示 skipped，不代表测试通过。分支保护应使用始终出现的汇总状态；未选中的矩阵任务可能不出现。
+文档检查使用 Node 和根 `package-lock.json` 锁定的现有运行时依赖。`select` 先运行 `npm ci --ignore-scripts --omit=dev`，再运行 `node scripts/check-docs.mjs` 校验全部已提交 Markdown 的结尾换行、冲突标记和本地文件链接（含图片和引用式链接）。此检查不安装 Rust 或插件依赖，不执行产品构建，也不访问外部网址或校验标题锚点。删除或重命名文档也会检查其他文档留下的链接。
+
+差异为空或无法完整取得时运行常规全量检查及 actionlint，仍排除手动弱网和 Windows 完整 UI。选择器在输出前校验计划，`format` 在汇总时复核计划、原生和业务矩阵。缺少字段、无效行、选择结果不一致均失败。选中的聚合作业必须成功，未选作业应为 skipped。汇总只报告聚合状态，核实单个平台或命令时查看对应的作业步骤。分支保护沿用固定的 `format` 汇总状态。
 
 | 自动改动范围 | 实际选择 |
 | --- | --- |

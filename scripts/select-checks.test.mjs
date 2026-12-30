@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { changedFiles, selectChecks, checkResults, targets, selectionSummary } from './select-checks.mjs';
+import { changedFiles, selectChecks, checkResults, targets, selectionOutputs, selectionSummary } from './select-checks.mjs';
 import { parseTestPrepareArgs } from './prepare-test-plugins.mjs';
 
 test('Check isolates each main push, supersedes the same PR and scopes manual runs by ref and suite', () => {
@@ -360,9 +360,81 @@ test('integration flags run the matching commands and prepare only their require
   assert.deepEqual(fixtures({ network: true, status: true }), ['network-proxy', 'system-status']);
 });
 
+test('missing or empty diffs include workflow lint without enabling manual diagnostics', () => {
+  for (const plan of [selectChecks([]), selectChecks(['docs/x.md'], { fallback: 'Incomplete diff' })]) {
+    assert(plan.workflow && plan.ssh && plan.web && plan.scripts);
+    assert.equal(plan.native.length, 5);
+    assert.equal(plan.integration.length, 3);
+    assert(!plan.windowsUi && !plan.netem);
+  }
+  assert(!selectChecks(['new-build-input']).workflow);
+});
+
+test('summary rejects malformed selection output before treating job statuses as evidence', () => {
+  const plan = selectChecks(['src-tauri/src/storage.rs']);
+  const needs = { select: { result: 'success', outputs: selectionOutputs(plan) }, checks: { result: 'success' },
+    browser: { result: 'success' }, native: { result: 'success' }, desktop: { result: 'skipped' },
+    network: { result: 'skipped' }, netem: { result: 'skipped' } };
+  assert.deepEqual(checkResults(needs).failures, []);
+  for (const change of [
+    p => delete p.web, p => p.native = [{}], p => p.native.push(p.native[0]), p => p.native.pop(),
+    p => p.native[0].runner = 'another-runner', p => p.native[0].core = false, p => p.plugins = ['unknown'],
+    p => p.desktop = true, p => p.browser = false, p => p.reasons = null, p => p.netem = true,
+    p => p.integration.push({}), p => p.coreTargets.push('unknown'), p => p.services.push('unknown'),
+  ]) {
+    const bad = structuredClone(plan);
+    change(bad);
+    assert.throws(() => selectionOutputs(bad), String(change));
+    needs.select.outputs.plan = JSON.stringify(bad);
+    assert(checkResults(needs).failures.includes('selection output'), String(change));
+  }
+});
+
+test('report verifies both matrix outputs including the empty placeholder and detects invalid JSON', () => {
+  const full = selectionOutputs(selectChecks([], { suite: 'all' }));
+  const empty = selectionOutputs(selectChecks(['docs/usage.md']));
+  const failures = outputs => checkResults({ select: { result: 'success', outputs } }).failures;
+  for (const suite of ['standard', 'desktop', 'native-core', 'network-plugin', 'all', 'netem']) {
+    const outputs = selectionOutputs(selectChecks([], { suite }));
+    assert(!failures(outputs).includes('selection output'), suite);
+  }
+  for (const key of ['plan', 'native_matrix', 'integration_matrix']) {
+    for (const value of ['{', undefined, 'null', '{}']) {
+      assert(failures({ ...empty, [key]: value }).includes('selection output'), key);
+    }
+    assert(failures({ ...full, [key]: empty[key] }).includes('selection output'), key);
+    assert(failures({ ...empty, [key]: full[key] }).includes('selection output'), key);
+  }
+  const plan = selectChecks(['plugins/network-proxy/src/lib.rs']);
+  plan.integration[0].files = true;
+  assert.throws(() => selectionOutputs(plan), /integration row network-linux-x86_64/);
+});
+
+test('select and report CLI pass the same matrices through Actions outputs', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sodeck-check-cli-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const event = path.join(dir, 'event.json'), output = path.join(dir, 'output'), summary = path.join(dir, 'summary');
+  fs.writeFileSync(event, JSON.stringify({ inputs: { suite: 'network-plugin' } }));
+  const env = { ...process.env, GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_EVENT_PATH: event,
+    GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary };
+  const run = (...args) => execFileSync(process.execPath, ['scripts/select-checks.mjs', ...args], { env, windowsHide: true });
+  run();
+  const outputs = Object.fromEntries(fs.readFileSync(output, 'utf8').trim().split('\n').map(line => {
+    const split = line.indexOf('=');
+    return [line.slice(0, split), line.slice(split + 1)];
+  }));
+  assert.equal(JSON.parse(outputs.native_matrix).include.filter(row => row.network).length, 5);
+  assert.deepEqual(JSON.parse(outputs.integration_matrix).include, [targets.find(t => t.name === 'linux-x86_64')]);
+  env.CHECK_RESULTS = JSON.stringify({ select: { result: 'success', outputs }, checks: { result: 'success' },
+    native: { result: 'success' }, network: { result: 'skipped' }, browser: { result: 'skipped' },
+    desktop: { result: 'skipped' }, netem: { result: 'skipped' } });
+  run('report');
+  assert.match(fs.readFileSync(summary, 'utf8'), /native \| success/);
+});
+
 test('summary rejects failed, cancelled or skipped selected jobs rather than reporting a false pass', () => {
   const plan = selectChecks(['src/shell.css']);
-  const needs = { select: { result: 'success', outputs: { plan: JSON.stringify(plan) } },
+  const needs = { select: { result: 'success', outputs: selectionOutputs(plan) },
     checks: { result: 'success' }, browser: { result: 'success' }, desktop: { result: 'skipped' }, network: { result: 'skipped' }, native: { result: 'skipped' }, netem: { result: 'skipped' } };
   assert.deepEqual(checkResults(needs).failures, []);
   for (const result of ['failure', 'cancelled', 'skipped']) {

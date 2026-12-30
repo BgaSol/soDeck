@@ -3,6 +3,7 @@ import { fullScope, pluginNames, scopeForPath } from './check-scopes.mjs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 
 export const targets = [
   { name: 'windows-x86_64', runner: 'windows-2025', target: 'x86_64-pc-windows-msvc' },
@@ -59,14 +60,14 @@ function manualScope(suite) {
   }
 }
 
-function nativeRows(core, plugins, plan, linuxOnly, hostScripts) {
+function nativeRows(plan) {
   const rows = [];
   for (const target of targets) {
-    const active = !linuxOnly || target === linux;
-    const row = { ...target, core: core.has(target.name), client: active && plan.sharedClient,
-      scripts: hostScripts && scriptHosts.includes(target.name) };
-    for (const name of pluginNames) row[pluginField(name)] = active && plugins.has(name);
-    if (!row.core && !row.client && !row.scripts && !(active && plugins.size)) continue;
+    const active = plan.suite !== 'standard' || target === linux;
+    const row = { ...target, core: plan.coreTargets.includes(target.name), client: active && plan.sharedClient,
+      scripts: plan.hostScripts && scriptHosts.includes(target.name) };
+    for (const name of pluginNames) row[pluginField(name)] = active && plan.plugins.includes(name);
+    if (!row.core && !row.client && !row.scripts && !(active && plan.plugins.length)) continue;
     // Core scopes share the existing full-core key; plugin-only jobs keep their small cache.
     row.workspaces = [row.core && 'src-tauri -> target', (row.core || row.client) && 'crates/plugin-client -> target',
       ...pluginNames.filter(p => row.core || row[pluginField(p)]).map(p => `plugins/${p} -> target`)].filter(Boolean).join('\n');
@@ -89,27 +90,37 @@ function integrationRows(integration, communication) {
   return rows;
 }
 
-const flags = ['web', 'scripts', 'terminalInput', 'windowsUi', 'workflow', 'ssh', 'sharedClient', 'communication', 'netem'];
+const flags = ['web', 'scripts', 'terminalInput', 'windowsUi', 'workflow', 'ssh', 'sharedClient', 'communication', 'netem', 'hostScripts'];
+
+// Keep the requested components so a truncated matrix can be detected at report time.
+function derivedChecks(plan) {
+  const core = plan.coreTargets.length > 0;
+  return {
+    core, browser: plan.web || plan.terminalInput, desktop: plan.ssh || plan.windowsUi,
+    checks: plan.web || plan.scripts || plan.terminalInput || plan.sharedClient || plan.plugins.length > 0 || core,
+    native: nativeRows(plan), integration: integrationRows(new Set(plan.services), plan.communication),
+  };
+}
 
 export function selectChecks(files, { suite, fallback } = {}) {
   const plan = Object.fromEntries(flags.map(flag => [flag, false]));
   const core = new Set(), plugins = new Set(), integration = new Set();
-  let hostScripts = false;
   function include(scope) {
     for (const flag of flags) plan[flag] ||= Boolean(scope[flag]);
     for (const name of scope.core === true ? targetNames : scope.core ?? []) core.add(name);
     for (const name of scope.plugins ?? []) plugins.add(name);
     for (const name of scope.integration ?? []) integration.add(name);
-    hostScripts ||= Boolean(scope.hostScripts);
   }
 
   plan.reasons = [];
-  if (suite) {
+  plan.suite = suite ?? null;
+  if (suite != null) {
     plan.reasons.push(`Manual suite: ${suite}`);
     include(manualScope(suite));
   } else if (fallback || !files.length) {
     plan.reasons.push(fallback || 'No changed files; use conservative coverage');
     include(fullScope);
+    plan.workflow = true;
   } else {
     for (const file of files) {
       plan.workflow ||= /^\.github\/(workflows|actions)\//.test(file) && !file.endsWith('.md');
@@ -120,13 +131,59 @@ export function selectChecks(files, { suite, fallback } = {}) {
     if (!plan.reasons.length) plan.reasons.push('Selected from changed components and native adapters');
   }
 
+  plan.coreTargets = targetNames.filter(name => core.has(name));
   plan.plugins = pluginNames.filter(name => plugins.has(name));
-  plan.native = nativeRows(core, plugins, plan, suite === 'standard', hostScripts);
-  plan.integration = integrationRows(integration, plan.communication);
-  plan.browser = plan.web || plan.terminalInput;
-  plan.desktop = plan.ssh || plan.windowsUi;
-  plan.core = core.size > 0;
-  plan.checks = plan.web || plan.scripts || plan.terminalInput || plan.sharedClient || plan.plugins.length > 0 || plan.core;
+  plan.services = pluginNames.filter(name => integration.has(name));
+  if (plan.coreTargets.length !== core.size || plan.plugins.length !== plugins.size || plan.services.length !== integration.size) {
+    throw new Error('Unrecognized check target or plugin in scope');
+  }
+  return { ...plan, ...derivedChecks(plan) };
+}
+
+function validatePlan(plan) {
+  for (const key of flags) {
+    if (typeof plan?.[key] !== 'boolean') throw new Error('Expected boolean for ' + key);
+  }
+  if (!Array.isArray(plan.reasons) || !plan.reasons.length || plan.reasons.some(reason => typeof reason !== 'string')) {
+    throw new Error('Invalid selection reasons');
+  }
+  for (const [key, valid] of [['plugins', pluginNames], ['services', pluginNames], ['coreTargets', targetNames]]) {
+    const names = plan[key];
+    if (!Array.isArray(names) || new Set(names).size !== names.length || names.some(name => !valid.includes(name))) {
+      throw new Error('Invalid or duplicate entry in ' + key);
+    }
+  }
+  if (plan.suite !== null) {
+    if (!plan.suite || !isDeepStrictEqual(plan, selectChecks([], { suite: plan.suite }))) throw new Error('Invalid manual suite plan');
+  } else if (plan.netem || plan.windowsUi) {
+    throw new Error('Manual diagnostic selected for automatic checks');
+  }
+  for (const [key, expected] of Object.entries(derivedChecks(plan))) {
+    if (isDeepStrictEqual(plan[key], expected)) continue;
+    const row = Array.isArray(expected) && expected.find((item, i) => !isDeepStrictEqual(plan[key]?.[i], item));
+    throw new Error('Inconsistent ' + key + (row ? ' row ' + row.name : ''));
+  }
+}
+
+// Actions needs a nonempty include even when the job condition skips an empty matrix.
+const matrix = rows => ({ include: rows.length ? rows : [linux] });
+
+export function selectionOutputs(plan) {
+  validatePlan(plan);
+  return { plan: JSON.stringify(plan), native_matrix: JSON.stringify(matrix(plan.native)),
+    integration_matrix: JSON.stringify(matrix(plan.integration)) };
+}
+
+function readSelection(outputs) {
+  function read(key) {
+    try { return JSON.parse(outputs?.[key]); }
+    catch { throw new Error('Missing or invalid JSON for ' + key); }
+  }
+  const plan = read('plan');
+  validatePlan(plan);
+  for (const key of ['native', 'integration']) {
+    if (!isDeepStrictEqual(read(key + '_matrix'), matrix(plan[key]))) throw new Error('Mismatched ' + key + '_matrix');
+  }
   return plan;
 }
 
@@ -146,18 +203,20 @@ export function selectionSummary(plan) {
 export function checkResults(needs) {
   const failures = [];
   if (needs.select?.result !== 'success') failures.push('select');
-  const plan = JSON.parse(needs.select?.outputs?.plan || '{}');
-  const valid = typeof plan.checks === 'boolean' && typeof plan.browser === 'boolean' && typeof plan.desktop === 'boolean' && typeof plan.netem === 'boolean'
-    && Array.isArray(plan.native) && Array.isArray(plan.integration) && Array.isArray(plan.plugins);
-  if (!valid) failures.push('selection output');
-  const expected = { checks: plan.checks, browser: plan.browser, network: plan.integration?.length > 0, desktop: plan.desktop, native: plan.native?.length > 0, netem: plan.netem };
+  let plan;
+  try { plan = readSelection(needs.select?.outputs); }
+  catch (error) {
+    failures.push('selection output');
+    return { summary: `## Invalid selection output\n\n${error.message}\n`, failures };
+  }
+  const expected = { checks: plan.checks, browser: plan.browser, network: plan.integration.length > 0, desktop: plan.desktop, native: plan.native.length > 0, netem: plan.netem };
   const lines = ['## Executed job results', '', '| Job | Result |', '| --- | --- |'];
   for (const [job, selected] of Object.entries(expected)) {
     const result = needs[job]?.result || 'missing';
     lines.push(`| ${job} | ${result}${selected ? '' : ' (not selected)'} |`);
     if ((selected && result !== 'success') || (!selected && result !== 'skipped')) failures.push(job);
   }
-  return { summary: `${valid ? selectionSummary(plan) : ''}${lines.join('\n')}\n`, failures };
+  return { summary: `${selectionSummary(plan)}${lines.join('\n')}\n`, failures };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
@@ -170,7 +229,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     const options = process.env.GITHUB_EVENT_NAME === 'workflow_dispatch' ? { suite: event.inputs?.suite || 'standard' }
       : changedFiles(process.env.GITHUB_EVENT_NAME, event);
     const plan = selectChecks(options.files || [], options);
-    fs.appendFileSync(process.env.GITHUB_OUTPUT, `plan=${JSON.stringify(plan)}\nnative_matrix=${JSON.stringify({ include: plan.native.length ? plan.native : [targets[2]] })}\nintegration_matrix=${JSON.stringify({ include: plan.integration.length ? plan.integration : [targets[2]] })}\n`);
+    const outputs = selectionOutputs(plan);
+    fs.appendFileSync(process.env.GITHUB_OUTPUT, Object.entries(outputs).map(([key, value]) => `${key}=${value}\n`).join(''));
     fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, selectionSummary(plan));
   }
 }
