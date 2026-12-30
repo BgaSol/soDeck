@@ -5,6 +5,7 @@ updates:
     directories:
       - "/"
       - "/plugins/terminal"
+      - "/packages/file-editor"
     schedule:
       interval: "monthly"
     open-pull-requests-limit: 2
