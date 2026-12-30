@@ -987,18 +987,28 @@ impl AppCore {
 
     pub fn logs(&self, filter: &LogFilter) -> Vec<LogRecord> {
         // Diagnostics have no retry UI. Never report a mixed generation.
-        self.read_logs(filter)
-            .unwrap_or_else(|_| storage::logs::recent_only(&self.store, filter))
+        storage::logs::page(&self.store, filter, None)
+            .unwrap_or_else(|| storage::logs::recent_only(&self.store, filter))
     }
 
-    pub fn read_logs(&self, filter: &LogFilter) -> Result<Vec<LogRecord>, String> {
-        storage::logs::page(&self.store, filter).ok_or_else(|| {
-            self.text(
-                "storage.logsRotating",
-                &json!({}),
-                "日志正在连续轮转，请重试。",
-            )
-        })
+    pub fn prepare_log_read(
+        self: &Arc<Self>,
+        window: &str,
+        filter: LogFilter,
+        reuse: bool,
+    ) -> impl FnOnce() -> Result<Vec<LogRecord>, String> + Send + 'static {
+        // Capture this document's subscription before queueing blocking I/O.
+        let subscription = self.log_subscription(window, reuse);
+        let core = self.clone();
+        move || {
+            storage::logs::page(&core.store, &filter, subscription).ok_or_else(|| {
+                core.text(
+                    "storage.logsRotating",
+                    &json!({}),
+                    "日志正在连续轮转，请重试。",
+                )
+            })
+        }
     }
 
     pub fn messages(&self) -> Vec<Message> {

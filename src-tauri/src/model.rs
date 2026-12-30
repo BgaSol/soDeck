@@ -161,7 +161,7 @@ pub struct LogRecord {
     pub fields: Option<Value>,
 }
 
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct LogFilter {
     pub plugin_id: String,
@@ -172,17 +172,14 @@ pub struct LogFilter {
 }
 
 impl LogFilter {
-    pub(crate) fn predicate(&self) -> impl Fn(&LogRecord) -> bool + '_ {
-        let query = self.query.to_lowercase();
-        move |record| {
-            (self.plugin_id.is_empty()
-                || (self.plugin_id == "core" && record.source == "core")
-                || record.plugin_id.as_deref() == Some(self.plugin_id.as_str()))
-                && (self.level.is_empty() || record.level == self.level)
-                && self.since.is_none_or(|since| record.received_at >= since)
-                && self.until.is_none_or(|until| record.received_at <= until)
-                && (query.is_empty() || record.message.to_lowercase().contains(&query))
-        }
+    pub(crate) fn matches(&self, record: &LogRecord, query: &str) -> bool {
+        (self.plugin_id.is_empty()
+            || (self.plugin_id == "core" && record.source == "core")
+            || record.plugin_id.as_deref() == Some(self.plugin_id.as_str()))
+            && (self.level.is_empty() || record.level == self.level)
+            && self.since.is_none_or(|since| record.received_at >= since)
+            && self.until.is_none_or(|until| record.received_at <= until)
+            && (query.is_empty() || record.message.to_lowercase().contains(query))
     }
 }
 

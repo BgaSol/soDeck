@@ -11,7 +11,7 @@ fn reference(root: &Path, fallback: &[LogRecord], f: &LogFilter, n: usize) -> Ve
             && (f.level.is_empty() || r.level == f.level)
             && f.since.is_none_or(|v| r.received_at >= v)
             && f.until.is_none_or(|v| r.received_at <= v)
-            && r.message.to_lowercase().contains(&f.query.to_lowercase())
+            && (f.query.is_empty() || r.message.to_lowercase().contains(&f.query.to_lowercase()))
     };
     let mut seen = HashSet::new();
     let mut result = VecDeque::new();
@@ -138,4 +138,46 @@ fn log_window_respects_corrupt_file_boundaries_and_final_line() {
         &LogFilter::default(),
         500,
     );
+}
+
+// Isolate parsing and selection from WebView IPC and the host's write path.
+#[test]
+#[ignore = "manual release-mode log benchmark"]
+fn benchmark_log_reads() {
+    let root = tempfile::tempdir().unwrap();
+    let logs = root.path().join("logs");
+    fs::create_dir(&logs).unwrap();
+    for (index, name) in ["4", "3", "2", "1", "current"].iter().enumerate() {
+        let mut file =
+            std::io::BufWriter::new(File::create(logs.join(format!("{name}.jsonl"))).unwrap());
+        for i in index * 25000..(index + 1) * 25000 {
+            let mut bytes = serde_json::to_vec(&row(i)).unwrap();
+            bytes.resize(372, b' ');
+            bytes.push(b'\n');
+            file.write_all(&bytes).unwrap();
+        }
+    }
+    let recent: Vec<_> = (120000..125000).map(row).collect();
+    let refs: Vec<_> = recent.iter().collect();
+    let filter = LogFilter::default();
+    check(root.path(), &recent, &filter, 500);
+    let mut samples = [vec![], vec![]];
+    for n in 0..=30 {
+        for (index, values) in samples.iter_mut().enumerate() {
+            let start = std::time::Instant::now();
+            let result = if index == 0 {
+                reference(root.path(), &recent, &filter, 500)
+            } else {
+                query_logs(root.path(), &refs, &filter, 500)
+            };
+            assert_eq!(result.len(), 500);
+            if n > 0 {
+                values.push(start.elapsed().as_micros());
+            }
+        }
+    }
+    for (name, mut values) in ["forward", "bounded"].into_iter().zip(samples) {
+        values.sort_unstable();
+        println!("{name} median={}us p95={}us", values[14], values[28]);
+    }
 }

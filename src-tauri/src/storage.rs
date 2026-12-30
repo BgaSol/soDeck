@@ -29,6 +29,7 @@ pub struct Store {
     pub errors: [Option<String>; 4],
     recent: VecDeque<Arc<LogRecord>>,
     rotation: u64,
+    log_failures: u64,
     _lease: crate::app_data::Lease,
     blocked: [bool; 3],
 }
@@ -204,6 +205,7 @@ impl Store {
             ],
             recent: VecDeque::new(),
             rotation: 0,
+            log_failures: 0,
             _lease: lease,
             blocked,
         };
@@ -390,6 +392,7 @@ impl Store {
             ));
         }
         if let Err(error) = self.write_log(&record) {
+            self.log_failures += 1;
             self.set_error(
                 3,
                 Some(SourceText::new(

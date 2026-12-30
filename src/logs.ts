@@ -25,7 +25,7 @@ export class LogsPage {
   private disposed = false;
   private revision = 0;
   private inFlight = false;
-  private readAgain = false;
+  private readAgain?: 'fresh'|'change';
   private composing = false;
   private queryTimer?: ReturnType<typeof setTimeout>;
   private listKey = '';
@@ -70,7 +70,7 @@ export class LogsPage {
     if(active)void this.refresh();
   }
   openSource(pluginId: string) { this.invalidate();clearTimeout(this.queryTimer);this.queryTimer=undefined;this.state.filter={...this.state.filter,pluginId};this.state.paused=false;this.state.feedback='';this.onPauseChanged?.();this.render();void this.refresh(); }
-  private invalidate(){++this.revision;this.readAgain=false;this.state.reading=false;}
+  private invalidate(){++this.revision;this.readAgain=undefined;this.state.reading=false;}
   private debounce(){clearTimeout(this.queryTimer);this.queryTimer=setTimeout(()=>{this.queryTimer=undefined;void this.refresh();},250);this.renderStatus();}
   private change(input: HTMLInputElement) {
     if(input.id==='log-source')this.state.filter={...this.state.filter,pluginId:input.value};
@@ -87,13 +87,13 @@ export class LogsPage {
       (filter.since!==undefined&&filter.since<0)||(filter.until!==undefined&&filter.until<0)?t("logs.time.must.not.precede.the.unix.epoch",{},"时间不能早于 1970 年 UTC 起点"):
       filter.since!==undefined&&filter.until!==undefined&&filter.since>filter.until?t("logs.start.time.must.not.be.after.end.time",{},"开始时间不能晚于结束时间"):'';
   }
-  async refresh() {
+  async refresh(reason:'fresh'|'change'='fresh') {
     if(this.disposed||!this.active||!this.host||this.state.paused||this.composing||this.queryTimer||this.state.validation)return;
-    if(this.inFlight){this.readAgain=true;return;}
+    if(this.inFlight){if(this.readAgain!=='fresh')this.readAgain=reason;return;}
     this.inFlight=true;this.state.reading=true;this.renderStatus();
     const revision=this.revision,filter={...this.state.filter};
     try{
-      const records=await this.api.logs(filter);
+      const records=await this.api.logs(filter,reason==='change'&&!this.state.error);
       if(this.disposed||!this.active||revision!==this.revision)return;
       const changedFilter=this.state.resultFilter&&JSON.stringify(filter)!==JSON.stringify(this.state.resultFilter);
       const selected=this.state.records.find(record=>record.id===this.state.selectedId)??this.state.selectedSnapshot;
@@ -104,7 +104,11 @@ export class LogsPage {
     }catch(error){if(!this.disposed&&this.active&&revision===this.revision){this.state.error=t("logs.read.failed",{value0:(String(error)),value1:(this.state.loaded?t("logs.showing.previous.results",{}," · 显示上次结果"):'')},"读取失败：{value0}{value1}");this.render();}}
     finally{
       this.inFlight=false;if(revision===this.revision)this.state.reading=false;
-      if(!this.disposed&&this.active){this.renderStatus();if(this.readAgain){this.readAgain=false;void this.refresh();}}
+      if(!this.disposed&&this.active){
+        this.renderStatus();
+        const next=this.readAgain;this.readAgain=undefined;
+        if(next)void this.refresh(next);
+      }
     }
   }
   private get results(){return this.host?.querySelector<HTMLElement>('#log-results');}

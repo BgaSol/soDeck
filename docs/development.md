@@ -51,7 +51,7 @@ npm run terminal:history:test
 
 日志与消息的聚焦回归 `scripts/test-logs-messages-ui.mjs` 已接入 `ui:test`，加载实际页面控制器，在受控核心边界验证单在途、迟到回包、暂停、IME composition、筛选、已读队列、去重、淘汰、来源回退及三主题内容区。正式产物回归另用真实核心进程验证原入口。核心实际包烟测包含日志/字段/暂停、消息阅读与已读、三主题及返回筛选，并要求独立 `logsMessagesNative` 回执；它不证明真实 IME、读屏或鼠标输入。
 
-[核心日志读取对照](../src-tauri/src/storage/log_tests.rs)随核心测试执行。Windows 普通用户终端可在 `npm ci` 后运行 `cargo build --manifest-path src-tauri/Cargo.toml --features test-fixtures --bin plugin-fixture --locked`，再用 `node scripts/benchmark-core-logs.mjs <解包后的核心可执行文件> [full|quick|rotation]` 测量实际 WebView2。要求系统 Windows PowerShell、CIM 和可用的 WebView2 调试端口。默认 full 生成隔离的 500、25,000、125,000 行历史，每项查询预热后测 30 次。最大组另测三批各 1,200 条写入的全部来源、稀疏搜索和无命中刷新。quick 缩至 200 条，rotation 从接近轮转处开始。只使用测试插件和临时数据。按同一机器交替运行新旧版本，区分命令往返、写入回执、核心进程累计读传输（含缓存）、CPU 时间、峰值工作集与末条进入 DOM 的时间。结果不代表物理磁盘吞吐或合成呈现耗时。
+[核心日志读取对照](../src-tauri/src/storage/log_tests.rs)随核心测试执行。单独比较五份共 125,000 行的读取算法可运行 `cargo test --manifest-path src-tauri/Cargo.toml --release --locked --lib benchmark_log_reads -- --ignored --nocapture`。Windows 普通用户终端可在 `npm ci` 后运行 `cargo build --manifest-path src-tauri/Cargo.toml --features test-fixtures --bin plugin-fixture --locked`，再用 `node scripts/benchmark-core-logs.mjs <解包后的核心可执行文件> [full|quick|rotation]` 测量实际 WebView2。要求系统 Windows PowerShell、CIM 和可用的 WebView2 调试端口。默认 full 生成隔离的 500、25,000、125,000 行历史，每项查询预热后测 30 次。最大组另测三批各 1,200 条写入的全部来源、稀疏搜索和无命中刷新。quick 缩至 200 条，rotation 从接近轮转处开始。只使用测试插件和临时数据。按同一机器交替运行新旧版本，区分命令往返、写入回执、核心进程累计读传输（含缓存）、CPU 时间、峰值工作集、页面首开与恢复、末条进入 DOM 的时间。查询次数按 WebView 资源计时中可见的请求计，无法观测时返回 null。结果不代表物理磁盘吞吐或合成呈现耗时。
 
 标签溢出回归在 `interactions:test` 验证可打断缓动、像素输入接管、边缘停留、减少动态与搜索输入保持；`ui:test` 使用真实核心覆盖 20 个服务器、单组 50 页、各分屏位置、关闭取消和 iframe 保留。设备专项仍需在原生包中验证鼠标/触控板、静止边缘拖动、跨窗松手后的最终落点与混合 DPI；浏览器合成 WheelEvent 不证明真实设备惯性。
 

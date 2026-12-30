@@ -321,7 +321,7 @@ function flushChanges() {
     componentSettings.invalidateCatalog();
     if(shell.visibleConsolePage==='settings')void componentSettings.catalog(false);
   }
-  if(pending.has('logs'))void logsPage.refresh();
+  if(pending.has('logs'))void logsPage.refresh('change');
   if(pending.has('messages'))void messagesPage.refresh();
   pending.clear();
   if(reads.length)void shell.read(reads);

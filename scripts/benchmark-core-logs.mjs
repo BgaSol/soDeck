@@ -62,6 +62,8 @@ async function live(page,writer,pid,batch){
   }
   await page.evaluate(batch=>{
     window.drawn=[];
+    performance.clearResourceTimings();
+    performance.setResourceTimingBufferSize(10000);
     window.observer?.disconnect();
     window.observer=new MutationObserver(()=>{
       const msg=document.querySelector('.log-row:last-child .log-select')?.textContent;
@@ -72,12 +74,23 @@ async function live(page,writer,pid,batch){
   const before=sample(pid);
   fs.writeFileSync(path.join(writer,'go-'+batch),'go');
   const done=path.join(writer,'finished-'+batch);
-  await until(()=>fs.existsSync(done),count*60+10000);
+  try{
+    await until(()=>fs.existsSync(done),count*60+10000);
+  }catch(error){
+    const snapshot=await page.evaluate(()=>window.__TAURI_INTERNALS__.invoke('snapshot'));
+    const logs=path.resolve(writer,'../logs');
+    const stored=fs.readdirSync(logs).flatMap(name=>fs.readFileSync(path.join(logs,name),'utf8')
+      .split('\n').filter(line=>line.includes('live-'+batch+'-'))).length;
+    throw new Error(`Batch ${batch} stored ${stored}/${count} rows, writer ${snapshot.plugins[0]?.status}`,{cause:error});
+  }
   const end='live-'+batch+'-rare-'+(count-1);
   if(batch!==2)await page.waitForFunction(end=>window.drawn.at(-1)?.msg===end,end,{timeout:10000});
   await delay(600);
   const after=sample(pid);
-  const drawn=await page.evaluate(()=>window.drawn);
+  const {drawn,reads}=await page.evaluate(()=>({
+    drawn:window.drawn,
+    reads:performance.getEntriesByType('resource').filter(entry=>entry.name.endsWith('/read_logs')).length
+  }));
   const waits=JSON.parse(fs.readFileSync(done));
   const logs=path.resolve(writer,'../logs');
   const writes=fs.readdirSync(logs).flatMap(file=>fs.readFileSync(path.join(logs,file),'utf8').split('\n')
@@ -90,7 +103,8 @@ async function live(page,writer,pid,batch){
   return {query,count,durationMs:Math.max(...times)-Math.min(...times),ackUs:stats(waits),
     readMiB:(after.ReadTransferCount-before.ReadTransferCount)/1048576,
     cpuMs:(after.UserModeTime-before.UserModeTime+after.KernelModeTime-before.KernelModeTime)/10000,
-    peakKiB:after.PeakWorkingSetSize,updates:drawn.length,tailMs:batch===2?null:drawn.at(-1).t-at.get(end)};
+    peakKiB:after.PeakWorkingSetSize,readRequests:reads||null,updates:drawn.length,
+    domLagMs:drawn.length?stats(drawn.map(({msg,t})=>t-at.get(msg))):null,tailMs:batch===2?null:drawn.at(-1).t-at.get(end)};
 }
 
 async function measure(n){
@@ -132,7 +146,27 @@ async function measure(n){
     }
     console.log(JSON.stringify(result));
     if(n===125000){
-      await page.locator('[data-console-page="logs"]').click();
+      const activation=await page.evaluate(async()=>{
+        const click=async selector=>{
+          const t=performance.now();
+          let reading=false;
+          const status=()=>document.querySelector('[data-log-part="status"] .activity-read-state')?.textContent;
+          const observer=new MutationObserver(()=>{if(status()?.startsWith('正在读取'))reading=true;});
+          observer.observe(document.body,{subtree:true,childList:true,characterData:true});
+          document.querySelector(selector).click();
+          while(!reading||status()!=='实时更新'){
+            if(performance.now()-t>10000)throw new Error('Activation timed out');
+            await new Promise(requestAnimationFrame);
+          }
+          observer.disconnect();
+          return performance.now()-t;
+        };
+        const openMs=await click('[data-console-page="logs"]');
+        document.querySelector('[data-log-action="pause"]').click();
+        await new Promise(resolve=>setTimeout(resolve,250));
+        return {openMs,resumeMs:await click('[data-log-action="pause"]')};
+      });
+      console.log(JSON.stringify(activation));
       await page.locator('.log-row').first().waitFor();
       for(let batch=0;batch<3;batch++)console.log(JSON.stringify(await live(page,writer,app.pid,batch)));
       if(mode==='rotation')assert(fs.readFileSync(path.join(dir,'logs/1.jsonl'),'utf8').includes('live-0-'));

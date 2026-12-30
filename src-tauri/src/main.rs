@@ -913,11 +913,15 @@ async fn set_language(
 }
 #[tauri::command]
 async fn read_logs(
+    window: tauri::WebviewWindow,
     app: State<'_, Application>,
     filter: LogFilter,
+    reuse_history: Option<bool>,
 ) -> Result<Vec<LogRecord>, String> {
-    let core = app.core.clone();
-    tauri::async_runtime::spawn_blocking(move || core.read_logs(&filter))
+    let read = app
+        .core
+        .prepare_log_read(window.label(), filter, reuse_history.unwrap_or(false));
+    tauri::async_runtime::spawn_blocking(read)
         .await
         .map_err(|e| e.to_string())?
 }

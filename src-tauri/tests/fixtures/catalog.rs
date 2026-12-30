@@ -202,9 +202,12 @@ fn main() {
             "unread_count" => Ok(json!(core.unread_count())),
             "network_sample" => Ok(core.network_sample()),
             "snapshot" => Ok(json!(core.snapshot())),
-            "read_logs" => Ok(json!(
-                core.logs(&serde_json::from_value(args["filter"].clone()).unwrap())
-            )),
+            "read_logs" => core.prepare_log_read(
+                "main",
+                serde_json::from_value(args["filter"].clone()).unwrap(),
+                args["reuseHistory"].as_bool().unwrap_or(false),
+            )()
+            .map(|rows| json!(rows)),
             "read_messages" => Ok(json!(core.messages())),
             "mark_read" => core.mark_read(args["id"].as_str()).map(|_| Value::Null),
             "settings_catalog" => Ok(core.settings_catalog()),

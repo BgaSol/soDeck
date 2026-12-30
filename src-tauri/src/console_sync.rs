@@ -19,12 +19,12 @@ struct Window {
     sent: BTreeSet<&'static str>,
     deadline: Option<Instant>,
     attempts: usize,
-    logs: bool,
+    logs: Option<crate::storage::logs::Subscription>,
 }
 
 impl Window {
     fn queue(&mut self, domain: &'static str, now: Instant) -> bool {
-        if domain == "logs" && !self.logs {
+        if domain == "logs" && self.logs.is_none() {
             return false;
         }
         self.pending.insert(domain);
@@ -89,9 +89,25 @@ impl AppCore {
     pub fn console_logs(&self, window: &str, registration: &str, active: bool) {
         if let Some(host) = self.console_sync.0.lock().unwrap().get_mut(window) {
             if host.registration == registration {
-                host.logs = active;
+                host.logs = active.then(Default::default);
             }
         }
+    }
+
+    pub(crate) fn log_subscription(
+        &self,
+        window: &str,
+        reuse: bool,
+    ) -> Option<crate::storage::logs::Subscription> {
+        if window != "main" {
+            return None;
+        }
+        let mut windows = self.console_sync.0.lock().unwrap();
+        let slot = windows.get_mut(window)?.logs.as_mut()?;
+        if !reuse {
+            *slot = Default::default();
+        }
+        Some(slot.clone())
     }
 
     pub fn console_ack(&self, window: &str, registration: &str, sequence: u64) {
@@ -190,7 +206,7 @@ mod tests {
         {
             let mut windows = core.console_sync.0.lock().unwrap();
             let host = windows.get_mut("main").unwrap();
-            assert!(!host.logs);
+            assert!(host.logs.is_none());
             assert!(host.take_due(host.deadline.unwrap()));
         }
         core.console_ack("main", "one", 1);
@@ -200,6 +216,31 @@ mod tests {
         assert!(core.console_sync.0.lock().unwrap().is_empty());
         drop(core);
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn late_reads_cannot_seed_a_new_log_subscription() {
+        let root = tempfile::tempdir().unwrap();
+        let core = AppCore::open(root.path().into(), "test".into()).unwrap();
+        core.register_console("main", "one".into());
+        core.console_logs("main", "one", true);
+        let slot = || core.log_subscription("main", true).unwrap();
+        let first = slot();
+        assert!(std::sync::Arc::ptr_eq(&first, &slot()));
+        let fresh = core.log_subscription("main", false).unwrap();
+        assert!(!std::sync::Arc::ptr_eq(&first, &fresh));
+        let queued = core.prepare_log_read("main", Default::default(), true);
+        core.console_logs("main", "one", false);
+        assert!(core.log_subscription("main", true).is_none());
+        core.console_logs("main", "one", true);
+        assert!(!std::sync::Arc::ptr_eq(&fresh, &slot()));
+        queued().unwrap();
+        assert!(slot().lock().unwrap().is_none());
+        core.register_console("main", "two".into());
+        assert!(core.log_subscription("main", true).is_none());
+        core.console_logs("main", "two", true);
+        core.remove_console("main");
+        assert!(core.log_subscription("main", true).is_none());
     }
 
     #[test]

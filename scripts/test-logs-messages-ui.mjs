@@ -23,7 +23,7 @@ window.__TAURI_INTERNALS__={invoke:async(command,args)=>{
  if(command==='mark_read'){messageData.forEach(m=>{if(args.id===null||args.id===m.id)m.read=true;});return;}
  return value;
 }};
-window.logs=new LogsPage({logs:filter=>__TAURI_INTERNALS__.invoke('read_logs',{filter}),copy:async text=>copies.push(text)});
+window.logs=new LogsPage({logs:(filter,reuseHistory)=>__TAURI_INTERNALS__.invoke('read_logs',{filter,reuseHistory}),copy:async text=>copies.push(text)});
 window.messages=new MessagesPage(id=>located.push(id),()=>changes++);
 window.shell=new Shell(document.querySelector('#app'),true);shell.attach({setHostVisible(){},setHostCallbacks(changed){changed({window:{activeWorkspace:'w'},workspaces:[]});}},{views:[],setNavigation(){}});
 const host=document.querySelector('#layer-content');
@@ -35,6 +35,16 @@ const settle=()=>page.waitForFunction(()=>!logs.state.reading&&!messages.state.r
 const count=command=>page.evaluate(command=>calls.filter(call=>call.command===command).length,command);
 try{
  await page.goto(url);await page.waitForFunction(()=>window.ready&&logs.state.loaded);await settle();
+ const historyFlags=()=>page.evaluate(()=>calls.filter(c=>c.command==='read_logs').map(c=>c.args.reuseHistory));
+ assert.equal((await historyFlags()).at(-1),false);
+ await page.evaluate(()=>{hold='read_logs';void logs.refresh('change');});
+ await page.waitForFunction(()=>held.length===1);
+ await page.evaluate(()=>{
+   void logs.refresh('change');void logs.refresh();void logs.refresh('change');
+   hold='';held.shift().resolve();
+ });
+ await settle();
+ assert.deepEqual((await historyFlags()).slice(-2),[true,false],'A coalesced manual read always checks history');
  assert.equal(await page.locator('.log-row').count(),500);assert.equal(await page.locator('#log-results pre').count(),0);
  assert(!await page.locator('#log-results').textContent().then(text=>text.includes('secret-structure')));
  await page.locator('[data-log-action="select"][data-id="l499"]').click();assert.match(await page.locator('.log-body').innerText(),/第二行|长正文/);

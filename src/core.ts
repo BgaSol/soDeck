@@ -133,7 +133,7 @@ export const core = {
   weatherAmbienceEnabled: (enabled:boolean) => invoke<void>('set_weather_ambience_enabled',{enabled}),
   language: (language:LanguagePreference) => invoke<LocaleState>('set_language',{language}),
   closeBehavior: (behavior:'background'|'exit') => invoke<void>('set_close_behavior',{behavior}),
-  logs: (filter: Filter) => invoke<Log[]>("read_logs", { filter }),
+  logs: (filter: Filter, reuseHistory = false) => invoke<Log[]>("read_logs", { filter, reuseHistory }),
   messages: () => invoke<Message[]>("read_messages"),
   markRead: (id: string | null) => invoke<void>("mark_read", { id }),
   ready: () => invoke<void>("frontend_ready"),
