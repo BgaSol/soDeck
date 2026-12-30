@@ -102,6 +102,23 @@ function derivedChecks(plan) {
   };
 }
 
+function scopeLabel(scope) {
+  if (!scope) return 'Unmapped path (full coverage)';
+  if (scope === fullScope) return 'Shared input (full coverage)';
+  if (scope.plugins?.length) return 'Plugin source / build — ' + scope.plugins.join(', ');
+  if (scope.core) return 'Core — ' + (scope.core === true ? 'all targets' : scope.core.join(', '));
+  if (scope.integration?.length) return 'Integration — ' + scope.integration.join(', ');
+  if (scope.web) return 'Frontend and browser';
+  if (scope.terminalInput) return 'Terminal input and history';
+  return scope.scripts ? 'Script tests' : 'Documentation';
+}
+
+function pathExample(file) {
+  // Inline code prevents Markdown links or formatting in repository paths.
+  const chars = Array.from(file.replace(/[\x00-\x1f|`\u2028\u2029]/g, ' '));
+  return '`' + (chars.length > 120 ? chars.slice(0, 119).join('') + '…' : chars.join('')) + '`';
+}
+
 export function selectChecks(files, { suite, fallback } = {}) {
   const plan = Object.fromEntries(flags.map(flag => [flag, false]));
   const core = new Set(), plugins = new Set(), integration = new Set();
@@ -122,13 +139,20 @@ export function selectChecks(files, { suite, fallback } = {}) {
     include(fullScope);
     plan.workflow = true;
   } else {
+    const groups = new Map();
     for (const file of files) {
       plan.workflow ||= /^\.github\/(workflows|actions)\//.test(file) && !file.endsWith('.md');
       const scope = scopeForPath(file, targetNames);
-      if (!scope) plan.reasons.push(`Shared build input or unmapped path: ${file.replace(/[\r\n|`]/g, ' ')}`);
       include(scope ?? fullScope);
+      const label = scopeLabel(scope);
+      if (!groups.has(label)) groups.set(label, { count: 0, examples: [] });
+      const group = groups.get(label);
+      group.count++;
+      if (group.examples.length < 3) group.examples.push(pathExample(file));
     }
-    if (!plan.reasons.length) plan.reasons.push('Selected from changed components and native adapters');
+    for (const [label, { count, examples }] of groups) {
+      plan.reasons.push(`${label} (${count}) — ${examples.join(', ')}${count > examples.length ? ', …' : ''}`);
+    }
   }
 
   plan.coreTargets = targetNames.filter(name => core.has(name));
@@ -188,16 +212,29 @@ function readSelection(outputs) {
 }
 
 export function selectionSummary(plan) {
-  return ['## Selected checks', '', ...plan.reasons.map(reason => `- ${reason}`), '',
+  const frontend = [plan.web && 'Linux full UI + production build', plan.terminalInput && 'terminal input and history',
+    plan.scripts && 'script tests', plan.workflow && 'actionlint'].filter(Boolean);
+  const desktop = [plan.ssh && 'native SSH', plan.windowsUi && 'manual full UI comparison'].filter(Boolean);
+  const native = plan.native.map(row => {
+    const tasks = [row.core && 'core', row.client && 'plugin-client',
+      ...pluginNames.filter(name => row[pluginField(name)]), row.scripts && 'scripts'];
+    return row.name + ': ' + tasks.filter(Boolean).join(', ');
+  });
+  const integrations = plan.integration.map(row => {
+    const tasks = pluginNames.filter(name => row[pluginField(name)]);
+    if (row.communication) tasks.push('component communication');
+    return row.name + ': ' + tasks.join(', ');
+  });
+  return ['## Selected checks', '', ...plan.reasons.map(reason => '- ' + reason), '',
     '| Scope | Selection |', '| --- | --- |',
-    '| Documentation | Always: tracked Markdown structure and local file links |',
-    `| Frontend / browser / scripts | ${[plan.web && 'Linux full UI + production build', plan.terminalInput && 'terminal input', plan.scripts && 'script tests', plan.workflow && 'actionlint'].filter(Boolean).join(', ') || 'Skipped'} |`,
-    `| Plugin format | ${plan.plugins.join(', ') || 'Skipped'} |`,
-    `| Native source tests | ${plan.native.map(t => `${t.name}: ${[t.core && 'core', t.client && 'plugin-client', t.terminal && 'terminal', t.files && 'files', t.network && 'network', t.status && 'system-status', t.docker && 'docker', t.mcp && 'mcp', t.scripts && 'scripts'].filter(Boolean).join(', ')}`).join('<br>') || 'Skipped'} |`,
-    `| Normal integration | ${plan.integration.map(t => `${t.name}: ${[t.network && 'network', t.terminal && 'terminal', t.files && 'files', t.status && 'system-status', t.docker && 'docker',t.mcp && 'mcp',t.communication&&'component communication'].filter(Boolean).join(', ')}`).join('<br>') || 'Skipped'} |`,
-    `| Windows desktop | ${plan.desktop ? [plan.ssh && 'native SSH', plan.windowsUi && 'manual full UI comparison'].filter(Boolean).join(' + ') : 'Skipped'} |`,
-    `| Weak network | ${plan.netem ? 'Explicit manual netem: both native Linux targets' : 'Skipped; manual netem only, including for all'} |`, '',
-    'Selections are not test results. Installed-package checks and published-package/upgrade verification remain independent.', ''].join('\n');
+    '| Documentation | Always checks tracked Markdown and local file links |',
+    `| Frontend / browser / scripts | ${frontend.join(', ') || 'No matching frontend or script checks'} |`,
+    `| Plugin format | ${plan.plugins.join(', ') || 'No plugin source selected'} |`,
+    `| Native source tests | ${native.join('<br>') || 'No native targets selected'} |`,
+    `| Normal integration | ${integrations.join('<br>') || 'No business or network suite selected'} |`,
+    `| Windows desktop | ${desktop.join(' + ') || 'No Windows SSH or manual UI check selected'} |`,
+    `| Weak network | ${plan.netem ? 'Both native Linux targets' : 'Only the manual netem suite selects this check'} |`, '',
+    'Job results appear separately. See the matrix jobs for individual steps. Package and upgrade checks run independently.', ''].join('\n');
 }
 
 export function checkResults(needs) {

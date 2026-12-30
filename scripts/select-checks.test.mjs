@@ -360,6 +360,24 @@ test('integration flags run the matching commands and prepare only their require
   assert.deepEqual(fixtures({ network: true, status: true }), ['network-proxy', 'system-status']);
 });
 
+test('bounded summaries keep later inputs and separate shared coverage from unknown paths', () => {
+  const paths = Array.from({ length: 6000 }, (_, i) => 'unknown/' + i + '-' + 'x'.repeat(160));
+  paths[0] = 'unknown/special\n|\r`**[link](here)';
+  const plan = selectChecks([...paths, 'package-lock.json', '.github/workflows/build.yml']);
+  const summary = selectionSummary(plan);
+  assert(plan.workflow && plan.native.length === 5);
+  assert(JSON.stringify(plan).length < 10000);
+  assert.match(summary, /Unmapped path.*6000/);
+  assert.match(summary, /Shared input.*package-lock.json/);
+  assert(!summary.includes('unknown/3-') && !summary.includes('x'.repeat(120)));
+  assert(!summary.includes('special\n') && !summary.includes('\r') && !summary.includes('`**[link]'));
+  assert.match(summary, /build.yml/);
+  const ui = selectionSummary(selectChecks(['scripts/test-connection-configuration-ui.mjs']));
+  assert.match(ui, /test-connection-configuration-ui.mjs/);
+  assert.match(ui, /No native/);
+  assert.match(ui, /No Windows/);
+});
+
 test('missing or empty diffs include workflow lint without enabling manual diagnostics', () => {
   for (const plan of [selectChecks([]), selectChecks(['docs/x.md'], { fallback: 'Incomplete diff' })]) {
     assert(plan.workflow && plan.ssh && plan.web && plan.scripts);

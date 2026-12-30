@@ -128,7 +128,10 @@ export function scopeForPath(file, targetNames) {
     file.startsWith('src-tauri/src/shared_state/')) {
     return { ...communication, core: true, sharedClient: true, plugins: communicating };
   }
-  if (file.startsWith('crates/plugin-protocol/') || file.startsWith('packages/plugin-sdk/') || file === 'scripts/plugin-sdk-assets.mjs') return fullScope;
+  if (file.startsWith('crates/plugin-protocol/') || file.startsWith('crates/plugin-client/') || file.startsWith('packages/plugin-sdk/')) return fullScope;
+  if (['package.json', 'package-lock.json', '.node-version', 'rust-toolchain.toml', '.github/workflows/check.yml',
+    'scripts/plugin-sdk-assets.mjs', 'scripts/test-openssh.mjs', 'scripts/package-plugin.mjs',
+    'src-tauri/tests/fixtures/catalog.rs', 'src-tauri/tests/fixtures/plugin.rs'].includes(file)) return fullScope;
   if (file.startsWith('src-tauri/')) return coreScope(file.slice('src-tauri/'.length), targetNames);
   if (file.startsWith('scripts/')) return scriptScope(file.slice('scripts/'.length));
   if (file === 'src/clipboard.ts') return { ...sharedUi, core: true };
