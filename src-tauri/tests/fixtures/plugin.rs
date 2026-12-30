@@ -40,6 +40,49 @@ fn poll_consume(job: &Consume, wait: bool) {
         send(request);
     }
 }
+// Exercise real logging admission and measure the time until acknowledgement.
+fn log_benchmark() {
+    let mut lines = io::stdin().lock().lines().map_while(Result::ok);
+    let init: Value = serde_json::from_str(&lines.next().unwrap()).unwrap();
+    assert_eq!(init["method"], "initialize");
+    send(json!({"jsonrpc":"2.0","id":init["id"],"result":{"apiVersion":"2.5"}}));
+    let start = Instant::now();
+    let count: usize = fs::read_to_string("count").unwrap().parse().unwrap();
+    thread::spawn(move || {
+        for batch in 0..3 {
+            while !std::path::Path::new(&format!("go-{batch}")).exists() {
+                thread::sleep(Duration::from_millis(10));
+            }
+            for i in 0..count {
+                let kind = if i % 10 == 9 { "rare" } else { "normal" };
+                send(
+                    json!({"jsonrpc":"2.0","id":start.elapsed().as_micros() as u64,
+                    "method":"logging.write","params":{"level":"info","message":format!("live-{batch}-{kind}-{i}")}}),
+                );
+                thread::sleep(Duration::from_millis(25));
+            }
+        }
+    });
+    let mut waits = Vec::new();
+    let mut batch = 0;
+    for line in lines {
+        let frame: Value = serde_json::from_str(&line).unwrap();
+        if frame["method"] == "shutdown" {
+            break;
+        }
+        if let Some(sent) = frame["id"].as_u64() {
+            assert_eq!(frame["result"]["accepted"], true);
+            waits.push(start.elapsed().as_micros() as u64 - sent);
+            if waits.len() == count {
+                fs::write("finished.tmp", serde_json::to_vec(&waits).unwrap()).unwrap();
+                fs::rename("finished.tmp", format!("finished-{batch}")).unwrap();
+                waits.clear();
+                batch += 1;
+            }
+        }
+    }
+}
+
 fn main() {
     if std::env::args().any(|a| a == "--child") {
         loop {
@@ -47,6 +90,9 @@ fn main() {
         }
     }
     let mode = fs::read_to_string("mode").unwrap_or_default();
+    if mode == "log-benchmark" {
+        return log_benchmark();
+    }
     if mode == "no-read" {
         loop {
             thread::sleep(Duration::from_secs(1));

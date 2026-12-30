@@ -12,6 +12,9 @@ const LOG_BYTES: u64 = 10 * 1024 * 1024;
 const LOG_FILES: usize = 5;
 const MESSAGE_LIMIT: usize = 1000;
 
+#[cfg(test)]
+mod log_tests;
+
 pub struct Store {
     language: Language,
     error_sources: [Option<SourceText>; 4],
