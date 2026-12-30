@@ -6,6 +6,15 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { changedFiles, selectChecks, checkResults, targets, selectionSummary } from './select-checks.mjs';
 
+test('Check isolates each main push, supersedes the same PR and scopes manual runs by ref and suite', () => {
+  const workflow = fs.readFileSync('.github/workflows/check.yml', 'utf8');
+  const concurrency = workflow.split('concurrency:')[1].split('jobs:')[0];
+  // Pending runs can replace one another even with cancel-in-progress disabled.
+  assert.match(concurrency, /group: check-\$\{\{ github.workflow \}\}-\$\{\{ github.event_name \}\}-/);
+  assert(concurrency.includes("${{ github.event_name == 'push' && github.run_id || github.event.pull_request.number || github.ref }}-${{ inputs.suite || 'automatic' }}"));
+  assert(concurrency.includes("cancel-in-progress: ${{ github.event_name != 'push' }}"));
+});
+
 test('WinGet distribution selects script checks and workflow lint without unrelated product builds', () => {
   for (const file of ['scripts/winget-release.mjs', 'scripts/winget-release.test.mjs', 'scripts/winget-tools.ps1', 'scripts/winget-local-installer.ps1', 'scripts/test-winget-package.mjs', '.github/workflows/winget.yml']) {
     const p = selectChecks([file]);

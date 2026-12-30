@@ -16,8 +16,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: check-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{ inputs.suite || 'automatic' }}
-  cancel-in-progress: true
+  # Each push covers only its own diff. A shared pending slot could drop that coverage.
+  group: check-${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'push' && github.run_id || github.event.pull_request.number || github.ref }}-${{ inputs.suite || 'automatic' }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 jobs:
   select:
