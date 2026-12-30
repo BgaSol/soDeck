@@ -179,7 +179,12 @@ async function checkUsage(){
   const evidence=path.join(directory,'evidence');
   const begin=Date.now();
   const empty=await sidebarRead('b',usageQuery);
-  assert(empty.measuredAt>=begin && empty.measuredAt<=Date.now());
+  // Rust SystemTime and Node Date.now() can round different Windows clock
+  // ticks. Require fresh Unix milliseconds without ordering the two clocks.
+  const end=Date.now(),toleranceMs=50;
+  assert(Number.isSafeInteger(empty.measuredAt));
+  assert(empty.measuredAt>=begin-toleranceMs && empty.measuredAt<=end+toleranceMs,
+    JSON.stringify({begin,measuredAt:empty.measuredAt,end}));
   assert.deepEqual(empty,{bytes:'0',files:0,measuredAt:empty.measuredAt,partial:false});
   for(const extra of [{path:directory},{targetId:'a'},{limit:2}])
     await assert.rejects(sidebarRead('a',{...usageQuery,...extra}),{data:{code:'invalidParams'}});
