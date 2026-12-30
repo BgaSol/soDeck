@@ -255,7 +255,7 @@ Check 始终响应 main push 和 PR，不使用工作流级 `paths` 跳过。每
 | 共享 UI/字体/菜单 | 扩大至核心与六插件 UI/普通业务验收；不因此运行 netem 或旧版升级 |
 | 共享 plugin-client、根工具链/锁文件/构建脚本、未知输入 | 五平台核心与六插件源码、相关 UI、普通业务和宿主脚本；仍排除 netem |
 
-已知 UI 测试入口也按组件路由：`test-terminal-ui`/`test-files-ui` 仅运行对应普通业务，`test-terminal-input` 与终端 history/search-ui/benchmark 入口走终端输入、历史与脚本回归，核心 UI 测试脚本走前端和完整 desktop。共享 OpenSSH/打包脚本和未映射脚本继续扩大范围。
+已知 UI 测试入口按组件选择。核心 UI 单测、配置切换、连接提示、导航夹具和本地化页面脚本运行脚本套件、前端类型和 Linux 完整 UI。Windows 完整 UI 仅用于手动 `desktop` 对照。`test-terminal-ui` 和 `test-files-ui` 分别选择对应普通业务，`test-terminal-input` 与终端 history/search-ui/benchmark 入口走终端输入、历史与脚本回归。共享 OpenSSH、共享打包脚本和未映射脚本继续扩大范围。
 
 核心包收集、元数据、发行/输入解析、报告及包验收脚本使用工程脚本回归；`Package SoDeck` 工作流改动额外执行 actionlint。真实五平台安装包验收仍由 package/verify 完成。此映射不替代产品源码、核心配置和版本变化原本选择的五平台原生核心及 UI 检查，混合改动按范围合并。
 

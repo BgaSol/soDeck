@@ -480,11 +480,30 @@ test('integration groups isolate network on both native architectures from other
 
 test('single-file copying selects both files and MCP consumers',()=>{for(const file of ['src-tauri/src/local_files.rs','src-tauri/src/remote_files/operations/copy/state.rs']){const p=selectChecks([file]);assert.equal(p.native.length,5);assert(p.integration.some(t=>t.files&&t.mcp));}});
 
-test('directory model and action tests select their frontend consumer without unrelated plugin builds',()=>{
-  for(const name of ['connection-tree','server-actions','server-copy','server-tags']){
-    const plan=selectChecks([`scripts/${name}.test.mjs`]);
-    assert(plan.web&&plan.scripts&&plan.browser);assert.deepEqual(plan.plugins,[]);assert.deepEqual(plan.integration,[]);
+function coverage(files) {
+  const { reasons, ...checks } = selectChecks(files);
+  return checks;
+}
+
+test('known frontend tests and imported browser fixtures retain the entire Linux UI suite', () => {
+  const tests = ['connection-tree', 'server-actions', 'server-copy', 'server-tags', 'component-data',
+    'datetime', 'panel-layout', 'plugin-icons', 'tab-navigation', 'update-notes'];
+  const entries = ['test-connection-configuration-ui.mjs', 'test-connection-prompts-ui.mjs', 'test-shell-navigation.mjs',
+    'fixtures/console-sync.js', 'test-localization-ui.mjs'];
+  const scripts = JSON.parse(fs.readFileSync('package.json', 'utf8')).scripts;
+  for (const entry of ['test-connection-ui.mjs', 'test-connection-configuration-ui.mjs', 'test-shell-navigation.mjs', 'localization:test']) {
+    assert(scripts['ui:test'].includes(entry), entry);
   }
+  assert(scripts['localization:test'].includes('test-localization-ui.mjs'));
+  assert(fs.readFileSync('scripts/test-connection-ui.mjs', 'utf8').includes('./test-connection-prompts-ui.mjs'));
+  assert(fs.readFileSync('scripts/test-shell-navigation.mjs', 'utf8').includes('./fixtures/console-sync.js'));
+  const expected = coverage(['src/shell.css']);
+  for (const file of [...tests.map(name => name + '.test.mjs'), ...entries]) {
+    assert.deepEqual(coverage(['scripts/' + file]), expected, file);
+  }
+  const mixed = coverage(['scripts/test-connection-configuration-ui.mjs', 'plugins/files/src/lib.rs']);
+  assert(mixed.web && mixed.native.length === 5 && mixed.native.every(row => row.files));
+  assert.deepEqual(coverage(['scripts/new-ui.test.mjs']), coverage(['package-lock.json']));
 });
 
 test('Docker session fixtures select real Docker business checks',()=>{for(const file of ['scripts/docker-logs-fixture.mjs','scripts/test-docker-logs-process.mjs']){const plan=selectChecks([file]);assert(plan.scripts);assert(plan.integration.some(t=>t.docker));}});

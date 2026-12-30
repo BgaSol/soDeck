@@ -14,6 +14,18 @@ export const fullScope = {
   communication: true, plugins: pluginNames,
 };
 
+const frontendTests = new Set([
+  'connection-tree', 'server-actions', 'server-copy', 'server-tags', 'component-data',
+  'datetime', 'panel-layout', 'plugin-icons', 'tab-navigation', 'update-notes',
+]);
+const browserEntries = new Set([
+  'test-logs-messages-ui.mjs', 'test-plugin-icons-ui.mjs', 'test-theme-ui.mjs', 'test-connection-ui.mjs',
+  'test-connection-end-ui.mjs', 'test-connection-configuration-ui.mjs', 'test-connection-prompts-ui.mjs',
+  'test-desktop-ui.mjs', 'test-desktop-shell-ui.mjs', 'test-application-settings-ui.mjs', 'test-production-ui.mjs',
+  'test-server-ui.mjs', 'test-settings-ui.mjs', 'test-workspace-ui.mjs', 'test-workbench-interactions.mjs',
+  'test-workbench-layout.mjs', 'test-shell-navigation.mjs', 'fixtures/console-sync.js', 'test-localization-ui.mjs',
+]);
+
 function scriptScope(file) {
   if (file === 'test-cli-arguments.mjs') return fullScope;
   if (file === 'test-theme-tokens.mjs') return { ...ui, integration: ['system-status', 'docker'] };
@@ -21,8 +33,8 @@ function scriptScope(file) {
   if (/^(smoke(?:\.test)?|core-artifacts|core-release|release-metadata|collect-core|resolve-native-inputs|prepare-native-packages|verification-report|test-core-package|test-rpm-package|test-macos-login-package)\.mjs$/.test(file)) return scripts;
   if (/^(upgrade-inputs|select-checks|check-scopes|check-docs)(?:\.test)?\.mjs$/.test(file)) return scripts;
   if (/^(cli-arguments|verified-download|core-release|release-metadata|collect-core|cargo-package|resolve-native-inputs|prepare-native-packages|run-ci-suite)\.test\.mjs$/.test(file)) return scripts;
-  if (/^(connection-tree|server-actions|server-copy|server-tags)\.test\.mjs$/.test(file)) return ui;
-  if (/^test-(logs-messages-ui|plugin-icons-ui|theme-ui|connection-ui|connection-end-ui|desktop-ui|desktop-shell-ui|application-settings-ui|production-ui|server-ui|settings-ui|workspace-ui|workbench-interactions|workbench-layout)\.mjs$/.test(file)) return ui;
+  if (file.endsWith('.test.mjs') && frontendTests.has(file.slice(0, -'.test.mjs'.length))) return ui;
+  if (browserEntries.has(file)) return ui;
 
   if (['component-workbench-fixture.mjs', 'directory-follow.test.mjs', 'test-directory-follow-integration.mjs'].includes(file)) return communication;
   if (file === 'fixtures/events.js') return { ...scripts, integration: ['terminal', 'files', 'network-proxy'] };
