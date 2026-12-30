@@ -8,6 +8,8 @@ const sharedUi = { ...ui, terminalInput: true, integration: pluginNames };
 const communication = { ...ui, communication: true, integration: [...communicating, 'docker'] };
 const coreUi = { ...ui, core: true };
 const linux = ['linux-x86_64'];
+const docker = { ...scripts, integration: ['docker'] };
+const files = { ...scripts, integration: ['files'] };
 const mcp = { ...scripts, core: linux, integration: ['mcp'] };
 export const fullScope = {
   ...sharedUi, core: true, sharedClient: true, hostScripts: true, ssh: true,
@@ -17,6 +19,13 @@ export const fullScope = {
 const frontendTests = new Set([
   'connection-tree', 'server-actions', 'server-copy', 'server-tags', 'component-data',
   'datetime', 'panel-layout', 'plugin-icons', 'tab-navigation', 'update-notes',
+]);
+const dockerTests = new Set([
+  'docker-presentation', 'docker-port-presentation', 'docker-logs', 'docker-tree-layout',
+  'docker-resource-details', 'docker-view-refresh',
+]);
+const fileTests = new Set([
+  'file-document-read', 'file-draft-sync', 'file-editor-process', 'file-editor-sdk', 'file-mounts', 'file-transfer',
 ]);
 const browserEntries = new Set([
   'test-logs-messages-ui.mjs', 'test-plugin-icons-ui.mjs', 'test-theme-ui.mjs', 'test-connection-ui.mjs',
@@ -33,7 +42,13 @@ function scriptScope(file) {
   if (/^(smoke(?:\.test)?|core-artifacts|core-release|release-metadata|collect-core|resolve-native-inputs|prepare-native-packages|verification-report|test-core-package|test-rpm-package|test-macos-login-package)\.mjs$/.test(file)) return scripts;
   if (/^(upgrade-inputs|select-checks|check-scopes|check-docs)(?:\.test)?\.mjs$/.test(file)) return scripts;
   if (/^(cli-arguments|verified-download|core-release|release-metadata|collect-core|cargo-package|resolve-native-inputs|prepare-native-packages|run-ci-suite)\.test\.mjs$/.test(file)) return scripts;
-  if (file.endsWith('.test.mjs') && frontendTests.has(file.slice(0, -'.test.mjs'.length))) return ui;
+  if (file.endsWith('.test.mjs')) {
+    const name = file.slice(0, -'.test.mjs'.length);
+    if (frontendTests.has(name)) return ui;
+    if (dockerTests.has(name)) return docker;
+    if (fileTests.has(name)) return files;
+    if (name === 'mcp-task-presentation') return mcp;
+  }
   if (browserEntries.has(file)) return ui;
 
   if (['component-workbench-fixture.mjs', 'directory-follow.test.mjs', 'test-directory-follow-integration.mjs'].includes(file)) return communication;
@@ -49,12 +64,9 @@ function scriptScope(file) {
     const consumers = ['network-proxy', 'docker'];
     return { ...scripts, plugins: consumers, integration: consumers };
   }
-  if (/^docker-(presentation|port-presentation|logs|tree-layout)\.test\.mjs$/.test(file) ||
-      /^(docker-process|docker-logs-fixture|test-docker(?:-(ui|process|logs-process|package|ports-ui|tree-ui|native))?)\.mjs$/.test(file)) {
-    return { ...scripts, integration: ['docker'] };
-  }
-  if (/^test-mcp(?:-(ui|process))?\.mjs$/.test(file)) return mcp;
-  if (/^(test-files-ui|test-file-editor-ui|file-editor-fixture)\.mjs$/.test(file)) return { ...scripts, integration: ['files'] };
+  if (/^(docker-process|docker-logs-fixture|test-docker(?:-(ui|process|logs-process|package|ports-ui|tree-ui|native))?)\.mjs$/.test(file)) return docker;
+  if (/^test-mcp(?:-(ui|process|connections))?\.mjs$/.test(file)) return mcp;
+  if (/^(test-files-(ui|process)|test-file-editor-ui|file-editor-fixture)\.mjs$/.test(file)) return files;
   if (file === 'test-terminal-ui.mjs' || file === 'test-terminal-shell.py') return { ...scripts, integration: ['terminal'] };
   if (/^test-terminal-powershell(?:-pty)?\.mjs$/.test(file)) return { ...scripts, plugins: ['terminal'], ssh: true };
   if (/^(test-terminal-(input|startup-ui|reading-ui|history|search-ui)|benchmark-terminal-history|terminal-(reading|history)\.test)\.mjs$/.test(file)) {

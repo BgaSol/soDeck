@@ -485,6 +485,32 @@ function coverage(files) {
   return checks;
 }
 
+test('plugin unit tests and process entries keep the business suite of their direct consumer', () => {
+  const scripts = JSON.parse(fs.readFileSync('package.json', 'utf8')).scripts;
+  assert(scripts['files:test'].includes('test-openssh.mjs --files'));
+  assert(fs.readFileSync('scripts/test-openssh.mjs', 'utf8').includes('scripts/test-files-process.mjs'));
+  assert(scripts['mcp:process:test'].includes('scripts/test-mcp-connections.mjs'));
+  const groups = [
+    ['test-docker-ui', ['docker-resource-details.test', 'docker-view-refresh.test']],
+    ['test-files-ui', ['file-document-read.test', 'file-draft-sync.test', 'file-editor-process.test',
+      'file-editor-sdk.test', 'file-mounts.test', 'file-transfer.test', 'test-files-process']],
+    ['test-mcp-process', ['mcp-task-presentation.test', 'test-mcp-connections']],
+  ];
+  for (const [owner, entries] of groups) {
+    const expected = coverage(['scripts/' + owner + '.mjs']);
+    assert(expected.scripts);
+    for (const entry of entries) assert.deepEqual(coverage(['scripts/' + entry + '.mjs']), expected, entry);
+  }
+  const mixed = coverage(['scripts/test-mcp-connections.mjs', 'scripts/test-files-process.mjs', 'scripts/docker-view-refresh.test.mjs']);
+  assert.deepEqual(mixed.native.map(row => row.name), ['linux-x86_64']);
+  assert.equal(mixed.integration.length, 1);
+  const [business] = mixed.integration;
+  assert(business.mcp && business.files && business.docker && !business.terminal && !business.communication);
+  for (const shared of ['scripts/test-openssh.mjs', 'packages/plugin-sdk/src/index.js', 'crates/plugin-client/src/lib.rs']) {
+    assert.deepEqual(coverage(['scripts/file-editor-sdk.test.mjs', shared]), coverage(['package-lock.json']));
+  }
+});
+
 test('known frontend tests and imported browser fixtures retain the entire Linux UI suite', () => {
   const tests = ['connection-tree', 'server-actions', 'server-copy', 'server-tags', 'component-data',
     'datetime', 'panel-layout', 'plugin-icons', 'tab-navigation', 'update-notes'];
