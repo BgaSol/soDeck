@@ -2,12 +2,16 @@ use crate::localization::{text, Language, SourceText};
 use crate::model::*;
 use serde::{de::DeserializeOwned, Serialize};
 use std::{
-    collections::{HashSet, VecDeque},
+    collections::VecDeque,
     fs::{self, File, OpenOptions},
-    io::{BufReader, Write},
+    io::Write,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
+pub(crate) mod logs;
+use logs::query_logs;
+const RECENT_LIMIT: usize = 5000;
 const LOG_BYTES: u64 = 10 * 1024 * 1024;
 const LOG_FILES: usize = 5;
 const MESSAGE_LIMIT: usize = 1000;
@@ -23,7 +27,8 @@ pub struct Store {
     pub messages: Vec<Message>,
     pub preferences: Preferences,
     pub errors: [Option<String>; 4],
-    pub recent: VecDeque<LogRecord>,
+    recent: VecDeque<Arc<LogRecord>>,
+    rotation: u64,
     _lease: crate::app_data::Lease,
     blocked: [bool; 3],
 }
@@ -198,6 +203,7 @@ impl Store {
                 None,
             ],
             recent: VecDeque::new(),
+            rotation: 0,
             _lease: lease,
             blocked,
         };
@@ -219,7 +225,10 @@ impl Store {
             store.save(0, "plugins.json", &plugins)?;
             store.plugins = plugins;
         }
-        store.recent = query_logs(&store.root, &[], &LogFilter::default(), 5000).into();
+        store.recent = query_logs(&store.root, &[], &LogFilter::default(), RECENT_LIMIT)
+            .into_iter()
+            .map(Arc::new)
+            .collect();
         Ok(store)
     }
 
@@ -392,19 +401,21 @@ impl Store {
         } else {
             self.set_error(3, None);
         }
-        self.recent.push_back(record);
-        while self.recent.len() > 5000 {
+        self.recent.push_back(Arc::new(record));
+        while self.recent.len() > RECENT_LIMIT {
             self.recent.pop_front();
         }
     }
 
-    fn write_log(&self, record: &LogRecord) -> std::io::Result<()> {
+    fn write_log(&mut self, record: &LogRecord) -> std::io::Result<()> {
         let directory = self.root.join("logs");
         fs::create_dir_all(&directory)?;
         let path = directory.join("current.jsonl");
         let mut encoded = serde_json::to_vec(record)?;
         encoded.push(b'\n');
         if fs::metadata(&path).is_ok_and(|m| m.len() + encoded.len() as u64 > LOG_BYTES) {
+            // A failed rotation can already have changed the numbered files.
+            self.rotation += 1;
             let last = directory.join(format!("{}.jsonl", LOG_FILES - 1));
             if last.exists() {
                 fs::remove_file(last)?;
@@ -473,51 +484,6 @@ impl Store {
         self.set_error(index, result.as_ref().err().cloned());
         result.map_err(|source| source.render(self.language))
     }
-}
-
-pub fn query_logs(
-    root: &Path,
-    fallback: &[LogRecord],
-    filter: &LogFilter,
-    limit: usize,
-) -> Vec<LogRecord> {
-    let mut found = VecDeque::new();
-    let mut seen = HashSet::new();
-    let mut paths: Vec<_> = (1..LOG_FILES)
-        .rev()
-        .map(|i| root.join(format!("logs/{i}.jsonl")))
-        .collect();
-    paths.push(root.join("logs/current.jsonl"));
-    for path in paths {
-        let Ok(file) = File::open(path) else { continue };
-        let mut reader = BufReader::new(file);
-        loop {
-            let Ok(Some(bytes)) = crate::plugins::read_frame(&mut reader, 16 * 1024) else {
-                break;
-            };
-            let Ok(record) = serde_json::from_slice::<LogRecord>(&bytes) else {
-                continue;
-            };
-            if filter.matches(&record) {
-                seen.insert(record.id.clone());
-                found.push_back(record);
-                while found.len() > limit {
-                    found.pop_front();
-                }
-            }
-        }
-    }
-    for record in fallback {
-        if !seen.contains(&record.id) && filter.matches(record) {
-            found.push_back(record.clone());
-        }
-    }
-    let mut result: Vec<_> = found.into();
-    result.sort_by_key(|r| r.received_at);
-    if result.len() > limit {
-        result.drain(..result.len() - limit);
-    }
-    result
 }
 
 #[cfg(test)]
@@ -609,7 +575,7 @@ mod tests {
         active.push(b'\n');
         fs::write(root.join("logs/current.jsonl"), active).unwrap();
 
-        let found = query_logs(&root, &[before, fallback], &LogFilter::default(), 10);
+        let found = query_logs(&root, &[&before, &fallback], &LogFilter::default(), 10);
         assert_eq!(
             found
                 .iter()
@@ -643,7 +609,7 @@ mod tests {
                 .unwrap();
             file.set_len(LOG_BYTES).unwrap();
             drop(file);
-            let mut record = store.recent[0].clone();
+            let mut record = (*store.recent[0]).clone();
             record.id = index.to_string();
             record.message = "next".into();
             store.append_log(record);

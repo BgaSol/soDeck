@@ -1319,6 +1319,7 @@
   "storage.networkRevision": "Invalid network settings revision",
   "storage.truncated": "…[truncated]",
   "storage.logFailed": "Logs could not be saved. Recent entries are temporarily held in memory: {error}",
+  "storage.logsRotating": "Logs keep rotating. Try again.",
   "settings.store.fileLimit": "The component settings file exceeds 4 MiB",
   "settings.store.recovered": "Component settings were recovered from a backup. The damaged original file was preserved: {error}",
   "settings.store.unreadable": "Component settings could not be read. The original file was preserved: {error}",

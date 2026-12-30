@@ -917,9 +917,9 @@ async fn read_logs(
     filter: LogFilter,
 ) -> Result<Vec<LogRecord>, String> {
     let core = app.core.clone();
-    tauri::async_runtime::spawn_blocking(move || core.logs(&filter))
+    tauri::async_runtime::spawn_blocking(move || core.read_logs(&filter))
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?
 }
 #[tauri::command]
 fn read_messages(app: State<Application>) -> Vec<Message> {

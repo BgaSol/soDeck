@@ -986,11 +986,19 @@ impl AppCore {
     }
 
     pub fn logs(&self, filter: &LogFilter) -> Vec<LogRecord> {
-        let store = self.store.lock().unwrap();
-        let root = store.root.clone();
-        let fallback: Vec<_> = store.recent.iter().cloned().collect();
-        drop(store);
-        storage::query_logs(&root, &fallback, filter, 500)
+        // Diagnostics have no retry UI. Never report a mixed generation.
+        self.read_logs(filter)
+            .unwrap_or_else(|_| storage::logs::recent_only(&self.store, filter))
+    }
+
+    pub fn read_logs(&self, filter: &LogFilter) -> Result<Vec<LogRecord>, String> {
+        storage::logs::page(&self.store, filter).ok_or_else(|| {
+            self.text(
+                "storage.logsRotating",
+                &json!({}),
+                "日志正在连续轮转，请重试。",
+            )
+        })
     }
 
     pub fn messages(&self) -> Vec<Message> {

@@ -44,7 +44,7 @@ fn reference(root: &Path, fallback: &[LogRecord], f: &LogFilter, n: usize) -> Ve
     out
 }
 
-fn row(i: usize) -> LogRecord {
+pub(super) fn row(i: usize) -> LogRecord {
     LogRecord {
         id: format!("r{i}"),
         received_at: (i % 101) as u64,
@@ -64,7 +64,7 @@ fn row(i: usize) -> LogRecord {
 
 fn check(root: &Path, memory: &[LogRecord], filter: &LogFilter, limit: usize) {
     let expected = reference(root, memory, filter, limit);
-    let actual = query_logs(root, memory, filter, limit);
+    let actual = query_logs(root, &memory.iter().collect::<Vec<_>>(), filter, limit);
     assert_eq!(expected.len(), actual.len());
     for (a, b) in expected.iter().zip(actual) {
         assert_eq!(

@@ -1232,6 +1232,7 @@
   "storage.networkRevision": "网络设置修订号无效",
   "storage.truncated": "…[已截断]",
   "storage.logFailed": "日志保存失败，近期记录暂存于内存：{error}",
+  "storage.logsRotating": "日志正在连续轮转，请重试。",
   "settings.store.fileLimit": "组件设置文件超过 4 MiB",
   "settings.store.recovered": "组件设置已从备份恢复，损坏原文件保留：{error}",
   "settings.store.unreadable": "组件设置无法读取，原文件已保留：{error}",
