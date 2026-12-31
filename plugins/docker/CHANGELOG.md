@@ -6,6 +6,24 @@
 - 更新日志时间解析和 JSON 处理依赖。沿用已有的核心保存通道。
 - 使用核心 API 2.5，要求核心 2.20.0 或更高版本。更新插件后重启 SoDeck 生效。
 
+正式发布 [Docker 0.18.0](https://github.com/BgaSol/soDeck/releases/tag/plugin-docker-v0.18.0)。包来源为 [38c0958](https://github.com/BgaSol/soDeck/commit/38c0958ebbce6acc0cf3cd848599d1624b359218)。[原始打包运行](https://github.com/BgaSol/soDeck/actions/runs/52945464879)在 Windows x86_64 / ARM64、Linux x86_64 / ARM64 和 macOS ARM64 通过原生构建、架构与资源检查、包内程序启动、挂载、释放和退出验收。[同提交检查](https://github.com/BgaSol/soDeck/actions/runs/52945646525)通过五平台插件单测及相关业务回归。覆盖日志资源、进程和界面回归，以及 Linux 上实际 Docker Engine 的操作。长时内存、压力、五平台完整日志 WebView 及实体设备交互仍见[后续验收](../../docs/plans/docker-log-viewer.md)。
+
+草稿仅保留本版说明，五份程序归档保持原样。以 `--latest=false` 发布，仓库 Latest 保持核心 2.21.1。五份归档和更新清单已匿名下载并核对大小及 SHA-256。未另跑已安装包的远程组合或插件跨版本升级。源码检查重试见[核心记录](../../docs/releases/v2.21.1.md)。
+
+<details>
+<summary>五平台实包验收通过，公开附件校验结果</summary>
+
+| 目标或清单 | 字节数 | SHA-256 |
+| --- | ---: | --- |
+| [plugin-update.json](https://github.com/BgaSol/soDeck/releases/download/plugin-docker-v0.18.0/plugin-update.json) | 2118 | `f75a93970f75421d6016824699b3ebf4215ec496d55eeb5cc58fe90d3010e09f` |
+| [aarch64-apple-darwin](https://github.com/BgaSol/soDeck/releases/download/plugin-docker-v0.18.0/sodeck-docker_0.18.0_aarch64-apple-darwin.tar.gz) | 1467693 | `575f609e7a595ecf40904282c881cede0fd68d75534597ae0c1934b478173917` |
+| [aarch64-pc-windows-msvc](https://github.com/BgaSol/soDeck/releases/download/plugin-docker-v0.18.0/sodeck-docker_0.18.0_aarch64-pc-windows-msvc.zip) | 1544400 | `c03f40a33ce30ec96119c86dfe98babbe63323ae1cdcee3b2318d773b5002a9c` |
+| [aarch64-unknown-linux-gnu](https://github.com/BgaSol/soDeck/releases/download/plugin-docker-v0.18.0/sodeck-docker_0.18.0_aarch64-unknown-linux-gnu.tar.gz) | 1478527 | `71a79c43078290ff504e78b8e04647d8100ab2968e6be82a34643567bde9485d` |
+| [x86_64-pc-windows-msvc](https://github.com/BgaSol/soDeck/releases/download/plugin-docker-v0.18.0/sodeck-docker_0.18.0_x86_64-pc-windows-msvc.zip) | 1657554 | `cb6a9ff9b42fca444c70ec37d74054a0ddb29fce65cf743ac2a8dc939bb23cd9` |
+| [x86_64-unknown-linux-gnu](https://github.com/BgaSol/soDeck/releases/download/plugin-docker-v0.18.0/sodeck-docker_0.18.0_x86_64-unknown-linux-gnu.tar.gz) | 1622751 | `c138e5a5be3caa0c3ab19fb905c9ad23e4be21454987b2b26f220a917ca39631` |
+
+</details>
+
 # 0.17.0
 
 - 资源树和日志页按数据变化更新，隐藏期间暂停页面查询，返回后同步最新状态。资源树仍按设置刷新远端数据。

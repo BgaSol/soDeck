@@ -3,6 +3,24 @@
 - 更新系统状态插件的 JSON 处理库和文本菜单定位组件。采样设置和后台采集方式保持不变。
 - 使用核心 API 2.5，要求核心 2.20.0 或更高版本。更新插件后重启 SoDeck 生效。
 
+正式发布 [系统状态 0.10.1](https://github.com/BgaSol/soDeck/releases/tag/plugin-system-status-v0.10.1)。包来源为 [38c0958](https://github.com/BgaSol/soDeck/commit/38c0958ebbce6acc0cf3cd848599d1624b359218)。[原始打包运行](https://github.com/BgaSol/soDeck/actions/runs/52945498993)在 Windows x86_64 / ARM64、Linux x86_64 / ARM64 和 macOS ARM64 通过原生构建、架构与资源检查、包内程序启动、挂载、释放和退出验收。[同提交检查](https://github.com/BgaSol/soDeck/actions/runs/52945646525)通过五平台插件单测及相关业务回归。包含实际采样、后台更新和跨插件通信回归。
+
+草稿仅保留本版说明，五份程序归档保持原样。以 `--latest=false` 发布，仓库 Latest 保持核心 2.21.1。五份归档和更新清单已匿名下载并核对大小及 SHA-256。未另跑已安装包的远程组合或插件跨版本升级。源码检查重试见[核心记录](../../docs/releases/v2.21.1.md)。
+
+<details>
+<summary>五平台实包验收通过，公开附件校验结果</summary>
+
+| 目标或清单 | 字节数 | SHA-256 |
+| --- | ---: | --- |
+| [plugin-update.json](https://github.com/BgaSol/soDeck/releases/download/plugin-system-status-v0.10.1/plugin-update.json) | 1751 | `f52c98c83604402e1b59257e5f0bab207a0905137c68018e68dd07c520ec59a4` |
+| [aarch64-apple-darwin](https://github.com/BgaSol/soDeck/releases/download/plugin-system-status-v0.10.1/sodeck-system-status_0.10.1_aarch64-apple-darwin.tar.gz) | 930460 | `4cd9756d4c2de2c3b1e95d30029e621f1f5f2b4e8d6dc09c5fd147327f60434b` |
+| [aarch64-pc-windows-msvc](https://github.com/BgaSol/soDeck/releases/download/plugin-system-status-v0.10.1/sodeck-system-status_0.10.1_aarch64-pc-windows-msvc.zip) | 937540 | `95fa52d29a31b610e9c9d1c8936352f1678ea252419e724229362cdb82760fad` |
+| [aarch64-unknown-linux-gnu](https://github.com/BgaSol/soDeck/releases/download/plugin-system-status-v0.10.1/sodeck-system-status_0.10.1_aarch64-unknown-linux-gnu.tar.gz) | 943031 | `24b9a3602c8ed41e08dfd95bf628ddccbd2eb675e686f0296f6727d567bb4f17` |
+| [x86_64-pc-windows-msvc](https://github.com/BgaSol/soDeck/releases/download/plugin-system-status-v0.10.1/sodeck-system-status_0.10.1_x86_64-pc-windows-msvc.zip) | 1010253 | `d4f2e41ebd73726c69bf68cfacf1b625ec6873f6780eb35cc0166d6369572e15` |
+| [x86_64-unknown-linux-gnu](https://github.com/BgaSol/soDeck/releases/download/plugin-system-status-v0.10.1/sodeck-system-status_0.10.1_x86_64-unknown-linux-gnu.tar.gz) | 1043409 | `74dd5eb15501a6d06280949df99496fa3d7c8859d3f01b1577d6ec76a2c1da1d` |
+
+</details>
+
 # 0.10.0
 
 - 面板在采样结果变化后更新，隐藏时暂停页面查询和读数计时。后台采集仍按原设置进行，返回后显示最新读数。

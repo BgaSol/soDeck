@@ -1,6 +1,6 @@
 # Docker 容器日志后续验收
 
-工作区改版已实现，待插件独立发行。操作、限制和失败行为见[容器日志](../features/docker.md#容器日志)，版本归属见[Docker CHANGELOG](../../plugins/docker/CHANGELOG.md)。剩余工作集中于下列专项验证。
+工作区改版已随 Docker 0.18.0 独立发行。操作、限制和失败行为见[容器日志](../features/docker.md#容器日志)，版本归属见[Docker CHANGELOG](../../plugins/docker/CHANGELOG.md)。剩余工作集中于下列专项验证。
 
 2026-12-31 Windows x86_64 使用本机核心 2.20.1 与本轮 Docker 调试构建，程序 SHA-256 前 16 位分别为 `5749ef5dfb36762b`、`c2e9870112aa6c13`。隔离 SSH、Engine 24.0.9 与 WebView2 通过 10 轮自动刷新、60 秒固定阅读、查找、回到最新、20 轮重开关闭和进程退出。后续修正展开详情时测量宽度的时序，增加 Chromium 选中行仍可见的回归。该记录只覆盖本机短时场景。
 

@@ -3,6 +3,24 @@
 - 更新终端插件与核心交换消息时使用的 JSON 处理库和文本菜单定位组件。终端快捷键和会话恢复方式保持不变。
 - 使用核心 API 2.5，要求核心 2.20.0 或更高版本。更新插件后重启 SoDeck 生效。
 
+正式发布 [终端 0.15.1](https://github.com/BgaSol/soDeck/releases/tag/plugin-terminal-v0.15.1)。包来源为 [38c0958](https://github.com/BgaSol/soDeck/commit/38c0958ebbce6acc0cf3cd848599d1624b359218)。[原始打包运行](https://github.com/BgaSol/soDeck/actions/runs/52945486032)在 Windows x86_64 / ARM64、Linux x86_64 / ARM64 和 macOS ARM64 通过原生构建、架构与资源检查、包内程序启动、挂载、释放和退出验收。[同提交检查](https://github.com/BgaSol/soDeck/actions/runs/52945646525)通过五平台插件单测及相关业务回归。包含真实 PTY、Bash 与 Zsh 启动、终端输入和历史阅读回归。
+
+草稿仅保留本版说明，五份程序归档保持原样。以 `--latest=false` 发布，仓库 Latest 保持核心 2.21.1。五份归档和更新清单已匿名下载并核对大小及 SHA-256。未另跑已安装包的远程组合或插件跨版本升级。源码检查重试见[核心记录](../../docs/releases/v2.21.1.md)。
+
+<details>
+<summary>五平台实包验收通过，公开附件校验结果</summary>
+
+| 目标或清单 | 字节数 | SHA-256 |
+| --- | ---: | --- |
+| [plugin-update.json](https://github.com/BgaSol/soDeck/releases/download/plugin-terminal-v0.15.1/plugin-update.json) | 1717 | `285ff3b07678eb787bdb01293b68f34a8b827ef1de565a51bf454188835838f8` |
+| [aarch64-apple-darwin](https://github.com/BgaSol/soDeck/releases/download/plugin-terminal-v0.15.1/sodeck-terminal_0.15.1_aarch64-apple-darwin.tar.gz) | 1194472 | `e9b434b6dec6401f9c0c5668e91b72307f925e949a1d8e8ce14ff008cf6732bf` |
+| [aarch64-pc-windows-msvc](https://github.com/BgaSol/soDeck/releases/download/plugin-terminal-v0.15.1/sodeck-terminal_0.15.1_aarch64-pc-windows-msvc.zip) | 1194288 | `fb77b14479e324ec7036d988db94bd0ac3cfec9b5833501415a711e597abac9d` |
+| [aarch64-unknown-linux-gnu](https://github.com/BgaSol/soDeck/releases/download/plugin-terminal-v0.15.1/sodeck-terminal_0.15.1_aarch64-unknown-linux-gnu.tar.gz) | 1200805 | `028930809b0fc33e0cf234ddb2d191ebc7345457373c3f059c0a82de097346d4` |
+| [x86_64-pc-windows-msvc](https://github.com/BgaSol/soDeck/releases/download/plugin-terminal-v0.15.1/sodeck-terminal_0.15.1_x86_64-pc-windows-msvc.zip) | 1231703 | `d15565320e511cd16d327de7a7dc020d0fa67461fd6460467cc4e319f2823dc8` |
+| [x86_64-unknown-linux-gnu](https://github.com/BgaSol/soDeck/releases/download/plugin-terminal-v0.15.1/sodeck-terminal_0.15.1_x86_64-unknown-linux-gnu.tar.gz) | 1272861 | `51bc5320bd809acf9bc2a9f785d2331976c35a6105f697a9c9c40339b9e8f76c` |
+
+</details>
+
 # 0.15.0
 
 - 搜索高亮和历史预览按需更新，静止时停止重复查询。取消移窗后继续保存最新输出和阅读位置。

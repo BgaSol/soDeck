@@ -3,6 +3,24 @@
 - 更新 MCP 服务端、异步运行时、工具参数校验和 JSON 处理依赖。已有工具名称、参数和服务设置保持不变。
 - 使用核心 API 2.5，要求核心 2.20.0 或更高版本。更新插件后重启 SoDeck 生效。
 
+正式发布 [Agent MCP 0.18.1](https://github.com/BgaSol/soDeck/releases/tag/plugin-mcp-v0.18.1)。包来源为 [38c0958](https://github.com/BgaSol/soDeck/commit/38c0958ebbce6acc0cf3cd848599d1624b359218)。[原始打包运行](https://github.com/BgaSol/soDeck/actions/runs/52945478628)在 Windows x86_64 / ARM64、Linux x86_64 / ARM64 和 macOS ARM64 通过原生构建、架构与资源检查、包内程序启动、挂载、释放和退出验收。[同提交检查](https://github.com/BgaSol/soDeck/actions/runs/52945646525)通过五平台插件单测及相关业务回归。包含远程业务、进程及界面回归。
+
+草稿仅保留本版说明，五份程序归档保持原样。以 `--latest=false` 发布，仓库 Latest 保持核心 2.21.1。五份归档和更新清单已匿名下载并核对大小及 SHA-256。未另跑已安装包的远程组合或插件跨版本升级。源码检查重试见[核心记录](../../docs/releases/v2.21.1.md)。
+
+<details>
+<summary>五平台实包验收通过，公开附件校验结果</summary>
+
+| 目标或清单 | 字节数 | SHA-256 |
+| --- | ---: | --- |
+| [plugin-update.json](https://github.com/BgaSol/soDeck/releases/download/plugin-mcp-v0.18.1/plugin-update.json) | 1658 | `df8245727e16e4e9c8b1731dc3da5715ca3c62420b3e4766e49e42027d9e7221` |
+| [aarch64-apple-darwin](https://github.com/BgaSol/soDeck/releases/download/plugin-mcp-v0.18.1/sodeck-mcp_0.18.1_aarch64-apple-darwin.tar.gz) | 4541402 | `94683ab8f2a6d0f075a9d3880893f2e54c3ac08a31d0a0133e94a2d767041313` |
+| [aarch64-pc-windows-msvc](https://github.com/BgaSol/soDeck/releases/download/plugin-mcp-v0.18.1/sodeck-mcp_0.18.1_aarch64-pc-windows-msvc.zip) | 4687408 | `fb19b48e4146456fcb216b3ba8a9123cd8157698e199dd8e01b5417a83721d1b` |
+| [aarch64-unknown-linux-gnu](https://github.com/BgaSol/soDeck/releases/download/plugin-mcp-v0.18.1/sodeck-mcp_0.18.1_aarch64-unknown-linux-gnu.tar.gz) | 4624335 | `1ae7e26ef940b610632bd04d08df01ef1a7bc674d09e35bf09f56448a64d3346` |
+| [x86_64-pc-windows-msvc](https://github.com/BgaSol/soDeck/releases/download/plugin-mcp-v0.18.1/sodeck-mcp_0.18.1_x86_64-pc-windows-msvc.zip) | 5081259 | `9c44fe1bbe7e57025e74da9a98a10f7c42909f8d15110830dc081b5349660a5e` |
+| [x86_64-unknown-linux-gnu](https://github.com/BgaSol/soDeck/releases/download/plugin-mcp-v0.18.1/sodeck-mcp_0.18.1_x86_64-unknown-linux-gnu.tar.gz) | 5082378 | `9742d84fc10d1bac937039f448487b4e173aecf2ad07129e0e08a813d224497b` |
+
+</details>
+
 # 0.18.0
 
 - 在侧栏底部展开“本地证据”，点击“统计大小”即可查看所有服务器历次运行留下的文件总大小、文件数和统计时间。可以直接打开证据目录。

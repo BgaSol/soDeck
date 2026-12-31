@@ -3,6 +3,24 @@
 - 更新隧道插件的 JSON 处理库和文本菜单定位组件。已有隧道规则和监听设置继续沿用。
 - 使用核心 API 2.5，要求核心 2.20.0 或更高版本。更新插件后重启 SoDeck 生效。
 
+正式发布 [网络隧道 0.12.1](https://github.com/BgaSol/soDeck/releases/tag/plugin-network-proxy-v0.12.1)。包来源为 [38c0958](https://github.com/BgaSol/soDeck/commit/38c0958ebbce6acc0cf3cd848599d1624b359218)。[原始打包运行](https://github.com/BgaSol/soDeck/actions/runs/52945491405)在 Windows x86_64 / ARM64、Linux x86_64 / ARM64 和 macOS ARM64 通过原生构建、架构与资源检查、包内程序启动、挂载、释放和退出验收。macOS ARM64 首次未分配到托管机器，已在原运行中重试打包及后续任务。[同提交检查](https://github.com/BgaSol/soDeck/actions/runs/52945646525)通过五平台插件单测及相关业务回归。包含 Linux 两架构的独立 SOCKS 服务和 curl 回归。未运行弱网 netem 专项。
+
+草稿仅保留本版说明，五份程序归档保持原样。以 `--latest=false` 发布，仓库 Latest 保持核心 2.21.1。五份归档和更新清单已匿名下载并核对大小及 SHA-256。未另跑已安装包的远程组合或插件跨版本升级。源码检查重试见[核心记录](../../docs/releases/v2.21.1.md)。
+
+<details>
+<summary>五平台实包验收通过，公开附件校验结果</summary>
+
+| 目标或清单 | 字节数 | SHA-256 |
+| --- | ---: | --- |
+| [plugin-update.json](https://github.com/BgaSol/soDeck/releases/download/plugin-network-proxy-v0.12.1/plugin-update.json) | 1745 | `eb0364a0613f5721569a9cbdd69d84367a0fa1ca73b0c76928a0659e0b8cdf62` |
+| [aarch64-apple-darwin](https://github.com/BgaSol/soDeck/releases/download/plugin-network-proxy-v0.12.1/sodeck-network-proxy_0.12.1_aarch64-apple-darwin.tar.gz) | 816489 | `b52e2848cc31f91d5d5b6f91496f9a34095ff1e65ab3e1bba4172fbcf7da5d0e` |
+| [aarch64-pc-windows-msvc](https://github.com/BgaSol/soDeck/releases/download/plugin-network-proxy-v0.12.1/sodeck-network-proxy_0.12.1_aarch64-pc-windows-msvc.zip) | 826429 | `2d7c5fa767e220fb2f7a7f134d07991e07b22f95f57fcaece6f285b5d16715e0` |
+| [aarch64-unknown-linux-gnu](https://github.com/BgaSol/soDeck/releases/download/plugin-network-proxy-v0.12.1/sodeck-network-proxy_0.12.1_aarch64-unknown-linux-gnu.tar.gz) | 820382 | `2d5ecc5e2a9d94c802c24a8f7886b318c2f3491672d58f851c777453b9a10893` |
+| [x86_64-pc-windows-msvc](https://github.com/BgaSol/soDeck/releases/download/plugin-network-proxy-v0.12.1/sodeck-network-proxy_0.12.1_x86_64-pc-windows-msvc.zip) | 884553 | `b0ca3e6163a90e982aa735afd51c5fd550f6459e044062c5b011bfa0554d854b` |
+| [x86_64-unknown-linux-gnu](https://github.com/BgaSol/soDeck/releases/download/plugin-network-proxy-v0.12.1/sodeck-network-proxy_0.12.1_x86_64-unknown-linux-gnu.tar.gz) | 919411 | `8d2ee0e26385f4c58a51d91e5f6c8429a6fea70728146483e1dbaadeaa53181e` |
+
+</details>
+
 # 0.12.0
 
 - 管理页在隧道启停和检查结果变化后更新，合并连续流量变化。隐藏时暂停页面查询，运行中的隧道继续接收连接。

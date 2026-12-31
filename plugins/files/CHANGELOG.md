@@ -3,6 +3,24 @@
 - 更新文件插件的 JSON 处理库、文本菜单定位组件和编辑器构建工具。文件读写和草稿保存方式保持不变。
 - 使用核心 API 2.5，要求核心 2.20.0 或更高版本。更新插件后重启 SoDeck 生效。
 
+正式发布 [文件 0.17.2](https://github.com/BgaSol/soDeck/releases/tag/plugin-files-v0.17.2)。包来源为 [38c0958](https://github.com/BgaSol/soDeck/commit/38c0958ebbce6acc0cf3cd848599d1624b359218)。[原始打包运行](https://github.com/BgaSol/soDeck/actions/runs/52945470307)在 Windows x86_64 / ARM64、Linux x86_64 / ARM64 和 macOS ARM64 通过原生构建、架构与资源检查、包内程序启动、挂载、释放和退出验收。macOS ARM64 首次未分配到托管机器，已在原运行中重试实包验收及后续任务。[同提交检查](https://github.com/BgaSol/soDeck/actions/runs/52945646525)通过五平台插件单测及相关业务回归。包含实际 SFTP 读写和编辑器界面回归。
+
+草稿仅保留本版说明，五份程序归档保持原样。以 `--latest=false` 发布，仓库 Latest 保持核心 2.21.1。五份归档和更新清单已匿名下载并核对大小及 SHA-256。未另跑已安装包的远程组合或插件跨版本升级。源码检查重试见[核心记录](../../docs/releases/v2.21.1.md)。
+
+<details>
+<summary>五平台实包验收通过，公开附件校验结果</summary>
+
+| 目标或清单 | 字节数 | SHA-256 |
+| --- | ---: | --- |
+| [plugin-update.json](https://github.com/BgaSol/soDeck/releases/download/plugin-files-v0.17.2/plugin-update.json) | 1675 | `8af58cd069327c08c1e16e0b1ede63e3095a996d1ff62261509ae57c312f4a3d` |
+| [aarch64-apple-darwin](https://github.com/BgaSol/soDeck/releases/download/plugin-files-v0.17.2/sodeck-files_0.17.2_aarch64-apple-darwin.tar.gz) | 2314679 | `fc8b9703cb43c07b4f2aa877220ab9c474b7a4b0c3bfd60c25e49222bf88230a` |
+| [aarch64-pc-windows-msvc](https://github.com/BgaSol/soDeck/releases/download/plugin-files-v0.17.2/sodeck-files_0.17.2_aarch64-pc-windows-msvc.zip) | 2350780 | `1fcb19048c057c9d33fb6fc53755a705f315582f284b1869e6ae2eaf9fb8c874` |
+| [aarch64-unknown-linux-gnu](https://github.com/BgaSol/soDeck/releases/download/plugin-files-v0.17.2/sodeck-files_0.17.2_aarch64-unknown-linux-gnu.tar.gz) | 2325205 | `3faefaa99951a221ee709fc0249b660d58142a9b132afc94050025252b561992` |
+| [x86_64-pc-windows-msvc](https://github.com/BgaSol/soDeck/releases/download/plugin-files-v0.17.2/sodeck-files_0.17.2_x86_64-pc-windows-msvc.zip) | 2423644 | `92895a5fbc6684b4de77b7903cfa785e8b44258b738b54afb1ba4d8785ff9dd2` |
+| [x86_64-unknown-linux-gnu](https://github.com/BgaSol/soDeck/releases/download/plugin-files-v0.17.2/sodeck-files_0.17.2_x86_64-unknown-linux-gnu.tar.gz) | 2425989 | `8e5c2dc5934e65d7a77f8602775dce7f4632c49854c1f278d7e671460296e7ed` |
+
+</details>
+
 # 0.17.1
 
 - 编辑器开始保存时遇到错误，会先核对原请求。保存被确认拒绝后，页面保留草稿、显示原因并解除等待。已接纳的保存继续跟踪原任务，避免重复写入。
