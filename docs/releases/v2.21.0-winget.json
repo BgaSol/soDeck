@@ -1,0 +1,230 @@
+{
+  "component": "core",
+  "version": "2.21.0",
+  "source": "cdcd8fc2ca8be13cc4798bbc90f43bb16a6f0e45",
+  "run": {
+    "id": 52914254998,
+    "url": "https://github.com/BgaSol/soDeck/actions/runs/52914254998",
+    "conclusion": "success"
+  },
+  "selection": {
+    "packageId": "BgaSol.SoDeck",
+    "tag": "v2.21.0",
+    "version": "2.21.0",
+    "source": "cdcd8fc2ca8be13cc4798bbc90f43bb16a6f0e45",
+    "releaseId": 504985086,
+    "releaseUrl": "https://github.com/BgaSol/soDeck/releases/tag/v2.21.0",
+    "packageRun": {
+      "id": 52911956483,
+      "url": "https://github.com/BgaSol/soDeck/actions/runs/52911956483"
+    },
+    "manifestVersion": "1.28.0",
+    "installers": [
+      {
+        "architecture": "x64",
+        "target": "x86_64-pc-windows-msvc",
+        "id": 976331646,
+        "name": "SoDeck_2.21.0_x64-setup.exe",
+        "size": 8992755,
+        "sha256": "1c42d787e39dd03345b6713286df7524d97eeac760b7ada1114663e1168d82c7",
+        "url": "https://github.com/BgaSol/soDeck/releases/download/v2.21.0/SoDeck_2.21.0_x64-setup.exe"
+      },
+      {
+        "architecture": "arm64",
+        "target": "aarch64-pc-windows-msvc",
+        "id": 976330663,
+        "name": "SoDeck_2.21.0_arm64-setup.exe",
+        "size": 7849142,
+        "sha256": "a625e63fae79049cd0c7899db1fdf5bdbf3b21a201d548d7507238f1b10c318c",
+        "url": "https://github.com/BgaSol/soDeck/releases/download/v2.21.0/SoDeck_2.21.0_arm64-setup.exe"
+      }
+    ]
+  },
+  "selectionSha256": "15f671a85afc6b6dcab7859a6a73e019053c4ab4aff2b140736c6d1cdda28552",
+  "baseline": {
+    "packageId": "BgaSol.SoDeck",
+    "tag": "v2.20.1",
+    "version": "2.20.1",
+    "source": "c7e1cfdcbf792da84657ee6346aca617320604d8",
+    "releaseId": 497331418,
+    "releaseUrl": "https://github.com/BgaSol/soDeck/releases/tag/v2.20.1",
+    "packageRun": {
+      "id": 51785163455,
+      "url": "https://github.com/BgaSol/soDeck/actions/runs/51785163455"
+    },
+    "manifestVersion": "1.28.0",
+    "installers": [
+      {
+        "architecture": "x64",
+        "target": "x86_64-pc-windows-msvc",
+        "id": 940668505,
+        "name": "SoDeck_2.20.1_x64-setup.exe",
+        "size": 8996013,
+        "sha256": "5a2ae1adfeb53771355d00f57e9b612a9ee6304fc94e00c2f3b191343afd7a2c",
+        "url": "https://github.com/BgaSol/soDeck/releases/download/v2.20.1/SoDeck_2.20.1_x64-setup.exe"
+      },
+      {
+        "architecture": "arm64",
+        "target": "aarch64-pc-windows-msvc",
+        "id": 940667051,
+        "name": "SoDeck_2.20.1_arm64-setup.exe",
+        "size": 7829076,
+        "sha256": "d7e508ba31e2f7cebe83598bc19f71370cd853ec191f5544fa49e94eba1420c1",
+        "url": "https://github.com/BgaSol/soDeck/releases/download/v2.20.1/SoDeck_2.20.1_arm64-setup.exe"
+      }
+    ]
+  },
+  "baselineSelectionSha256": "3a6ae94f3afc505ba52e4b2dc89fb45c2fb81a5178741f2621a01e0ea21f53ae",
+  "reports": [
+    {
+      "architecture": "x64",
+      "target": "x86_64-pc-windows-msvc",
+      "version": "2.21.0",
+      "source": "cdcd8fc2ca8be13cc4798bbc90f43bb16a6f0e45",
+      "baselineTag": "v2.20.1",
+      "baselineSelectionSha256": "3a6ae94f3afc505ba52e4b2dc89fb45c2fb81a5178741f2621a01e0ea21f53ae",
+      "selectionSha256": "15f671a85afc6b6dcab7859a6a73e019053c4ab4aff2b140736c6d1cdda28552",
+      "toolCommit": "cdcd8fc2ca8be13cc4798bbc90f43bb16a6f0e45",
+      "passed": true,
+      "scopes": [
+        {
+          "scope": "user",
+          "freshInstall": true,
+          "smoke": true,
+          "manualInstallUpgrade": true,
+          "wingetInstallUpgrade": true,
+          "reinstall": true,
+          "uninstall": true,
+          "dataPreserved": true,
+          "autostartPreserved": true
+        },
+        {
+          "scope": "machine",
+          "freshInstall": true,
+          "smoke": true,
+          "manualInstallUpgrade": true,
+          "wingetInstallUpgrade": true,
+          "reinstall": true,
+          "uninstall": true,
+          "dataPreserved": true,
+          "autostartPreserved": true
+        }
+      ],
+      "defaultInstall": true,
+      "defaultScope": "user",
+      "localManifestSystemConfirmation": "The isolated local-manifest harness unblocks only the exact Release SHA-256 cache EXE; this does not verify source-install reputation or absence of OS prompts."
+    },
+    {
+      "architecture": "arm64",
+      "target": "aarch64-pc-windows-msvc",
+      "version": "2.21.0",
+      "source": "cdcd8fc2ca8be13cc4798bbc90f43bb16a6f0e45",
+      "baselineTag": "v2.20.1",
+      "baselineSelectionSha256": "3a6ae94f3afc505ba52e4b2dc89fb45c2fb81a5178741f2621a01e0ea21f53ae",
+      "selectionSha256": "15f671a85afc6b6dcab7859a6a73e019053c4ab4aff2b140736c6d1cdda28552",
+      "toolCommit": "cdcd8fc2ca8be13cc4798bbc90f43bb16a6f0e45",
+      "passed": true,
+      "scopes": [
+        {
+          "scope": "user",
+          "freshInstall": true,
+          "smoke": true,
+          "manualInstallUpgrade": true,
+          "wingetInstallUpgrade": true,
+          "reinstall": true,
+          "uninstall": true,
+          "dataPreserved": true,
+          "autostartPreserved": true
+        },
+        {
+          "scope": "machine",
+          "freshInstall": true,
+          "smoke": true,
+          "manualInstallUpgrade": true,
+          "wingetInstallUpgrade": true,
+          "reinstall": true,
+          "uninstall": true,
+          "dataPreserved": true,
+          "autostartPreserved": true
+        }
+      ],
+      "defaultInstall": true,
+      "defaultScope": "user",
+      "localManifestSystemConfirmation": "The isolated local-manifest harness unblocks only the exact Release SHA-256 cache EXE; this does not verify source-install reputation or absence of OS prompts."
+    }
+  ],
+  "upstream": {
+    "updatedAt": "2026-12-31T06:24:03.525Z",
+    "pullRequest": "https://github.com/microsoft/winget-pkgs/pull/496036",
+    "number": 496036,
+    "originalCreatedAt": "2026-12-03T10:49:45Z",
+    "previousVersion": "2.19.0",
+    "version": "2.21.0",
+    "previousHead": "0a4340b5801c38d2a3c92704ae85a7668696a46e",
+    "head": "8a2092280a9fd785a1619ee9506cfc1deab9fba8",
+    "branch": "BgaSol.SoDeck-2.15.1-331544a7-1513-4fc6-84e7-cf06b70cfb01",
+    "verificationRun": 52914254998,
+    "packageRun": {
+      "id": 52911956483,
+      "url": "https://github.com/BgaSol/soDeck/actions/runs/52911956483"
+    },
+    "release": "https://github.com/BgaSol/soDeck/releases/tag/v2.21.0",
+    "mode": "Updated the existing fork branch with a fast-forward commit; no new upstream PR and no force push",
+    "checkedAt": "2026-12-31T06:25:55.209Z",
+    "state": "open",
+    "merged": false,
+    "manifestFilesVerified": true,
+    "files": [
+      {
+        "filename": "manifests/b/BgaSol/SoDeck/2.21.0/BgaSol.SoDeck.installer.yaml",
+        "sha": "5181ae30afd9f16cc55e22704103107324462f66",
+        "status": "added"
+      },
+      {
+        "filename": "manifests/b/BgaSol/SoDeck/2.21.0/BgaSol.SoDeck.locale.en-US.yaml",
+        "sha": "96d3cd9616abeb640f7dcbca033c95fdf58e0e1f",
+        "status": "added"
+      },
+      {
+        "filename": "manifests/b/BgaSol/SoDeck/2.21.0/BgaSol.SoDeck.locale.zh-CN.yaml",
+        "sha": "1a8b53d48d1a695ac64389ddcba118a73a972883",
+        "status": "added"
+      },
+      {
+        "filename": "manifests/b/BgaSol/SoDeck/2.21.0/BgaSol.SoDeck.yaml",
+        "sha": "63ff19d70e75b7400dab0c3f41fe278f32613d76",
+        "status": "added"
+      }
+    ],
+    "checks": [
+      {
+        "name": "license/cla",
+        "status": "completed",
+        "conclusion": "success"
+      }
+    ]
+  },
+  "refreshVerification": {
+    "checkedAt": "2026-12-31T06:23:26.388Z",
+    "passed": true,
+    "run": 52914254998,
+    "localManifestValidation": true,
+    "anonymousDownloadsMatched": true,
+    "nativeReportsBound": true,
+    "manifestFiles": [
+      "BgaSol.SoDeck.yaml",
+      "BgaSol.SoDeck.installer.yaml",
+      "BgaSol.SoDeck.locale.en-US.yaml",
+      "BgaSol.SoDeck.locale.zh-CN.yaml"
+    ],
+    "wingetVersion": "v1.30.320",
+    "nativeTestsRerun": false,
+    "automaticSubmissionEnabled": false
+  },
+  "limitations": [
+    "Local-manifest tests do not prove discovery, installation or upgrade from the community default source.",
+    "The release-event submit job was skipped; the existing initial PR was subsequently updated to 2.21.0. Upstream validation and acceptance remain pending.",
+    "Native installation reports were reused for these exact unchanged candidate and baseline packages, not rerun during the PR refresh.",
+    "The isolated helper unblocks only exact-SHA WinGet cache files; it does not disable SmartScreen or establish source reputation."
+  ]
+}
