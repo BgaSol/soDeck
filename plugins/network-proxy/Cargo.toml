@@ -7,7 +7,7 @@ publish = false
 
 [dependencies]
 sodeck-plugin-client = { path = "../../crates/plugin-client" }
-serde_json = "=1.0.154"
+serde_json = "=1.0.157"
 socker = "=1.0.0"
 tempfile = "=3.27.0"
 
