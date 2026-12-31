@@ -79,7 +79,7 @@ time = { version = "=0.3.55", default-features = false, features = ["formatting"
 libc = "=0.2.191"
 
 [dev-dependencies]
-ssh-encoding = { version = "=0.3.0", features = ["alloc"] }
+ssh-encoding = { version = "=0.4.3", features = ["alloc"] }
 rand = "=0.10.4"
 fast-socks5 = "=1.0.0"
 
