@@ -3,6 +3,10 @@
 - 编辑器开始保存时遇到错误，会先核对原请求。保存被确认拒绝后，页面保留草稿、显示原因并解除等待。已接纳的保存继续跟踪原任务，避免重复写入。
 - 建议配合核心 2.21.0 使用。旧核心无法确认请求未被接纳时，页面保留原请求，可选择“取消”处理。更新插件后重启 SoDeck 生效。
 
+2026-12-31 正式发布 [文件插件 0.17.1](https://github.com/BgaSol/soDeck/releases/tag/plugin-files-v0.17.1)。包来源为 [cdcd8fc](https://github.com/BgaSol/soDeck/commit/cdcd8fc2ca8be13cc4798bbc90f43bb16a6f0e45)。[原始打包运行](https://github.com/BgaSol/soDeck/actions/runs/52911962314)在 Windows x86_64 / ARM64、Linux x86_64 / ARM64、macOS ARM64 首次通过原生构建与包内程序启动、资源、挂载、释放及退出验收。[同提交源码检查](https://github.com/BgaSol/soDeck/actions/runs/52911949848)通过五平台文件插件单测、Linux SFTP、编辑器类型及页面回归。未另跑已安装包的远程组合、Windows 深度编辑器或跨版本插件升级专项。
+
+沿用验收过的草稿附件，以 `--latest=false` 发布。五份归档和 [plugin-update.json](https://github.com/BgaSol/soDeck/releases/download/plugin-files-v0.17.1/plugin-update.json) 均已匿名下载，大小和 SHA-256 核对通过。仓库 Latest 保持核心 2.21.0。
+
 # 0.17.0
 
 - 传输面板按任务变化更新，空闲时停止重复查询。隐藏面板不影响后台传输，返回后核对最新进度和冲突。

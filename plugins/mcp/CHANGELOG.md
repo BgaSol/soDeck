@@ -4,6 +4,10 @@
 - 只在点击时统计，不自动清理文件。遇到无法读取的条目、链接或达到统计上限时，会提示结果不完整。
 - 沿用核心 API 2.5，要求核心 2.20.0 或更高版本。更新插件后重启 SoDeck 生效。
 
+2026-12-31 正式发布 [Agent MCP 0.18.0](https://github.com/BgaSol/soDeck/releases/tag/plugin-mcp-v0.18.0)。包来源为 [cdcd8fc](https://github.com/BgaSol/soDeck/commit/cdcd8fc2ca8be13cc4798bbc90f43bb16a6f0e45)。[原始打包运行](https://github.com/BgaSol/soDeck/actions/runs/52911968928)在 Windows x86_64 / ARM64、Linux x86_64 / ARM64、macOS ARM64 首次通过原生构建与包内程序启动、挂载、HTTP、查询、连接、释放及退出验收。[同提交源码检查](https://github.com/BgaSol/soDeck/actions/runs/52911949848)通过五平台 MCP 单测、Linux 远程业务、进程和界面回归。未另跑跨版本插件升级或用户真实证据目录专项。
+
+沿用验收过的草稿附件，以 `--latest=false` 发布。五份归档和 [plugin-update.json](https://github.com/BgaSol/soDeck/releases/download/plugin-mcp-v0.18.0/plugin-update.json) 均已匿名下载，大小和 SHA-256 核对通过。仓库 Latest 保持核心 2.21.0。
+
 # 0.17.0
 
 - 侧栏按目标、任务和服务变化更新，合并连续进度。切走时暂停页面查询和计时，返回后同步最新状态。
