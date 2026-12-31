@@ -9,11 +9,11 @@ publish = false
 sodeck-plugin-client = { path = "../../crates/plugin-client" }
 serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.157"
-tokio = { version = "=1.54.1", features = ["rt-multi-thread", "macros", "net", "sync", "time"] }
+tokio = { version = "=1.55.1", features = ["rt-multi-thread", "macros", "net", "sync", "time"] }
 tokio-util = { version = "=0.7.20", features = ["rt"] }
-rmcp = { version = "=3.12.0", default-features = false, features = ["server", "transport-streamable-http-server"] }
+rmcp = { version = "=3.17.0", default-features = false, features = ["server", "transport-streamable-http-server"] }
 axum = { version = "=0.8.9", default-features = false, features = ["http1", "tokio"] }
-rand = "=0.10.4"
+rand = "=0.10.5"
 schemars = "=1.2.3"
 jsonschema = { version = "=0.68.0", default-features = false }
 tempfile = "=3.27.0"
