@@ -5,12 +5,31 @@ const status=()=>fixture.read({op:'status'}),settled=()=>until(status,s=>s.ready
 const rows=async()=>{const state=await status(),rows=[];while(rows.length<state.total){const page=await fixture.read({op:'window',revision:state.revision,start:rows.length,count:200});assert(Buffer.byteLength(JSON.stringify(page))<24*1024);rows.push(...page.rows);if(!page.rows.length)throw Error('Empty projection page');}return rows;};
 try{
   await intent('logs.open',{range:{kind:'latest'}});let state=await until(status,s=>s.windowTotal===1000&&!s.active);assert.equal(state.error,null);assert(Date.parse(state.last)<fixture.engineNow-2*86400000,'latest tail includes sparse old output');assert(fixture.calls.some(c=>c.method==='session.process.start'&&JSON.parse(c.command).includes('--follow')));
+  const latest=state;
+  const range={kind:'custom',from:Math.floor(fixture.origin/1000)-1,to:Math.floor(fixture.origin/1000)+99};
+  await intent('logs.search',{range,conditions:{query:'historic-needle'}});
+  state=await settled();
+  assert.equal(state.coverage.state,'complete');
+  assert.equal(state.hasPrevious,true);
+  await fixture.event({action:'logs.previous'});
+  state=await settled();
+  for(const key of ['mode','selection','coverage','conditions','windowTotal','first','last'])
+    assert.deepEqual(state[key],latest[key],'previous restores '+key);
+  assert.equal(state.hasPrevious,false);
+  await assert.rejects(fixture.event({action:'logs.export.begin',revision:latest.revision,header:'expired'}));
+  const frozenPrevious=await fixture.event({action:'logs.export.begin',revision:state.revision,header:'previous'});
+  const header=Buffer.from((await fixture.read({op:'export',token:frozenPrevious.token,offset:0})).dataBase64,'base64').toString().split('\n\n')[0];
+  assert(header.includes(latest.selection.to)&&!header.includes('historic-needle'));
+  await fixture.event({action:'logs.export.end',token:frozenPrevious.token});
+  await fixture.event({action:'logs.latest'});
+  state=await until(status,s=>s.receiving&&s.following&&!s.active);
   fixture.observe=true;await until(status,s=>s.error?.includes('fixture transient observation failure'));await until(status,s=>s.error===null&&s.receiving);
   await fixture.event({action:'logs.hold',revision:state.revision});await new Promise(r=>setTimeout(r,150));fixture.append('INFO incoming',10010);state=await until(status,s=>s.newCount===10010,15000);assert.equal(state.windowTotal,1000);assert.equal((await rows()).at(-1).text.includes('2999'),true);
   await fixture.event({action:'logs.latest'});await until(status,s=>s.following&&s.windowTotal===10000);state=await status();await fixture.event({action:'logs.hold',revision:state.revision});await until(status,s=>!s.following);
   // Start a new historical tail to verify actual-boundary backfill and source times.
   await intent('logs.open',{range:{kind:'custom',from:Math.floor(fixture.origin/1000)-1,to:Math.floor((fixture.origin+3000000)/1000)+1}});await settled();const before=(await rows())[0];await intent('logs.earlier');state=await settled();assert.equal(state.error,null);assert.equal(state.windowTotal,2000);assert((await rows()).some(r=>r.id===before.id),'same boundary records retain their local identity');
-  fixture.fail=true;await intent('logs.open',{range:{kind:'recent',seconds:3600}});state=await settled();assert(state.error);assert.equal(state.windowTotal,2000,'failed replacement keeps old reading');
+  const original=state;
+  fixture.fail=true;await intent('logs.open',{range:{kind:'recent',seconds:3600}});state=await settled();assert(state.error);assert.equal(state.windowTotal,2000,'failed replacement keeps old reading');assert.deepEqual(state.selection,original.selection);assert.deepEqual(state.coverage,original.coverage);
   await fixture.event({action:'logs.query',conditions:{query:'historic-needle',levels:[],sources:[],only:true}});await until(status,s=>s.matches===0);
   await intent('logs.search',{range:{kind:'custom',from:Math.floor(fixture.origin/1000)-1,to:Math.floor((fixture.origin+3000000)/1000)+1},conditions:{query:'historic-needle',levels:[],sources:[],only:true}});state=await settled();assert.equal(state.error,null);assert.equal(state.coverage.state,'complete');assert.equal(state.matches,1);assert((await rows()).some(r=>r.text.includes('historic-needle')));assert(state.windowTotal<=21);
   const frozen=await fixture.event({action:'logs.export.begin',header:'test',context:true});let offset=0,blocks=[];do{const page=await fixture.read({op:'export',token:frozen.token,offset});blocks.push(Buffer.from(page.dataBase64,'base64'));assert(page.nextOffset>offset);offset=page.nextOffset;}while(offset<frozen.length);assert(Buffer.concat(blocks).toString().includes('historic-needle'));await fixture.event({action:'logs.export.end',token:frozen.token});

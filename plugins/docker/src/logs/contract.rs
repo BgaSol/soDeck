@@ -23,6 +23,29 @@ pub struct Conditions {
     pub only: bool,
 }
 impl Conditions {
+    pub fn normalize(&mut self, tty: bool) {
+        if self.query.is_empty() {
+            self.only = false;
+        }
+        if tty {
+            self.sources.clear();
+        }
+    }
+    pub fn same_search(&self, other: &Self) -> bool {
+        self.query == other.query && self.levels == other.levels && self.sources == other.sources
+    }
+    pub fn allows(&self, row: &super::records::Draft) -> bool {
+        let level = if row.level.is_empty() {
+            "unknown"
+        } else {
+            &row.level
+        };
+        (self.levels.is_empty() || self.levels.iter().any(|l| l == level))
+            && (self.sources.is_empty() || self.sources.iter().any(|s| s == row.source))
+    }
+    pub fn hit(&self, row: &super::records::Draft, folded: &str) -> bool {
+        !folded.is_empty() && self.allows(row) && row.text.to_lowercase().contains(folded)
+    }
     pub fn validate(
         &self,
         language: sodeck_plugin_client::protocol::localization::Language,
@@ -119,6 +142,8 @@ pub enum Command {
     #[serde(rename = "logs.export.begin")]
     ExportBegin {
         #[serde(default)]
+        revision: Option<String>,
+        #[serde(default)]
         record: Option<String>,
         #[serde(default)]
         context: bool,
@@ -150,6 +175,8 @@ pub enum Read {
     },
     Navigate {
         #[serde(default)]
+        kind: NavigationKind,
+        #[serde(default)]
         record: Option<String>,
         direction: i8,
     },
@@ -160,6 +187,14 @@ pub enum Read {
         token: String,
         offset: usize,
     },
+}
+#[derive(Default, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum NavigationKind {
+    #[default]
+    Match,
+    Warning,
+    Error,
 }
 fn page_count() -> usize {
     100

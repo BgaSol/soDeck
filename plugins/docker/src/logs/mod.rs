@@ -34,7 +34,16 @@ enum Work {
     Previous,
     Stop(bool),
 }
+struct Reading {
+    window: store::Bookmark,
+    selection: Selection,
+    coverage: Value,
+    navigation: Value,
+}
 struct ViewState {
+    previous: Option<Reading>,
+    pending: Value,
+    stopped: bool,
     store: Store,
     meta: Option<Metadata>,
     selection: Option<Selection>,
@@ -48,7 +57,44 @@ struct ViewState {
     active: bool,
     follow: bool,
     closed: bool,
-    focus: Option<Stamp>,
+}
+impl ViewState {
+    fn update_activity(&mut self, active: bool, receiving: bool) {
+        self.active = active;
+        self.follow = receiving;
+        if !active && !self.loading {
+            self.pending = Value::Null;
+        }
+        if receiving {
+            self.stopped = false;
+        }
+    }
+    fn bookmark(&self) -> Option<Reading> {
+        Some(Reading {
+            window: self.store.bookmark(),
+            selection: self.selection.clone()?,
+            coverage: self.coverage.clone(),
+            navigation: self.navigation.clone(),
+        })
+    }
+    fn commit(&mut self, batch: &mut Batch, coverage: Value) {
+        if let Some(bookmark) = batch.bookmark.take() {
+            self.previous = Some(bookmark);
+        }
+        self.stopped = false;
+        self.selection = Some(batch.selection.clone());
+        self.coverage = coverage;
+    }
+    fn restore(&mut self) -> bool {
+        let Some(prev) = self.previous.take() else {
+            return false;
+        };
+        self.store.restore(prev.window);
+        self.selection = Some(prev.selection);
+        self.coverage = prev.coverage;
+        self.navigation = prev.navigation;
+        true
+    }
 }
 struct Session {
     state: Mutex<ViewState>,
@@ -76,9 +122,10 @@ impl Drop for HistoryPermit {
 struct Batch {
     reader: Reader,
     rows: Vec<Arc<Record>>,
+    boundary: Vec<Arc<Record>>,
     bytes: usize,
     selection: Selection,
-    bookmark: Option<store::Bookmark>,
+    bookmark: Option<Reading>,
     last_publish: Instant,
     _permit: HistoryPermit,
     conditions: Option<Conditions>,
@@ -90,7 +137,7 @@ struct Batch {
     segment_start: Stamp,
     started: Instant,
     scanned: u64,
-    publish: bool,
+    folded: String,
 }
 impl Logs {
     pub fn new(client: Client, app: runtime::Shared, workers: crate::Workers) -> Arc<Self> {
@@ -135,7 +182,9 @@ impl Logs {
                 active: false,
                 follow: false,
                 closed: false,
-                focus: None,
+                previous: None,
+                pending: Value::Null,
+                stopped: false,
             }),
             sender: tx,
             wake,
@@ -246,7 +295,7 @@ impl Logs {
             Command::Later { .. } => Some(Work::Earlier(false)),
             Command::Search {
                 range,
-                conditions,
+                mut conditions,
                 resume,
                 ..
             } => {
@@ -260,6 +309,7 @@ impl Logs {
                     )
                     .into());
                 }
+                conditions.normalize(state.meta.as_ref().is_some_and(|m| m.tty));
                 Some(Work::Search(range, conditions, resume))
             }
             Command::Hold { revision } => {
@@ -269,8 +319,14 @@ impl Logs {
             Command::Latest => Some(Work::Latest),
             Command::Previous => Some(Work::Previous),
             Command::Stop { all } => Some(Work::Stop(all)),
-            Command::Query { conditions } => {
+            Command::Query { mut conditions } => {
                 conditions.validate(self.client.locale().language)?;
+                conditions.normalize(state.meta.as_ref().is_some_and(|m| m.tty));
+                if state.coverage["searched"] == true
+                    && !state.store.conditions.same_search(&conditions)
+                {
+                    state.coverage = json!({"state":"retained"});
+                }
                 state.store.query(conditions);
                 None
             }
@@ -292,6 +348,7 @@ impl Logs {
                 None
             }
             Command::ExportBegin {
+                revision,
                 record,
                 context,
                 header,
@@ -302,6 +359,15 @@ impl Logs {
                         "logs.export.description.exceeds.the.limit",
                         json!({}),
                         "导出说明超过上限",
+                    )
+                    .into());
+                }
+                if revision.is_some_and(|r| r != state.store.revision()) {
+                    return Err(crate::localization::t(
+                        &self.client,
+                        "logs.projectionChanged",
+                        json!({}),
+                        "日志投影已更新，请读取当前版本",
                     )
                     .into());
                 }
@@ -360,6 +426,7 @@ impl Logs {
             if let Some(next) = next_intent {
                 state.next_intent = next;
             }
+            state.pending = json!({"action":input["action"],"range":input["range"]});
             state.loading = true;
             state.error = None;
             state.error_is_transient = false;
@@ -427,9 +494,11 @@ impl Logs {
             } => state.store.window(&revision, start, count),
             Read::Layout { revision, start } => state.store.layout(&revision, start),
             Read::Detail { record, offset } => state.store.detail(&record, offset),
-            Read::Navigate { record, direction } => {
-                state.store.navigate(record.as_deref(), direction)
-            }
+            Read::Navigate {
+                record,
+                direction,
+                kind,
+            } => state.store.navigate(record.as_deref(), direction, kind),
             Read::LocateTime { at } => state.store.locate_time(&at),
             Read::Export { token, offset } => state.store.export_read(&token, offset),
         }
@@ -474,7 +543,7 @@ impl Logs {
         from: Option<Stamp>,
         end: Stamp,
         tail: Option<usize>,
-        bookmark: Option<store::Bookmark>,
+        bookmark: Option<Reading>,
         conditions: Option<Conditions>,
     ) -> Result<Batch, String> {
         let permit = self.permit()?;
@@ -491,11 +560,16 @@ impl Logs {
         Ok(Batch {
             reader,
             rows: vec![],
+            boundary: vec![],
             bytes: 0,
             selection,
             bookmark,
             last_publish: Instant::now(),
             _permit: permit,
+            folded: conditions
+                .as_ref()
+                .map(|c| c.query.to_lowercase())
+                .unwrap_or_default(),
             conditions,
             matches: 0,
             context: VecDeque::new(),
@@ -505,7 +579,6 @@ impl Logs {
             segment_start: from.unwrap_or(Stamp::seconds(0)),
             started: Instant::now(),
             scanned: 0,
-            publish: false,
         })
     }
     fn advance(
@@ -513,6 +586,7 @@ impl Logs {
         view: &str,
         session: &Session,
         batch: &mut Batch,
+        generation: u64,
         meta: &Metadata,
         retired: &mut Vec<Reader>,
     ) -> Result<(bool, bool), String> {
@@ -522,25 +596,15 @@ impl Logs {
             activity |= !page.waiting;
             let mut state = session.state.lock().unwrap();
             state.store.language = self.client.locale().language;
+            if generation != session.intent.load(Ordering::Acquire)
+                || session.closed.load(Ordering::Acquire)
+            {
+                return Ok((false, false));
+            }
             let records = state.store.ingest(page.rows, false)?;
             for record in records {
                 if let Some(conditions) = &batch.conditions {
-                    let allowed = (conditions.levels.is_empty()
-                        || conditions.levels.iter().any(|l| {
-                            l == if record.data.level.is_empty() {
-                                "unknown"
-                            } else {
-                                &record.data.level
-                            }
-                        }))
-                        && (conditions.sources.is_empty()
-                            || conditions.sources.iter().any(|s| s == record.data.source));
-                    let hit = allowed
-                        && record
-                            .data
-                            .text
-                            .to_lowercase()
-                            .contains(&conditions.query.to_lowercase());
+                    let hit = conditions.hit(&record.data, &batch.folded);
                     if hit {
                         batch.matches += 1;
                         for before in &batch.context {
@@ -624,16 +688,11 @@ impl Logs {
                 && batch.last_publish.elapsed() > Duration::from_millis(250)
                 && !batch.rows.is_empty()
             {
-                if let Some(bookmark) = batch.bookmark.take() {
-                    state.store.remember(bookmark);
-                }
-                state.store.conditions = batch.conditions.clone().unwrap();
-                state.store.conditions.only = false;
+                let coverage = json!({"state":"reading","searched":true,"from":batch.selection.from.map(Stamp::text),"to":batch.selection.end.text(),"checkedFrom":batch.segment_end.text(),"checkingFrom":batch.segment_start.text(),"matches":batch.matches});
                 state.store.set_history(batch.rows.clone(), Mode::Search)?;
-                state.selection = Some(batch.selection.clone());
-                state.coverage = json!({"state":"reading","searched":true,"from":batch.selection.from.map(Stamp::text),"to":batch.selection.end.text(),"checkedFrom":batch.segment_end.text(),"checkingFrom":batch.segment_start.text(),"matches":batch.matches});
+                state.store.conditions = batch.conditions.clone().unwrap();
+                state.commit(batch, coverage);
                 batch.last_publish = Instant::now();
-                batch.publish = true;
             }
             if !page.finished {
                 if page.waiting {
@@ -660,9 +719,11 @@ impl Logs {
                 Purpose::BoundaryEarlier | Purpose::BoundaryLater => {
                     let earlier = batch.reader.purpose == Purpose::BoundaryEarlier;
                     let time = batch.reader.from.unwrap();
-                    state
-                        .store
-                        .replace_boundary(time, std::mem::take(&mut batch.rows), earlier)?;
+                    batch.boundary = state.store.reconcile_boundary(
+                        time,
+                        std::mem::take(&mut batch.rows),
+                        earlier,
+                    )?;
                     let start = if earlier {
                         batch.selection.lower
                     } else {
@@ -673,6 +734,7 @@ impl Logs {
                     } else {
                         time.add(900).min(batch.selection.upper)
                     };
+                    drop(state);
                     let reader = Reader::open(
                         &self.app,
                         &self.client,
@@ -692,7 +754,11 @@ impl Logs {
                     batch.bytes = 0;
                     batch.segment_start = start.unwrap_or(Stamp::seconds(0));
                     batch.segment_end = end;
-                    state.coverage = json!({"state":"reading","reason":crate::localization::t(&self.client,"logs.reading.adjacent.logs",json!({}),"正在补读相邻日志")});
+                    let mut state = session.state.lock().unwrap();
+                    if session.intent.load(Ordering::Acquire) != generation {
+                        return Ok((false, false));
+                    }
+                    state.pending = json!({"action":if earlier{"logs.earlier"}else{"logs.later"},"state":"reading","reason":crate::localization::t(&self.client,"logs.reading.adjacent.logs",json!({}),"正在补读相邻日志")});
                     return Ok((false, true));
                 }
                 Purpose::Search => {
@@ -702,6 +768,7 @@ impl Logs {
                     if start > lower {
                         let end = start;
                         let start = end.before(900).max(lower);
+                        drop(state);
                         let reader = Reader::open(
                             &self.app,
                             &self.client,
@@ -718,38 +785,37 @@ impl Logs {
                         batch.segment_end = end;
                         batch.context.clear();
                         batch.after = 0;
-                        state.coverage = json!({"state":"reading","searched":true,"from":lower.text(),"to":batch.selection.end.text(),"checkedFrom":end.text(),"checkingFrom":start.text(),"matches":batch.matches,"resumeBefore":end.text()});
+                        let mut state = session.state.lock().unwrap();
+                        if session.intent.load(Ordering::Acquire) != generation {
+                            return Ok((false, false));
+                        }
+                        state.pending = json!({"action":"logs.search","state":"reading","searched":true,"from":lower.text(),"to":batch.selection.end.text(),"checkedFrom":end.text(),"checkingFrom":start.text(),"matches":batch.matches,"resumeBefore":end.text()});
                         return Ok((false, true));
                     }
-                    if let Some(bookmark) = batch.bookmark.take() {
-                        state.store.remember(bookmark);
-                    }
-                    state.store.conditions = batch.conditions.clone().unwrap();
-                    state.store.conditions.only = false;
                     state
                         .store
                         .set_history(std::mem::take(&mut batch.rows), Mode::Search)?;
-                    state.selection = Some(batch.selection.clone());
-                    state.coverage = json!({"state":"complete","searched":true,"from":lower.text(),"to":batch.selection.end.text(),"matches":batch.matches,"scannedBytes":batch.scanned});
+                    state.store.conditions = batch.conditions.clone().unwrap();
+                    let coverage = json!({"state":"complete","searched":true,"from":lower.text(),"to":batch.selection.end.text(),"matches":batch.matches,"scannedBytes":batch.scanned});
+                    state.commit(batch, coverage);
                 }
                 Purpose::Earlier => {
                     let empty = batch.rows.is_empty();
-                    state.store.prepend(std::mem::take(&mut batch.rows))?;
+                    state.store.extend_window(
+                        std::mem::take(&mut batch.boundary),
+                        std::mem::take(&mut batch.rows),
+                    )?;
                     state.coverage = json!({"state":"preview","earlierAvailable":!empty,"reason":if empty{crate::localization::t(&self.client,"logs.no.more.readable.logs",json!({}),"没有更多可读日志")}else{crate::localization::t(&self.client,"logs.earlier.content.loaded.the.selected.history.is.not.fully.loaded",json!({}),"已补读更早内容；所选历史尚未全部加载")},"retainedPartial":batch.reader.clipped});
                 }
                 Purpose::Later => {
                     let empty = batch.rows.is_empty();
-                    state
-                        .store
-                        .append_history(std::mem::take(&mut batch.rows))?;
+                    state.store.extend_window(
+                        std::mem::take(&mut batch.boundary),
+                        std::mem::take(&mut batch.rows),
+                    )?;
                     state.coverage = json!({"state":"preview","laterAvailable":!empty,"reason":if empty{crate::localization::t(&self.client,"logs.no.readable.output.in.adjacent.ranges.try.locating.a.time",json!({}),"相邻时段没有可读输出，可选择时间定位")}else{crate::localization::t(&self.client,"logs.later.content.loaded",json!({}),"已补读更晚内容")}});
                 }
                 Purpose::Preview => {
-                    if let Some(bookmark) = batch.bookmark.take() {
-                        if bookmark.mode != Mode::Latest {
-                            state.store.remember(bookmark);
-                        }
-                    }
                     if batch.selection.live
                         || batch.selection.lower.is_none() && batch.selection.focus.is_none()
                     {
@@ -761,9 +827,11 @@ impl Logs {
                             .store
                             .set_history(std::mem::take(&mut batch.rows), Mode::History)?;
                     }
-                    state.selection = Some(batch.selection.clone());
-                    state.focus = batch.selection.focus;
-                    state.coverage = json!({"state":"preview","from":batch.selection.from.map(Stamp::text),"to":batch.selection.end.text(),"reason":crate::localization::t(&self.client,"logs.a.limited.tail.is.shown.earlier.history.has.not.been.read",json!({}),"当前显示有限尾部，尚未读取更早历史"),"retainedPartial":batch.reader.clipped});
+                    if meta.tty {
+                        state.store.conditions.sources.clear();
+                    }
+                    let coverage = json!({"state":"preview","from":batch.selection.from.map(Stamp::text),"to":batch.selection.end.text(),"reason":crate::localization::t(&self.client,"logs.a.limited.tail.is.shown.earlier.history.has.not.been.read",json!({}),"当前显示有限尾部，尚未读取更早历史"),"retainedPartial":batch.reader.clipped});
+                    state.commit(batch, coverage);
                 }
                 Purpose::Follow => {}
             }
@@ -778,15 +846,17 @@ impl Logs {
     fn keep_partial(&self, session: &Session, batch: &mut Batch, reason: &str) {
         let mut state = session.state.lock().unwrap();
         state.store.language = self.client.locale().language;
-        if let Some(bookmark) = batch.bookmark.take() {
-            state.store.remember(bookmark);
+        if state
+            .store
+            .set_history(batch.rows.clone(), Mode::Search)
+            .is_err()
+        {
+            return;
         }
         state.store.conditions = batch.conditions.clone().unwrap();
-        state.store.conditions.only = false;
-        let _ = state.store.set_history(batch.rows.clone(), Mode::Search);
-        state.selection = Some(batch.selection.clone());
         state.store.refresh();
-        state.coverage = json!({"state":"partial","searched":true,"reason":reason,"from":batch.selection.from.map(Stamp::text),"to":batch.selection.end.text(),"checkedFrom":batch.segment_end.text(),"matches":batch.matches,"resumeBefore":if batch.segment_end<batch.selection.end{Some(batch.segment_end.text())}else{None}});
+        let coverage = json!({"state":"partial","searched":true,"reason":reason,"from":batch.selection.from.map(Stamp::text),"to":batch.selection.end.text(),"checkedFrom":batch.segment_end.text(),"matches":batch.matches,"resumeBefore":if batch.segment_end<batch.selection.end{Some(batch.segment_end.text())}else{None}});
+        state.commit(batch, coverage);
     }
     fn run(
         self: Arc<Self>,
@@ -822,7 +892,13 @@ impl Logs {
                 }
                 active_generation = generation;
                 reconnects = 0;
-                automatic = !matches!(work, Work::Stop(true));
+                automatic = match &work {
+                    Work::Open(range) => *range == Range::Latest,
+                    Work::Latest => true,
+                    Work::Previous => follow.is_some(),
+                    Work::Search(..) | Work::Stop(true) => false,
+                    Work::Stop(false) | Work::Earlier(_) => automatic,
+                };
                 if let Some(mut old) = batch.take() {
                     if matches!(work, Work::Stop(_)) && old.conditions.is_some() {
                         self.keep_partial(
@@ -863,7 +939,13 @@ impl Logs {
                             }
                             let bookmark = {
                                 let state = session.state.lock().unwrap();
-                                Some(state.store.bookmark())
+                                state
+                                    .selection
+                                    .as_ref()
+                                    .filter(|old| {
+                                        old.range != range || state.store.mode == Mode::Search
+                                    })
+                                    .and_then(|_| state.bookmark())
                             };
                             batch = Some(self.batch(
                                 &view,
@@ -884,7 +966,17 @@ impl Logs {
                                     && session.state.lock().unwrap().store.has_recent())
                                     || follow.is_some();
                             if already {
-                                session.state.lock().unwrap().store.latest();
+                                let mut state = session.state.lock().unwrap();
+                                if state.store.mode != Mode::Latest {
+                                    state.previous = state.bookmark();
+                                    let selected = metadata
+                                        .as_ref()
+                                        .unwrap()
+                                        .selection(self.client.locale().language, &Range::Latest)?;
+                                    state.selection = Some(selected);
+                                    state.coverage = json!({"state":"preview"});
+                                }
+                                state.store.latest();
                             } else {
                                 let meta = Metadata::read(&self.app, &self.client, &view)?;
                                 let selection =
@@ -901,7 +993,14 @@ impl Logs {
                                         None,
                                     )?);
                                 }
-                                let bookmark = Some(session.state.lock().unwrap().store.bookmark());
+                                let bookmark = {
+                                    let state = session.state.lock().unwrap();
+                                    if state.store.mode != Mode::Latest {
+                                        state.bookmark()
+                                    } else {
+                                        None
+                                    }
+                                };
                                 batch = Some(self.batch(
                                     &view,
                                     &meta,
@@ -919,7 +1018,7 @@ impl Logs {
                         Work::Previous => {
                             let mut state = session.state.lock().unwrap();
                             state.store.language = self.client.locale().language;
-                            if !state.store.restore_previous() {
+                            if !state.restore() {
                                 return Err(crate::localization::t(
                                     &self.client,
                                     "logs.no.previous.history.position",
@@ -974,22 +1073,38 @@ impl Logs {
                             )?);
                             metadata = Some(meta);
                         }
-                        Work::Search(range, conditions, resume) => {
+                        Work::Search(range, mut conditions, resume) => {
                             if let Some(mut old) = follow.take() {
                                 old.cancel(&self.client);
                                 retired.push(old);
                             }
                             let meta = Metadata::read(&self.app, &self.client, &view)?;
-                            let mut selection =
-                                meta.selection(self.client.locale().language, &range)?;
-                            if matches!(range, Range::Latest) {
-                                selection = meta.selection(
-                                    self.client.locale().language,
-                                    &Range::Recent { seconds: 86400 },
-                                )?;
-                            }
                             let mut state = session.state.lock().unwrap();
-                            state.store.language = self.client.locale().language;
+                            conditions.normalize(meta.tty);
+                            let range = if matches!(range, Range::Latest) {
+                                Range::Recent { seconds: 86400 }
+                            } else {
+                                range
+                            };
+                            let selection = if resume {
+                                state
+                                    .selection
+                                    .clone()
+                                    .filter(|sel| {
+                                        sel.range == range
+                                            && state.store.conditions.same_search(&conditions)
+                                    })
+                                    .ok_or_else(|| {
+                                        crate::localization::t(
+                                            &self.client,
+                                            "logs.conditions.changed.before.resuming.search.again",
+                                            json!({}),
+                                            "继续搜索前条件已改变，请重新搜索",
+                                        )
+                                    })?
+                            } else {
+                                meta.selection(self.client.locale().language, &range)?
+                            };
                             let end = if resume {
                                 state.coverage["resumeBefore"]
                                     .as_str()
@@ -998,20 +1113,8 @@ impl Logs {
                             } else {
                                 selection.end
                             };
-                            let bookmark = Some(state.store.bookmark());
+                            let bookmark = if resume { None } else { state.bookmark() };
                             let retained = if resume {
-                                if state.store.conditions.query != conditions.query
-                                    || state.store.conditions.levels != conditions.levels
-                                    || state.store.conditions.sources != conditions.sources
-                                {
-                                    return Err(crate::localization::t(
-                                        &self.client,
-                                        "logs.conditions.changed.before.resuming.search.again",
-                                        json!({}),
-                                        "继续搜索前条件已改变，请重新搜索",
-                                    )
-                                    .into());
-                                }
                                 state
                                     .store
                                     .all()
@@ -1041,19 +1144,11 @@ impl Logs {
                                 let batch = batch.as_mut().unwrap();
                                 batch.rows = retained;
                                 batch.bytes = batch.rows.iter().map(|r| r.cost()).sum();
+                                let conditions = batch.conditions.as_ref().unwrap();
                                 batch.matches = batch
                                     .rows
                                     .iter()
-                                    .filter(|r| {
-                                        r.data.text.to_lowercase().contains(
-                                            &batch
-                                                .conditions
-                                                .as_ref()
-                                                .unwrap()
-                                                .query
-                                                .to_lowercase(),
-                                        )
-                                    })
+                                    .filter(|row| conditions.hit(&row.data, &batch.folded))
                                     .count();
                                 batch.seen.extend(batch.rows.iter().map(|r| r.id));
                             }
@@ -1068,13 +1163,9 @@ impl Logs {
                             }
                             let mut state = session.state.lock().unwrap();
                             state.store.language = self.client.locale().language;
-                            state.coverage["state"] = json!("partial");
-                            state.coverage["reason"] = json!(crate::localization::t(
-                                &self.client,
-                                "logs.reading.stopped",
-                                json!({}),
-                                "读取已停止"
-                            ));
+                            if all {
+                                state.stopped = true;
+                            }
                         }
                     }
                     Ok(())
@@ -1082,12 +1173,12 @@ impl Logs {
                 let mut state = session.state.lock().unwrap();
                 state.store.language = self.client.locale().language;
                 state.loading = false;
-                state.active = batch.is_some();
-                state.follow = follow.is_some();
+                state.update_activity(batch.is_some(), follow.is_some());
                 if let Some(meta) = &metadata {
                     state.meta = Some(meta.clone());
                 }
                 if let Err(error) = result {
+                    automatic = follow.is_some();
                     state.error_is_transient = false;
                     state.error = Some(error);
                 }
@@ -1171,9 +1262,13 @@ impl Logs {
                     &view,
                     &session,
                     batch.as_mut().unwrap(),
+                    active_generation,
                     metadata.as_ref().unwrap(),
                     &mut retired,
                 );
+                if session.intent.load(Ordering::Acquire) != active_generation {
+                    continue;
+                }
                 match result {
                     Ok((done, activity)) => {
                         busy |= activity;
@@ -1202,9 +1297,7 @@ impl Logs {
                         state.store.language = self.client.locale().language;
                         state.error_is_transient = false;
                         state.error = Some(error.clone());
-                        if old.conditions.is_none() {
-                            state.coverage = json!({"state":"partial","reason":error,"searched":false,"from":old.selection.from.map(Stamp::text),"to":old.selection.end.text(),"checkedFrom":old.segment_end.text()});
-                        }
+
                         retired.push(old.reader);
                     }
                 }
@@ -1285,8 +1378,7 @@ impl Logs {
                 let mut state = session.state.lock().unwrap();
                 state.store.language = self.client.locale().language;
                 state.store.refresh();
-                state.active = batch.is_some();
-                state.follow = follow.is_some();
+                state.update_activity(batch.is_some(), follow.is_some());
                 session.active.store(state.active, Ordering::Release);
                 let mut next = status(&state, 0);
                 if let Some(engine) = next["source"]["engine"].as_object_mut() {
@@ -1382,6 +1474,13 @@ fn status(state: &ViewState, budget: usize) -> Value {
         .unwrap_or(Value::Null);
     value["navigation"] = state.navigation.clone();
     value["budgetBytes"] = json!(budget);
-    value["focusTime"] = json!(state.focus.map(Stamp::text));
+    value["hasPrevious"] = json!(state.previous.is_some());
+    value["pending"] = state.pending.clone();
+    value["stopped"] = json!(state.stopped);
+    value["focusTime"] = json!(state
+        .selection
+        .as_ref()
+        .and_then(|s| s.focus)
+        .map(Stamp::text));
     value
 }

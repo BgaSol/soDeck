@@ -73,13 +73,23 @@ pub struct Bookmark {
     pub rows: Vec<Arc<Record>>,
     pub conditions: Conditions,
     pub mode: Mode,
+    held_at: u64,
+    expanded: BTreeSet<u64>,
 }
 struct Projected {
     record: Arc<Record>,
     matched: bool,
     context: bool,
 }
+#[derive(Default)]
 struct Projection {
+    query: String,
+    first: Option<Stamp>,
+    last: Option<Stamp>,
+    matched: usize,
+    incomplete: bool,
+    warnings: usize,
+    errors: usize,
     revision: u64,
     rows: Vec<Projected>,
     all: Vec<Arc<Record>>,
@@ -96,24 +106,18 @@ pub struct Store {
     pub language: sodeck_plugin_client::protocol::localization::Language,
     pub mode: Mode,
     pub conditions: Conditions,
-    pub revision: u64,
     pub received: u64,
     pub count_known: bool,
     recent: VecDeque<Arc<Record>>,
     held: Option<Vec<Arc<Record>>>,
     held_at: u64,
-    previous: Option<Bookmark>,
     expanded: BTreeSet<u64>,
-    projected: Vec<Projected>,
+    current: Projection,
     snapshots: VecDeque<Projection>,
-    published_all: Vec<Arc<Record>>,
-    published_received: u64,
-    matched: usize,
     pub dirty: bool,
     ids: Arc<AtomicU64>,
     budget: Arc<Budget>,
     export: Option<Export>,
-    pub retained_partial: bool,
 }
 impl Store {
     pub fn new(budget: Arc<Budget>, ids: Arc<AtomicU64>) -> Self {
@@ -121,24 +125,18 @@ impl Store {
             language: sodeck_plugin_client::protocol::localization::Language::En,
             mode: Mode::Latest,
             conditions: Conditions::default(),
-            revision: 0,
             received: 0,
             count_known: true,
             recent: VecDeque::new(),
             held: None,
             held_at: 0,
-            previous: None,
             expanded: BTreeSet::new(),
-            projected: Vec::new(),
+            current: Projection::default(),
             snapshots: VecDeque::new(),
-            published_all: Vec::new(),
-            published_received: 0,
-            matched: 0,
             dirty: false,
             ids,
             budget,
             export: None,
-            retained_partial: false,
         }
     }
     pub fn record(&mut self, data: Draft) -> Result<Arc<Record>, String> {
@@ -219,38 +217,14 @@ impl Store {
             self.hold();
             return Ok(());
         };
-        let revision = revision.parse::<u64>().map_err(|_| {
-            crate::localization::in_language(
-                self.language,
-                "logs.readingRevision",
-                serde_json::json!({}),
-                "阅读窗口版本无效",
-            )
-        })?;
-        let (rows, received) = if revision == self.revision {
-            (self.published_all.clone(), self.published_received)
-        } else {
-            let snapshot = self
-                .snapshots
-                .iter()
-                .find(|s| s.revision == revision)
-                .ok_or(crate::localization::in_language(
-                    self.language,
-                    "logs.readingExpired",
-                    serde_json::json!({}),
-                    "原阅读窗口已退出保留范围，请重试",
-                ))?;
-            (snapshot.all.clone(), snapshot.received)
-        };
+        let projection = self.projection(revision)?;
+        let rows = projection.all.clone();
+        self.held_at = projection.received;
         self.held = Some(rows);
-        self.held_at = received;
         self.dirty = true;
         Ok(())
     }
     pub fn latest(&mut self) {
-        if self.mode != Mode::Latest {
-            self.previous = Some(self.bookmark());
-        }
         self.mode = Mode::Latest;
         self.held = None;
         self.expanded.clear();
@@ -261,25 +235,30 @@ impl Store {
             rows: self.all(),
             conditions: self.conditions.clone(),
             mode: self.mode,
+            held_at: if self.held.is_some() {
+                self.held_at
+            } else {
+                self.received
+            },
+            expanded: self.expanded.clone(),
         }
     }
-    pub fn remember(&mut self, bookmark: Bookmark) {
-        self.previous = Some(bookmark);
-    }
-    pub fn restore_previous(&mut self) -> bool {
-        let Some(previous) = self.previous.take() else {
-            return false;
-        };
+    pub fn restore(&mut self, previous: Bookmark) {
         self.held = Some(previous.rows);
         self.conditions = previous.conditions;
         self.mode = previous.mode;
+        self.expanded = previous.expanded;
+        self.held_at = previous.held_at;
         self.dirty = true;
-        true
     }
-    pub fn has_previous(&self) -> bool {
-        self.previous.is_some()
+    pub fn set_history(&mut self, rows: Vec<Arc<Record>>, mode: Mode) -> Result<(), String> {
+        self.replace_window(rows)?;
+        self.held_at = self.received;
+        self.mode = mode;
+        self.expanded.clear();
+        Ok(())
     }
-    pub fn set_history(&mut self, mut rows: Vec<Arc<Record>>, mode: Mode) -> Result<(), String> {
+    fn replace_window(&mut self, mut rows: Vec<Arc<Record>>) -> Result<(), String> {
         if rows.len() > ROW_LIMIT || rows.iter().map(|r| r.cost()).sum::<usize>() > READING_BYTES {
             return Err(crate::localization::in_language(
                 self.language,
@@ -294,30 +273,16 @@ impl Store {
                 .unwrap_or(Stamp(r.data.received_at as u128 * 1_000_000))
         });
         self.held = Some(rows);
-        self.held_at = self.received;
-        self.mode = mode;
-        self.expanded.clear();
         self.dirty = true;
         Ok(())
     }
-    pub fn prepend(&mut self, mut rows: Vec<Arc<Record>>) -> Result<(), String> {
-        self.hold();
-        rows.extend(self.all());
-        self.set_history(rows, self.mode)
-    }
-    pub fn append_history(&mut self, rows: Vec<Arc<Record>>) -> Result<(), String> {
-        self.hold();
-        let mut all = self.all();
-        all.extend(rows);
-        self.set_history(all, self.mode)
-    }
-    pub fn replace_boundary(
-        &mut self,
+    // Stage the reconciled boundary. Do not expose it if the adjacent read fails.
+    pub fn reconcile_boundary(
+        &self,
         time: Stamp,
         rows: Vec<Arc<Record>>,
         earlier: bool,
-    ) -> Result<(), String> {
-        self.hold();
+    ) -> Result<Vec<Arc<Record>>, String> {
         let old = self.all();
         let existing: Vec<_> = old
             .iter()
@@ -372,7 +337,15 @@ impl Store {
             .cloned()
             .collect();
         next.splice(first..first, replacements);
-        self.set_history(next, self.mode)
+        Ok(next)
+    }
+    pub fn extend_window(
+        &mut self,
+        mut base: Vec<Arc<Record>>,
+        rows: Vec<Arc<Record>>,
+    ) -> Result<(), String> {
+        base.extend(rows);
+        self.replace_window(base)
     }
     pub fn all(&self) -> Vec<Arc<Record>> {
         self.held
@@ -390,8 +363,9 @@ impl Store {
             rows.iter().filter_map(|r| r.data.time).max(),
         )
     }
-    pub fn query(&mut self, conditions: Conditions) {
+    pub fn query(&mut self, mut conditions: Conditions) {
         self.hold();
+        conditions.normalize(false);
         self.conditions = conditions;
         self.expanded.clear();
         self.dirty = true;
@@ -400,81 +374,83 @@ impl Store {
         if !self.dirty {
             return;
         }
-        let all = self.all();
-        let query = self.conditions.query.to_lowercase();
-        let published = all.clone();
-        let mut projected = Vec::new();
-        let mut matched = 0;
-        for row in all {
-            let allowed = (self.conditions.levels.is_empty()
-                || self.conditions.levels.iter().any(|l| {
-                    l == if row.data.level.is_empty() {
-                        "unknown"
-                    } else {
-                        &row.data.level
-                    }
-                }))
-                && (self.conditions.sources.is_empty()
-                    || self.conditions.sources.iter().any(|s| s == row.data.source));
-            let hit = !query.is_empty() && row.data.text.to_lowercase().contains(&query);
-            if allowed && hit {
-                matched += 1;
+        let mut next = Projection {
+            query: self.conditions.query.to_lowercase(),
+            revision: self.current.revision + 1,
+            all: self.all(),
+            received: self.received,
+            ..Default::default()
+        };
+        for record in &next.all {
+            next.incomplete |= record.data.incomplete;
+            if let Some(time) = record.data.time {
+                next.first = Some(next.first.map_or(time, |t| t.min(time)));
+                next.last = Some(next.last.map_or(time, |t| t.max(time)));
             }
-            if (allowed && (!self.conditions.only || hit)) || self.expanded.contains(&row.id) {
-                projected.push(Projected {
-                    context: !allowed || (self.conditions.only && !hit),
-                    record: row,
-                    matched: allowed && hit,
-                });
+            let allowed = self.conditions.allows(&record.data);
+            let matched = self.conditions.hit(&record.data, &next.query);
+            let context = !allowed || (self.conditions.only && !matched);
+            if context && !self.expanded.contains(&record.id) {
+                continue;
             }
+            if !context {
+                next.matched += usize::from(matched);
+                match record.data.level.as_str() {
+                    "WARN" => next.warnings += 1,
+                    "ERROR" | "FATAL" => next.errors += 1,
+                    _ => {}
+                }
+            }
+            next.rows.push(Projected {
+                record: record.clone(),
+                matched,
+                context,
+            });
         }
-        let old = std::mem::replace(&mut self.projected, projected);
-        let old_all = std::mem::replace(&mut self.published_all, published);
-        self.snapshots.push_back(Projection {
-            revision: self.revision,
-            rows: old,
-            all: old_all,
-            received: self.published_received,
-        });
-        self.published_received = self.received;
+        self.snapshots
+            .push_back(std::mem::replace(&mut self.current, next));
         while self.snapshots.len() > 4 {
             self.snapshots.pop_front();
         }
-        self.matched = matched;
-        self.revision += 1;
         self.dirty = false;
     }
-    pub fn status(&self) -> Value {
-        let (first, last) = self.bounds();
-        json!({"revision":self.revision.to_string(),"mode":self.mode,"following":self.held.is_none(),"total":self.projected.len(),"windowTotal":self.held.as_ref().map_or(self.recent.len(),Vec::len),"matches":self.matched,"newCount":self.received.saturating_sub(self.held_at),"countKnown":self.count_known,"conditions":self.conditions,"first":first.map(Stamp::text),"last":last.map(Stamp::text),"hasPrevious":self.has_previous(),"retainedPartial":self.retained_partial,"exporting":self.export.is_some()})
+    pub fn revision(&self) -> String {
+        self.current.revision.to_string()
     }
-    fn projection(&self, revision: &str) -> Result<&[Projected], String> {
+    pub fn status(&self) -> Value {
+        let p = &self.current;
+        json!({
+            "revision":self.revision(),"mode":self.mode,"following":self.held.is_none(),
+            "total":p.rows.len(),"windowTotal":p.all.len(),"matches":p.matched,
+            "warningCount":p.warnings,"errorCount":p.errors,
+            "newCount":self.received.saturating_sub(self.held_at),"countKnown":self.count_known,
+            "conditions":self.conditions,"first":p.first.map(Stamp::text),"last":p.last.map(Stamp::text),
+            "retainedPartial":p.incomplete,"exporting":self.export.is_some()
+        })
+    }
+    fn projection(&self, revision: &str) -> Result<&Projection, String> {
         let revision = revision.parse::<u64>().map_err(|_| {
             crate::localization::in_language(
                 self.language,
                 "logs.projectionRevision",
-                serde_json::json!({}),
+                json!({}),
                 "日志投影版本无效",
             )
         })?;
-        if revision == self.revision {
-            return Ok(&self.projected);
-        }
-        self.snapshots
-            .iter()
+        std::iter::once(&self.current)
+            .chain(self.snapshots.iter())
             .find(|p| p.revision == revision)
-            .map(|p| p.rows.as_slice())
             .ok_or_else(|| {
                 crate::localization::in_language(
                     self.language,
                     "logs.projectionChanged",
-                    serde_json::json!({}),
+                    json!({}),
                     "日志投影已更新，请读取当前版本",
                 )
             })
     }
     pub fn layout(&self, revision: &str, start: usize) -> Result<Value, String> {
-        let projected = self.projection(revision)?;
+        let projected = &self.projection(revision)?.rows;
         let mut ids = Vec::new();
         let mut bytes = 512;
         for row in projected.iter().skip(start) {
@@ -488,7 +464,9 @@ impl Store {
         Ok(json!({"revision":revision,"total":projected.len(),"next":start+ids.len(),"ids":ids}))
     }
     pub fn window(&self, revision: &str, start: usize, count: usize) -> Result<Value, String> {
-        let projected = self.projection(revision)?;
+        let projection = self.projection(revision)?;
+        let projected = &projection.rows;
+        let mut bytes = 512;
         let mut rows = Vec::new();
         for (index, row) in projected
             .iter()
@@ -497,23 +475,32 @@ impl Store {
             .take(count.min(500))
         {
             let text: String = row.record.data.text.chars().take(2048).collect();
-            let hits = records::matches(&text, &self.conditions.query)
+            let hits = records::matches(&text, &projection.query)
                 .into_iter()
                 .take(128)
                 .collect::<Vec<_>>();
             let record = &row.record;
-            rows.push(json!({"id":record.id.to_string(),"index":index,"text":text,"length":record.data.text.encode_utf16().count(),"matches":hits,"time":record.data.time.map(Stamp::text),"receivedAt":record.data.received_at,"source":record.data.source,"level":record.data.level,"incomplete":record.data.incomplete,"context":row.context}));
-            if serde_json::to_vec(&rows).unwrap().len() > PAGE_BYTES - 512 {
-                rows.pop();
+            let item = json!({
+                "id":record.id.to_string(),"index":index,"text":text,
+                "length":record.data.text.encode_utf16().count(),"matches":hits,"matched":row.matched,
+                "time":record.data.time.map(Stamp::text),"receivedAt":record.data.received_at,
+                "source":record.data.source,"level":record.data.level,
+                "levelSpan":records::level_span(&text,&record.data.level),
+                "incomplete":record.data.incomplete,"context":row.context
+            });
+            bytes += serde_json::to_vec(&item).unwrap().len() + 1;
+            if bytes > PAGE_BYTES {
                 break;
             }
+            rows.push(item);
         }
         Ok(json!({"revision":revision,"total":projected.len(),"next":start+rows.len(),"rows":rows}))
     }
     pub fn find(&self, id: &str) -> Option<Arc<Record>> {
         let id = id.parse::<u64>().ok()?;
         self.all().into_iter().find(|r| r.id == id).or_else(|| {
-            self.projected
+            self.current
+                .rows
                 .iter()
                 .find(|r| r.record.id == id)
                 .map(|r| r.record.clone())
@@ -539,7 +526,12 @@ impl Store {
             json!({"id":id,"dataBase64":base64(&row.data.raw[offset..end]),"nextOffset":end,"length":row.data.raw.len(),"done":end==row.data.raw.len(),"time":row.data.time.map(Stamp::text),"receivedAt":row.data.received_at,"source":row.data.source,"incomplete":row.data.incomplete}),
         )
     }
-    pub fn navigate(&self, id: Option<&str>, direction: i8) -> Result<Value, String> {
+    pub fn navigate(
+        &self,
+        id: Option<&str>,
+        direction: i8,
+        kind: NavigationKind,
+    ) -> Result<Value, String> {
         if ![-1, 1].contains(&direction) {
             return Err(crate::localization::in_language(
                 self.language,
@@ -548,38 +540,52 @@ impl Store {
                 "匹配导航方向无效",
             ));
         }
-        let len = self.projected.len();
-        if len == 0 {
-            return Ok(Value::Null);
-        }
-        let at = id.and_then(|id| {
-            self.projected
-                .iter()
-                .position(|r| r.record.id.to_string() == id)
-        });
-        let mut at = at.unwrap_or(if direction > 0 { len - 1 } else { 0 });
-        for _ in 0..len {
-            at = if direction > 0 {
-                (at + 1) % len
+        let rows = &self.current.rows;
+        let matches = |row: &Projected| {
+            !row.context
+                && match kind {
+                    NavigationKind::Match => row.matched,
+                    NavigationKind::Warning => row.record.data.level == "WARN",
+                    NavigationKind::Error => {
+                        matches!(row.record.data.level.as_str(), "ERROR" | "FATAL")
+                    }
+                }
+        };
+        let id = id.and_then(|v| v.parse::<u64>().ok());
+        let mut at = rows
+            .iter()
+            .position(|row| Some(row.record.id) == id)
+            .unwrap_or(if direction > 0 {
+                rows.len().saturating_sub(1)
             } else {
-                (at + len - 1) % len
+                0
+            });
+        for _ in 0..rows.len() {
+            at = if direction > 0 {
+                (at + 1) % rows.len()
+            } else {
+                (at + rows.len() - 1) % rows.len()
             };
-            if self.projected[at].matched {
-                return Ok(json!({"id":self.projected[at].record.id.to_string(),"index":at}));
+            if matches(&rows[at]) {
+                let ordinal = rows[..=at].iter().filter(|r| matches(r)).count();
+                return Ok(
+                    json!({"id":rows[at].record.id.to_string(),"index":at,"ordinal":ordinal,"revision":self.revision()}),
+                );
             }
         }
         Ok(Value::Null)
     }
     pub fn locate_time(&self, at: &str) -> Result<Value, String> {
         let at = Stamp::parse(self.language, at)?;
-        if self.projected.is_empty() {
+        if self.current.rows.is_empty() {
             return Ok(Value::Null);
         }
         let index = self
-            .projected
+            .current
+            .rows
             .partition_point(|r| r.record.data.time.is_some_and(|t| t < at))
-            .min(self.projected.len() - 1);
-        Ok(json!({"id":self.projected[index].record.id.to_string(),"index":index}))
+            .min(self.current.rows.len() - 1);
+        Ok(json!({"id":self.current.rows[index].record.id.to_string(),"index":index}))
     }
     pub fn context(&mut self, id: &str) -> Result<(), String> {
         let row = self.find(id).ok_or(crate::localization::in_language(
@@ -631,7 +637,8 @@ impl Store {
                 vec![row]
             }
         } else {
-            self.projected
+            self.current
+                .rows
                 .iter()
                 .map(|r| r.record.clone())
                 .collect::<Vec<_>>()
@@ -801,9 +808,9 @@ mod tests {
         s.recent.clear();
         assert_eq!(budget.used(), count);
         s.held = None;
-        s.projected.clear();
+        s.current.rows.clear();
         s.snapshots.clear();
-        s.published_all.clear();
+        s.current.all.clear();
         assert_eq!(budget.used(), count);
         s.export_end(&token).unwrap();
         assert_eq!(budget.used(), 0);
@@ -822,7 +829,7 @@ mod tests {
         });
         s.refresh();
         assert_eq!(s.status()["matches"], 1);
-        let rev = s.revision.to_string();
+        let rev = s.revision();
         assert_eq!(
             s.window(&rev, 0, 500).unwrap()["rows"]
                 .as_array()
@@ -836,6 +843,74 @@ mod tests {
         let data = s.export_read(token, 0).unwrap();
         let raw = unbase64(data["dataBase64"].as_str().unwrap()).unwrap();
         assert_eq!(String::from_utf8(raw).unwrap(), "header\n\na.b a.b 中文\n");
+    }
+    #[test]
+    fn retained_projection_uses_its_own_query_and_empty_text_never_hides_rows() {
+        let mut s = store();
+        let rows = s
+            .ingest(vec![row("INFO 🍏", 1), row("INFO second", 2)], true)
+            .unwrap();
+        s.append_recent(rows);
+        s.query(Conditions {
+            query: "🍏".into(),
+            only: true,
+            ..Default::default()
+        });
+        s.refresh();
+        let revision = s.revision();
+        let page = s.window(&revision, 0, 10).unwrap();
+        assert_eq!(page["rows"][0]["matches"], json!([[5, 7]]));
+        s.query(Conditions {
+            only: true,
+            ..Default::default()
+        });
+        s.refresh();
+        assert_eq!(s.window(&revision, 0, 10).unwrap(), page);
+        assert_eq!(s.status()["total"], 2);
+        assert!(!s.conditions.only);
+    }
+
+    #[test]
+    fn severity_navigation_counts_records_and_not_expanded_context() {
+        let mut s = store();
+        let mut rows = vec![
+            row("[WARN] slow", 1),
+            row("ERROR failure", 2),
+            row("FATAL abort", 3),
+            row(&format!("INFO {}needle", "x".repeat(2050)), 4),
+        ];
+        for r in &mut rows {
+            r.level = records::level(&r.text);
+        }
+        let rows = s.ingest(rows, true).unwrap();
+        s.append_recent(rows);
+        s.query(Conditions {
+            query: "needle".into(),
+            ..Default::default()
+        });
+        s.refresh();
+        let p = s.window(&s.revision(), 0, 4).unwrap();
+        assert_eq!(p["rows"][0]["levelSpan"], json!([0, 6]));
+        assert_eq!(p["rows"][3]["matched"], true);
+        assert_eq!(p["rows"][3]["matches"], json!([]));
+        assert_eq!(s.status()["errorCount"], 2);
+        assert_eq!(s.status()["warningCount"], 1);
+        let next = s.navigate(Some("2"), 1, NavigationKind::Error).unwrap();
+        assert_eq!(next["ordinal"], 2);
+        assert_eq!(next["id"], "3");
+        s.query(Conditions {
+            query: "needle".into(),
+            only: true,
+            ..Default::default()
+        });
+        s.context("4").unwrap();
+        s.refresh();
+        assert_eq!(s.status()["errorCount"], 0);
+        assert_eq!(s.status()["total"], 4);
+        assert!(s
+            .navigate(None, 1, NavigationKind::Warning)
+            .unwrap()
+            .is_null());
     }
     #[test]
     fn timestamp_boundary_preserves_repeated_records_and_existing_ids() {
@@ -854,13 +929,17 @@ mod tests {
                 false,
             )
             .unwrap();
-        s.replace_boundary(Stamp::seconds(1), group, true).unwrap();
+        let staged = s
+            .reconcile_boundary(Stamp::seconds(1), group, true)
+            .unwrap();
+        assert_eq!(s.all().len(), 3);
+        s.extend_window(staged, vec![]).unwrap();
         assert_eq!(s.all().len(), 4);
         assert_eq!(s.all()[1].id, held_ids[0]);
         assert_eq!(s.all()[2].id, held_ids[1]);
         let changed = s.ingest(vec![row("changed", 1)], false).unwrap();
         assert!(s
-            .replace_boundary(Stamp::seconds(1), changed, true)
+            .reconcile_boundary(Stamp::seconds(1), changed, true)
             .is_err());
         assert_eq!(s.all().len(), 4);
     }

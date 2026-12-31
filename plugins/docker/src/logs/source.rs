@@ -72,6 +72,7 @@ impl Metadata {
         range: &Range,
     ) -> Result<Selection, String> {
         let mut selected = Selection {
+            range: range.clone(),
             from: None,
             end: self.now,
             lower: None,
@@ -148,6 +149,7 @@ impl Metadata {
 }
 #[derive(Clone)]
 pub struct Selection {
+    pub range: Range,
     pub from: Option<Stamp>,
     pub end: Stamp,
     pub lower: Option<Stamp>,
@@ -157,7 +159,7 @@ pub struct Selection {
 }
 impl Selection {
     pub fn value(&self) -> Value {
-        json!({"from":self.from.map(Stamp::text),"to":self.end.text(),"focus":self.focus.map(Stamp::text)})
+        json!({"range":self.range,"from":self.from.map(Stamp::text),"to":self.end.text(),"focus":self.focus.map(Stamp::text)})
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

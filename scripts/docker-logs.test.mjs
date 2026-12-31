@@ -94,6 +94,58 @@ test('Docker range asset is self-contained and preserves existing plugin files',
   }
 });
 test('wrapped records retain pixel anchors after prepending and remeasurement',()=>{const layout=new LogLayout();layout.reset(['a','b','c']);layout.measure(0,100);layout.measure(1,60);const anchor=layout.anchor(110);assert.deepEqual(anchor,{id:'b',pixel:10});layout.reset(['earlier','a','b','c']);assert.equal(layout.restore(anchor),133);layout.measure(0,80);assert.equal(layout.restore(anchor),190);assert.equal(layout.restore({id:'missing',pixel:0}),null);});
-test('log client assembles bounded projection pages and preserves raw UTF8 across detail chunks',async()=>{const raw=Buffer.from('中文'.repeat(10)),calls=[];globalThis.sodeck={request:async(method,query)=>{calls.push({method,...query});if(query.op==='layout')return{revision:'2',ids:query.start?['c']:['a','b'],total:3,next:query.start?3:2};if(query.op==='window')return{revision:'2',rows:[{id:String(query.start)}],total:3};if(query.op==='detail'){const end=Math.min(query.offset+4,raw.length);return{dataBase64:raw.subarray(query.offset,end).toString('base64'),nextOffset:end,length:raw.length,done:end===raw.length};}return{};}};try{const client=createLogClient(()=>true);assert.deepEqual(await client.layout('2'),['a','b','c']);assert.equal((await client.rows('2',0,3)).length,3);assert.equal((await client.detail('a')).raw,raw.toString());assert(calls.every(c=>c.method==='read'));}finally{delete globalThis.sodeck;}});
+test('log client assembles bounded projection pages and preserves raw UTF8 across detail chunks',async()=>{const raw=Buffer.from('中文'.repeat(10)),calls=[];globalThis.sodeck={request:async(method,query)=>{calls.push({method,...query});if(query.op==='layout')return{revision:'2',ids:query.start?['c']:['a','b'],total:3,next:query.start?3:2};if(query.op==='window')return{revision:'2',next:query.start+1,rows:[{id:String(query.start)}],total:3};if(query.op==='detail'){const end=Math.min(query.offset+4,raw.length);return{id:query.record,dataBase64:raw.subarray(query.offset,end).toString('base64'),nextOffset:end,length:raw.length,done:end===raw.length};}return{};}};try{const client=createLogClient(()=>true);assert.deepEqual(await client.layout('2'),['a','b','c']);assert.equal((await client.rows('2',0,3)).length,3);assert.equal((await client.detail('a')).raw,raw.toString());assert(calls.every(c=>c.method==='read'));}finally{delete globalThis.sodeck;}});
 test('local intent sequence advances without reusing observed nextIntent and disabled surfaces reject writes',async()=>{const calls=[];globalThis.sodeck={request:async(_,p)=>{calls.push(p);return{};}};try{const client=createLogClient(()=>true);client.update({nextIntent:'5'});await client.intent('logs.open',{range:{kind:'latest'}});client.update({nextIntent:'5'});await client.intent('logs.earlier');assert.deepEqual(calls.map(c=>c.intentSequence),['5','6']);await assert.rejects(createLogClient(()=>false).command('logs.open'),/不可操作/);}finally{delete globalThis.sodeck;}});
 test('concurrent log reads stay within the host limit and disposal stops queued reads',async()=>{let active=0,maximum=0,calls=0,release;globalThis.sodeck={request:async()=>{calls++;maximum=Math.max(maximum,++active);await new Promise(r=>release=r);active--;return{};}};try{const client=createLogClient(()=>false,()=>true);const first=client.read({op:'status'}),second=client.read({op:'window'}),third=client.read({op:'detail'});await Promise.resolve();assert.equal(calls,1);client.dispose();release();await first;await assert.rejects(second,/已卸载/);await assert.rejects(third,/已卸载/);assert.equal(maximum,1);assert.equal(calls,1);const hidden=createLogClient(()=>true,()=>false);await assert.rejects(hidden.read({op:'status'}),/已卸载/);assert.equal(calls,1);const fresh=createLogClient(()=>true);const next=fresh.read({op:'status'});await Promise.resolve();release();await next;assert.equal(calls,2);}finally{delete globalThis.sodeck;}});
+
+test('intent numbers stay exact and invalid or obsolete reads stop before another page',async()=>{
+  const events=[];
+  let page;
+  globalThis.sodeck={request:async(method,p)=>{
+    events.push(p);
+    return page;
+  }};
+  try {
+    const client=createLogClient(()=>true);
+    client.update({nextIntent:'9007199254740993'});
+    await client.intent('logs.open');
+    client.update({nextIntent:'4'});
+    await client.intent('logs.earlier');
+    assert.deepEqual(events.map(e=>e.intentSequence),['9007199254740993','9007199254740994']);
+    page={revision:'4',total:8,next:0,ids:[]};
+    await assert.rejects(client.layout('4'),/不连续/);
+    page={...page,next:2,ids:['10']};
+    await assert.rejects(client.layout('4'),/不连续/);
+    page={...page,next:1};
+    const before=events.length;
+    assert.equal(await client.layout('4',()=>false),null);
+    assert.equal(events.length,before+1);
+    page={id:'9',dataBase64:'YQ==',nextOffset:1,length:1,done:true};
+    await assert.rejects(client.detail('10'),/不连续/);
+    page.id='10';
+    page.done=false;
+    await assert.rejects(client.detail('10'),/不连续/);
+  } finally { delete globalThis.sodeck; }
+});
+
+test('export requires contiguous receipts and releases the frozen token on failure',async()=>{
+  const {exportLogs}=await import('../plugins/docker/ui/logs-export.js');
+  const calls=[];
+  const client={
+    command:async(action,p)=>{ calls.push([action,p]); return {token:'t',length:1}; },
+    read:async()=>({dataBase64:'YQ==',nextOffset:1,done:true})
+  };
+  globalThis.sodeck={request:async(method,p)=>{
+    calls.push([p.action,p]);
+    if(p.action==='begin')return{id:'s'};
+    if(p.action==='cancel')return{state:'cancelled'};
+    return{state:'receiving',receivedBytes:'0'};
+  }};
+  try {
+    await assert.rejects(exportLogs(client,{revision:'7'},{record:'12'},new AbortController().signal,()=>assert.fail()),/导出未完成/);
+    assert.equal(calls[0][1].revision,'7');
+    assert.equal(calls[0][1].record,'12');
+    assert.deepEqual(calls.map(c=>c[0]),['logs.export.begin','begin','status','append','cancel','logs.export.end']);
+    assert.deepEqual(calls.at(-1)[1],{token:'t'});
+  } finally { delete globalThis.sodeck; }
+});

@@ -1,16 +1,145 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title data-i18n="ui.container.logs">容器日志</title><link rel="stylesheet" href="shared.css"><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="logs.css"></head><body class="logs-page"><main id="app"><header><div class="heading"><h1 id="title"><span data-i18n="ui.container.logs">容器日志</span></h1><span id="state" role="status"></span></div></header><div id="scroll">    <section id="logs" hidden>
-      <p id="log-origin-label" class="log-origin-label"></p>
-      <div class="log-tools">
-        <select id="log-range" aria-label="日志时间范围" data-i18n-aria-label="ui.log.time.range"><option value="latest" data-i18n="ui.latest">最新</option><option value="900" data-i18n="ui.last.15.minutes">过去15分钟</option><option value="3600" data-i18n="ui.last.hour">过去1小时</option><option value="86400" data-i18n="ui.last.24.hours">过去24小时</option><option value="startup" data-i18n="ui.since.container.start">本次启动以来</option><option value="at" data-i18n="ui.locate.time">定位时间</option><option value="custom" data-i18n="ui.custom.range">自定义时段</option></select>
-        <div class="log-search"><input id="log-query" type="search" placeholder="查找已加载日志" aria-label="搜索当前已读日志" autocomplete="off" maxlength="1024" data-i18n-placeholder="ui.find.in.loaded.logs" data-i18n-aria-label="ui.search.loaded.logs"><span id="log-matches"></span><button id="log-search-history" hidden><span data-i18n="ui.search.history">搜索历史…</span></button><button id="log-prev-match" title="上一处匹配" aria-label="上一处匹配" data-i18n-title="ui.previous.match" data-i18n-aria-label="ui.previous.match"><span data-i18n="ui.previous">上一处</span></button><button id="log-next-match" title="下一处匹配" aria-label="下一处匹配" data-i18n-title="ui.next.match" data-i18n-aria-label="ui.next.match"><span data-i18n="ui.next">下一处</span></button></div>
-        <details name="log-tools"><summary><span data-i18n="ui.filter">筛选</span></summary><div class="log-options"><label><span data-i18n="ui.level">级别</span><select id="log-level"><option value="" data-i18n="ui.all">全部</option><option value="unknown" data-i18n="ui.not.labelled">未标注</option></select></label><label><span data-i18n="ui.source">来源</span><select id="log-source"><option value="" data-i18n="ui.all">全部</option><option value="stdout">stdout</option><option value="stderr">stderr</option></select></label><label><input id="log-only" type="checkbox"><span data-i18n="ui.matches.only">只看匹配</span></label></div></details>
-        <details name="log-tools"><summary><span data-i18n="ui.show">显示</span></summary><div class="log-options"><label><input id="log-wrap" type="checkbox" checked><span data-i18n="ui.wrap.lines">自动换行</span></label><label><input id="log-show-source" type="checkbox"><span data-i18n="ui.show.source">显示来源</span></label></div></details>
-        <details name="log-tools"><summary><span data-i18n="ui.more">更多</span></summary><div class="log-options"><button id="log-reload"><span data-i18n="ui.read.again">重新读取</span></button><button id="log-previous" hidden><span data-i18n="ui.return.to.previous.position">返回刚才的位置</span></button><button id="log-resume-search" hidden><span data-i18n="ui.continue.search">继续搜索</span></button><button id="log-stop"><span data-i18n="ui.stop.reading">停止读取</span></button><label><input id="log-export-one" type="checkbox"><span data-i18n="ui.export.current.record">导出当前记录</span></label><label><input id="log-export-context" type="checkbox"><span data-i18n="ui.include.10.records.before.and.after">包含前后10条</span></label><button id="log-export"><span data-i18n="ui.export.current.results">导出当前结果</span></button></div></details>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title data-i18n="ui.container.logs">容器日志</title>
+  <link rel="stylesheet" href="shared.css">
+  <link rel="stylesheet" href="logs.css">
+</head>
+<body class="logs-page">
+<svg aria-hidden="true" class="symbols" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="sd-box" viewBox="0 0 24 24"><path d="M3 6.8 12 2l9 4.8v10.4L12 22l-9-4.8Z" fill="currentColor" fill-opacity=".09"/><path d="m3.3 7 8.7 4.8L20.7 7M12 12v9.7M7.5 4.4l9 4.8v4.3"/></symbol>
+  <symbol id="sd-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 6.7V12l3.6 2.2"/></symbol>
+  <symbol id="sd-find" viewBox="0 0 24 24"><circle cx="10.6" cy="10.6" r="7.3"/><path d="m16 16 5 5"/></symbol>
+  <symbol id="sd-filter" viewBox="0 0 24 24"><path d="M3 7h3m5 0h10M3 17h10m5 0h3"/><circle cx="8.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/></symbol>
+  <symbol id="sd-wrap" viewBox="0 0 24 24"><path d="M3.3 5.2h17.4M3.3 11.6h14a3.3 3.3 0 0 1 0 6.6h-4.5m2.5-2.7-2.7 2.7 2.7 2.7M3.3 18.2h4"/></symbol>
+  <symbol id="sd-more" viewBox="0 0 24 24"><path stroke-width="4" d="M4.6 12h.1m7.2 0h.1m7.2 0h.1"/></symbol>
+  <symbol id="sd-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="sd-up" viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></symbol>
+  <symbol id="sd-x" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+  <symbol id="sd-pause" viewBox="0 0 24 24"><path stroke-width="3.3" d="M8 5v14m8-14v14"/></symbol>
+  <symbol id="sd-tail" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 20h16"/></symbol>
+  <symbol id="sd-warn" viewBox="0 0 24 24"><path d="M10.4 4.5a1.8 1.8 0 0 1 3.2 0L21.5 18a1.8 1.8 0 0 1-1.6 2.6H4.1A1.8 1.8 0 0 1 2.5 18Z"/><path d="M12 9v4.7m0 3.2v.1"/></symbol>
+  <symbol id="sd-error" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.4"/><path d="m9 9 6 6m-6 0 6-6"/></symbol>
+  <symbol id="sd-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12.4" height="13" rx="2"/><path d="M15.8 5V4.5A1.5 1.5 0 0 0 14.3 3H5a2 2 0 0 0-2 2v9.4A1.6 1.6 0 0 0 4.6 16H5"/></symbol>
+  <symbol id="sd-save" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></symbol>
+  <symbol id="sd-history" viewBox="0 0 24 24"><path d="M3 4v5h5m-4.9 0A9.2 9.2 0 1 1 4 17M12 7v5l3 2"/></symbol>
+  <symbol id="sd-stop" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/></symbol>
+  <symbol id="sd-restart" viewBox="0 0 24 24"><path d="M3 4v5h5m-4.9 0A9.2 9.2 0 1 1 4 17"/></symbol>
+</svg>
+<main id="logs" hidden>
+  <header class="log-tools">
+    <button id="log-identity" aria-expanded="false" aria-controls="identity-menu" data-i18n-title="logs.identity" title="容器信息">
+      <svg aria-hidden="true"><use href="#sd-box"/></svg><strong id="title"></strong><span id="log-server"></span><svg aria-hidden="true"><use href="#sd-down"/></svg>
+    </button>
+    <label class="range"><svg aria-hidden="true"><use href="#sd-clock"/></svg><span id="range-label"></span><svg aria-hidden="true"><use href="#sd-down"/></svg>
+      <select id="log-range" aria-label="日志时间范围" data-i18n-aria-label="ui.log.time.range"><option value="latest" data-i18n="ui.latest">最新</option><option value="900" data-i18n="ui.last.15.minutes">过去15分钟</option><option value="3600" data-i18n="ui.last.hour">过去1小时</option><option value="86400" data-i18n="ui.last.24.hours">过去24小时</option><option value="startup" data-i18n="ui.since.container.start">本次启动以来</option><option value="at" data-i18n="ui.locate.time">定位时间</option><option value="custom" data-i18n="ui.custom.range">自定义时段</option></select>
+    </label>
+    <button id="log-find" aria-label="查找日志" data-i18n-aria-label="logs.find" title="查找日志" data-i18n-title="logs.find"><svg aria-hidden="true"><use href="#sd-find"/></svg></button>
+    <div class="log-search">
+      <svg aria-hidden="true"><use href="#sd-find"/></svg><input id="log-query" type="search" placeholder="查找日志" aria-label="搜索当前已读日志" autocomplete="off" maxlength="1024" data-i18n-placeholder="logs.find" data-i18n-aria-label="ui.search.loaded.logs">
+      <kbd>Ctrl F</kbd>
+      <button id="log-prev-match" hidden aria-label="上一处匹配" data-i18n-aria-label="ui.previous.match" title="上一处匹配" data-i18n-title="ui.previous.match"><svg aria-hidden="true"><use href="#sd-up"/></svg></button>
+      <button id="log-next-match" hidden aria-label="下一处匹配" data-i18n-aria-label="ui.next.match" title="下一处匹配" data-i18n-title="ui.next.match"><svg aria-hidden="true"><use href="#sd-down"/></svg></button>
+      <button id="log-clear" aria-label="清除查找" data-i18n-aria-label="logs.clear" title="清除查找" data-i18n-title="logs.clear"><svg aria-hidden="true"><use href="#sd-x"/></svg></button>
+    </div>
+    <button id="log-filter" aria-expanded="false" aria-controls="filter-menu" data-i18n-aria-label="ui.filter" aria-label="筛选"><svg aria-hidden="true"><use href="#sd-filter"/></svg><span data-i18n="ui.filter">筛选</span></button>
+    <button id="log-toggle-wrap" aria-pressed="true" aria-label="自动换行" data-i18n-aria-label="ui.wrap.lines" title="自动换行" data-i18n-title="ui.wrap.lines"><svg aria-hidden="true"><use href="#sd-wrap"/></svg></button>
+    <button id="log-more" aria-expanded="false" aria-controls="more-menu" aria-label="更多" data-i18n-aria-label="ui.more" title="更多" data-i18n-title="ui.more"><svg aria-hidden="true"><use href="#sd-more"/></svg></button>
+  </header>
+  <div id="log-bars">
+    <div id="log-custom" class="strip" hidden>
+      <label><span data-i18n="ui.from">从</span> <input id="log-from" type="datetime-local" step="1"></label>
+      <label><span data-i18n="ui.to">至</span> <input id="log-to" type="datetime-local" step="1"></label>
+      <button id="log-read-custom"><span data-i18n="ui.read.range">读取此范围</span></button>
+    </div>
+    <div id="log-at-range" class="strip" hidden>
+      <label><span data-i18n="ui.time">时间</span> <input id="log-at" type="datetime-local" step="1"></label>
+      <button id="log-read-at"><span data-i18n="ui.locate.within.5.minutes">定位前后5分钟</span></button>
+    </div>
+    <div class="strip" id="log-conditions" hidden>
+      <span id="log-matches" role="status"></span>
+      <label><input id="log-only" type="checkbox"><span data-i18n="ui.matches.only">只看匹配</span></label>
+      <button id="level-chip" hidden></button><button id="source-chip" hidden></button>
+      <button id="log-search-history"><svg aria-hidden="true"><use href="#sd-history"/></svg><span data-i18n="ui.search.history">搜索历史…</span></button>
+      <button id="log-resume-search" hidden><span data-i18n="ui.continue.search">继续搜索</span></button>
+    </div>
+    <div class="strip" id="log-task" hidden>
+      <span id="log-progress"></span><button id="log-stop"><svg aria-hidden="true"><use href="#sd-stop"/></svg><span data-i18n="logs.stopTask">停止本次读取</span></button>
+    </div>
+    <div class="strip" id="log-saving" hidden>
+      <span id="log-export-progress" role="status"></span><button id="log-export-cancel"><span data-i18n="ui.cancel.export">取消导出</span></button>
+    </div>
+    <div class="strip" id="log-coverage" hidden></div>
+    <div class="strip" id="log-problem" role="alert" hidden>
+      <span id="log-error"></span><button id="log-retry"><svg aria-hidden="true"><use href="#sd-restart"/></svg><span data-i18n="logs.retry">重试</span></button>
+    </div>
+    <div class="strip" id="log-message" hidden>
+      <span id="log-notice" role="status"></span><button id="log-refresh" hidden><span data-i18n="logs.refresh">刷新显示</span></button><button id="log-dismiss" aria-label="关闭" data-i18n-aria-label="ui.close" title="关闭" data-i18n-title="ui.close"><svg aria-hidden="true"><use href="#sd-x"/></svg></button>
+    </div>
+  </div>
+  <div id="log-main">
+    <div id="log-viewport" class="log-viewport" tabindex="0" aria-label="容器日志正文" data-i18n-aria-label="ui.container.log.text">
+      <button id="log-earlier" hidden><svg aria-hidden="true"><use href="#sd-up"/></svg><span data-i18n="ui.view.earlier.logs">查看更早日志</span></button>
+      <p id="log-empty"></p>
+      <div id="log-lines"></div>
+      <button id="log-later" hidden><svg aria-hidden="true"><use href="#sd-down"/></svg><span data-i18n="ui.view.later.logs">查看更晚日志</span></button>
+    </div>
+    <aside id="log-detail" hidden>
+      <div class="detail-title">
+        <h2><span data-i18n="ui.log.details">日志详情</span></h2>
+        <button id="log-detail-close" aria-label="关闭日志详情" data-i18n-aria-label="ui.close.log.details" title="关闭日志详情" data-i18n-title="ui.close.log.details"><svg aria-hidden="true"><use href="#sd-x"/></svg></button>
       </div>
-      <div id="log-conditions" class="log-conditions" hidden></div>
-      <div id="log-custom" hidden><label><span data-i18n="ui.from">从</span> <input id="log-from" type="datetime-local" step="1"></label><label><span data-i18n="ui.to">至</span> <input id="log-to" type="datetime-local" step="1"></label><button id="log-read-custom" type="button"><span data-i18n="ui.read.range">读取此范围</span></button></div>
-      <div id="log-at-range" hidden><label><span data-i18n="ui.time">时间</span> <input id="log-at" type="datetime-local" step="1"></label><button id="log-read-at"><span data-i18n="ui.locate.within.5.minutes">定位前后5分钟</span></button></div><p id="log-timezone" class="log-range-label"></p><p id="log-selected-range" class="log-range-label"></p><p id="log-last-output" class="log-range-label" hidden></p><p id="log-notice" role="status" hidden></p>
-      <div id="log-main" class="log-main"><div id="log-viewport" class="log-viewport" tabindex="0" aria-label="容器日志正文" data-i18n-aria-label="ui.container.log.text"><button id="log-earlier" type="button"><span data-i18n="ui.view.earlier.logs">查看更早日志</span></button><p id="log-empty"></p><div id="log-lines"></div><button id="log-later" hidden><span data-i18n="ui.view.later.logs">查看更晚日志</span></button></div><aside id="log-detail" class="log-detail" hidden><div class="log-detail-header"><h2><span data-i18n="ui.log.details">日志详情</span></h2><button id="log-detail-close" aria-label="关闭日志详情" data-i18n-aria-label="ui.close.log.details"><span data-i18n="ui.close">关闭</span></button></div><p id="log-detail-time"></p><div class="toolbar"><button id="log-copy"><span data-i18n="ui.copy.original.text">复制原文</span></button></div><pre id="log-detail-raw"></pre><details id="log-json" hidden><summary><span data-i18n="ui.structured.view">结构化查看</span></summary><pre id="log-detail-json"></pre></details></aside></div>
-      <div class="log-footer"><span id="log-status"><span data-i18n="ui.waiting.to.read">等待读取</span></span><span id="log-scope"><span data-i18n="ui.current.window">当前窗口</span></span><span id="log-coverage"></span><span id="log-export-progress" role="status"></span><button id="log-export-cancel" hidden><span data-i18n="ui.cancel.export">取消导出</span></button><button id="log-latest" hidden><span data-i18n="ui.view.latest">查看最新</span></button></div>
-    </section></div></main><script src="sdk/index.js"></script><script src="locales.js"></script><script src="text-menu.js"></script><script src="sdk/clipboard.js"></script><script src="dom-update.js"></script><script type="module" src="logs-page.js"></script></body></html>
+      <p id="log-detail-time"></p>
+      <div class="detail-actions">
+        <button id="log-copy"><svg aria-hidden="true"><use href="#sd-copy"/></svg><span id="copy-label"></span></button>
+        <button id="log-export-one"><svg aria-hidden="true"><use href="#sd-save"/></svg><span data-i18n="ui.export.current.record">导出当前记录</span></button>
+        <label><input id="log-export-context" type="checkbox"><span data-i18n="ui.include.10.records.before.and.after">包含前后10条</span></label>
+      </div>
+      <pre id="log-detail-raw"></pre>
+      <details id="log-json" hidden>
+        <summary><span data-i18n="ui.structured.view">结构化查看</span></summary><pre id="log-detail-json"></pre>
+      </details>
+    </aside>
+  </div>
+  <footer>
+    <span id="log-status" role="status"></span>
+    <button id="log-hold" hidden aria-label="固定阅读位置" data-i18n-aria-label="logs.pause" title="固定阅读位置" data-i18n-title="logs.pause"><svg aria-hidden="true"><use href="#sd-pause"/></svg></button>
+    <button id="log-scope-button" aria-expanded="false" aria-controls="scope-menu" title="查看读取范围" data-i18n-title="logs.scope">
+      <span id="log-scope"></span><span id="log-tail"><span data-i18n="logs.tail">有限尾部</span></span><svg aria-hidden="true"><use href="#sd-down"/></svg>
+    </button>
+    <button id="log-warnings" title="下一条警告" data-i18n-title="logs.nextWarn"><svg aria-hidden="true"><use href="#sd-warn"/></svg><span data-i18n="logs.warn">警告</span><span></span></button>
+    <button id="log-errors" title="下一条错误" data-i18n-title="logs.nextError"><svg aria-hidden="true"><use href="#sd-error"/></svg><span data-i18n="logs.error">错误</span><span></span></button>
+    <span id="log-last-output"></span>
+    <button id="log-latest" hidden><svg aria-hidden="true"><use href="#sd-tail"/></svg><span></span></button>
+  </footer>
+  <section id="identity-menu" class="sd-menu" tabindex="-1" hidden>
+    <strong id="log-name"></strong><span id="state"></span><div id="log-origin-label"></div>
+  </section>
+  <section id="filter-menu" class="sd-menu" hidden>
+    <label><span data-i18n="ui.level">级别</span><select id="log-level"><option value="" data-i18n="ui.all">全部</option><option>TRACE</option><option>DEBUG</option><option>INFO</option><option>WARN</option><option>ERROR</option><option>FATAL</option><option value="unknown" data-i18n="ui.not.labelled">未标注</option></select></label>
+    <label><span data-i18n="ui.source">来源</span><select id="log-source"><option value="" data-i18n="ui.all">全部</option><option value="stdout">stdout</option><option value="stderr">stderr</option></select><span id="merged" hidden>TTY · <span data-i18n="logs.merged">已合并</span></span></label>
+  </section>
+  <section id="more-menu" class="sd-menu" hidden>
+    <label><input id="log-wrap" type="checkbox"><span data-i18n="ui.wrap.lines">自动换行</span></label>
+    <label><input id="log-show-time" type="checkbox"><span data-i18n="logs.showTime">显示时间</span></label>
+    <label><input id="log-show-source" type="checkbox"><span data-i18n="ui.show.source">显示来源</span></label>
+    <hr>
+    <button id="log-previous" hidden><svg aria-hidden="true"><use href="#sd-history"/></svg><span data-i18n="ui.return.to.previous.position">返回刚才的位置</span></button>
+    <button id="log-reload"><svg aria-hidden="true"><use href="#sd-restart"/></svg><span data-i18n="ui.read.again">重新读取</span></button>
+    <button id="log-stop-all"><svg aria-hidden="true"><use href="#sd-stop"/></svg><span data-i18n="logs.stopAll">停止全部读取</span></button>
+    <button id="log-export"><svg aria-hidden="true"><use href="#sd-save"/></svg><span data-i18n="ui.export.current.results">导出当前结果</span></button>
+  </section>
+  <section id="scope-menu" class="sd-menu" tabindex="-1" hidden>
+    <strong id="log-counts"></strong><span id="log-selected-range"></span>
+    <span id="log-bounds"></span><span id="log-timezone"></span><span id="log-limits"></span>
+  </section>
+</main>
+<script src="sdk/index.js"></script>
+<script src="locales.js"></script>
+<script src="text-menu.js"></script>
+<script src="sdk/clipboard.js"></script>
+<script src="dom-update.js"></script>
+<script type="module" src="logs-page.js"></script>
+</body></html>

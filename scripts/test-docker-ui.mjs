@@ -1,14 +1,17 @@
 import assert from 'node:assert/strict';import fs from 'node:fs';import path from 'node:path';import {createServer} from 'node:http';import {chromium} from 'playwright';
 import {until} from './docker-process.mjs';import {verifyDockerPortsUI} from './test-docker-ports-ui.mjs';import {verifyDockerTreeUI} from './test-docker-tree-ui.mjs';import {createDockerLogFixture} from './docker-logs-fixture.mjs';import {readTestThemeTokens} from './test-theme-tokens.mjs';
 await verifyDockerPortsUI();await verifyDockerTreeUI();
-const fixture=await createDockerLogFixture(Date.parse('2024-11-06T08:00:00Z')),root=fixture.root,errors=[],exports=new Map();let tokens,exportSerial=0,page,delayRange=false,releaseRange;const events=[],reads=[];
+const fixture=await createDockerLogFixture(Date.parse('2024-11-06T08:00:00Z')),root=fixture.root,errors=[],exports=new Map();let tokens,exportSerial=0,page,delayRange=false,releaseRange,delayDetail=false,releaseDetail,waitForSave=false;const events=[],reads=[];
 const server=createServer((req,res)=>{if(req.url==='/'){res.setHeader('Content-Type','text/html');res.end('<!doctype html><html><body style="margin:0"><iframe title="Docker 日志" style="border:0;width:100vw;height:100vh" src="/ui/logs.html"></iframe></body></html>');return;}const file=path.resolve(root,'.'+decodeURIComponent(req.url.split('?')[0]));if(!file.startsWith(root+path.sep)||!fs.existsSync(file)){res.statusCode=404;res.end();return;}res.setHeader('Content-Type',{'.html':'text/html','.js':'text/javascript','.css':'text/css'}[path.extname(file)]||'application/octet-stream');res.end(fs.readFileSync(file));});
 await new Promise(r=>server.listen(0,'127.0.0.1',r));const browser=await chromium.launch({headless:true});
 try{
   const themes=await readTestThemeTokens(browser);page=await browser.newPage({viewport:{width:1100,height:780},reducedMotion:'reduce',timezoneId:'America/New_York'});page.on('pageerror',e=>errors.push(e.message));
   fixture.notify=({viewId,expectedContext:context,revision})=>page.evaluate(data=>window.post('viewChanged',data),{viewId,context,revision});
-  await page.exposeFunction('request',async(method,p)=>{if(method==='read'){reads.push(p.op);return fixture.read(p,p.op==='status');}if(method==='event'){events.push(p);const answer=await fixture.event(p);if(delayRange&&p.action==='logs.open')await new Promise(resolve=>releaseRange=resolve);return answer;}if(method==='clipboard')return{ok:true};if(method==='data'){
-      if(p.action==='begin'){const id='export-'+(++exportSerial);exports.set(id,{length:Number(p.byteLength),chunks:[],bytes:0,state:'receiving'});return{id};}const e=exports.get(p.id);if(p.action==='status')return{state:e.state};if(p.action==='append'){assert.equal(Number(p.offset),e.bytes);e.chunks.push(Buffer.from(p.data));e.bytes+=p.data.length;return{state:e.state};}if(p.action==='finish'){assert.equal(e.bytes,e.length);e.state='completed';return{state:e.state};}if(p.action==='cancel'){e.state='cancelled';return{state:e.state};}
+  await page.exposeFunction('request',async(method,p)=>{if(method==='read'){reads.push(p.op);
+      const result=await fixture.read(p,p.op==='status');
+      if(delayDetail&&p.op==='detail')await new Promise(resolve=>releaseDetail=resolve);
+      return result;}if(method==='event'){events.push(p);const answer=await fixture.event(p);if(delayRange&&p.action==='logs.open')await new Promise(resolve=>releaseRange=resolve);return answer;}if(method==='clipboard')return{ok:true};if(method==='data'){
+      if(p.action==='begin'){const id='export-'+(++exportSerial);exports.set(id,{length:Number(p.byteLength),chunks:[],bytes:0,state:waitForSave?'waitingInput':'receiving'});return{id};}const e=exports.get(p.id);if(p.action==='status')return{state:e.state};if(p.action==='append'){assert.equal(Number(p.offset),e.bytes);e.chunks.push(Buffer.from(p.data));e.bytes+=p.data.length;return{state:e.state,receivedBytes:String(e.bytes)};}if(p.action==='finish'){assert.equal(e.bytes,e.length);e.state='completed';return{state:e.state};}if(p.action==='cancel'){e.state='cancelled';return{state:e.state};}
     }throw Error('Unexpected page request '+method+' '+JSON.stringify(p));});
   await page.exposeFunction('mountData',async()=>({type:'mount',locale:{preference:'zh-CN',language:'zh-CN',revision:'1'},surfaceId:'logs-surface',viewId:'logs',viewType:'logs',readOnly:false,visible:true,connected:true,capabilities:{viewRead:true,viewChanged:true},context:fixture.snapshot.context,data:{...fixture.snapshot,logCapture:await fixture.read({op:'status'})},tokens}));
   await page.addInitScript(()=>{if(window!==window.top)return;window.post=(type,rest={})=>document.querySelector('iframe').contentWindow.postMessage({channel:'sodeck-ui-v2',surfaceId:'logs-surface',type,...rest},location.origin);addEventListener('message',async e=>{const message=e.data;if(message.channel!=='sodeck-ui-v2')return;if(message.type==='ready'){const data=await window.mountData();window.post('mount',data);}if(message.type==='prepared'){if(window.prepared)window.post('surfaceReady');window.prepared=true;}if(message.type==='request'){try{const data=await window.request(message.method,message.params);window.post('response',{id:message.id,data});}catch(error){window.post('response',{id:message.id,error:{code:-32000,message:error.message}});}}});});
@@ -23,6 +26,126 @@ try{
   const initialReads=reads.length;
   await page.waitForTimeout(950);
   assert.equal(reads.length,initialReads,'an idle log view with an active stream sends no new reads');
+  const viewport=frame.locator('#log-viewport');
+  const bounds=async()=>frame.evaluate(()=>{
+    const v=document.getElementById('log-viewport');
+    return {height:v.clientHeight,rows:v.querySelectorAll('.log-line').length,
+      overflow:[document.documentElement,document.querySelector('.log-tools'),document.querySelector('footer'),v].some(el=>el.scrollWidth>el.clientWidth+1)};
+  });
+  const selectedVisible=()=>frame.waitForFunction(()=>{
+    const v=document.getElementById('log-viewport').getBoundingClientRect();
+    const row=document.querySelector('.log-line.selected')?.getBoundingClientRect();
+    return v.width<1000&&row&&row.top>=v.top&&row.bottom<=v.bottom+1;
+  });
+  const resize=async(width,height=780)=>{
+    await page.setViewportSize({width,height});
+    await frame.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+  };
+  fs.mkdirSync('artifacts/docker-ui',{recursive:true});
+  for(const width of [1100,700,600,440,439,360,320]){
+    await resize(width);
+    const measured=await bounds();
+    assert(measured.height>=(width<600?660:680),width+' reading height '+measured.height);
+    assert(!measured.overflow&&measured.rows<85,width+' bounded virtual body');
+    if([1100,320].includes(width))await page.screenshot({path:'artifacts/docker-ui/initial-'+width+'.png'});
+  }
+  const changeLanguage=async(language,revision)=>page.evaluate(locale=>window.post('localeChanged',{locale}),{language,preference:language,revision});
+  await changeLanguage('en','2');
+  await frame.locator('#log-status').filter({hasText:/Following/i}).waitFor();
+  await frame.locator('#log-filter').click();
+  const panel=await frame.locator('#filter-menu').boundingBox();
+  assert(panel.x>=0&&panel.x+panel.width<=320);
+  assert.deepEqual(await frame.locator('#log-level option').evaluateAll(list=>list.map(n=>n.value)),
+    ['','TRACE','DEBUG','INFO','WARN','ERROR','FATAL','unknown']);
+  await page.keyboard.press('Escape');
+  assert(await frame.locator('#filter-menu').isHidden());
+  assert(await frame.locator('#log-filter').evaluate(e=>document.activeElement===e));
+  await page.keyboard.press('Control+f');
+  assert(await frame.locator('#log-query').evaluate(e=>document.activeElement===e));
+  await page.keyboard.press('Escape');
+  for(const size of [125,150]){
+    await frame.evaluate(size=>document.documentElement.style.fontSize=size+'%',size);
+    await resize(320,420);
+    assert(!(await bounds()).overflow);
+  }
+  await frame.evaluate(()=>document.documentElement.style.removeProperty('font-size'));
+  await changeLanguage('zh-CN','3');
+  await resize(1100);
+  assert.equal(events.filter(e=>e.action==='logs.open').length,1);
+  assert.equal((await fixture.read({op:'status'})).following,true,'Menus and reflow do not pause following');
+  await frame.locator('#log-query').fill('INFO');
+  await frame.locator('#log-matches').filter({hasText:'999 条'}).waitFor();
+  await page.waitForTimeout(400);
+  const stationary=reads.length;
+  await page.waitForTimeout(1000);
+  assert.deepEqual(reads.slice(stationary),[],'held search must settle even at a fractional scroll boundary');
+  await frame.evaluate(()=>{window.savedWrite=sodeckClipboard.writeText;sodeckClipboard.writeText=async value=>{window.copied=value;return true;};});
+  await frame.locator('#log-viewport').evaluate(v=>v.scrollTop=v.scrollHeight);
+  await frame.locator('.log-line').filter({hasText:'record 2999'}).locator('.log-time').click();
+  await frame.locator('#log-detail-raw').filter({hasText:'record 2999'}).waitFor();
+  await selectedVisible();
+  await frame.locator('#log-prev-match').click();
+  await frame.locator('#log-detail-raw').filter({hasText:'record 2997'}).waitFor({timeout:3000});
+  await frame.locator('#log-copy').click();
+  assert.equal(await frame.evaluate(()=>window.copied),await frame.locator('#log-detail-raw').textContent());
+  await frame.evaluate(()=>sodeckClipboard.writeText=window.savedWrite);
+  delayDetail=true;
+  await frame.locator('#log-prev-match').click();
+  await until(async()=>!!releaseDetail,Boolean);
+  assert(await frame.locator('#log-copy').isDisabled());
+  assert(await frame.locator('#log-export-one').isDisabled());
+  assert.equal(await frame.locator('#log-detail-raw').textContent(),'');
+  await frame.locator('.log-line').filter({hasText:'record 2995'}).locator('.log-time').click();
+  delayDetail=false;
+  releaseDetail();
+  await frame.locator('#log-detail-raw').filter({hasText:'record 2995'}).waitFor();
+  await frame.locator('#log-export-one').click();
+  await frame.locator('#log-notice').filter({hasText:'日志已导出'}).waitFor();
+  const one=Buffer.concat([...exports.values()].at(-1).chunks).toString();
+  assert(one.includes('record 2995')&&!one.includes('record 2996')&&!one.includes('record 2997'));
+  waitForSave=true;
+  await frame.locator('#log-export-one').click();
+  await until(async()=>exports.size,n=>n===2);
+  await frame.locator('#log-export-cancel').click();
+  await until(async()=>[...exports.values()].at(-1).state,s=>s==='cancelled');
+  await until(()=>fixture.read({op:'status'}),s=>!s.exporting);
+  waitForSave=false;
+  await frame.locator('#log-errors').click();
+  await frame.locator('#log-detail-raw').filter({hasText:'latest-needle'}).waitFor();
+  await frame.locator('#log-detail-close').click();
+  await frame.locator('#log-filter').click();
+  await frame.locator('#log-level').selectOption('ERROR');
+  await frame.locator('#level-chip').waitFor();
+  await page.keyboard.press('Escape');
+  await frame.locator('#log-scope').filter({hasText:'1 条结果'}).waitFor();
+  await frame.locator('#level-chip').click();
+  await frame.locator('#log-query').fill('latest-needle');
+  await frame.locator('#log-matches').filter({hasText:'1 条匹配'}).waitFor();
+  await frame.locator('#log-only').check();
+  await frame.locator('.expand').click();
+  await frame.locator('.log-line.is-context').first().waitFor();
+  assert.equal(await frame.locator('.is-context').count(),11);
+  assert.equal(await frame.locator('#log-errors span').last().textContent(),'1');
+  await frame.locator('.log-line:not(.is-context) .log-time').click();
+  for(const width of [719,720,1100]){
+    await resize(width);
+    const body=await viewport.boundingBox();
+    const detail=await frame.locator('#log-detail').boundingBox();
+    if(width>=720)assert(body.width>=440 && detail.x>=body.x+body.width-1);
+    else assert(detail.width>=width-1);
+  }
+  await frame.locator('#log-query').fill('');
+  await frame.locator('#log-latest').click();
+  await frame.locator('#log-status').filter({hasText:'正在跟随'}).waitFor();
+  assert(await frame.locator('#log-detail').isHidden());
+  assert.equal((await fixture.read({op:'status'})).conditions.only,false);
+  fixture.fail=true;
+  await frame.locator('#log-range').selectOption('3600');
+  await frame.locator('#log-problem').waitFor();
+  await frame.waitForFunction(()=>document.getElementById('log-range').value==='latest');
+  assert.equal((await fixture.read({op:'status'})).windowTotal,1000);
+  await frame.locator('#log-latest').click();
+  await frame.locator('#log-status').filter({hasText:'正在跟随'}).waitFor();
   await frame.locator('#log-range').selectOption('custom');
   const invalidStart=events.length;
   await frame.locator('#log-read-custom').click();
@@ -50,10 +173,28 @@ try{
   await frame.locator('#log-copy').click();await frame.waitForFunction(()=>window.cancelledCopies===1);
   assert.equal(await frame.locator('#log-copy').textContent(),copyLabel,'Cancelled copy must not announce success');
   await frame.evaluate(()=>sodeckClipboard.writeText=window.originalWrite);await frame.locator('#log-detail-close').click();
-  await frame.locator('.log-tools details').last().locator('summary').click();await frame.locator('#log-export').click();await frame.locator('#log-notice').filter({hasText:'日志已导出'}).waitFor();assert(exports.size>0);const saved=[...exports.values()].at(-1);assert(Buffer.concat(saved.chunks).toString().includes('historic-needle'));await frame.locator('.log-tools details').last().locator('summary').click();
-  await frame.locator('#log-query').fill('');await frame.locator('#log-latest').click();await frame.locator('#log-status').filter({hasText:'正在跟随'}).waitFor();fixture.append('INFO new last');await frame.locator('#log-lines').getByText('INFO new last',{exact:true}).waitFor();
-  await frame.locator('#log-viewport').evaluate(v=>{v.dispatchEvent(new WheelEvent('wheel',{deltaY:-100}));v.scrollTop=100;});await frame.locator('#log-status').filter({hasText:'阅读位置已固定'}).waitFor();await frame.waitForFunction(()=>{const viewport=document.getElementById('log-viewport'),bounds=viewport.getBoundingClientRect();return viewport.scrollTop<500&&[...viewport.querySelectorAll('.log-line')].some(n=>{const row=n.getBoundingClientRect();return row.bottom>bounds.top&&row.top<bounds.bottom;});});const before=await frame.locator('#log-viewport').evaluate(v=>{const node=[...v.querySelectorAll('.log-line')].find(n=>n.getBoundingClientRect().bottom>v.getBoundingClientRect().top);return{id:node.dataset.id,pixel:v.getBoundingClientRect().top-node.getBoundingClientRect().top};});fixture.append('INFO while holding',50);await frame.locator('#log-latest').filter({hasText:'50 条新日志'}).waitFor();const after=await frame.locator('#log-viewport').evaluate(v=>{const node=[...v.querySelectorAll('.log-line')].find(n=>n.getBoundingClientRect().bottom>v.getBoundingClientRect().top);return{id:node.dataset.id,pixel:v.getBoundingClientRect().top-node.getBoundingClientRect().top};});assert.equal(after.id,before.id);assert(Math.abs(after.pixel-before.pixel)<2);
-  fs.mkdirSync('artifacts/docker-ui',{recursive:true});for(const [name,theme]of Object.entries(themes)){await page.evaluate(theme=>window.post('themeChanged',{tokens:theme}),theme);for(const width of [320,700,1100]){await page.setViewportSize({width,height:780});await page.waitForTimeout(180);await page.screenshot({path:`artifacts/docker-ui/logs-${name}-${width}.png`});assert(await frame.locator('body').evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),name+' '+width+' horizontal overflow');}}
+  await frame.locator('#log-more').click();await frame.locator('#log-export').click();await frame.locator('#log-notice').filter({hasText:'日志已导出'}).waitFor();assert(exports.size>0);const saved=[...exports.values()].at(-1);assert(Buffer.concat(saved.chunks).toString().includes('historic-needle'));assert(await frame.locator('#more-menu').isHidden());
+  await frame.locator('#log-query').fill('');await frame.locator('#log-latest').click();await frame.locator('#log-status').filter({hasText:'正在跟随'}).waitFor();fixture.append('INFO new last');await frame.locator('.log-text').filter({hasText:'INFO new last'}).waitFor();
+  await viewport.evaluate(v=>{v.dispatchEvent(new WheelEvent('wheel',{deltaY:-100}));v.scrollTop=100;});
+  await frame.locator('#log-status').filter({hasText:'阅读位置已固定'}).waitFor();
+  const anchor=()=>viewport.evaluate(v=>{
+    const bounds=v.getBoundingClientRect();
+    const node=[...v.querySelectorAll('.log-line')].find(n=>{
+      const row=n.getBoundingClientRect();
+      return row.bottom>bounds.top&&row.top<bounds.bottom;
+    });
+    if(node&&v.scrollTop<500)return{id:node.dataset.id,pixel:bounds.top-node.getBoundingClientRect().top};
+  });
+  await until(anchor,Boolean);
+  await page.waitForTimeout(200);
+  const before=await anchor(),heldReads=reads.length;
+  fixture.append('INFO while holding',50);
+  await frame.locator('#log-latest').filter({hasText:'50 条新日志'}).waitFor();
+  const after=await anchor();
+  assert(!reads.slice(heldReads).some(op=>op==='window'||op==='layout'),'held receipts do not re-read the body');
+  assert.equal(after.id,before.id);
+  assert(Math.abs(after.pixel-before.pixel)<2);
+  for(const [name,theme]of Object.entries(themes)){await page.evaluate(theme=>window.post('themeChanged',{tokens:theme}),theme);for(const width of [320,700,1100]){await page.setViewportSize({width,height:780});await page.waitForTimeout(180);await page.screenshot({path:`artifacts/docker-ui/logs-${name}-${width}.png`});assert(await frame.locator('body').evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),name+' '+width+' horizontal overflow');}}
   await page.evaluate(()=>window.post('visibilityChanged',{visible:false}));
   await page.waitForTimeout(100);
   const hiddenReads=reads.length,notifications=()=>fixture.calls.filter(c=>c.method==='ui.changed').length,previous=notifications();
@@ -64,7 +205,9 @@ try{
   await page.evaluate(()=>window.post('visibilityChanged',{visible:true}));await frame.locator('#log-latest').filter({hasText:'51 条新日志'}).waitFor();assert.deepEqual(errors,[]);
   await page.setViewportSize({width:1100,height:780});
   const repeated={kind:'custom',from:1730615415,to:1730615445};
-  await fixture.event({action:'logs.navigation',state:{version:2,range:repeated,query:{query:'',levels:[],sources:[],only:false}}});
+  const nextIntent=(await fixture.read({op:'status'})).nextIntent;
+  await fixture.event({action:'logs.open',requestId:crypto.randomUUID(),intentSequence:nextIntent,range:repeated});
+  await until(()=>fixture.read({op:'status'}),s=>!s.active&&!s.loading&&s.selection?.range?.from===repeated.from);
   const remount=()=>page.evaluate(async()=>{window.post('unmount');window.post('mount',await window.mountData());});
   await remount();await frame.waitForFunction(()=>document.getElementById('log-to').value==='2024-11-03T01:30:45'&&!document.getElementById('log-to').disabled);
   await frame.locator('#log-read-custom').click();await frame.waitForFunction(()=>!document.getElementById('log-from').disabled);
@@ -80,9 +223,47 @@ try{
   await frame.evaluate(()=>{window.flushReplies=[];sodeck.flushed=(...args)=>flushReplies.push(args);dispatchEvent(new CustomEvent('sodeck:flush',{detail:{id:'pending-range',freeze:true}}));});
   await frame.waitForFunction(()=>flushReplies.length===1);
   assert.match((await frame.evaluate(()=>flushReplies))[0][1],/范围请求正在提交/);
-  assert(releaseRange);await remount();await frame.waitForFunction(()=>document.getElementById('log-from').value==='2024-11-03T01:30:15'&&!document.getElementById('log-from').disabled);
+  assert(releaseRange);
+  await until(()=>fixture.read({op:'status'}),s=>!s.active&&!s.loading&&s.selection?.range?.from===1730611800);
+  await remount();await frame.waitForFunction(()=>document.getElementById('log-from').value==='2024-11-03T01:30'&&!document.getElementById('log-from').disabled);
   delayRange=false;releaseRange();await page.waitForTimeout(100);
-  assert.equal(await frame.locator('#log-from').inputValue(),'2024-11-03T01:30:15','Late acknowledgement cannot overwrite the remounted range');
+  assert.equal(await frame.locator('#log-from').inputValue(),'2024-11-03T01:30','Late acknowledgement cannot overwrite the remounted range');
+  assert.deepEqual(errors,[]);
+  await frame.locator('#log-latest').click();
+  await frame.locator('#log-status').filter({hasText:'正在跟随'}).waitFor();
+  fixture.append('INFO order_id=8041 reserved stock');
+  fixture.append('WARN upstream latency 800ms');
+  fixture.append('ERROR order_id=8041 POST /v1/stock/reserve 504');
+  await frame.locator('#log-warnings:enabled').waitFor();
+  await frame.locator('#log-warnings').click();
+  await frame.locator('.log-line.selected').filter({hasText:'800ms'}).waitFor();
+  await frame.locator('#log-query').fill('8041');
+  await frame.locator('#log-matches').filter({hasText:'1 / 2 条匹配'}).waitFor();
+  await frame.locator('#log-query').press('Enter');
+  await frame.locator('.log-line.selected').filter({hasText:'504'}).waitFor();
+  await page.keyboard.press('Shift+F3');
+  await frame.locator('.log-line.selected').filter({hasText:'reserved stock'}).waitFor();
+  await frame.locator('#log-query').press('Enter');
+  await frame.locator('.log-line.selected').filter({hasText:'504'}).locator('.log-time').click();
+  await frame.locator('#log-detail-raw').filter({hasText:'504'}).waitFor();
+  await selectedVisible();
+  await page.screenshot({path:'artifacts/docker-ui/logs-preview.png'});
+  await frame.locator('#log-detail-close').click();
+  await frame.locator('#log-range').selectOption('3600');
+  await frame.locator('#log-empty').waitFor();
+  await frame.locator('#log-more').click();
+  await frame.locator('#log-previous').click();
+  await frame.locator('.log-line.selected').filter({hasText:'504'}).waitFor();
+  assert.equal(await frame.locator('#log-range').inputValue(),'latest');
+  assert.equal(await frame.locator('#log-query').inputValue(),'8041');
+  assert(await frame.locator('#log-previous').isHidden());
+  const opens=events.filter(e=>e.action==='logs.open').length;
+  await page.evaluate(()=>window.post('flush',{id:'cancelled-transfer',freeze:true}));
+  await frame.waitForFunction(()=>document.getElementById('log-query').disabled);
+  await page.evaluate(()=>window.post('transferCancelled'));
+  await frame.waitForFunction(()=>!document.getElementById('log-query').disabled);
+  assert.equal(events.filter(e=>e.action==='logs.open').length,opens);
+  assert.equal(await frame.locator('#log-query').inputValue(),'8041');
   assert.deepEqual(errors,[]);
   console.log('Docker actual-session browser UI: query/history/context/export/latest/held anchors, three themes and responsive layouts passed.');
 }catch(error){if(page){fs.mkdirSync('artifacts/docker-ui',{recursive:true});await page.screenshot({path:'artifacts/docker-ui/logs-failure.png'});console.error('Page errors:',errors);console.error('Events:',events);console.error('Session:',await fixture.read({op:'status'}));console.error('Notice:',await page.frames().find(f=>f.url().endsWith('/ui/logs.html'))?.locator('#log-notice').textContent());}throw error;}finally{await browser.close();await new Promise(r=>server.close(r));await fixture.close();}

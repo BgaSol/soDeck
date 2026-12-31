@@ -243,6 +243,31 @@ fn decode(
         incomplete: fragment.incomplete,
     }
 }
+fn prefix(text: &str) -> (&str, usize) {
+    if let Some(inner) = text.strip_prefix('[') {
+        if let Some((token, _)) = inner.split_once(']') {
+            return (token, token.len() + 2);
+        }
+        return ("", 0);
+    }
+    let token = text
+        .split(|c: char| !c.is_ascii_alphabetic())
+        .next()
+        .unwrap_or("");
+    (token, token.len())
+}
+
+// Only separate an explicit ASCII prefix. JSON and prefixed dates stay intact.
+pub fn level_span(text: &str, level: &str) -> Option<[usize; 2]> {
+    if level.is_empty() {
+        return None;
+    }
+    let (token, len) = prefix(text);
+    if token.is_empty() || token.as_bytes()[0].is_ascii_digit() || !token.is_ascii() {
+        return None;
+    }
+    Some([0, len])
+}
 pub fn level(text: &str) -> String {
     let mut text = text.trim_start();
     if text.starts_with('[') && text.as_bytes().get(1).is_some_and(u8::is_ascii_digit) {
@@ -250,13 +275,7 @@ pub fn level(text: &str) -> String {
             text = text[end + 1..].trim_start();
         }
     }
-    let token = if let Some(text) = text.strip_prefix('[') {
-        text.split(']').next().unwrap_or("")
-    } else {
-        text.split(|c: char| !c.is_ascii_alphabetic())
-            .next()
-            .unwrap_or("")
-    };
+    let token = prefix(text).0;
     let value = if text.starts_with('{') {
         serde_json::from_str::<Value>(text)
             .ok()
