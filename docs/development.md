@@ -228,6 +228,8 @@ macOS 登录项包专项为 `scripts/test-macos-login-package.mjs`，仅在干�
 
 [Dependabot](../.github/dependabot.yml) 每月检查根目录、终端插件和文件编辑器的 npm 依赖，核心、共享 plugin-client、协议与六插件的 Cargo 依赖，以及 GitHub Actions 引用。各配置块最多保持两个未关闭的常规更新 PR，小版本和补丁更新分组，主版本更新单独审查。
 
+常规 npm 更新将 Monaco、Tauri API 和 CLI 排除出通用组，分别核对编辑器适配及前后端版本。Cargo 的 serde 和 serde_json 按依赖名称跨目录分组。合并前逐个核对共享库、核心和插件的锁文件，分组可能遗漏只间接引用库的工程。用 `cargo tree --locked --manifest-path <清单> --depth 0` 验证各工程的依赖解析。
+
 漏洞告警、安全更新与安全更新分组在 GitHub 仓库安全设置中开启，不受常规更新的每月周期和 PR 数量限制。所有依赖更新沿用 Check 与相关验收，由维护者合并；配置不启用自动合并或发布，Node/Rust 工具链仍人工维护。共享客户端与插件的依赖清单、锁文件须核对兼容，源码检查不能替代五平台实际包验收。
 
 ### GitHub Actions 工作流
@@ -328,7 +330,7 @@ node --test scripts/winget-release.test.mjs
 
 ## 解析依赖与性能基准
 
-MCP 使用已在 rmcp 链中的 schemars 1.2.3 生成参数结构、jsonschema 0.63.2 校验本地 schema；关闭后者默认远程引用、HTTP 和 TLS 功能。Docker 使用 chrono 0.4.45 的 std 功能处理时间、vte 0.15.0 的无 std 固定容量状态机清理控制序列，避免无界 OSC 缓冲。核心及配置写入插件使用 tempfile 3.27.0；核心使用 dunce 1.0.5；受控 SFTP 协议测试使用既有 SSH 链的 ssh-encoding 0.3.0。均固定版本并提交各自锁文件。schema、日历、终端控制和平台临时文件的替代方案是继续维护手工实现；已确认边界较多的部分采用库，POSIX 单引号编码和 Monaco 搜索适配继续保留。
+MCP 使用已在 rmcp 链中的 schemars 1.2.3 生成参数结构、[MCP 清单](../plugins/mcp/Cargo.toml)锁定的 jsonschema 校验本地 schema；关闭后者默认远程引用、HTTP 和 TLS 功能。Docker 使用 chrono 0.4.45 的 std 功能处理时间、vte 0.15.0 的无 std 固定容量状态机清理控制序列，避免无界 OSC 缓冲。核心及配置写入插件使用 tempfile 3.27.0；核心使用 dunce 1.0.5；受控 SFTP 协议测试使用既有 SSH 链的 ssh-encoding 0.3.0。均固定版本并提交各自锁文件。schema、日历、终端控制和平台临时文件的替代方案是继续维护手工实现；已确认边界较多的部分采用库，POSIX 单引号编码和 Monaco 搜索适配继续保留。
 
 这些库的上游分别为 [schemars](https://github.com/GREsau/schemars)、[jsonschema](https://github.com/Stranger6667/jsonschema)、[chrono](https://github.com/chronotope/chrono)、[vte](https://github.com/alacritty/vte)、[tempfile](https://github.com/Stebalien/tempfile)、[RustCrypto SSH](https://github.com/RustCrypto/SSH)、[dunce](https://gitlab.com/kornelski/dunce)。本轮核对各库发布和 API；dunce 属于低频维护的小型路径库，其余仍有近期发行。升级仍需运行对应边界回归，不依据下载量替代兼容验证。
 
